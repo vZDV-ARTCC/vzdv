@@ -345,6 +345,9 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+# The channel that follows vATCSCC's #ntml (the national traffic management
+# log), read for the IDS. 0 or absent turns it off.
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
