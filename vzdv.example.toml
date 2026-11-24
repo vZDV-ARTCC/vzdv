@@ -347,6 +347,7 @@ solo_cert_expiration_channel = 0
 streamers = []
 # The channel that follows vATCSCC's #ntml (the national traffic management
 # log), read for the IDS. 0 or absent turns it off.
+# vZDV's channel is 1570618021616025730.
 ntml_channel = 0
 
 [discord.auth]
