@@ -151,6 +151,9 @@
     .signups-withdrawn td {
       color: var(--bs-secondary-color) !important;
     }
+    .hide-withdrawn .signups-withdrawn {
+      display: none;
+    }
     /* controller dropdowns carry rating, visitor and cert labels, so size
        these dialogs to the longest label rather than the usual fixed width */
     dialog.dialog-fit {
@@ -188,8 +191,14 @@
       <i class="bi bi-download"></i>
       Export CSV
     </a>
+    {% if withdrawn_count %}
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-toggle-withdrawn">
+        <i class="bi bi-eye-slash"></i>
+        <span>Hide withdrawn</span>
+      </button>
+    {% endif %}
   </div>
-  <table class="table table-striped table-hover sortable" style="table-layout: fixed">
+  <table class="table table-striped table-hover sortable" id="signups-table" style="table-layout: fixed">
     <thead>
       <tr>
         <th style="width: 30%">Controller</th>
@@ -367,10 +376,17 @@
     <div class="row">
       <div class="col">
         <input type="hidden" name="position_id" id="set-position-id">
-        <p>Either select a controller from the dropdown, or enter a controller's CID into the second field.</p>
-        <div class="mb-3">
-          <label for="controller" class="form-label">On-roster</label>
-          <select class="form-select" name="controller">
+        <p>Pick a controller from either dropdown, or enter a controller's CID into the last field.</p>
+        <div class="mb-3 controller-picker">
+          <label for="set-position-signup" class="form-label">Sign-ups</label>
+          <select class="form-select mb-3" name="signup" id="set-position-signup">
+            <option value="0">{% if signup_controllers %}Pick a sign-up{% else %}No active sign-ups{% endif %}</option>
+            {% for (cid, name) in signup_controllers %}
+              <option value="{{ cid }}">{{ name }}</option>
+            {% endfor %}
+          </select>
+          <label for="set-position-controller" class="form-label">On-roster</label>
+          <select class="form-select" name="controller" id="set-position-controller">
             <option value="0">Empty</option>
             {% for (cid, name) in all_controllers %}
               <option value="{{ cid }}">{{ name }}</option>
@@ -414,7 +430,14 @@
       <div class="row">
         <div class="col">
           <input type="hidden" name="position_id" id="set-cic-position-id">
-          <div class="mb-3">
+          <div class="mb-3 controller-picker">
+            <label for="cic-signup" class="form-label">Sign-ups</label>
+            <select class="form-select mb-3" name="signup" id="cic-signup">
+              <option value="0">{% if signup_controllers %}Pick a sign-up{% else %}No active sign-ups{% endif %}</option>
+              {% for (cid, name) in signup_controllers %}
+                <option value="{{ cid }}">{{ name }}</option>
+              {% endfor %}
+            </select>
             <label for="cic-controller" class="form-label">On-roster</label>
             <select class="form-select" name="controller" id="cic-controller">
               <option value="0">Unassigned</option>
