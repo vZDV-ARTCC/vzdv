@@ -140,6 +140,16 @@ fn load_templates() -> Result<Environment<'static>, AppError> {
             Some(f) => f.to_uppercase().chain(c).collect(),
         }
     });
+    env.add_filter(
+        "zulu_time",
+        |date: String| match chrono::DateTime::parse_from_rfc3339(&date) {
+            Ok(d) => d
+                .with_timezone(&chrono::Utc)
+                .format("%Y-%m-%d %H:%MZ")
+                .to_string(),
+            Err(_) => date,
+        },
+    );
     env.add_filter("unix_timestamp", |date: String| {
         chrono::DateTime::parse_from_rfc3339(&date)
             .unwrap()

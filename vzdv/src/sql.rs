@@ -127,6 +127,8 @@ pub struct EventRegistration {
     pub choice_2: u32,
     pub choice_3: u32,
     pub notes: Option<String>,
+    /// When the controller removed themselves from the event, if they did.
+    pub withdrawn_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, FromRow, Serialize)]
@@ -355,6 +357,7 @@ CREATE TABLE event_registration (
     choice_2 INTEGER,
     choice_3 INTEGER,
     notes TEXT,
+    withdrawn_at TEXT,
 
     UNIQUE(event_id, cid),
     FOREIGN KEY (event_id) REFERENCES event(id),
@@ -632,13 +635,16 @@ pub const UPDATE_EVENT_CIC_POSITION_CONTROLLER: &str =
 pub const DELETE_EVENT_CIC_POSITION: &str =
     "DELETE FROM event_cic_position WHERE event_id=$1 AND id=$2";
 pub const DELETE_EVENT_CIC_POSITIONS_FOR: &str = "DELETE FROM event_cic_position WHERE event_id=$1";
-pub const CLEAR_CID_FROM_EVENT_CIC_POSITIONS: &str =
-    "UPDATE event_cic_position SET cid=NULL WHERE event_id=$1 AND cid=$2";
 
+// Controllers who withdrew from an event keep their registration row with `withdrawn_at`
+// set; they don't count as registered, so only the staff sign-ups list includes them.
 pub const GET_EVENT_REGISTRATION_FOR: &str =
-    "SELECT * FROM event_registration WHERE event_id=$1 AND cid=$2";
-pub const GET_EVENT_REGISTRATIONS: &str = "SELECT * FROM event_registration WHERE event_id=$1";
-pub const DELETE_EVENT_REGISTRATION: &str = "DELETE FROM event_registration WHERE id=$1";
+    "SELECT * FROM event_registration WHERE event_id=$1 AND cid=$2 AND withdrawn_at IS NULL";
+pub const GET_EVENT_REGISTRATIONS: &str =
+    "SELECT * FROM event_registration WHERE event_id=$1 AND withdrawn_at IS NULL";
+pub const GET_EVENT_REGISTRATIONS_WITH_WITHDRAWN: &str =
+    "SELECT * FROM event_registration WHERE event_id=$1 ORDER BY withdrawn_at IS NOT NULL, id";
+pub const WITHDRAW_EVENT_REGISTRATION: &str = "UPDATE event_registration SET withdrawn_at=$3 WHERE event_id=$1 AND cid=$2 AND withdrawn_at IS NULL";
 pub const DELETE_EVENT_REGISTRATIONS_FOR: &str = "DELETE FROM event_registration WHERE event_id=$1";
 pub const UPSERT_EVENT_REGISTRATION: &str = "
 INSERT INTO event_registration
@@ -649,7 +655,8 @@ ON CONFLICT DO UPDATE SET
     choice_1=$3,
     choice_2=$4,
     choice_3=$5,
-    notes=$6";
+    notes=$6,
+    withdrawn_at=NULL";
 pub const CLEAR_REGISTRATIONS_FOR_POSITION_1: &str =
     "UPDATE event_registration SET choice_1=NULL WHERE choice_1=$1";
 pub const CLEAR_REGISTRATIONS_FOR_POSITION_2: &str =
@@ -663,8 +670,6 @@ pub const INSERT_EVENT_POSITION: &str =
 pub const DELETE_EVENT_POSITION: &str = "DELETE FROM event_position WHERE id=$1";
 pub const DELETE_EVENT_POSITIONS_FOR: &str = "DELETE FROM event_position WHERE event_id=$1";
 pub const UPDATE_EVENT_POSITION_CONTROLLER: &str = "UPDATE event_position SET cid=$2 WHERE id=$1";
-pub const CLEAR_CID_FROM_EVENT_POSITIONS: &str =
-    "UPDATE event_position SET cid=NULL WHERE event_id=$1 AND cid=$2";
 
 pub const GET_STAFF_NOTES_FOR: &str = "SELECT * FROM staff_note WHERE cid=$1";
 pub const GET_STAFF_NOTE: &str = "SELECT * FROM staff_note WHERE id=$1";

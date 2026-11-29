@@ -124,12 +124,21 @@
 </div>
 
 {% if is_event_staff %}
+  {% set withdrawn_count = registrations|selectattr("withdrawn_at")|list|length %}
+  <style>
+    .signups-withdrawn td {
+      color: var(--bs-secondary-color) !important;
+    }
+  </style>
   <div class="pt-3"></div>
   <hr />
   <div class="d-flex align-items-center gap-3 pb-2">
     <h2 class="mb-0">
       Sign-ups
-      <span class="badge rounded-pill text-bg-light fs-6">{{ registrations|length }}</span>
+      <span class="badge rounded-pill text-bg-light fs-6">{{ registrations|length - withdrawn_count }}</span>
+      {% if withdrawn_count %}
+        <span class="fs-6 fw-normal text-body-secondary">{{ withdrawn_count }} withdrawn</span>
+      {% endif %}
     </h2>
     <a href="/events/{{ event.id }}/export.csv" class="btn btn-outline-secondary btn-sm">
       <i class="bi bi-download"></i>
@@ -148,6 +157,11 @@
     </thead>
     <tbody>
       {% for registration in registrations %}
+        {% if registration.withdrawn_at and not (loop.previtem and loop.previtem.withdrawn_at) %}
+          {# withdrawals are sorted last; their own tbody keeps them there when the table is sorted #}
+          </tbody>
+          <tbody class="signups-withdrawn">
+        {% endif %}
         <tr>
           {% if registration.is_assigned %}
             <td class="text-info">
@@ -156,6 +170,9 @@
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {% if registration.withdrawn_at %}
+                <div class="small">Withdrew {{ registration.withdrawn_at|zulu_time }}</div>
+              {% endif %}
             </td>
           {% else %}
             <td>
@@ -163,6 +180,9 @@
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {% if registration.withdrawn_at %}
+                <div class="small">Withdrew {{ registration.withdrawn_at|zulu_time }}</div>
+              {% endif %}
             </td>
           {% endif %}
           <td class="{% if registration.is_assigned %}text-info{% endif %}">{{ registration.choice_1 }}</td>
@@ -257,10 +277,13 @@
           <label for="notes" class="form-label">Notes</label>
           <textarea name="notes" class="form-control" maxlength="500">{{ self_register.notes }}</textarea>
         </div>
+        {% if self_register and self_assigned %}
+          <p class="form-text">You're assigned to a position in this event. To be removed, contact an Events Coordinator.</p>
+        {% endif %}
         <div class="d-flex justify-content-between">
           <button class="btn btn-warning" role="button" id="btn-modal-register-close">Close</button>
           <div class="">
-            {% if self_register %}
+            {% if self_register and not self_assigned %}
               <button class="btn btn-danger" role="button" id="btn-modal-register-unregister" event-id="{{ event.id }}">Unregister</button>
             {% endif %}
             <button class="btn btn-success" role="button" type="submit">Save</button>

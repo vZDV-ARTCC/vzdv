@@ -294,6 +294,10 @@ async fn page_event(
     } else {
         None
     };
+    let self_assigned = user_info.as_ref().is_some_and(|info| {
+        positions_raw.iter().any(|p| p.cid == Some(info.cid))
+            || cic_positions.iter().any(|p| p.cid == Some(info.cid))
+    });
 
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
@@ -308,6 +312,7 @@ async fn page_event(
         enroute_splits,
         assigned_split,
         self_register,
+        self_assigned,
         is_on_roster => user_controller.map(|c| c.is_on_roster).unwrap_or_default(),
         is_event_staff => not_staff_redirect.is_none(),
         event_not_over =>  Utc::now() < event.end,
@@ -436,19 +441,23 @@ struct EventRegistrationDisplay {
     choice_3: String,
     notes: String,
     is_assigned: bool,
+    withdrawn_at: Option<DateTime<Utc>>,
 }
 
 /// Supply event registration data with controller and position names.
+///
+/// Includes controllers who withdrew, sorted after the active sign-ups.
 async fn event_registrations_extra(
     event_id: u32,
     positions: &[EventPosition],
     cic_positions: &[EventCicPositionDisplay],
     db: &Pool<Sqlite>,
 ) -> Result<Vec<EventRegistrationDisplay>, AppError> {
-    let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
-        .bind(event_id)
-        .fetch_all(db)
-        .await?;
+    let registrations: Vec<EventRegistration> =
+        sqlx::query_as(sql::GET_EVENT_REGISTRATIONS_WITH_WITHDRAWN)
+            .bind(event_id)
+            .fetch_all(db)
+            .await?;
     let mut ret = Vec::with_capacity(registrations.len());
 
     for registration in &registrations {
@@ -509,6 +518,7 @@ async fn event_registrations_extra(
             } else {
                 false
             },
+            withdrawn_at: registration.withdrawn_at,
         });
     }
 
@@ -656,6 +666,7 @@ fn event_csv(
             "Choice 3",
             "Notes",
             "Assigned",
+            "Withdrawn",
         ]
         .map(String::from)
         .to_vec(),
@@ -681,6 +692,11 @@ fn event_csv(
             registration.choice_3.clone(),
             registration.notes.clone(),
             assigned,
+            registration
+                .withdrawn_at
+                .as_ref()
+                .map(zulu)
+                .unwrap_or_default(),
         ]);
     }
 
@@ -939,7 +955,64 @@ async fn post_register_for_event(
     Ok(Redirect::to(&format!("/events/{id}")))
 }
 
-/// Completely unregister a controller from an event.
+/// Outcome of a controller trying to remove themselves from an event.
+#[derive(Debug, PartialEq)]
+enum Withdrawal {
+    /// Their registration is now marked as withdrawn.
+    Withdrawn,
+    /// They're assigned to a position, so nothing changed.
+    Assigned,
+    /// They had no active registration to withdraw.
+    NotRegistered,
+}
+
+/// Whether the controller is assigned to any of the event's positions, including CIC.
+async fn is_assigned_to_event(
+    db: &Pool<Sqlite>,
+    event_id: u32,
+    cid: u32,
+) -> Result<bool, AppError> {
+    let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+        .bind(event_id)
+        .fetch_all(db)
+        .await?;
+    if positions.iter().any(|p| p.cid == Some(cid)) {
+        return Ok(true);
+    }
+    let cic_positions: Vec<EventCicPosition> = sqlx::query_as(sql::GET_EVENT_CIC_POSITIONS)
+        .bind(event_id)
+        .fetch_all(db)
+        .await?;
+    Ok(cic_positions.iter().any(|p| p.cid == Some(cid)))
+}
+
+/// Mark a controller's registration as withdrawn.
+///
+/// The registration is kept, choices and all, so event staff can see who dropped
+/// out and when. Controllers assigned to a position can't withdraw; an Events
+/// Coordinator has to take them off the position first.
+async fn withdraw_registration(
+    db: &Pool<Sqlite>,
+    event_id: u32,
+    cid: u32,
+) -> Result<Withdrawal, AppError> {
+    if is_assigned_to_event(db, event_id, cid).await? {
+        return Ok(Withdrawal::Assigned);
+    }
+    let result = sqlx::query(sql::WITHDRAW_EVENT_REGISTRATION)
+        .bind(event_id)
+        .bind(cid)
+        .bind(Utc::now())
+        .execute(db)
+        .await?;
+    Ok(if result.rows_affected() == 0 {
+        Withdrawal::NotRegistered
+    } else {
+        Withdrawal::Withdrawn
+    })
+}
+
+/// Withdraw the controller from an event, unless they're assigned to a position.
 async fn api_register_unregister(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -951,37 +1024,34 @@ async fn api_register_unregister(
     } else {
         return Ok(StatusCode::UNAUTHORIZED);
     };
-    // get the registration ID from event ID & CID
-    let existing_registration: Option<EventRegistration> =
-        sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
-            .bind(id)
-            .bind(cid)
-            .fetch_optional(&state.db)
+    match withdraw_registration(&state.db, id, cid).await? {
+        Withdrawal::Withdrawn => {
+            record_log(
+                format!("{cid} withdrew their registration to event {id}"),
+                &state.db,
+                true,
+            )
             .await?;
-    if let Some(existing) = existing_registration {
-        sqlx::query(sql::DELETE_EVENT_REGISTRATION)
-            .bind(existing.id)
-            .execute(&state.db)
+            Ok(StatusCode::ACCEPTED)
+        }
+        Withdrawal::NotRegistered => Ok(StatusCode::ACCEPTED),
+        Withdrawal::Assigned => {
+            record_log(
+                format!("{cid} tried to withdraw from event {id} while assigned to a position"),
+                &state.db,
+                true,
+            )
             .await?;
+            push_flashed_message(
+                session,
+                MessageLevel::Error,
+                "You're assigned to a position in this event, so you can't remove yourself. \
+                Contact an Events Coordinator to be removed.",
+            )
+            .await?;
+            Ok(StatusCode::CONFLICT)
+        }
     }
-    // remove the controller from any positions in this event
-    sqlx::query(sql::CLEAR_CID_FROM_EVENT_POSITIONS)
-        .bind(id)
-        .bind(cid)
-        .execute(&state.db)
-        .await?;
-    sqlx::query(sql::CLEAR_CID_FROM_EVENT_CIC_POSITIONS)
-        .bind(id)
-        .bind(cid)
-        .execute(&state.db)
-        .await?;
-    record_log(
-        format!("{cid} removed their registration to event {id}"),
-        &state.db,
-        true,
-    )
-    .await?;
-    Ok(StatusCode::ACCEPTED)
 }
 
 #[derive(Deserialize)]
@@ -1610,6 +1680,30 @@ mod tests {
             .unwrap();
     }
 
+    async fn add_position(db: &Pool<Sqlite>, event_id: u32, name: &str, category: &str) -> u32 {
+        let result = sqlx::query(sql::INSERT_EVENT_POSITION)
+            .bind(event_id)
+            .bind(name)
+            .bind(category)
+            .execute(db)
+            .await
+            .unwrap();
+        result.last_insert_rowid() as u32
+    }
+
+    async fn active_registration(
+        db: &Pool<Sqlite>,
+        event_id: u32,
+        cid: u32,
+    ) -> Option<EventRegistration> {
+        sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
+            .bind(event_id)
+            .bind(cid)
+            .fetch_optional(db)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn test_new_event_default_cic_positions() {
         let db = test_db().await;
@@ -1648,16 +1742,13 @@ mod tests {
             .collect();
         assert_eq!(assigned, [(1, false), (2, true)]);
 
-        // unregistering clears the controller from the event's CIC positions
-        sqlx::query(sql::CLEAR_CID_FROM_EVENT_CIC_POSITIONS)
-            .bind(event_id)
-            .bind(2)
-            .execute(&db)
-            .await
-            .unwrap();
+        // a CIC can't withdraw from the event, and stays on the position
+        assert_eq!(
+            withdraw_registration(&db, event_id, 2).await.unwrap(),
+            Withdrawal::Assigned
+        );
         let positions = event_cic_positions_extra(event_id, &db).await.unwrap();
-        assert_eq!(positions[0].cid, None);
-        assert_eq!(positions[0].controller, "unassigned");
+        assert_eq!(positions[0].cid, Some(2));
     }
 
     #[tokio::test]
@@ -1695,6 +1786,138 @@ mod tests {
             event_cic_positions_extra(event_2, &db).await.unwrap().len(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn test_withdraw_keeps_registration() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let position_id = add_position(&db, event_id, "DEN_TWR", "Local").await;
+        sqlx::query(sql::UPSERT_EVENT_REGISTRATION)
+            .bind(event_id)
+            .bind(1)
+            .bind(position_id)
+            .bind(None::<u32>)
+            .bind(None::<u32>)
+            .bind("can stay late")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::Withdrawn
+        );
+        // no longer counts as registered, but staff still see what they signed up for
+        assert!(active_registration(&db, event_id, 1).await.is_none());
+        let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        let registrations = event_registrations_extra(event_id, &positions, &[], &db)
+            .await
+            .unwrap();
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].choice_1, "DEN_TWR");
+        assert_eq!(registrations[0].notes, "can stay late");
+        let withdrawn_at = registrations[0].withdrawn_at.expect("marked withdrawn");
+
+        // withdrawing again changes nothing, so the original time is kept
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::NotRegistered
+        );
+        let registrations = event_registrations_extra(event_id, &positions, &[], &db)
+            .await
+            .unwrap();
+        assert_eq!(registrations[0].withdrawn_at, Some(withdrawn_at));
+    }
+
+    #[tokio::test]
+    async fn test_assigned_controller_cannot_withdraw() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let position_id = add_position(&db, event_id, "DEN_APP", "TRACON").await;
+        register(&db, event_id, 1).await;
+        sqlx::query(sql::UPDATE_EVENT_POSITION_CONTROLLER)
+            .bind(position_id)
+            .bind(1)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::Assigned
+        );
+        let registration = active_registration(&db, event_id, 1).await;
+        assert!(registration.is_some_and(|r| r.withdrawn_at.is_none()));
+        let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(positions[0].cid, Some(1));
+
+        // being assigned in another event doesn't block withdrawing from this one
+        let other_event = create_event(&db).await;
+        register(&db, other_event, 1).await;
+        assert_eq!(
+            withdraw_registration(&db, other_event, 1).await.unwrap(),
+            Withdrawal::Withdrawn
+        );
+    }
+
+    #[tokio::test]
+    async fn test_reregister_clears_withdrawal() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        withdraw_registration(&db, event_id, 1).await.unwrap();
+        assert!(active_registration(&db, event_id, 1).await.is_none());
+
+        register(&db, event_id, 1).await;
+        let registration = active_registration(&db, event_id, 1).await;
+        assert!(registration.is_some_and(|r| r.withdrawn_at.is_none()));
+        let registrations = event_registrations_extra(event_id, &[], &[], &db)
+            .await
+            .unwrap();
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].withdrawn_at, None);
+    }
+
+    #[tokio::test]
+    async fn test_withdrawn_not_registered_for_cic() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        register(&db, event_id, 2).await;
+        withdraw_registration(&db, event_id, 1).await.unwrap();
+
+        let eligible: Vec<_> = event_registered_controllers(event_id, &db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(cid, _)| cid)
+            .collect();
+        assert_eq!(eligible, [2]);
+        let active: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(active.iter().map(|r| r.cid).collect::<Vec<_>>(), [2]);
+
+        // the sign-ups list keeps them, after the active sign-ups
+        let registrations = event_registrations_extra(event_id, &[], &[], &db)
+            .await
+            .unwrap();
+        let listed: Vec<_> = registrations
+            .iter()
+            .map(|r| (r.cid, r.withdrawn_at.is_some()))
+            .collect();
+        assert_eq!(listed, [(2, false), (1, true)]);
     }
 
     #[test]
@@ -1748,6 +1971,13 @@ mod tests {
         }
         let cic_id = event_cic_positions_extra(event_id, &db).await.unwrap()[0].id;
         set_cic(&db, event_id, cic_id, Some(1)).await;
+        sqlx::query(sql::WITHDRAW_EVENT_REGISTRATION)
+            .bind(event_id)
+            .bind(2)
+            .bind("2026-10-30T18:45:00Z".parse::<DateTime<Utc>>().unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
 
         let positions_raw: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
             .bind(event_id)
@@ -1795,9 +2025,9 @@ mod tests {
                 "Local,DEN_TWR,,",
                 "",
                 "Sign-ups",
-                "Controller,CID,Rating,Choice 1,Choice 2,Choice 3,Notes,Assigned",
-                "First Last1 (??),1,OBS,DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\"",
-                "First Last2 (??),2,OBS,DEN_APP,DEN_CTR,DEN_TWR,,",
+                "Controller,CID,Rating,Choice 1,Choice 2,Choice 3,Notes,Assigned,Withdrawn",
+                "First Last1 (??),1,OBS,DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\",",
+                "First Last2 (??),2,OBS,DEN_APP,DEN_CTR,DEN_TWR,,,2026-10-30 1845z",
                 "",
             ]
             .join("\r\n")
