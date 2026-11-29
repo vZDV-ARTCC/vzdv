@@ -95,7 +95,7 @@
 {% endif %}
 
 <div class="row gy-4 pt-4">
-  {% for category in ['Enroute', 'TRACON', 'Local'] %}
+  {% for category in position_categories %}
     <div class="col-12 col-lg-4">
       <h4>{{ category }} Positions</h4>
       <ul class="list-group">
@@ -119,27 +119,106 @@
       {% if event_not_over and is_event_staff %}
         <button class="btn btn-outline-warning btn-sm w-100 mt-2 btn-position-add" category="{{ category }}" type="button">+ Add</button>
       {% endif %}
+      {% if is_event_staff %}
+        <h6 class="pt-3">Any {{ category }}</h6>
+        <ul class="list-group">
+          {% for entry in any_pools[category] %}
+            <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+              {% if entry.is_assigned %}
+                <span class="text-info"><i class="bi bi-check" title="Assigned to a position"></i> {{ entry.controller }}</span>
+              {% else %}
+                <span>{{ entry.controller }}</span>
+              {% endif %}
+              <span class="small text-body-secondary flex-shrink-0">Choice {{ entry.rank }}</span>
+            </li>
+          {% else %}
+            <li class="list-group-item text-body-secondary">No sign-ups</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
     </div>
   {% endfor %}
 </div>
 
+{# marks a sign-up who's visiting, after their name #}
+{% macro visitor_tag(registration) %}
+  {% if registration.is_visitor %}
+    <span class="badge fw-normal border text-body-secondary" title="Visitor">V</span>
+  {% endif %}
+{% endmacro %}
+
+{# a sign-up's best cert in each position group, on its own line #}
+{% macro cert_tags(registration) %}
+  {% if registration.certs %}
+    <div class="d-flex flex-wrap gap-1 mt-1">
+      {% for cert in registration.certs %}
+        {% if cert.solo %}
+          <span class="badge fw-normal border border-info-subtle text-info-emphasis" title="Solo">{{ cert.label }} solo</span>
+        {% else %}
+          <span class="badge fw-normal border text-body-secondary" title="Certified">{{ cert.label }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
 {% if is_event_staff %}
+  {% set withdrawn_count = registrations|selectattr("withdrawn_at")|list|length %}
+  <style>
+    .signups-withdrawn td {
+      color: var(--bs-secondary-color) !important;
+    }
+    .hide-withdrawn .signups-withdrawn {
+      display: none;
+    }
+    /* controller dropdowns carry rating, visitor and cert labels, so size
+       these dialogs to the longest label rather than the usual fixed width */
+    dialog.dialog-fit {
+      width: fit-content;
+      min-width: 90%;
+      max-width: 95vw;
+    }
+    @media (min-width: 768px) {
+      dialog.dialog-fit {
+        min-width: 60%;
+      }
+    }
+    @media (min-width: 1200px) {
+      dialog.dialog-fit {
+        min-width: 30%;
+      }
+    }
+    /* keep prose from stretching the dialog; it wraps to the dropdown's width */
+    dialog.dialog-fit p,
+    dialog.dialog-fit .form-text {
+      contain: inline-size;
+    }
+  </style>
   <div class="pt-3"></div>
   <hr />
   <div class="d-flex align-items-center gap-3 pb-2">
     <h2 class="mb-0">
       Sign-ups
-      <span class="badge rounded-pill text-bg-light fs-6">{{ registrations|length }}</span>
+      <span class="badge rounded-pill text-bg-light fs-6">{{ registrations|length - withdrawn_count }}</span>
+      {% if withdrawn_count %}
+        <span class="fs-6 fw-normal text-body-secondary">{{ withdrawn_count }} withdrawn</span>
+      {% endif %}
     </h2>
     <a href="/events/{{ event.id }}/export.csv" class="btn btn-outline-secondary btn-sm">
       <i class="bi bi-download"></i>
       Export CSV
     </a>
+    {% if withdrawn_count %}
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-toggle-withdrawn">
+        <i class="bi bi-eye-slash"></i>
+        <span>Hide withdrawn</span>
+      </button>
+    {% endif %}
   </div>
-  <table class="table table-striped table-hover sortable" style="table-layout: fixed">
+  <table class="table table-striped table-hover sortable" id="signups-table" style="table-layout: fixed">
     <thead>
       <tr>
-        <th>Controller</th>
+        <th style="width: 30%">Controller</th>
         <th>Choice 1</th>
         <th>Choice 2</th>
         <th>Choice 3</th>
@@ -148,21 +227,36 @@
     </thead>
     <tbody>
       {% for registration in registrations %}
+        {% if registration.withdrawn_at and not (loop.previtem and loop.previtem.withdrawn_at) %}
+          {# withdrawals are sorted last; their own tbody keeps them there when the table is sorted #}
+          </tbody>
+          <tbody class="signups-withdrawn">
+        {% endif %}
         <tr>
           {% if registration.is_assigned %}
             <td class="text-info">
               <i class="bi bi-check" title="Assigned to a position"></i>
               {{ registration.controller }}
+              {{ visitor_tag(registration) }}
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {{ cert_tags(registration) }}
+              {% if registration.withdrawn_at %}
+                <div class="small">Withdrew {{ registration.withdrawn_at|zulu_time }}</div>
+              {% endif %}
             </td>
           {% else %}
             <td>
               {{ registration.controller }}
+              {{ visitor_tag(registration) }}
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {{ cert_tags(registration) }}
+              {% if registration.withdrawn_at %}
+                <div class="small">Withdrew {{ registration.withdrawn_at|zulu_time }}</div>
+              {% endif %}
             </td>
           {% endif %}
           <td class="{% if registration.is_assigned %}text-info{% endif %}">{{ registration.choice_1 }}</td>
@@ -229,38 +323,34 @@
   <form action="/events/{{ event.id }}/register" method="POST">
     <div class="row">
       <div class="col">
-        <div class="mb-3">
-          <select class="form-select" name="choice_1">
-            <option value="0">~ Empty</option>
-            {% for position in positions_raw %}
-              <option value="{{ position.id }}" {% if self_register and self_register.choice_1 == position.id %}selected="selected"{% endif %}>{{ position.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="mb-3">
-          <select class="form-select" name="choice_2">
-            <option value="0">~ Empty</option>
-            {% for position in positions_raw %}
-              <option value="{{ position.id }}" {% if self_register and self_register.choice_2 == position.id %}selected="selected"{% endif %}>{{ position.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="mb-3">
-          <select class="form-select" name="choice_3">
-            <option value="0">~ Empty</option>
-            {% for position in positions_raw %}
-              <option value="{{ position.id }}" {% if self_register and self_register.choice_3 == position.id %}selected="selected"{% endif %}>{{ position.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% for n in [1, 2, 3] %}
+          {% set selected_position = self_register['choice_' ~ n] if self_register else none %}
+          {% set selected_any = self_register['choice_' ~ n ~ '_any'] if self_register else none %}
+          <div class="mb-3">
+            <select class="form-select" name="choice_{{ n }}">
+              <option value="0">~ Empty</option>
+              {% for category in position_categories %}
+                <optgroup label="{{ category }}">
+                  <option value="any:{{ category }}" {% if selected_any == category %}selected="selected"{% endif %}>Any {{ category }}</option>
+                  {% for position in positions_raw if position.category == category %}
+                    <option value="{{ position.id }}" {% if selected_position == position.id %}selected="selected"{% endif %}>{{ position.name }}</option>
+                  {% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+        {% endfor %}
         <div class="mb-3">
           <label for="notes" class="form-label">Notes</label>
           <textarea name="notes" class="form-control" maxlength="500">{{ self_register.notes }}</textarea>
         </div>
+        {% if self_register and self_assigned %}
+          <p class="form-text">You're assigned to a position in this event. To be removed, contact an Events Coordinator.</p>
+        {% endif %}
         <div class="d-flex justify-content-between">
           <button class="btn btn-warning" role="button" id="btn-modal-register-close">Close</button>
           <div class="">
-            {% if self_register %}
+            {% if self_register and not self_assigned %}
               <button class="btn btn-danger" role="button" id="btn-modal-register-unregister" event-id="{{ event.id }}">Unregister</button>
             {% endif %}
             <button class="btn btn-success" role="button" type="submit">Save</button>
@@ -290,16 +380,23 @@
   </form>
 </dialog>
 
-<dialog id="modalSetPosition">
+<dialog id="modalSetPosition" class="dialog-fit">
   <h2 class="pb-3">Set position</h2>
   <form action="/events/{{ event.id }}/set_position" method="POST">
     <div class="row">
       <div class="col">
         <input type="hidden" name="position_id" id="set-position-id">
-        <p>Either select a controller from the dropdown, or enter a controller's CID into the second field.</p>
-        <div class="mb-3">
-          <label for="controller" class="form-label">On-roster</label>
-          <select class="form-select" name="controller">
+        <p>Pick a controller from either dropdown, or enter a controller's CID into the last field.</p>
+        <div class="mb-3 controller-picker">
+          <label for="set-position-signup" class="form-label">Sign-ups</label>
+          <select class="form-select mb-3" name="signup" id="set-position-signup">
+            <option value="0">{% if signup_controllers %}Pick a sign-up{% else %}No active sign-ups{% endif %}</option>
+            {% for (cid, name) in signup_controllers %}
+              <option value="{{ cid }}">{{ name }}</option>
+            {% endfor %}
+          </select>
+          <label for="set-position-controller" class="form-label">On-roster</label>
+          <select class="form-select" name="controller" id="set-position-controller">
             <option value="0">Empty</option>
             {% for (cid, name) in all_controllers %}
               <option value="{{ cid }}">{{ name }}</option>
@@ -337,21 +434,27 @@
     </form>
   </dialog>
 
-  <dialog id="modalSetCicPosition">
+  <dialog id="modalSetCicPosition" class="dialog-fit">
     <h2 class="pb-3">Set CIC position</h2>
     <form action="/events/{{ event.id }}/set_cic_position" method="POST">
       <div class="row">
         <div class="col">
           <input type="hidden" name="position_id" id="set-cic-position-id">
-          <div class="mb-3">
-            <label for="cic-controller" class="form-label">Registered controller</label>
-            <select class="form-select" name="controller" id="cic-controller">
-              <option value="0">Unassigned</option>
-              {% for (cid, name) in registered_controllers %}
+          <div class="mb-3 controller-picker">
+            <label for="cic-signup" class="form-label">Sign-ups</label>
+            <select class="form-select mb-3" name="signup" id="cic-signup">
+              <option value="0">{% if signup_controllers %}Pick a sign-up{% else %}No active sign-ups{% endif %}</option>
+              {% for (cid, name) in signup_controllers %}
                 <option value="{{ cid }}">{{ name }}</option>
               {% endfor %}
             </select>
-            <div class="form-text">Only controllers who have registered for this event can be assigned as CIC.</div>
+            <label for="cic-controller" class="form-label">On-roster</label>
+            <select class="form-select" name="controller" id="cic-controller">
+              <option value="0">Unassigned</option>
+              {% for (cid, name) in all_controllers %}
+                <option value="{{ cid }}">{{ name }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="d-flex justify-content-between">
             <button class="btn btn-warning" type="button" id="btn-modal-set-cic-position-close">Close</button>
@@ -363,7 +466,7 @@
   </dialog>
 {% endif %}
 
-<dialog id="modalNoShow">
+<dialog id="modalNoShow" class="dialog-fit">
   <h2 class="pb-3">No shows</h2>
   <form action="/events/{{ event.id }}/no_show" method="POST">
     <div class="row">

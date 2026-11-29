@@ -23,17 +23,78 @@ use log::debug;
 use minijinja::context;
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Sqlite};
+use std::collections::HashMap;
+use std::fmt;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
     ControllerRating, PermissionsGroup,
-    sql::{self, Controller, Event, EventCicPosition, EventPosition, EventRegistration},
+    sql::{
+        self, Certification, Controller, Event, EventCicPosition, EventPosition, EventRegistration,
+    },
 };
 
 /// Longest allowed name for a CIC position's category.
 const CIC_CATEGORY_MAX_LENGTH: usize = 32;
+
+/// Categories that event positions are grouped into.
+const POSITION_CATEGORIES: [&str; 3] = ["Enroute", "TRACON", "Local"];
+
+/// One of a controller's ranked choices when registering for an event.
+#[derive(Debug, PartialEq)]
+enum RegistrationChoice {
+    Empty,
+    /// A specific position, by ID
+    Position(u32),
+    /// Any position in the category
+    Any(&'static str),
+}
+
+impl RegistrationChoice {
+    /// Parse a value from the register form's dropdown.
+    ///
+    /// Positions that aren't part of the event and unknown categories are
+    /// treated as empty, as can happen if staff delete a position while
+    /// someone has the form open.
+    fn parse(value: &str, positions: &[EventPosition]) -> Self {
+        if let Some(category) = value.strip_prefix("any:") {
+            return match POSITION_CATEGORIES.iter().find(|&&c| c == category) {
+                Some(category) => Self::Any(category),
+                None => Self::Empty,
+            };
+        }
+        match value.parse() {
+            Ok(id) if positions.iter().any(|position| position.id == id) => Self::Position(id),
+            _ => Self::Empty,
+        }
+    }
+
+    fn position(&self) -> Option<u32> {
+        match self {
+            Self::Position(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    fn any_category(&self) -> Option<&'static str> {
+        match self {
+            Self::Any(category) => Some(category),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for RegistrationChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => write!(f, "0"),
+            Self::Position(id) => write!(f, "{id}"),
+            Self::Any(category) => write!(f, "any:{category}"),
+        }
+    }
+}
 
 /// Format a controller's name for display on the event page
 fn format_controller_name(controller: &Controller) -> String {
@@ -46,6 +107,167 @@ fn format_controller_name(controller: &Controller) -> String {
             _ => "??",
         }
     )
+}
+
+/// A controller's best certification in one position group, like "GC T1".
+#[derive(Debug, Clone, Serialize)]
+struct CertSummary {
+    /// Position group and tier, like "GC T1".
+    label: String,
+    /// Held as a solo cert rather than fully certified.
+    solo: bool,
+}
+
+impl std::fmt::Display for CertSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.solo {
+            write!(f, "{} solo", self.label)
+        } else {
+            write!(f, "{}", self.label)
+        }
+    }
+}
+
+/// Certification summaries by controller CID. Controllers who hold
+/// nothing that counts have no entry.
+type ControllerCerts = HashMap<u32, Vec<CertSummary>>;
+
+/// Split a configured certification name like "APP T2 GJT" into its
+/// position group ("APP") and tier number (2).
+///
+/// The group is the first word and the tier is the first later word of
+/// the form "T<number>". Names without both aren't tiered.
+fn parse_cert_tier(name: &str) -> Option<(&str, u8)> {
+    let mut words = name.split_whitespace();
+    let group = words.next()?;
+    let tier = words.find_map(|word| {
+        let number = word.strip_prefix(['T', 't'])?;
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        number.parse().ok()
+    })?;
+    Some((group, tier))
+}
+
+/// Summarize a controller's certifications as the highest tier they hold
+/// in each position group, like "GC T1" or "LC T2".
+///
+/// Groups and tiers come from the configured certification names (see
+/// [`parse_cert_tier`]); a lower tier number outranks a higher one. Groups
+/// are in the order they first appear in the config, and groups where
+/// the controller holds nothing are left out.
+///
+/// `held` is the controller's certifications as (name, value) pairs.
+/// "certified" and "solo" count, and a certified tier beats a solo one
+/// at the same tier; "training" and "none" don't. Held certifications
+/// that aren't in the config, or whose name has no tier, are ignored.
+fn summarize_certs<'a>(
+    configured: &[String],
+    held: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<CertSummary> {
+    // each group's best (tier, solo); lower sorts better
+    let mut best: Vec<(&str, Option<(u8, bool)>)> = Vec::new();
+    for (group, _) in configured.iter().filter_map(|name| parse_cert_tier(name)) {
+        if !best.iter().any(|(g, _)| *g == group) {
+            best.push((group, None));
+        }
+    }
+    for (name, value) in held {
+        let solo = match value {
+            "certified" => false,
+            "solo" => true,
+            _ => continue,
+        };
+        let Some((group, tier)) = configured
+            .iter()
+            .find(|c| c.as_str() == name)
+            .and_then(|c| parse_cert_tier(c))
+        else {
+            continue;
+        };
+        if let Some((_, current)) = best.iter_mut().find(|(g, _)| *g == group)
+            && current.is_none_or(|current| (tier, solo) < current)
+        {
+            *current = Some((tier, solo));
+        }
+    }
+    best.into_iter()
+        .filter_map(|(group, top)| {
+            top.map(|(tier, solo)| CertSummary {
+                label: format!("{group} T{tier}"),
+                solo,
+            })
+        })
+        .collect()
+}
+
+/// Load and summarize every controller's certifications in one query.
+async fn load_controller_certs(
+    db: &Pool<Sqlite>,
+    configured: &[String],
+) -> Result<ControllerCerts, AppError> {
+    let certifications: Vec<Certification> = sqlx::query_as(sql::GET_ALL_CERTIFICATIONS)
+        .fetch_all(db)
+        .await?;
+    Ok(certifications
+        .iter()
+        .into_group_map_by(|cert| cert.cid)
+        .into_iter()
+        .map(|(cid, held)| {
+            let summary = summarize_certs(
+                configured,
+                held.iter().map(|c| (c.name.as_str(), c.value.as_str())),
+            );
+            (cid, summary)
+        })
+        .filter(|(_, summary)| !summary.is_empty())
+        .collect())
+}
+
+/// Whether the controller is visiting: on the roster with another home facility.
+fn is_visitor(controller: &Controller) -> bool {
+    controller.is_on_roster && controller.home_facility != "ZDV"
+}
+
+/// Format a controller for the staff assignment dropdowns with their
+/// rating, visitor status, and certs, like
+/// "Will Mullaney (WM) - C1 (V) [GC T1, LC T1]".
+fn format_controller_option(controller: &Controller, certs: &ControllerCerts) -> String {
+    let mut option = format_controller_name(controller);
+    if let Ok(rating) = ControllerRating::try_from(controller.rating) {
+        option.push_str(" - ");
+        option.push_str(rating.as_str());
+    }
+    if is_visitor(controller) {
+        option.push_str(" (V)");
+    }
+    if let Some(certs) = certs.get(&controller.cid) {
+        option.push_str(&format!(" [{}]", certs.iter().join(", ")));
+    }
+    option
+}
+
+/// Options for the staff "Sign-ups" dropdown: controllers with an active
+/// sign-up, labelled the same as in the on-roster dropdown. Someone no
+/// longer on the roster falls back to their name and rating.
+fn signup_options(
+    registrations: &[EventRegistrationDisplay],
+    on_roster: &[(u32, String)],
+) -> Vec<(u32, String)> {
+    registrations
+        .iter()
+        .filter(|registration| registration.withdrawn_at.is_none() && registration.cid != 0)
+        .map(|registration| {
+            let label = on_roster
+                .iter()
+                .find(|(cid, _)| *cid == registration.cid)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| registration.controller.clone());
+            (registration.cid, label)
+        })
+        .sorted_by(|a, b| a.1.cmp(&b.1))
+        .collect()
 }
 
 /// Get a list of upcoming events optionally with unpublished events.
@@ -263,17 +485,25 @@ async fn page_event(
     };
     let positions = event_positions_extra(&positions_raw, &state.db).await?;
     let cic_positions = event_cic_positions_extra(event.id, &state.db).await?;
+    let certs = load_controller_certs(&state.db, &state.config.training.certifications).await?;
     let registrations =
-        event_registrations_extra(event.id, &positions_raw, &cic_positions, &state.db).await?;
-    let registered_controllers = event_registered_controllers(event.id, &state.db).await?;
+        event_registrations_extra(event.id, &positions_raw, &cic_positions, &certs, &state.db)
+            .await?;
+    let any_pools = any_category_pools(&registrations);
     let all_controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
         .fetch_all(&state.db)
         .await?;
     let all_controllers: Vec<(u32, String)> = all_controllers
         .iter()
-        .map(|controller| (controller.cid, format_controller_name(controller)))
+        .map(|controller| (controller.cid, format_controller_option(controller, &certs)))
         .sorted_by(|a, b| a.1.cmp(&b.1))
         .collect();
+    // the Set position dialog is in every viewer's page, so only staff get the sign-ups
+    let signup_controllers = if not_staff_redirect.is_none() {
+        signup_options(&registrations, &all_controllers)
+    } else {
+        Vec::new()
+    };
     let enroute_splits: Vec<sql::EnrouteSectorSplit> =
         sqlx::query_as(sql::GET_ALL_ENROUTE_SECTOR_SPLITS)
             .fetch_all(&state.db)
@@ -294,6 +524,10 @@ async fn page_event(
     } else {
         None
     };
+    let self_assigned = user_info.as_ref().is_some_and(|info| {
+        positions_raw.iter().any(|p| p.cid == Some(info.cid))
+            || cic_positions.iter().any(|p| p.cid == Some(info.cid))
+    });
 
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
@@ -302,12 +536,15 @@ async fn page_event(
         positions,
         cic_positions,
         positions_raw,
+        position_categories => POSITION_CATEGORIES,
         registrations,
-        registered_controllers,
+        any_pools,
         all_controllers,
+        signup_controllers,
         enroute_splits,
         assigned_split,
         self_register,
+        self_assigned,
         is_on_roster => user_controller.map(|c| c.is_on_roster).unwrap_or_default(),
         is_event_staff => not_staff_redirect.is_none(),
         event_not_over =>  Utc::now() < event.end,
@@ -402,68 +639,75 @@ async fn event_cic_positions_extra(
     Ok(ret)
 }
 
-/// Controllers registered for the event, for selecting a CIC.
-async fn event_registered_controllers(
-    event_id: u32,
-    db: &Pool<Sqlite>,
-) -> Result<Vec<(u32, String)>, AppError> {
-    let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
-        .bind(event_id)
-        .fetch_all(db)
-        .await?;
-    let mut controllers = Vec::with_capacity(registrations.len());
-    for registration in registrations {
-        if let Some(controller) = sqlx::query_as::<_, Controller>(sql::GET_CONTROLLER_BY_CID)
-            .bind(registration.cid)
-            .fetch_optional(db)
-            .await?
-        {
-            controllers.push((controller.cid, format_controller_name(&controller)));
-        }
-    }
-    controllers.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(controllers)
-}
-
 #[derive(Serialize)]
 struct EventRegistrationDisplay {
     controller: String,
     name: String,
     rating: String,
     cid: u32,
+    /// On the roster as a visitor.
+    is_visitor: bool,
+    /// Best cert held in each position group.
+    certs: Vec<CertSummary>,
     choice_1: String,
     choice_2: String,
     choice_3: String,
+    /// Categories chosen as "Any <category>", by choice rank
+    any_choices: [Option<String>; 3],
     notes: String,
     is_assigned: bool,
+    withdrawn_at: Option<DateTime<Utc>>,
+}
+
+/// Name of a registration choice, which is either a position or "Any <category>".
+fn registration_choice_name(
+    position_id: u32,
+    any_category: Option<&str>,
+    positions: &[EventPosition],
+) -> String {
+    match any_category {
+        Some(category) => format!("Any {category}"),
+        None => positions
+            .iter()
+            .find(|pos| pos.id == position_id)
+            .map(|pos| pos.name.clone())
+            .unwrap_or_default(),
+    }
 }
 
 /// Supply event registration data with controller and position names.
+///
+/// Includes controllers who withdrew, sorted after the active sign-ups.
 async fn event_registrations_extra(
     event_id: u32,
     positions: &[EventPosition],
     cic_positions: &[EventCicPositionDisplay],
+    certs: &ControllerCerts,
     db: &Pool<Sqlite>,
 ) -> Result<Vec<EventRegistrationDisplay>, AppError> {
-    let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
-        .bind(event_id)
-        .fetch_all(db)
-        .await?;
+    let registrations: Vec<EventRegistration> =
+        sqlx::query_as(sql::GET_EVENT_REGISTRATIONS_WITH_WITHDRAWN)
+            .bind(event_id)
+            .fetch_all(db)
+            .await?;
     let mut ret = Vec::with_capacity(registrations.len());
 
     for registration in &registrations {
-        let c_1 = positions
-            .iter()
-            .find(|pos| pos.id == registration.choice_1)
-            .map(|pos| pos.name.clone());
-        let c_2 = positions
-            .iter()
-            .find(|pos| pos.id == registration.choice_2)
-            .map(|pos| pos.name.clone());
-        let c_3 = positions
-            .iter()
-            .find(|pos| pos.id == registration.choice_3)
-            .map(|pos| pos.name.clone());
+        let c_1 = registration_choice_name(
+            registration.choice_1,
+            registration.choice_1_any.as_deref(),
+            positions,
+        );
+        let c_2 = registration_choice_name(
+            registration.choice_2,
+            registration.choice_2_any.as_deref(),
+            positions,
+        );
+        let c_3 = registration_choice_name(
+            registration.choice_3,
+            registration.choice_3_any.as_deref(),
+            positions,
+        );
         let controller_db: Option<Controller> = sqlx::query_as(sql::GET_CONTROLLER_BY_CID)
             .bind(registration.cid)
             .fetch_optional(db)
@@ -499,9 +743,16 @@ async fn event_registrations_extra(
             name,
             rating,
             cid: controller_db.as_ref().map(|c| c.cid).unwrap_or_default(),
-            choice_1: c_1.unwrap_or_default(),
-            choice_2: c_2.unwrap_or_default(),
-            choice_3: c_3.unwrap_or_default(),
+            is_visitor: controller_db.as_ref().is_some_and(is_visitor),
+            certs: certs.get(&registration.cid).cloned().unwrap_or_default(),
+            choice_1: c_1,
+            choice_2: c_2,
+            choice_3: c_3,
+            any_choices: [
+                registration.choice_1_any.clone(),
+                registration.choice_2_any.clone(),
+                registration.choice_3_any.clone(),
+            ],
             notes,
             is_assigned: if let Some(record) = controller_db {
                 positions.iter().any(|p| p.cid == Some(record.cid))
@@ -509,10 +760,55 @@ async fn event_registrations_extra(
             } else {
                 false
             },
+            withdrawn_at: registration.withdrawn_at,
         });
     }
 
     Ok(ret)
+}
+
+#[derive(Serialize)]
+struct AnyPoolEntry {
+    controller: String,
+    cid: u32,
+    /// Which of their choices this was
+    rank: usize,
+    is_assigned: bool,
+}
+
+/// Group the controllers who chose "Any <category>" by category,
+/// ordered by how highly they ranked it. Withdrawn sign-ups are left out.
+fn any_category_pools(
+    registrations: &[EventRegistrationDisplay],
+) -> HashMap<&'static str, Vec<AnyPoolEntry>> {
+    POSITION_CATEGORIES
+        .iter()
+        .map(|&category| {
+            let entries = registrations
+                .iter()
+                .filter(|registration| registration.withdrawn_at.is_none())
+                .filter_map(|registration| {
+                    let rank = registration
+                        .any_choices
+                        .iter()
+                        .position(|choice| choice.as_deref() == Some(category))?
+                        + 1;
+                    Some(AnyPoolEntry {
+                        controller: registration.controller.clone(),
+                        cid: registration.cid,
+                        rank,
+                        is_assigned: registration.is_assigned,
+                    })
+                })
+                .sorted_by(|a, b| {
+                    a.rank
+                        .cmp(&b.rank)
+                        .then_with(|| a.controller.cmp(&b.controller))
+                })
+                .collect();
+            (category, entries)
+        })
+        .collect()
 }
 
 /// Download the event's details, positions, and sign-ups as a CSV.
@@ -551,8 +847,10 @@ async fn get_event_export_csv(
         .await?;
     let positions = event_positions_extra(&positions_raw, &state.db).await?;
     let cic_positions = event_cic_positions_extra(event.id, &state.db).await?;
+    let certs = load_controller_certs(&state.db, &state.config.training.certifications).await?;
     let registrations =
-        event_registrations_extra(event.id, &positions_raw, &cic_positions, &state.db).await?;
+        event_registrations_extra(event.id, &positions_raw, &cic_positions, &certs, &state.db)
+            .await?;
     let link = format!(
         "{}/events/{}",
         state.config.hosted_domain.trim_end_matches('/'),
@@ -651,11 +949,14 @@ fn event_csv(
             "Controller",
             "CID",
             "Rating",
+            "Visitor",
+            "Certs",
             "Choice 1",
             "Choice 2",
             "Choice 3",
             "Notes",
             "Assigned",
+            "Withdrawn",
         ]
         .map(String::from)
         .to_vec(),
@@ -676,11 +977,18 @@ fn event_csv(
             registration.name.clone(),
             registration.cid.to_string(),
             registration.rating.clone(),
+            if registration.is_visitor { "Yes" } else { "No" }.into(),
+            registration.certs.iter().join(", "),
             registration.choice_1.clone(),
             registration.choice_2.clone(),
             registration.choice_3.clone(),
             registration.notes.clone(),
             assigned,
+            registration
+                .withdrawn_at
+                .as_ref()
+                .map(zulu)
+                .unwrap_or_default(),
         ]);
     }
 
@@ -866,10 +1174,34 @@ async fn api_delete_event(
 
 #[derive(Deserialize)]
 struct RegisterForm {
-    choice_1: u32,
-    choice_2: u32,
-    choice_3: u32,
+    choice_1: String,
+    choice_2: String,
+    choice_3: String,
     notes: String,
+}
+
+/// Create or update a controller's registration for an event.
+async fn upsert_registration(
+    db: &Pool<Sqlite>,
+    event_id: u32,
+    cid: u32,
+    choices: &[RegistrationChoice; 3],
+    notes: &str,
+) -> sqlx::Result<()> {
+    let [c_1, c_2, c_3] = choices;
+    sqlx::query(sql::UPSERT_EVENT_REGISTRATION)
+        .bind(event_id)
+        .bind(cid)
+        .bind(c_1.position())
+        .bind(c_2.position())
+        .bind(c_3.position())
+        .bind(notes)
+        .bind(c_1.any_category())
+        .bind(c_2.any_category())
+        .bind(c_3.any_category())
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Submit a form to register for an event or update a registration.
@@ -893,21 +1225,15 @@ async fn post_register_for_event(
         return Ok(Redirect::to(&format!("/events/{id}")));
     };
 
-    let c_1 = if register_data.choice_1 == 0u32 {
-        None
-    } else {
-        Some(register_data.choice_1)
-    };
-    let c_2 = if register_data.choice_2 == 0u32 {
-        None
-    } else {
-        Some(register_data.choice_2)
-    };
-    let c_3 = if register_data.choice_3 == 0u32 {
-        None
-    } else {
-        Some(register_data.choice_3)
-    };
+    let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
+    let choices = [
+        RegistrationChoice::parse(&register_data.choice_1, &positions),
+        RegistrationChoice::parse(&register_data.choice_2, &positions),
+        RegistrationChoice::parse(&register_data.choice_3, &positions),
+    ];
 
     // upsert the registration
     let notes = if register_data.notes.len() > 500 {
@@ -915,22 +1241,10 @@ async fn post_register_for_event(
     } else {
         &register_data.notes
     };
-    sqlx::query(sql::UPSERT_EVENT_REGISTRATION)
-        .bind(id)
-        .bind(cid)
-        .bind(c_1)
-        .bind(c_2)
-        .bind(c_3)
-        .bind(notes)
-        .execute(&state.db)
-        .await?;
+    upsert_registration(&state.db, id, cid, &choices, notes).await?;
+    let [c_1, c_2, c_3] = &choices;
     record_log(
-        format!(
-            "{cid} registered for event {id}: {} {} {}",
-            c_1.unwrap_or_default(),
-            c_2.unwrap_or_default(),
-            c_3.unwrap_or_default()
-        ),
+        format!("{cid} registered for event {id}: {c_1} {c_2} {c_3}"),
         &state.db,
         true,
     )
@@ -939,7 +1253,64 @@ async fn post_register_for_event(
     Ok(Redirect::to(&format!("/events/{id}")))
 }
 
-/// Completely unregister a controller from an event.
+/// Outcome of a controller trying to remove themselves from an event.
+#[derive(Debug, PartialEq)]
+enum Withdrawal {
+    /// Their registration is now marked as withdrawn.
+    Withdrawn,
+    /// They're assigned to a position, so nothing changed.
+    Assigned,
+    /// They had no active registration to withdraw.
+    NotRegistered,
+}
+
+/// Whether the controller is assigned to any of the event's positions, including CIC.
+async fn is_assigned_to_event(
+    db: &Pool<Sqlite>,
+    event_id: u32,
+    cid: u32,
+) -> Result<bool, AppError> {
+    let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+        .bind(event_id)
+        .fetch_all(db)
+        .await?;
+    if positions.iter().any(|p| p.cid == Some(cid)) {
+        return Ok(true);
+    }
+    let cic_positions: Vec<EventCicPosition> = sqlx::query_as(sql::GET_EVENT_CIC_POSITIONS)
+        .bind(event_id)
+        .fetch_all(db)
+        .await?;
+    Ok(cic_positions.iter().any(|p| p.cid == Some(cid)))
+}
+
+/// Mark a controller's registration as withdrawn.
+///
+/// The registration is kept, choices and all, so event staff can see who dropped
+/// out and when. Controllers assigned to a position can't withdraw; an Events
+/// Coordinator has to take them off the position first.
+async fn withdraw_registration(
+    db: &Pool<Sqlite>,
+    event_id: u32,
+    cid: u32,
+) -> Result<Withdrawal, AppError> {
+    if is_assigned_to_event(db, event_id, cid).await? {
+        return Ok(Withdrawal::Assigned);
+    }
+    let result = sqlx::query(sql::WITHDRAW_EVENT_REGISTRATION)
+        .bind(event_id)
+        .bind(cid)
+        .bind(Utc::now())
+        .execute(db)
+        .await?;
+    Ok(if result.rows_affected() == 0 {
+        Withdrawal::NotRegistered
+    } else {
+        Withdrawal::Withdrawn
+    })
+}
+
+/// Withdraw the controller from an event, unless they're assigned to a position.
 async fn api_register_unregister(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -951,37 +1322,34 @@ async fn api_register_unregister(
     } else {
         return Ok(StatusCode::UNAUTHORIZED);
     };
-    // get the registration ID from event ID & CID
-    let existing_registration: Option<EventRegistration> =
-        sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
-            .bind(id)
-            .bind(cid)
-            .fetch_optional(&state.db)
+    match withdraw_registration(&state.db, id, cid).await? {
+        Withdrawal::Withdrawn => {
+            record_log(
+                format!("{cid} withdrew their registration to event {id}"),
+                &state.db,
+                true,
+            )
             .await?;
-    if let Some(existing) = existing_registration {
-        sqlx::query(sql::DELETE_EVENT_REGISTRATION)
-            .bind(existing.id)
-            .execute(&state.db)
+            Ok(StatusCode::ACCEPTED)
+        }
+        Withdrawal::NotRegistered => Ok(StatusCode::ACCEPTED),
+        Withdrawal::Assigned => {
+            record_log(
+                format!("{cid} tried to withdraw from event {id} while assigned to a position"),
+                &state.db,
+                true,
+            )
             .await?;
+            push_flashed_message(
+                session,
+                MessageLevel::Error,
+                "You're assigned to a position in this event, so you can't remove yourself. \
+                Contact an Events Coordinator to be removed.",
+            )
+            .await?;
+            Ok(StatusCode::CONFLICT)
+        }
     }
-    // remove the controller from any positions in this event
-    sqlx::query(sql::CLEAR_CID_FROM_EVENT_POSITIONS)
-        .bind(id)
-        .bind(cid)
-        .execute(&state.db)
-        .await?;
-    sqlx::query(sql::CLEAR_CID_FROM_EVENT_CIC_POSITIONS)
-        .bind(id)
-        .bind(cid)
-        .execute(&state.db)
-        .await?;
-    record_log(
-        format!("{cid} removed their registration to event {id}"),
-        &state.db,
-        true,
-    )
-    .await?;
-    Ok(StatusCode::ACCEPTED)
 }
 
 #[derive(Deserialize)]
@@ -1112,7 +1480,18 @@ async fn post_delete_position(
 struct SetPositionForm {
     position_id: u32,
     controller: u32,
+    /// From the sign-ups dropdown.
+    signup: Option<u32>,
     controller_cid: Option<String>,
+}
+
+/// The controller picked in a staff assignment dialog's on-roster or
+/// sign-ups dropdown, where 0 means nothing was picked in that one.
+fn picked_controller(on_roster: u32, signup: Option<u32>) -> Option<u32> {
+    [Some(on_roster), signup]
+        .into_iter()
+        .flatten()
+        .find(|&cid| cid != 0)
 }
 
 /// Return a controller record, possibly creating it with VATUSA info.
@@ -1156,8 +1535,9 @@ async fn post_set_position(
         .fetch_optional(&state.db)
         .await?;
     if event.is_some() {
-        let cid = if new_position_data.controller != 0 {
-            Some(new_position_data.controller)
+        let picked = picked_controller(new_position_data.controller, new_position_data.signup);
+        let cid = if picked.is_some() {
+            picked
         } else if let Some(new_cid) = new_position_data.controller_cid {
             if new_cid.is_empty() {
                 None
@@ -1178,7 +1558,7 @@ async fn post_set_position(
                 "{} updated event {id} position {} to cid {}",
                 user_info.unwrap().cid,
                 new_position_data.position_id,
-                new_position_data.controller
+                cid.unwrap_or_default()
             ),
             &state.db,
             true,
@@ -1302,9 +1682,11 @@ async fn post_delete_cic_position(
 struct SetCicPositionForm {
     position_id: u32,
     controller: u32,
+    /// From the sign-ups dropdown.
+    signup: Option<u32>,
 }
 
-/// Set a registered controller (or no-one) as a CIC.
+/// Set a controller (or no-one) as a CIC. They don't need to have signed up.
 async fn post_set_cic_position(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1324,24 +1706,7 @@ async fn post_set_cic_position(
         return Ok(Redirect::to("/"));
     }
 
-    let cid = (cic_position_data.controller != 0).then_some(cic_position_data.controller);
-    if let Some(cid) = cid {
-        let registration: Option<EventRegistration> =
-            sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
-                .bind(id)
-                .bind(cid)
-                .fetch_optional(&state.db)
-                .await?;
-        if registration.is_none() {
-            flashed_messages::push_flashed_message(
-                session,
-                flashed_messages::MessageLevel::Error,
-                "Only controllers registered for this event can be a CIC",
-            )
-            .await?;
-            return Ok(Redirect::to(&format!("/events/{id}")));
-        }
-    }
+    let cid = picked_controller(cic_position_data.controller, cic_position_data.signup);
     sqlx::query(sql::UPDATE_EVENT_CIC_POSITION_CONTROLLER)
         .bind(id)
         .bind(cic_position_data.position_id)
@@ -1542,7 +1907,7 @@ pub fn router() -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{RegistrationChoice::*, *};
     use sqlx::{Executor, sqlite::SqlitePoolOptions};
 
     async fn test_db() -> Pool<Sqlite> {
@@ -1588,16 +1953,37 @@ mod tests {
     }
 
     async fn register(db: &Pool<Sqlite>, event_id: u32, cid: u32) {
-        sqlx::query(sql::UPSERT_EVENT_REGISTRATION)
-            .bind(event_id)
-            .bind(cid)
-            .bind(None::<u32>)
-            .bind(None::<u32>)
-            .bind(None::<u32>)
-            .bind("")
-            .execute(db)
+        register_with(db, event_id, cid, [Empty, Empty, Empty]).await;
+    }
+
+    async fn register_with(
+        db: &Pool<Sqlite>,
+        event_id: u32,
+        cid: u32,
+        choices: [RegistrationChoice; 3],
+    ) {
+        upsert_registration(db, event_id, cid, &choices, "")
             .await
             .unwrap();
+    }
+
+    async fn add_position(db: &Pool<Sqlite>, event_id: u32, name: &str, category: &str) -> u32 {
+        sqlx::query(sql::INSERT_EVENT_POSITION)
+            .bind(event_id)
+            .bind(name)
+            .bind(category)
+            .execute(db)
+            .await
+            .unwrap()
+            .last_insert_rowid() as u32
+    }
+
+    async fn event_positions(db: &Pool<Sqlite>, event_id: u32) -> Vec<EventPosition> {
+        sqlx::query_as(sql::GET_EVENT_POSITIONS)
+            .bind(event_id)
+            .fetch_all(db)
+            .await
+            .unwrap()
     }
 
     async fn set_cic(db: &Pool<Sqlite>, event_id: u32, position_id: u32, cid: Option<u32>) {
@@ -1608,6 +1994,305 @@ mod tests {
             .execute(db)
             .await
             .unwrap();
+    }
+
+    async fn active_registration(
+        db: &Pool<Sqlite>,
+        event_id: u32,
+        cid: u32,
+    ) -> Option<EventRegistration> {
+        sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
+            .bind(event_id)
+            .bind(cid)
+            .fetch_optional(db)
+            .await
+            .unwrap()
+    }
+
+    /// The certifications from the example config.
+    fn configured_certs() -> Vec<String> {
+        [
+            "GC T2 ASE",
+            "GC T1",
+            "LC T2 ASE",
+            "LC T1",
+            "APP T2 GJT",
+            "APP T2 ASE",
+            "APP T1",
+            "ENR T2",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    async fn add_cert(db: &Pool<Sqlite>, cid: u32, name: &str, value: &str) {
+        sqlx::query(sql::CREATE_CERTIFICATION)
+            .bind(cid)
+            .bind(name)
+            .bind(value)
+            .bind(Utc::now())
+            .bind(1)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    /// Put the controller on the roster as a visitor from another facility.
+    async fn make_visitor(db: &Pool<Sqlite>, cid: u32) {
+        sqlx::query("UPDATE controller SET home_facility='ZAB', is_on_roster=TRUE WHERE cid=$1")
+            .bind(cid)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    fn cert_labels(certs: &[CertSummary]) -> Vec<String> {
+        certs.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn test_parse_cert_tier() {
+        assert_eq!(parse_cert_tier("GC T1"), Some(("GC", 1)));
+        assert_eq!(parse_cert_tier("APP T2 GJT"), Some(("APP", 2)));
+        assert_eq!(parse_cert_tier("  LC   t2  "), Some(("LC", 2)));
+        assert_eq!(parse_cert_tier("APP GJT T2"), Some(("APP", 2)));
+        assert_eq!(parse_cert_tier("TMU"), None);
+        assert_eq!(parse_cert_tier("T1"), None);
+        assert_eq!(parse_cert_tier("CTR T2X"), None);
+        assert_eq!(parse_cert_tier("CTR T+1"), None);
+        assert_eq!(parse_cert_tier("CTR T"), None);
+        assert_eq!(parse_cert_tier(""), None);
+    }
+
+    #[test]
+    fn test_summarize_certs_highest_tier() {
+        let certs = summarize_certs(
+            &configured_certs(),
+            [
+                ("GC T2 ASE", "certified"),
+                ("GC T1", "certified"),
+                ("LC T2 ASE", "certified"),
+                ("LC T1", "training"),
+                ("APP T1", "none"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T1", "LC T2"]);
+    }
+
+    #[test]
+    fn test_summarize_certs_t2_only() {
+        // groups follow the config's order, not the order they're held in
+        let certs = summarize_certs(
+            &configured_certs(),
+            [
+                ("ENR T2", "certified"),
+                ("APP T2 GJT", "certified"),
+                ("GC T2 ASE", "certified"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T2", "APP T2", "ENR T2"]);
+    }
+
+    #[test]
+    fn test_summarize_certs_solo() {
+        // a solo still counts, and outranks a certified lower tier
+        let certs = summarize_certs(
+            &configured_certs(),
+            [("LC T2 ASE", "certified"), ("LC T1", "solo")],
+        );
+        assert_eq!(cert_labels(&certs), ["LC T1 solo"]);
+        assert!(certs[0].solo);
+
+        // certified beats solo at the same tier, whichever comes first
+        for held in [
+            [("APP T2 GJT", "solo"), ("APP T2 ASE", "certified")],
+            [("APP T2 ASE", "certified"), ("APP T2 GJT", "solo")],
+        ] {
+            let certs = summarize_certs(&configured_certs(), held);
+            assert_eq!(cert_labels(&certs), ["APP T2"]);
+            assert!(!certs[0].solo);
+        }
+    }
+
+    #[test]
+    fn test_summarize_certs_none() {
+        assert!(summarize_certs(&configured_certs(), []).is_empty());
+        assert!(
+            summarize_certs(
+                &configured_certs(),
+                [("GC T1", "training"), ("LC T1", "none"), ("GC T2 ASE", "")],
+            )
+            .is_empty()
+        );
+        assert!(summarize_certs(&[], [("GC T1", "certified")]).is_empty());
+    }
+
+    #[test]
+    fn test_summarize_certs_odd_names() {
+        let configured = [
+            "  GC   T1 ",
+            "lc t2 ase",
+            "TMU",
+            "T1",
+            "APP GJT T2",
+            "APP T10",
+            "CTR T2X",
+            "",
+        ]
+        .map(String::from);
+        let certs = summarize_certs(
+            &configured,
+            [
+                ("  GC   T1 ", "certified"),
+                ("lc t2 ase", "certified"),
+                ("TMU", "certified"),
+                ("T1", "certified"),
+                ("APP T10", "certified"),
+                ("APP GJT T2", "certified"),
+                ("CTR T2X", "certified"),
+                // not in the config
+                ("ENR T1", "certified"),
+                ("GC T1", "solo"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T1", "lc T2", "APP T2"]);
+    }
+
+    #[test]
+    fn test_format_controller_option() {
+        let mut controller = Controller {
+            id: 1,
+            cid: 1,
+            first_name: "Will".to_string(),
+            last_name: "Mullaney".to_string(),
+            email: String::new(),
+            operating_initials: Some("WM".to_string()),
+            rating: 5,
+            status: String::new(),
+            discord_id: None,
+            home_facility: "ZDV".to_string(),
+            is_on_roster: true,
+            roles: String::new(),
+            join_date: None,
+            loa_until: None,
+        };
+        let certs = ControllerCerts::from([(
+            1,
+            summarize_certs(
+                &configured_certs(),
+                [("GC T1", "certified"), ("LC T1", "solo")],
+            ),
+        )]);
+        assert_eq!(
+            format_controller_option(&controller, &certs),
+            "Will Mullaney (WM) - C1 [GC T1, LC T1 solo]"
+        );
+        assert_eq!(
+            format_controller_option(&controller, &HashMap::new()),
+            "Will Mullaney (WM) - C1"
+        );
+
+        controller.home_facility = "ZAB".to_string();
+        assert_eq!(
+            format_controller_option(&controller, &certs),
+            "Will Mullaney (WM) - C1 (V) [GC T1, LC T1 solo]"
+        );
+
+        // only on-roster controllers are visitors
+        controller.is_on_roster = false;
+        assert_eq!(
+            format_controller_option(&controller, &HashMap::new()),
+            "Will Mullaney (WM) - C1"
+        );
+    }
+
+    #[test]
+    fn test_signup_options() {
+        fn signup(cid: u32, controller: &str, withdrawn: bool) -> EventRegistrationDisplay {
+            EventRegistrationDisplay {
+                controller: controller.to_string(),
+                name: String::new(),
+                rating: String::new(),
+                cid,
+                is_visitor: false,
+                certs: Vec::new(),
+                choice_1: String::new(),
+                choice_2: String::new(),
+                choice_3: String::new(),
+                any_choices: [None, None, None],
+                notes: String::new(),
+                is_assigned: false,
+                withdrawn_at: withdrawn.then(Utc::now),
+            }
+        }
+        let registrations = [
+            signup(3, "Zed Last (ZL) - S2", false),
+            signup(1, "Ann Last (AL) - C1", false),
+            signup(2, "Withdrew Last (WL) - S3", true),
+            signup(4, "Gone Last (GL) - S1", false),
+            // registration without a controller record
+            signup(0, "???", false),
+        ];
+        let on_roster = [
+            (1, "Ann Last (AL) - C1 (V) [GC T1]".to_string()),
+            (2, "Withdrew Last (WL) - S3".to_string()),
+            (3, "Zed Last (ZL) - S2".to_string()),
+            (5, "Didnt Signup (DS) - S1".to_string()),
+        ];
+        assert_eq!(
+            signup_options(&registrations, &on_roster),
+            vec![
+                (1, "Ann Last (AL) - C1 (V) [GC T1]".to_string()),
+                // left the roster, so no roster label
+                (4, "Gone Last (GL) - S1".to_string()),
+                (3, "Zed Last (ZL) - S2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_picked_controller() {
+        assert_eq!(picked_controller(0, None), None);
+        assert_eq!(picked_controller(0, Some(0)), None);
+        assert_eq!(picked_controller(5, None), Some(5));
+        assert_eq!(picked_controller(0, Some(7)), Some(7));
+        assert_eq!(picked_controller(5, Some(7)), Some(5));
+    }
+
+    #[tokio::test]
+    async fn test_registration_visitor_and_certs() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        register(&db, event_id, 2).await;
+        add_cert(&db, 1, "GC T2 ASE", "certified").await;
+        add_cert(&db, 1, "LC T1", "training").await;
+        add_cert(&db, 2, "GC T1", "certified").await;
+        add_cert(&db, 2, "APP T1", "solo").await;
+        make_visitor(&db, 2).await;
+
+        let certs = load_controller_certs(&db, &configured_certs())
+            .await
+            .unwrap();
+        let registrations = event_registrations_extra(event_id, &[], &[], &certs, &db)
+            .await
+            .unwrap();
+        let shown: Vec<_> = registrations
+            .iter()
+            .map(|r| (r.cid, r.is_visitor, cert_labels(&r.certs)))
+            .sorted()
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (1, false, vec!["GC T2".to_string()]),
+                (
+                    2,
+                    true,
+                    vec!["GC T1".to_string(), "APP T1 solo".to_string()]
+                ),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1638,9 +2323,10 @@ mod tests {
         assert_eq!(positions[0].controller, "First Last2 (??)");
 
         // a CIC counts as assigned in the sign-ups list
-        let registrations = event_registrations_extra(event_id, &[], &positions, &db)
-            .await
-            .unwrap();
+        let registrations =
+            event_registrations_extra(event_id, &[], &positions, &HashMap::new(), &db)
+                .await
+                .unwrap();
         let assigned: Vec<_> = registrations
             .iter()
             .map(|r| (r.cid, r.is_assigned))
@@ -1648,16 +2334,13 @@ mod tests {
             .collect();
         assert_eq!(assigned, [(1, false), (2, true)]);
 
-        // unregistering clears the controller from the event's CIC positions
-        sqlx::query(sql::CLEAR_CID_FROM_EVENT_CIC_POSITIONS)
-            .bind(event_id)
-            .bind(2)
-            .execute(&db)
-            .await
-            .unwrap();
+        // a CIC can't withdraw from the event, and stays on the position
+        assert_eq!(
+            withdraw_registration(&db, event_id, 2).await.unwrap(),
+            Withdrawal::Assigned
+        );
         let positions = event_cic_positions_extra(event_id, &db).await.unwrap();
-        assert_eq!(positions[0].cid, None);
-        assert_eq!(positions[0].controller, "unassigned");
+        assert_eq!(positions[0].cid, Some(2));
     }
 
     #[tokio::test]
@@ -1697,6 +2380,245 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_registration_choice_parse() {
+        let db = test_db().await;
+        let event_1 = create_event(&db).await;
+        let event_2 = create_event(&db).await;
+        let position = add_position(&db, event_1, "DEN_APP", "TRACON").await;
+        let other_event_position = add_position(&db, event_2, "DEN_TWR", "Local").await;
+        let positions = event_positions(&db, event_1).await;
+
+        let parse = |value: &str| RegistrationChoice::parse(value, &positions);
+        assert_eq!(parse("0"), Empty);
+        assert_eq!(parse(""), Empty);
+        assert_eq!(parse("junk"), Empty);
+        assert_eq!(parse(&position.to_string()), Position(position));
+        assert_eq!(parse(&other_event_position.to_string()), Empty);
+        assert_eq!(parse("any:Enroute"), Any("Enroute"));
+        assert_eq!(parse("any:TRACON"), Any("TRACON"));
+        assert_eq!(parse("any:Local"), Any("Local"));
+        assert_eq!(parse("any:tracon"), Empty);
+        assert_eq!(parse("any:CAB"), Empty);
+    }
+
+    #[tokio::test]
+    async fn test_registration_choice_slot_holds_one_kind() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let position = add_position(&db, event_id, "DEN_APP", "TRACON").await;
+        let get = || async {
+            sqlx::query_as::<_, EventRegistration>(sql::GET_EVENT_REGISTRATION_FOR)
+                .bind(event_id)
+                .bind(1)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+
+        register_with(&db, event_id, 1, [Any("TRACON"), Position(position), Empty]).await;
+        let registration = get().await;
+        assert_eq!(registration.choice_1, 0);
+        assert_eq!(registration.choice_1_any.as_deref(), Some("TRACON"));
+        assert_eq!(registration.choice_2, position);
+        assert_eq!(registration.choice_2_any, None);
+        assert_eq!(registration.choice_3_any, None);
+
+        // updating swaps the kinds without leaving the old value behind
+        register_with(&db, event_id, 1, [Position(position), Any("Local"), Empty]).await;
+        let registration = get().await;
+        assert_eq!(registration.choice_1, position);
+        assert_eq!(registration.choice_1_any, None);
+        assert_eq!(registration.choice_2, 0);
+        assert_eq!(registration.choice_2_any.as_deref(), Some("Local"));
+    }
+
+    #[tokio::test]
+    async fn test_any_category_pools() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let enroute = add_position(&db, event_id, "DEN_01_CTR", "Enroute").await;
+        register_with(&db, event_id, 1, [Position(enroute), Any("TRACON"), Empty]).await;
+        register_with(&db, event_id, 2, [Any("TRACON"), Empty, Any("Local")]).await;
+        sqlx::query(sql::INSERT_USER_SIMPLE)
+            .bind(3)
+            .bind("First")
+            .bind("Last3")
+            .bind(1)
+            .bind("ZDV")
+            .execute(&db)
+            .await
+            .unwrap();
+        register_with(&db, event_id, 3, [Any("TRACON"), Empty, Empty]).await;
+        withdraw_registration(&db, event_id, 3).await.unwrap();
+        sqlx::query(sql::UPDATE_EVENT_POSITION_CONTROLLER)
+            .bind(enroute)
+            .bind(1)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let positions = event_positions(&db, event_id).await;
+        let registrations =
+            event_registrations_extra(event_id, &positions, &[], &HashMap::new(), &db)
+                .await
+                .unwrap()
+                .into_iter()
+                .sorted_by_key(|r| r.cid)
+                .collect::<Vec<_>>();
+        let choices: Vec<_> = registrations
+            .iter()
+            .map(|r| [r.choice_1.as_str(), &r.choice_2, &r.choice_3])
+            .collect();
+        assert_eq!(
+            choices,
+            [
+                ["DEN_01_CTR", "Any TRACON", ""],
+                ["Any TRACON", "", "Any Local"],
+                ["Any TRACON", "", ""]
+            ]
+        );
+
+        let pools = any_category_pools(&registrations);
+        let pool = |category| -> Vec<_> {
+            pools[category]
+                .iter()
+                .map(|e| (e.cid, e.rank, e.is_assigned))
+                .collect()
+        };
+        assert_eq!(pool("Enroute"), []);
+        // ordered by rank, controllers already on a position are marked,
+        // and withdrawn controllers are left out
+        assert_eq!(pool("TRACON"), [(2, 1, false), (1, 2, true)]);
+        assert_eq!(pool("Local"), [(2, 3, false)]);
+    }
+
+    #[tokio::test]
+    async fn test_withdraw_keeps_registration() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let position_id = add_position(&db, event_id, "DEN_TWR", "Local").await;
+        upsert_registration(
+            &db,
+            event_id,
+            1,
+            &[Position(position_id), Empty, Empty],
+            "can stay late",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::Withdrawn
+        );
+        // no longer counts as registered, but staff still see what they signed up for
+        assert!(active_registration(&db, event_id, 1).await.is_none());
+        let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        let registrations =
+            event_registrations_extra(event_id, &positions, &[], &HashMap::new(), &db)
+                .await
+                .unwrap();
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].choice_1, "DEN_TWR");
+        assert_eq!(registrations[0].notes, "can stay late");
+        let withdrawn_at = registrations[0].withdrawn_at.expect("marked withdrawn");
+
+        // withdrawing again changes nothing, so the original time is kept
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::NotRegistered
+        );
+        let registrations =
+            event_registrations_extra(event_id, &positions, &[], &HashMap::new(), &db)
+                .await
+                .unwrap();
+        assert_eq!(registrations[0].withdrawn_at, Some(withdrawn_at));
+    }
+
+    #[tokio::test]
+    async fn test_assigned_controller_cannot_withdraw() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        let position_id = add_position(&db, event_id, "DEN_APP", "TRACON").await;
+        register(&db, event_id, 1).await;
+        sqlx::query(sql::UPDATE_EVENT_POSITION_CONTROLLER)
+            .bind(position_id)
+            .bind(1)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            withdraw_registration(&db, event_id, 1).await.unwrap(),
+            Withdrawal::Assigned
+        );
+        let registration = active_registration(&db, event_id, 1).await;
+        assert!(registration.is_some_and(|r| r.withdrawn_at.is_none()));
+        let positions: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(positions[0].cid, Some(1));
+
+        // being assigned in another event doesn't block withdrawing from this one
+        let other_event = create_event(&db).await;
+        register(&db, other_event, 1).await;
+        assert_eq!(
+            withdraw_registration(&db, other_event, 1).await.unwrap(),
+            Withdrawal::Withdrawn
+        );
+    }
+
+    #[tokio::test]
+    async fn test_reregister_clears_withdrawal() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        withdraw_registration(&db, event_id, 1).await.unwrap();
+        assert!(active_registration(&db, event_id, 1).await.is_none());
+
+        register(&db, event_id, 1).await;
+        let registration = active_registration(&db, event_id, 1).await;
+        assert!(registration.is_some_and(|r| r.withdrawn_at.is_none()));
+        let registrations = event_registrations_extra(event_id, &[], &[], &HashMap::new(), &db)
+            .await
+            .unwrap();
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].withdrawn_at, None);
+    }
+
+    #[tokio::test]
+    async fn test_withdrawn_not_registered() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        register(&db, event_id, 2).await;
+        withdraw_registration(&db, event_id, 1).await.unwrap();
+
+        let active: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
+            .bind(event_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(active.iter().map(|r| r.cid).collect::<Vec<_>>(), [2]);
+
+        // the sign-ups list keeps them, after the active sign-ups
+        let registrations = event_registrations_extra(event_id, &[], &[], &HashMap::new(), &db)
+            .await
+            .unwrap();
+        let listed: Vec<_> = registrations
+            .iter()
+            .map(|r| (r.cid, r.withdrawn_at.is_some()))
+            .collect();
+        assert_eq!(listed, [(2, false), (1, true)]);
+    }
+
     #[test]
     fn test_csv_field() {
         assert_eq!(csv_field("DEN_APP"), "DEN_APP");
@@ -1713,41 +2635,39 @@ mod tests {
     async fn test_event_csv() {
         let db = test_db().await;
         let event_id = create_event(&db).await;
-        let mut position_ids = Vec::new();
-        for (name, category) in [
-            ("DEN_TWR", "Local"),
-            ("DEN_APP", "TRACON"),
-            ("DEN_CTR", "Enroute"),
-        ] {
-            let result = sqlx::query(sql::INSERT_EVENT_POSITION)
-                .bind(event_id)
-                .bind(name)
-                .bind(category)
-                .execute(&db)
-                .await
-                .unwrap();
-            position_ids.push(result.last_insert_rowid() as u32);
-        }
+        let twr = add_position(&db, event_id, "DEN_TWR", "Local").await;
+        let app = add_position(&db, event_id, "DEN_APP", "TRACON").await;
+        let ctr = add_position(&db, event_id, "DEN_CTR", "Enroute").await;
         sqlx::query(sql::UPDATE_EVENT_POSITION_CONTROLLER)
-            .bind(position_ids[1])
+            .bind(app)
             .bind(1)
             .execute(&db)
             .await
             .unwrap();
-        for (cid, notes) in [(1, "late, maybe"), (2, "")] {
-            sqlx::query(sql::UPSERT_EVENT_REGISTRATION)
-                .bind(event_id)
-                .bind(cid)
-                .bind(position_ids[1])
-                .bind(position_ids[2])
-                .bind(position_ids[0])
-                .bind(notes)
-                .execute(&db)
-                .await
-                .unwrap();
-        }
+        upsert_registration(
+            &db,
+            event_id,
+            1,
+            &[Position(app), Position(ctr), Position(twr)],
+            "late, maybe",
+        )
+        .await
+        .unwrap();
+        upsert_registration(&db, event_id, 2, &[Any("TRACON"), Position(ctr), Empty], "")
+            .await
+            .unwrap();
         let cic_id = event_cic_positions_extra(event_id, &db).await.unwrap()[0].id;
         set_cic(&db, event_id, cic_id, Some(1)).await;
+        sqlx::query(sql::WITHDRAW_EVENT_REGISTRATION)
+            .bind(event_id)
+            .bind(2)
+            .bind("2026-10-30T18:45:00Z".parse::<DateTime<Utc>>().unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
+        add_cert(&db, 1, "GC T1", "certified").await;
+        add_cert(&db, 1, "LC T1", "solo").await;
+        make_visitor(&db, 2).await;
 
         let positions_raw: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
             .bind(event_id)
@@ -1756,8 +2676,11 @@ mod tests {
             .unwrap();
         let positions = event_positions_extra(&positions_raw, &db).await.unwrap();
         let cic_positions = event_cic_positions_extra(event_id, &db).await.unwrap();
+        let certs = load_controller_certs(&db, &configured_certs())
+            .await
+            .unwrap();
         let registrations =
-            event_registrations_extra(event_id, &positions_raw, &cic_positions, &db)
+            event_registrations_extra(event_id, &positions_raw, &cic_positions, &certs, &db)
                 .await
                 .unwrap();
         let event = Event {
@@ -1795,9 +2718,9 @@ mod tests {
                 "Local,DEN_TWR,,",
                 "",
                 "Sign-ups",
-                "Controller,CID,Rating,Choice 1,Choice 2,Choice 3,Notes,Assigned",
-                "First Last1 (??),1,OBS,DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\"",
-                "First Last2 (??),2,OBS,DEN_APP,DEN_CTR,DEN_TWR,,",
+                "Controller,CID,Rating,Visitor,Certs,Choice 1,Choice 2,Choice 3,Notes,Assigned,Withdrawn",
+                "First Last1 (??),1,OBS,No,\"GC T1, LC T1 solo\",DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\",",
+                "First Last2 (??),2,OBS,Yes,,Any TRACON,DEN_CTR,,,,2026-10-30 1845z",
                 "",
             ]
             .join("\r\n")

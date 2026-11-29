@@ -4,36 +4,61 @@
 
 {% block body %}
 
+<style>
+  .resource-row { scroll-margin-top: 5rem; }
+  .resource-initial { min-width: 10.5rem; }
+</style>
+
 <h2>Resources</h2>
+
+{% if initial_status %}
+  <p class="text-body-secondary mb-1">
+    Read each document, then initial it to confirm you've read and understood it.
+    When a new version is posted, you'll need to initial it again.
+    You've initialed {{ total_progress.initialed }} of {{ total_progress.total }}.
+  </p>
+{% endif %}
 
 {% for category in categories %}
   <div class="pt-2">
     <div class="card shadow-sm mb-3">
-      <div class="card-header">{{ category }}</div>
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>{{ category }}</span>
+        {% if category in progress %}
+          <span class="small text-body-secondary">Initialed {{ progress[category].initialed }} of {{ progress[category].total }}</span>
+        {% endif %}
+      </div>
       <div class="card-body pt-0 pb-0">
         <ul class="list-group list-group-flush">
           {% for resource in resources %}
             {% if resource.category == category %}
-              <li class="list-group-item">
-                <div class="d-flex justify-content-between align-items-start">
+              <li class="list-group-item resource-row" id="resource-{{ resource.id }}">
+                <div class="d-flex flex-wrap justify-content-between align-items-center column-gap-3 row-gap-1">
                   {% if resource.file_name %}
                     <a href="/assets/{{ resource.file_name }}" class="text-decoration-none" target="_blank">{{ resource.name }}</a>
                   {% else %}
                     <a href="{{ resource.link }}" class="text-decoration-none" target="_blank">{{ resource.name }}</a>
                   {% endif %}
-                  <div>
+                  <div class="d-flex align-items-center gap-3 ms-auto">
                     <span>{{ resource.updated|simple_date }}</span>
-                    <!--
-                    {% if category == "SOPs" and user_info %}
-                      <div class="ms-3 form-check-inline">
-                        {% if sop_initials[resource.id] %}
-                          <button type="button" class="btn btn-sm btn-dark" disabled>Signed</button>
+                    {% if resource.id in initial_status %}
+                      {% set status = initial_status[resource.id] %}
+                      <div class="resource-initial text-end">
+                        {% if status.state == "current" %}
+                          <span class="small text-success-emphasis" title="You initialed this version">
+                            <i class="bi bi-check2"></i> Initialed {{ status.date|simple_date }}
+                          </span>
                         {% else %}
-                          <button type="button" class="btn btn-sm btn-outline-warning" title="You must sign to acknowledge compliance" onclick="openModal({{ resource.id }})">Sign</button>
+                          <form action="/facility/resources" method="POST" class="d-inline-flex align-items-center gap-2 m-0">
+                            <input type="hidden" name="resource_id" value="{{ resource.id }}">
+                            {% if status.state == "outdated" %}
+                              <span class="small text-warning-emphasis" title="You initialed an earlier version on {{ status.date|simple_date }}">New version</span>
+                            {% endif %}
+                            <button type="submit" class="btn btn-sm btn-outline-primary" title="I have read and understood this document">Initial</button>
+                          </form>
                         {% endif %}
                       </div>
                     {% endif %}
-                    -->
                   </div>
                 </div>
               </li>
@@ -44,33 +69,5 @@
     </div>
   </div>
 {% endfor %}
-
-<dialog id="modalInitialSOP">
-  <h2 class="pb-3">Sign SOP</h2>
-  <p>
-    By clicking Submit, you assert that you have opened and read the SOP document and will adhere to its contents.
-  </p>
-  <form action="/facility/resources" method="POST">
-    <input type="hidden" name="resource_id" id="resource_id" value="">
-    <div class="row mt-3">
-      <div class="d-flex justify-content-between">
-        <button class="btn btn-warning" role="button" id="btn-modal-initial-sop-close">Close</button>
-        <button class="btn btn-primary" role="button" type="submit">Submit</button>
-      </div>
-    </div>
-  </form>
-</dialog>
-
-<script>
-document.getElementById("btn-modal-initial-sop-close").addEventListener("click", (e) => {
-  e.preventDefault();
-  document.getElementById("modalInitialSOP").close();
-});
-
-function openModal(resourceId) {
-  document.getElementById("resource_id").value = resourceId;
-  document.getElementById("modalInitialSOP").showModal();
-}
-</script>
 
 {% endblock %}

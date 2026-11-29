@@ -45,10 +45,12 @@ pub async fn logging(request: Request, next: Next) -> Response {
 
 /// Middleware to record a logged-in user accessing an asset static endpoint.
 ///
-/// This is used to asset that a user has actually opened a resource before they're
-/// allowed to initial on SOPs. This middleware updates the datbase (in a Tokio task)
-/// with the date of the user opening the resource if it's an SOP document. This
-/// middleware doesn't do anything for non-SOP resources.
+/// This middleware updates the database (in a Tokio task) with the date of the user
+/// opening the resource's file.
+///
+/// Nothing currently requires these records: initialing a resource doesn't check them.
+/// Note that the live Caddy config serves `/assets` itself, so in production these
+/// requests don't reach the app at all.
 pub async fn asset_access(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -70,7 +72,7 @@ pub async fn asset_access(
                     .fetch_optional(&state.db)
                     .await;
             match resource {
-                Ok(Some(resource)) if resource.category == "SOPs" => {
+                Ok(Some(resource)) => {
                     let upsert_res = sqlx::query(sql::UPSERT_SOP_ACCESS)
                         .bind(user_info.cid)
                         .bind(resource.id)
@@ -79,13 +81,13 @@ pub async fn asset_access(
                         .await;
                     if let Err(e) = upsert_res {
                         error!(
-                            "Error updating SOP access time for {} {}: {e}",
+                            "Error updating resource access time for {} {}: {e}",
                             user_info.cid, resource.id
                         );
                     }
                 }
                 Err(e) => {
-                    error!("Error in SOP access middleware getting resources from the DB: {e}")
+                    error!("Error in resource access middleware getting resources from the DB: {e}")
                 }
                 _ => {}
             }
