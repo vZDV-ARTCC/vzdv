@@ -151,6 +151,28 @@
     .signups-withdrawn td {
       color: var(--bs-secondary-color) !important;
     }
+    /* controller dropdowns carry rating, visitor and cert labels, so size
+       these dialogs to the longest label rather than the usual fixed width */
+    dialog.dialog-fit {
+      width: fit-content;
+      min-width: 90%;
+      max-width: 95vw;
+    }
+    @media (min-width: 768px) {
+      dialog.dialog-fit {
+        min-width: 60%;
+      }
+    }
+    @media (min-width: 1200px) {
+      dialog.dialog-fit {
+        min-width: 30%;
+      }
+    }
+    /* keep prose from stretching the dialog; it wraps to the dropdown's width */
+    dialog.dialog-fit p,
+    dialog.dialog-fit .form-text {
+      contain: inline-size;
+    }
   </style>
   <div class="pt-3"></div>
   <hr />
@@ -339,7 +361,7 @@
   </form>
 </dialog>
 
-<dialog id="modalSetPosition">
+<dialog id="modalSetPosition" class="dialog-fit">
   <h2 class="pb-3">Set position</h2>
   <form action="/events/{{ event.id }}/set_position" method="POST">
     <div class="row">
@@ -386,7 +408,7 @@
     </form>
   </dialog>
 
-  <dialog id="modalSetCicPosition">
+  <dialog id="modalSetCicPosition" class="dialog-fit">
     <h2 class="pb-3">Set CIC position</h2>
     <form action="/events/{{ event.id }}/set_cic_position" method="POST">
       <div class="row">
@@ -412,7 +434,7 @@
   </dialog>
 {% endif %}
 
-<dialog id="modalNoShow">
+<dialog id="modalNoShow" class="dialog-fit">
   <h2 class="pb-3">No shows</h2>
   <form action="/events/{{ event.id }}/no_show" method="POST">
     <div class="row">
