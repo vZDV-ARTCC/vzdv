@@ -415,14 +415,13 @@
         <div class="col">
           <input type="hidden" name="position_id" id="set-cic-position-id">
           <div class="mb-3">
-            <label for="cic-controller" class="form-label">Registered controller</label>
+            <label for="cic-controller" class="form-label">On-roster</label>
             <select class="form-select" name="controller" id="cic-controller">
               <option value="0">Unassigned</option>
-              {% for (cid, name) in registered_controllers %}
+              {% for (cid, name) in all_controllers %}
                 <option value="{{ cid }}">{{ name }}</option>
               {% endfor %}
             </select>
-            <div class="form-text">Only controllers who have registered for this event can be assigned as CIC.</div>
           </div>
           <div class="d-flex justify-content-between">
             <button class="btn btn-warning" type="button" id="btn-modal-set-cic-position-close">Close</button>

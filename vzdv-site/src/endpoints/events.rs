@@ -409,7 +409,6 @@ async fn page_event(
     let registrations =
         event_registrations_extra(event.id, &positions_raw, &cic_positions, &certs, &state.db)
             .await?;
-    let registered_controllers = event_registered_controllers(event.id, &certs, &state.db).await?;
     let all_controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
         .fetch_all(&state.db)
         .await?;
@@ -451,7 +450,6 @@ async fn page_event(
         cic_positions,
         positions_raw,
         registrations,
-        registered_controllers,
         all_controllers,
         enroute_splits,
         assigned_split,
@@ -549,30 +547,6 @@ async fn event_cic_positions_extra(
         });
     }
     Ok(ret)
-}
-
-/// Controllers registered for the event, for selecting a CIC.
-async fn event_registered_controllers(
-    event_id: u32,
-    certs: &ControllerCerts,
-    db: &Pool<Sqlite>,
-) -> Result<Vec<(u32, String)>, AppError> {
-    let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
-        .bind(event_id)
-        .fetch_all(db)
-        .await?;
-    let mut controllers = Vec::with_capacity(registrations.len());
-    for registration in registrations {
-        if let Some(controller) = sqlx::query_as::<_, Controller>(sql::GET_CONTROLLER_BY_CID)
-            .bind(registration.cid)
-            .fetch_optional(db)
-            .await?
-        {
-            controllers.push((controller.cid, format_controller_option(&controller, certs)));
-        }
-    }
-    controllers.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(controllers)
 }
 
 #[derive(Serialize)]
@@ -1532,7 +1506,7 @@ struct SetCicPositionForm {
     controller: u32,
 }
 
-/// Set a registered controller (or no-one) as a CIC.
+/// Set a controller (or no-one) as a CIC. They don't need to have signed up.
 async fn post_set_cic_position(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1553,23 +1527,6 @@ async fn post_set_cic_position(
     }
 
     let cid = (cic_position_data.controller != 0).then_some(cic_position_data.controller);
-    if let Some(cid) = cid {
-        let registration: Option<EventRegistration> =
-            sqlx::query_as(sql::GET_EVENT_REGISTRATION_FOR)
-                .bind(id)
-                .bind(cid)
-                .fetch_optional(&state.db)
-                .await?;
-        if registration.is_none() {
-            flashed_messages::push_flashed_message(
-                session,
-                flashed_messages::MessageLevel::Error,
-                "Only controllers registered for this event can be a CIC",
-            )
-            .await?;
-            return Ok(Redirect::to(&format!("/events/{id}")));
-        }
-    }
     sqlx::query(sql::UPDATE_EVENT_CIC_POSITION_CONTROLLER)
         .bind(id)
         .bind(cic_position_data.position_id)
@@ -2093,20 +2050,6 @@ mod tests {
                 ),
             ]
         );
-
-        let registered = event_registered_controllers(event_id, &certs, &db)
-            .await
-            .unwrap();
-        assert_eq!(
-            registered,
-            [
-                (1, "First Last1 (??) - OBS [GC T2]".to_string()),
-                (
-                    2,
-                    "First Last2 (??) - OBS (V) [GC T1, APP T1 solo]".to_string()
-                ),
-            ]
-        );
     }
 
     #[tokio::test]
@@ -2296,20 +2239,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_withdrawn_not_registered_for_cic() {
+    async fn test_withdrawn_not_registered() {
         let db = test_db().await;
         let event_id = create_event(&db).await;
         register(&db, event_id, 1).await;
         register(&db, event_id, 2).await;
         withdraw_registration(&db, event_id, 1).await.unwrap();
 
-        let eligible: Vec<_> = event_registered_controllers(event_id, &HashMap::new(), &db)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|(cid, _)| cid)
-            .collect();
-        assert_eq!(eligible, [2]);
         let active: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
             .bind(event_id)
             .fetch_all(&db)
