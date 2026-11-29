@@ -123,6 +123,28 @@
   {% endfor %}
 </div>
 
+{# marks a sign-up who's visiting, after their name #}
+{% macro visitor_tag(registration) %}
+  {% if registration.is_visitor %}
+    <span class="badge fw-normal border text-body-secondary" title="Visitor">V</span>
+  {% endif %}
+{% endmacro %}
+
+{# a sign-up's best cert in each position group, on its own line #}
+{% macro cert_tags(registration) %}
+  {% if registration.certs %}
+    <div class="d-flex flex-wrap gap-1 mt-1">
+      {% for cert in registration.certs %}
+        {% if cert.solo %}
+          <span class="badge fw-normal border border-info-subtle text-info-emphasis" title="Solo">{{ cert.label }} solo</span>
+        {% else %}
+          <span class="badge fw-normal border text-body-secondary" title="Certified">{{ cert.label }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
 {% if is_event_staff %}
   <div class="pt-3"></div>
   <hr />
@@ -139,7 +161,7 @@
   <table class="table table-striped table-hover sortable" style="table-layout: fixed">
     <thead>
       <tr>
-        <th>Controller</th>
+        <th style="width: 30%">Controller</th>
         <th>Choice 1</th>
         <th>Choice 2</th>
         <th>Choice 3</th>
@@ -153,16 +175,20 @@
             <td class="text-info">
               <i class="bi bi-check" title="Assigned to a position"></i>
               {{ registration.controller }}
+              {{ visitor_tag(registration) }}
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {{ cert_tags(registration) }}
             </td>
           {% else %}
             <td>
               {{ registration.controller }}
+              {{ visitor_tag(registration) }}
               <a href="/controller/{{ registration.cid }}" class="icon-link icon-link-hover text-decoration-none">
                 <i class="bi bi-arrow-right-short"></i>
               </a>
+              {{ cert_tags(registration) }}
             </td>
           {% endif %}
           <td class="{% if registration.is_assigned %}text-info{% endif %}">{{ registration.choice_1 }}</td>

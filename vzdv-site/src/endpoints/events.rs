@@ -23,13 +23,16 @@ use log::debug;
 use minijinja::context;
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Sqlite};
+use std::collections::HashMap;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
     ControllerRating, PermissionsGroup,
-    sql::{self, Controller, Event, EventCicPosition, EventPosition, EventRegistration},
+    sql::{
+        self, Certification, Controller, Event, EventCicPosition, EventPosition, EventRegistration,
+    },
 };
 
 /// Longest allowed name for a CIC position's category.
@@ -46,6 +49,145 @@ fn format_controller_name(controller: &Controller) -> String {
             _ => "??",
         }
     )
+}
+
+/// A controller's best certification in one position group, like "GC T1".
+#[derive(Debug, Clone, Serialize)]
+struct CertSummary {
+    /// Position group and tier, like "GC T1".
+    label: String,
+    /// Held as a solo cert rather than fully certified.
+    solo: bool,
+}
+
+impl std::fmt::Display for CertSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.solo {
+            write!(f, "{} solo", self.label)
+        } else {
+            write!(f, "{}", self.label)
+        }
+    }
+}
+
+/// Certification summaries by controller CID. Controllers who hold
+/// nothing that counts have no entry.
+type ControllerCerts = HashMap<u32, Vec<CertSummary>>;
+
+/// Split a configured certification name like "APP T2 GJT" into its
+/// position group ("APP") and tier number (2).
+///
+/// The group is the first word and the tier is the first later word of
+/// the form "T<number>". Names without both aren't tiered.
+fn parse_cert_tier(name: &str) -> Option<(&str, u8)> {
+    let mut words = name.split_whitespace();
+    let group = words.next()?;
+    let tier = words.find_map(|word| {
+        let number = word.strip_prefix(['T', 't'])?;
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        number.parse().ok()
+    })?;
+    Some((group, tier))
+}
+
+/// Summarize a controller's certifications as the highest tier they hold
+/// in each position group, like "GC T1" or "LC T2".
+///
+/// Groups and tiers come from the configured certification names (see
+/// [`parse_cert_tier`]); a lower tier number outranks a higher one. Groups
+/// are in the order they first appear in the config, and groups where
+/// the controller holds nothing are left out.
+///
+/// `held` is the controller's certifications as (name, value) pairs.
+/// "certified" and "solo" count, and a certified tier beats a solo one
+/// at the same tier; "training" and "none" don't. Held certifications
+/// that aren't in the config, or whose name has no tier, are ignored.
+fn summarize_certs<'a>(
+    configured: &[String],
+    held: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<CertSummary> {
+    // each group's best (tier, solo); lower sorts better
+    let mut best: Vec<(&str, Option<(u8, bool)>)> = Vec::new();
+    for (group, _) in configured.iter().filter_map(|name| parse_cert_tier(name)) {
+        if !best.iter().any(|(g, _)| *g == group) {
+            best.push((group, None));
+        }
+    }
+    for (name, value) in held {
+        let solo = match value {
+            "certified" => false,
+            "solo" => true,
+            _ => continue,
+        };
+        let Some((group, tier)) = configured
+            .iter()
+            .find(|c| c.as_str() == name)
+            .and_then(|c| parse_cert_tier(c))
+        else {
+            continue;
+        };
+        if let Some((_, current)) = best.iter_mut().find(|(g, _)| *g == group)
+            && current.is_none_or(|current| (tier, solo) < current)
+        {
+            *current = Some((tier, solo));
+        }
+    }
+    best.into_iter()
+        .filter_map(|(group, top)| {
+            top.map(|(tier, solo)| CertSummary {
+                label: format!("{group} T{tier}"),
+                solo,
+            })
+        })
+        .collect()
+}
+
+/// Load and summarize every controller's certifications in one query.
+async fn load_controller_certs(
+    db: &Pool<Sqlite>,
+    configured: &[String],
+) -> Result<ControllerCerts, AppError> {
+    let certifications: Vec<Certification> = sqlx::query_as(sql::GET_ALL_CERTIFICATIONS)
+        .fetch_all(db)
+        .await?;
+    Ok(certifications
+        .iter()
+        .into_group_map_by(|cert| cert.cid)
+        .into_iter()
+        .map(|(cid, held)| {
+            let summary = summarize_certs(
+                configured,
+                held.iter().map(|c| (c.name.as_str(), c.value.as_str())),
+            );
+            (cid, summary)
+        })
+        .filter(|(_, summary)| !summary.is_empty())
+        .collect())
+}
+
+/// Whether the controller is visiting: on the roster with another home facility.
+fn is_visitor(controller: &Controller) -> bool {
+    controller.is_on_roster && controller.home_facility != "ZDV"
+}
+
+/// Format a controller for the staff assignment dropdowns with their
+/// rating, visitor status, and certs, like
+/// "Will Mullaney (WM) - C1 (V) [GC T1, LC T1]".
+fn format_controller_option(controller: &Controller, certs: &ControllerCerts) -> String {
+    let mut option = format_controller_name(controller);
+    if let Ok(rating) = ControllerRating::try_from(controller.rating) {
+        option.push_str(" - ");
+        option.push_str(rating.as_str());
+    }
+    if is_visitor(controller) {
+        option.push_str(" (V)");
+    }
+    if let Some(certs) = certs.get(&controller.cid) {
+        option.push_str(&format!(" [{}]", certs.iter().join(", ")));
+    }
+    option
 }
 
 /// Get a list of upcoming events optionally with unpublished events.
@@ -263,15 +405,17 @@ async fn page_event(
     };
     let positions = event_positions_extra(&positions_raw, &state.db).await?;
     let cic_positions = event_cic_positions_extra(event.id, &state.db).await?;
+    let certs = load_controller_certs(&state.db, &state.config.training.certifications).await?;
     let registrations =
-        event_registrations_extra(event.id, &positions_raw, &cic_positions, &state.db).await?;
-    let registered_controllers = event_registered_controllers(event.id, &state.db).await?;
+        event_registrations_extra(event.id, &positions_raw, &cic_positions, &certs, &state.db)
+            .await?;
+    let registered_controllers = event_registered_controllers(event.id, &certs, &state.db).await?;
     let all_controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
         .fetch_all(&state.db)
         .await?;
     let all_controllers: Vec<(u32, String)> = all_controllers
         .iter()
-        .map(|controller| (controller.cid, format_controller_name(controller)))
+        .map(|controller| (controller.cid, format_controller_option(controller, &certs)))
         .sorted_by(|a, b| a.1.cmp(&b.1))
         .collect();
     let enroute_splits: Vec<sql::EnrouteSectorSplit> =
@@ -405,6 +549,7 @@ async fn event_cic_positions_extra(
 /// Controllers registered for the event, for selecting a CIC.
 async fn event_registered_controllers(
     event_id: u32,
+    certs: &ControllerCerts,
     db: &Pool<Sqlite>,
 ) -> Result<Vec<(u32, String)>, AppError> {
     let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
@@ -418,7 +563,7 @@ async fn event_registered_controllers(
             .fetch_optional(db)
             .await?
         {
-            controllers.push((controller.cid, format_controller_name(&controller)));
+            controllers.push((controller.cid, format_controller_option(&controller, certs)));
         }
     }
     controllers.sort_by(|a, b| a.1.cmp(&b.1));
@@ -431,6 +576,10 @@ struct EventRegistrationDisplay {
     name: String,
     rating: String,
     cid: u32,
+    /// On the roster as a visitor.
+    is_visitor: bool,
+    /// Best cert held in each position group.
+    certs: Vec<CertSummary>,
     choice_1: String,
     choice_2: String,
     choice_3: String,
@@ -443,6 +592,7 @@ async fn event_registrations_extra(
     event_id: u32,
     positions: &[EventPosition],
     cic_positions: &[EventCicPositionDisplay],
+    certs: &ControllerCerts,
     db: &Pool<Sqlite>,
 ) -> Result<Vec<EventRegistrationDisplay>, AppError> {
     let registrations: Vec<EventRegistration> = sqlx::query_as(sql::GET_EVENT_REGISTRATIONS)
@@ -499,6 +649,8 @@ async fn event_registrations_extra(
             name,
             rating,
             cid: controller_db.as_ref().map(|c| c.cid).unwrap_or_default(),
+            is_visitor: controller_db.as_ref().is_some_and(is_visitor),
+            certs: certs.get(&registration.cid).cloned().unwrap_or_default(),
             choice_1: c_1.unwrap_or_default(),
             choice_2: c_2.unwrap_or_default(),
             choice_3: c_3.unwrap_or_default(),
@@ -551,8 +703,10 @@ async fn get_event_export_csv(
         .await?;
     let positions = event_positions_extra(&positions_raw, &state.db).await?;
     let cic_positions = event_cic_positions_extra(event.id, &state.db).await?;
+    let certs = load_controller_certs(&state.db, &state.config.training.certifications).await?;
     let registrations =
-        event_registrations_extra(event.id, &positions_raw, &cic_positions, &state.db).await?;
+        event_registrations_extra(event.id, &positions_raw, &cic_positions, &certs, &state.db)
+            .await?;
     let link = format!(
         "{}/events/{}",
         state.config.hosted_domain.trim_end_matches('/'),
@@ -651,6 +805,8 @@ fn event_csv(
             "Controller",
             "CID",
             "Rating",
+            "Visitor",
+            "Certs",
             "Choice 1",
             "Choice 2",
             "Choice 3",
@@ -676,6 +832,8 @@ fn event_csv(
             registration.name.clone(),
             registration.cid.to_string(),
             registration.rating.clone(),
+            if registration.is_visitor { "Yes" } else { "No" }.into(),
+            registration.certs.iter().join(", "),
             registration.choice_1.clone(),
             registration.choice_2.clone(),
             registration.choice_3.clone(),
@@ -1610,6 +1768,253 @@ mod tests {
             .unwrap();
     }
 
+    /// The certifications from the example config.
+    fn configured_certs() -> Vec<String> {
+        [
+            "GC T2 ASE",
+            "GC T1",
+            "LC T2 ASE",
+            "LC T1",
+            "APP T2 GJT",
+            "APP T2 ASE",
+            "APP T1",
+            "ENR T2",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    async fn add_cert(db: &Pool<Sqlite>, cid: u32, name: &str, value: &str) {
+        sqlx::query(sql::CREATE_CERTIFICATION)
+            .bind(cid)
+            .bind(name)
+            .bind(value)
+            .bind(Utc::now())
+            .bind(1)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    /// Put the controller on the roster as a visitor from another facility.
+    async fn make_visitor(db: &Pool<Sqlite>, cid: u32) {
+        sqlx::query("UPDATE controller SET home_facility='ZAB', is_on_roster=TRUE WHERE cid=$1")
+            .bind(cid)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    fn cert_labels(certs: &[CertSummary]) -> Vec<String> {
+        certs.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn test_parse_cert_tier() {
+        assert_eq!(parse_cert_tier("GC T1"), Some(("GC", 1)));
+        assert_eq!(parse_cert_tier("APP T2 GJT"), Some(("APP", 2)));
+        assert_eq!(parse_cert_tier("  LC   t2  "), Some(("LC", 2)));
+        assert_eq!(parse_cert_tier("APP GJT T2"), Some(("APP", 2)));
+        assert_eq!(parse_cert_tier("TMU"), None);
+        assert_eq!(parse_cert_tier("T1"), None);
+        assert_eq!(parse_cert_tier("CTR T2X"), None);
+        assert_eq!(parse_cert_tier("CTR T+1"), None);
+        assert_eq!(parse_cert_tier("CTR T"), None);
+        assert_eq!(parse_cert_tier(""), None);
+    }
+
+    #[test]
+    fn test_summarize_certs_highest_tier() {
+        let certs = summarize_certs(
+            &configured_certs(),
+            [
+                ("GC T2 ASE", "certified"),
+                ("GC T1", "certified"),
+                ("LC T2 ASE", "certified"),
+                ("LC T1", "training"),
+                ("APP T1", "none"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T1", "LC T2"]);
+    }
+
+    #[test]
+    fn test_summarize_certs_t2_only() {
+        // groups follow the config's order, not the order they're held in
+        let certs = summarize_certs(
+            &configured_certs(),
+            [
+                ("ENR T2", "certified"),
+                ("APP T2 GJT", "certified"),
+                ("GC T2 ASE", "certified"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T2", "APP T2", "ENR T2"]);
+    }
+
+    #[test]
+    fn test_summarize_certs_solo() {
+        // a solo still counts, and outranks a certified lower tier
+        let certs = summarize_certs(
+            &configured_certs(),
+            [("LC T2 ASE", "certified"), ("LC T1", "solo")],
+        );
+        assert_eq!(cert_labels(&certs), ["LC T1 solo"]);
+        assert!(certs[0].solo);
+
+        // certified beats solo at the same tier, whichever comes first
+        for held in [
+            [("APP T2 GJT", "solo"), ("APP T2 ASE", "certified")],
+            [("APP T2 ASE", "certified"), ("APP T2 GJT", "solo")],
+        ] {
+            let certs = summarize_certs(&configured_certs(), held);
+            assert_eq!(cert_labels(&certs), ["APP T2"]);
+            assert!(!certs[0].solo);
+        }
+    }
+
+    #[test]
+    fn test_summarize_certs_none() {
+        assert!(summarize_certs(&configured_certs(), []).is_empty());
+        assert!(
+            summarize_certs(
+                &configured_certs(),
+                [("GC T1", "training"), ("LC T1", "none"), ("GC T2 ASE", "")],
+            )
+            .is_empty()
+        );
+        assert!(summarize_certs(&[], [("GC T1", "certified")]).is_empty());
+    }
+
+    #[test]
+    fn test_summarize_certs_odd_names() {
+        let configured = [
+            "  GC   T1 ",
+            "lc t2 ase",
+            "TMU",
+            "T1",
+            "APP GJT T2",
+            "APP T10",
+            "CTR T2X",
+            "",
+        ]
+        .map(String::from);
+        let certs = summarize_certs(
+            &configured,
+            [
+                ("  GC   T1 ", "certified"),
+                ("lc t2 ase", "certified"),
+                ("TMU", "certified"),
+                ("T1", "certified"),
+                ("APP T10", "certified"),
+                ("APP GJT T2", "certified"),
+                ("CTR T2X", "certified"),
+                // not in the config
+                ("ENR T1", "certified"),
+                ("GC T1", "solo"),
+            ],
+        );
+        assert_eq!(cert_labels(&certs), ["GC T1", "lc T2", "APP T2"]);
+    }
+
+    #[test]
+    fn test_format_controller_option() {
+        let mut controller = Controller {
+            id: 1,
+            cid: 1,
+            first_name: "Will".to_string(),
+            last_name: "Mullaney".to_string(),
+            email: String::new(),
+            operating_initials: Some("WM".to_string()),
+            rating: 5,
+            status: String::new(),
+            discord_id: None,
+            home_facility: "ZDV".to_string(),
+            is_on_roster: true,
+            roles: String::new(),
+            join_date: None,
+            loa_until: None,
+        };
+        let certs = ControllerCerts::from([(
+            1,
+            summarize_certs(
+                &configured_certs(),
+                [("GC T1", "certified"), ("LC T1", "solo")],
+            ),
+        )]);
+        assert_eq!(
+            format_controller_option(&controller, &certs),
+            "Will Mullaney (WM) - C1 [GC T1, LC T1 solo]"
+        );
+        assert_eq!(
+            format_controller_option(&controller, &HashMap::new()),
+            "Will Mullaney (WM) - C1"
+        );
+
+        controller.home_facility = "ZAB".to_string();
+        assert_eq!(
+            format_controller_option(&controller, &certs),
+            "Will Mullaney (WM) - C1 (V) [GC T1, LC T1 solo]"
+        );
+
+        // only on-roster controllers are visitors
+        controller.is_on_roster = false;
+        assert_eq!(
+            format_controller_option(&controller, &HashMap::new()),
+            "Will Mullaney (WM) - C1"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_registration_visitor_and_certs() {
+        let db = test_db().await;
+        let event_id = create_event(&db).await;
+        register(&db, event_id, 1).await;
+        register(&db, event_id, 2).await;
+        add_cert(&db, 1, "GC T2 ASE", "certified").await;
+        add_cert(&db, 1, "LC T1", "training").await;
+        add_cert(&db, 2, "GC T1", "certified").await;
+        add_cert(&db, 2, "APP T1", "solo").await;
+        make_visitor(&db, 2).await;
+
+        let certs = load_controller_certs(&db, &configured_certs())
+            .await
+            .unwrap();
+        let registrations = event_registrations_extra(event_id, &[], &[], &certs, &db)
+            .await
+            .unwrap();
+        let shown: Vec<_> = registrations
+            .iter()
+            .map(|r| (r.cid, r.is_visitor, cert_labels(&r.certs)))
+            .sorted()
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (1, false, vec!["GC T2".to_string()]),
+                (
+                    2,
+                    true,
+                    vec!["GC T1".to_string(), "APP T1 solo".to_string()]
+                ),
+            ]
+        );
+
+        let registered = event_registered_controllers(event_id, &certs, &db)
+            .await
+            .unwrap();
+        assert_eq!(
+            registered,
+            [
+                (1, "First Last1 (??) - OBS [GC T2]".to_string()),
+                (
+                    2,
+                    "First Last2 (??) - OBS (V) [GC T1, APP T1 solo]".to_string()
+                ),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn test_new_event_default_cic_positions() {
         let db = test_db().await;
@@ -1638,9 +2043,10 @@ mod tests {
         assert_eq!(positions[0].controller, "First Last2 (??)");
 
         // a CIC counts as assigned in the sign-ups list
-        let registrations = event_registrations_extra(event_id, &[], &positions, &db)
-            .await
-            .unwrap();
+        let registrations =
+            event_registrations_extra(event_id, &[], &positions, &HashMap::new(), &db)
+                .await
+                .unwrap();
         let assigned: Vec<_> = registrations
             .iter()
             .map(|r| (r.cid, r.is_assigned))
@@ -1748,6 +2154,9 @@ mod tests {
         }
         let cic_id = event_cic_positions_extra(event_id, &db).await.unwrap()[0].id;
         set_cic(&db, event_id, cic_id, Some(1)).await;
+        add_cert(&db, 1, "GC T1", "certified").await;
+        add_cert(&db, 1, "LC T1", "solo").await;
+        make_visitor(&db, 2).await;
 
         let positions_raw: Vec<EventPosition> = sqlx::query_as(sql::GET_EVENT_POSITIONS)
             .bind(event_id)
@@ -1756,8 +2165,11 @@ mod tests {
             .unwrap();
         let positions = event_positions_extra(&positions_raw, &db).await.unwrap();
         let cic_positions = event_cic_positions_extra(event_id, &db).await.unwrap();
+        let certs = load_controller_certs(&db, &configured_certs())
+            .await
+            .unwrap();
         let registrations =
-            event_registrations_extra(event_id, &positions_raw, &cic_positions, &db)
+            event_registrations_extra(event_id, &positions_raw, &cic_positions, &certs, &db)
                 .await
                 .unwrap();
         let event = Event {
@@ -1795,9 +2207,9 @@ mod tests {
                 "Local,DEN_TWR,,",
                 "",
                 "Sign-ups",
-                "Controller,CID,Rating,Choice 1,Choice 2,Choice 3,Notes,Assigned",
-                "First Last1 (??),1,OBS,DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\"",
-                "First Last2 (??),2,OBS,DEN_APP,DEN_CTR,DEN_TWR,,",
+                "Controller,CID,Rating,Visitor,Certs,Choice 1,Choice 2,Choice 3,Notes,Assigned",
+                "First Last1 (??),1,OBS,No,\"GC T1, LC T1 solo\",DEN_APP,DEN_CTR,DEN_TWR,\"late, maybe\",\"Enroute CIC, DEN_APP\"",
+                "First Last2 (??),2,OBS,Yes,,DEN_APP,DEN_CTR,DEN_TWR,,",
                 "",
             ]
             .join("\r\n")
