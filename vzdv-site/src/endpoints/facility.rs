@@ -2,7 +2,10 @@
 
 use crate::{
     flashed_messages::{self, MessageLevel, push_flashed_message},
-    shared::{AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, record_log},
+    shared::{
+        AppError, AppState, CacheEntry, InitialStatus, SESSION_USER_INFO_KEY, UserInfo,
+        latest_initials, record_log,
+    },
     vatusa,
 };
 use axum::{
@@ -29,7 +32,7 @@ use vzdv::{
     activity::get_controller_activity,
     config::Config,
     determine_staff_positions,
-    sql::{self, Certification, Controller, Resource, SopAccess, SopInitial, VisitorRequest},
+    sql::{self, Certification, Controller, Resource, SopInitial, VisitorRequest},
 };
 
 #[derive(Debug, Serialize)]
@@ -471,19 +474,46 @@ async fn page_resources(
         .filter(|category| categories.contains(category))
         .collect();
 
+    #[derive(Debug, Default, Serialize)]
+    struct Progress {
+        initialed: usize,
+        total: usize,
+    }
+
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
-    let sop_initials: HashMap<u32, bool> = match user_info {
-        Some(ref ui) => {
-            let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_ALL_SOP_INITIALS_FOR_CID)
-                .bind(ui.cid)
-                .fetch_all(&state.db)
-                .await?;
-            initials.iter().fold(HashMap::new(), |mut acc, item| {
-                acc.insert(item.resource_id, true);
-                acc
-            })
+    // only controllers on the roster read and initial resources
+    let initial_status: HashMap<u32, InitialStatus> =
+        match get_roster_controller(&state, &user_info).await? {
+            Some(controller) => {
+                let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_ALL_SOP_INITIALS_FOR_CID)
+                    .bind(controller.cid)
+                    .fetch_all(&state.db)
+                    .await?;
+                let latest = latest_initials(&initials);
+                resources
+                    .iter()
+                    .filter(|r| categories.contains(&&r.category))
+                    .map(|r| {
+                        let latest = latest.get(&(controller.cid, r.id)).copied();
+                        (r.id, InitialStatus::new(latest, r.updated))
+                    })
+                    .collect()
+            }
+            None => HashMap::new(),
+        };
+    let mut progress: HashMap<&str, Progress> = HashMap::new();
+    for resource in &resources {
+        if let Some(status) = initial_status.get(&resource.id) {
+            let entry = progress.entry(resource.category.as_str()).or_default();
+            entry.total += 1;
+            if status.is_current() {
+                entry.initialed += 1;
+            }
         }
-        None => HashMap::new(),
+    }
+    let total_progress = Progress {
+        initialed: progress.values().map(|p| p.initialed).sum(),
+        total: progress.values().map(|p| p.total).sum(),
     };
 
     let template = state.templates.get_template("facility/resources.jinja")?;
@@ -493,82 +523,95 @@ async fn page_resources(
         resources,
         categories,
         flashed_messages,
-        sop_initials
+        initial_status,
+        progress,
+        total_progress,
     })?;
     Ok(Html(rendered))
 }
 
+/// The logged-in user's controller record, if they're on the roster.
+async fn get_roster_controller(
+    state: &Arc<AppState>,
+    user_info: &Option<UserInfo>,
+) -> Result<Option<Controller>, AppError> {
+    let Some(user_info) = user_info else {
+        return Ok(None);
+    };
+    let controller: Option<Controller> = sqlx::query_as(sql::GET_CONTROLLER_BY_CID)
+        .bind(user_info.cid)
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(controller.filter(|c| c.is_on_roster))
+}
+
 #[derive(Debug, Deserialize)]
-struct SignSopForm {
+struct InitialResourceForm {
     resource_id: u32,
 }
 
-/// Form submission handler for a controller signing an SOP resource.
-async fn post_page_resources_sign(
+/// Form submission handler for a roster controller initialing a resource, asserting
+/// that they've read and understood its current version.
+async fn post_page_resources_initial(
     State(state): State<Arc<AppState>>,
     session: Session,
-    Form(sign_form): Form<SignSopForm>,
+    Form(initial_form): Form<InitialResourceForm>,
 ) -> Result<Redirect, AppError> {
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
-    let user_info = match user_info {
-        Some(ui) => ui,
-        None => {
-            return Ok(Redirect::to("/facility/resources"));
-        }
+    if user_info.is_none() {
+        return Ok(Redirect::to("/facility/resources"));
+    }
+    let Some(controller) = get_roster_controller(&state, &user_info).await? else {
+        push_flashed_message(
+            session,
+            MessageLevel::Error,
+            "Only controllers on the roster can initial resources",
+        )
+        .await?;
+        return Ok(Redirect::to("/facility/resources"));
     };
     let resource: Option<Resource> = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
-        .bind(sign_form.resource_id)
+        .bind(initial_form.resource_id)
         .fetch_optional(&state.db)
         .await?;
+    // resources in categories that aren't configured aren't shown on the page
+    let listed_categories = &state.config.database.resource_category_ordering;
     let resource = match resource {
-        Some(r) => r,
-        None => {
+        Some(r) if listed_categories.contains(&r.category) => r,
+        _ => {
             push_flashed_message(session, MessageLevel::Error, "Unknown resource").await?;
             return Ok(Redirect::to("/facility/resources"));
         }
     };
-    if resource.category != "SOPs" {
-        push_flashed_message(
-            session,
-            MessageLevel::Error,
-            "You cannot sign non-SOP resources",
-        )
-        .await?;
-        return Ok(Redirect::to("/facility/resources"));
-    }
+    let back_to_row = Redirect::to(&format!("/facility/resources#resource-{}", resource.id));
 
-    let access_record: Option<SopAccess> = sqlx::query_as(sql::GET_SOP_ACCESS_FOR_CID_AND_RESOURCE)
-        .bind(user_info.cid)
+    let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_SOP_INITIALS_FOR_CID_AND_RESOURCE)
+        .bind(controller.cid)
         .bind(resource.id)
-        .fetch_optional(&state.db)
+        .fetch_all(&state.db)
         .await?;
-    if access_record.is_none() {
-        push_flashed_message(
-            session,
-            MessageLevel::Error,
-            "There is no record of you having opened this document",
-        )
-        .await?;
-        return Ok(Redirect::to("/facility/resources"));
+    let latest = initials.iter().map(|i| i.created_date).max();
+    if InitialStatus::new(latest, resource.updated).is_current() {
+        // double submission; they've already initialed this version
+        return Ok(back_to_row);
     }
 
     sqlx::query(sql::INSERT_SOP_INITIALS)
-        .bind(user_info.cid)
+        .bind(controller.cid)
         .bind(resource.id)
         .bind(Utc::now())
         .execute(&state.db)
         .await?;
-    push_flashed_message(session, MessageLevel::Success, "Resource signed").await?;
     record_log(
         format!(
-            "{} signed resource {}, '{}'",
-            user_info.cid, resource.id, resource.name
+            "{} initialed resource {}, '{}'",
+            controller.cid, resource.id, resource.name
         ),
         &state.db,
         false,
     )
     .await?;
-    Ok(Redirect::to("/facility/resources"))
+    Ok(back_to_row)
 }
 
 pub async fn fetch_and_parse_alias_file() -> Result<ParsedAlias, reqwest::Error> {
@@ -819,7 +862,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/facility/activity", get(page_activity))
         .route(
             "/facility/resources",
-            get(page_resources).post(post_page_resources_sign),
+            get(page_resources).post(post_page_resources_initial),
         )
         .route("/facility/aliasref", get(alias_ref))
         .route(

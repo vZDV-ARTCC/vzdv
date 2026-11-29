@@ -697,14 +697,13 @@ pub const DELETE_IPC_MESSAGE: &str = "DELETE FROM ipc WHERE uuid=$1";
 
 pub const GET_ALL_SOP_INITIALS: &str = "SELECT * FROM sop_initial";
 pub const GET_ALL_SOP_INITIALS_FOR_CID: &str = "SELECT * FROM sop_initial WHERE cid=$1";
-pub const GET_SOP_INITIALS_FOR_RESOURCE: &str = "SELECT * FROM sop_initial WHERE resource_id=$1";
+pub const GET_SOP_INITIALS_FOR_CID_AND_RESOURCE: &str =
+    "SELECT * FROM sop_initial WHERE cid=$1 AND resource_id=$2";
 pub const INSERT_SOP_INITIALS: &str = "INSERT INTO sop_initial VALUES (NULL, $1, $2, $3)";
 pub const DELETE_SOP_INITIALS_FOR_RESOURCE: &str = "DELETE FROM sop_initial WHERE resource_id=$1";
 
 pub const GET_ALL_SOP_ACCESS: &str = "SELECT * FROM sop_access";
 pub const GET_SOP_ACCESS_FOR_CID: &str = "SELECT * FROM sop_access WHERE cid=$1";
-pub const GET_SOP_ACCESS_FOR_CID_AND_RESOURCE: &str =
-    "SELECT * FROM sop_access WHERE cid=$1 AND resource_id=$2";
 pub const UPSERT_SOP_ACCESS: &str = "
 INSERT INTO sop_access
     (id, cid, resource_id, created_date)
