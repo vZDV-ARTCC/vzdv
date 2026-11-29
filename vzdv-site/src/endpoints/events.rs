@@ -248,6 +248,28 @@ fn format_controller_option(controller: &Controller, certs: &ControllerCerts) ->
     option
 }
 
+/// Options for the staff "Sign-ups" dropdown: controllers with an active
+/// sign-up, labelled the same as in the on-roster dropdown. Someone no
+/// longer on the roster falls back to their name and rating.
+fn signup_options(
+    registrations: &[EventRegistrationDisplay],
+    on_roster: &[(u32, String)],
+) -> Vec<(u32, String)> {
+    registrations
+        .iter()
+        .filter(|registration| registration.withdrawn_at.is_none() && registration.cid != 0)
+        .map(|registration| {
+            let label = on_roster
+                .iter()
+                .find(|(cid, _)| *cid == registration.cid)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| registration.controller.clone());
+            (registration.cid, label)
+        })
+        .sorted_by(|a, b| a.1.cmp(&b.1))
+        .collect()
+}
+
 /// Get a list of upcoming events optionally with unpublished events.
 pub async fn query_for_events(db: &Pool<Sqlite>, show_all: bool) -> sqlx::Result<Vec<Event>> {
     let now = Utc::now();
@@ -476,6 +498,12 @@ async fn page_event(
         .map(|controller| (controller.cid, format_controller_option(controller, &certs)))
         .sorted_by(|a, b| a.1.cmp(&b.1))
         .collect();
+    // the Set position dialog is in every viewer's page, so only staff get the sign-ups
+    let signup_controllers = if not_staff_redirect.is_none() {
+        signup_options(&registrations, &all_controllers)
+    } else {
+        Vec::new()
+    };
     let enroute_splits: Vec<sql::EnrouteSectorSplit> =
         sqlx::query_as(sql::GET_ALL_ENROUTE_SECTOR_SPLITS)
             .fetch_all(&state.db)
@@ -512,6 +540,7 @@ async fn page_event(
         registrations,
         any_pools,
         all_controllers,
+        signup_controllers,
         enroute_splits,
         assigned_split,
         self_register,
@@ -1451,7 +1480,18 @@ async fn post_delete_position(
 struct SetPositionForm {
     position_id: u32,
     controller: u32,
+    /// From the sign-ups dropdown.
+    signup: Option<u32>,
     controller_cid: Option<String>,
+}
+
+/// The controller picked in a staff assignment dialog's on-roster or
+/// sign-ups dropdown, where 0 means nothing was picked in that one.
+fn picked_controller(on_roster: u32, signup: Option<u32>) -> Option<u32> {
+    [Some(on_roster), signup]
+        .into_iter()
+        .flatten()
+        .find(|&cid| cid != 0)
 }
 
 /// Return a controller record, possibly creating it with VATUSA info.
@@ -1495,8 +1535,9 @@ async fn post_set_position(
         .fetch_optional(&state.db)
         .await?;
     if event.is_some() {
-        let cid = if new_position_data.controller != 0 {
-            Some(new_position_data.controller)
+        let picked = picked_controller(new_position_data.controller, new_position_data.signup);
+        let cid = if picked.is_some() {
+            picked
         } else if let Some(new_cid) = new_position_data.controller_cid {
             if new_cid.is_empty() {
                 None
@@ -1517,7 +1558,7 @@ async fn post_set_position(
                 "{} updated event {id} position {} to cid {}",
                 user_info.unwrap().cid,
                 new_position_data.position_id,
-                new_position_data.controller
+                cid.unwrap_or_default()
             ),
             &state.db,
             true,
@@ -1641,6 +1682,8 @@ async fn post_delete_cic_position(
 struct SetCicPositionForm {
     position_id: u32,
     controller: u32,
+    /// From the sign-ups dropdown.
+    signup: Option<u32>,
 }
 
 /// Set a controller (or no-one) as a CIC. They don't need to have signed up.
@@ -1663,7 +1706,7 @@ async fn post_set_cic_position(
         return Ok(Redirect::to("/"));
     }
 
-    let cid = (cic_position_data.controller != 0).then_some(cic_position_data.controller);
+    let cid = picked_controller(cic_position_data.controller, cic_position_data.signup);
     sqlx::query(sql::UPDATE_EVENT_CIC_POSITION_CONTROLLER)
         .bind(id)
         .bind(cic_position_data.position_id)
@@ -2161,6 +2204,59 @@ mod tests {
             format_controller_option(&controller, &HashMap::new()),
             "Will Mullaney (WM) - C1"
         );
+    }
+
+    #[test]
+    fn test_signup_options() {
+        fn signup(cid: u32, controller: &str, withdrawn: bool) -> EventRegistrationDisplay {
+            EventRegistrationDisplay {
+                controller: controller.to_string(),
+                name: String::new(),
+                rating: String::new(),
+                cid,
+                is_visitor: false,
+                certs: Vec::new(),
+                choice_1: String::new(),
+                choice_2: String::new(),
+                choice_3: String::new(),
+                any_choices: [None, None, None],
+                notes: String::new(),
+                is_assigned: false,
+                withdrawn_at: withdrawn.then(Utc::now),
+            }
+        }
+        let registrations = [
+            signup(3, "Zed Last (ZL) - S2", false),
+            signup(1, "Ann Last (AL) - C1", false),
+            signup(2, "Withdrew Last (WL) - S3", true),
+            signup(4, "Gone Last (GL) - S1", false),
+            // registration without a controller record
+            signup(0, "???", false),
+        ];
+        let on_roster = [
+            (1, "Ann Last (AL) - C1 (V) [GC T1]".to_string()),
+            (2, "Withdrew Last (WL) - S3".to_string()),
+            (3, "Zed Last (ZL) - S2".to_string()),
+            (5, "Didnt Signup (DS) - S1".to_string()),
+        ];
+        assert_eq!(
+            signup_options(&registrations, &on_roster),
+            vec![
+                (1, "Ann Last (AL) - C1 (V) [GC T1]".to_string()),
+                // left the roster, so no roster label
+                (4, "Gone Last (GL) - S1".to_string()),
+                (3, "Zed Last (ZL) - S2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_picked_controller() {
+        assert_eq!(picked_controller(0, None), None);
+        assert_eq!(picked_controller(0, Some(0)), None);
+        assert_eq!(picked_controller(5, None), Some(5));
+        assert_eq!(picked_controller(0, Some(7)), Some(7));
+        assert_eq!(picked_controller(5, Some(7)), Some(5));
     }
 
     #[tokio::test]
