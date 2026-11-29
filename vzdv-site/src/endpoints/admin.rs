@@ -3,8 +3,9 @@
 use crate::{
     flashed_messages::{self, MessageLevel, push_flashed_message},
     shared::{
-        AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, is_user_member_of,
-        post_audit, record_log, reject_if_not_in, remove_controller_from_roster,
+        AppError, AppState, CacheEntry, InitialStatus, SESSION_USER_INFO_KEY, UserInfo,
+        is_user_member_of, latest_initials, post_audit, record_log, reject_if_not_in,
+        remove_controller_from_roster,
     },
     vatusa::{self, add_visiting_controller},
 };
@@ -715,8 +716,12 @@ async fn page_resources(
     let categories = &state.config.database.resource_category_ordering;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("admin/resources.jinja")?;
-    let rendered =
-        template.render(context! { user_info, flashed_messages, resources, categories })?;
+    let rendered = template.render(context! {
+        user_info,
+        flashed_messages,
+        resources,
+        categories,
+    })?;
     Ok(Html(rendered).into_response())
 }
 
@@ -744,12 +749,12 @@ async fn api_delete_resource(
             return Ok(StatusCode::NOT_FOUND);
         }
     };
-    // delete all access records for this SOP
+    // delete all access records for this resource
     sqlx::query(sql::DELETE_SOP_ACCESS_FOR_RESOURCE)
         .bind(id)
         .execute(&state.db)
         .await?;
-    // delete all initials for this SOP
+    // delete all initials for this resource
     sqlx::query(sql::DELETE_SOP_INITIALS_FOR_RESOURCE)
         .bind(id)
         .execute(&state.db)
@@ -768,63 +773,200 @@ async fn api_delete_resource(
     Ok(StatusCode::OK)
 }
 
-/// Load a list of controllers who have signed off on the resource.
-async fn api_get_resource_initials(
+#[derive(Debug, Deserialize)]
+struct ResourceInitialsQuery {
+    /// Resource to show expanded.
+    resource: Option<u32>,
+}
+
+/// Page showing which roster controllers have initialed the current version of each
+/// resource listed on the Resources page.
+///
+/// Any staff members only.
+async fn page_resource_initials(
     State(state): State<Arc<AppState>>,
     session: Session,
-    Path(id): Path<u32>,
+    Query(query): Query<ResourceInitialsQuery>,
 ) -> Result<Response, AppError> {
     #[derive(Serialize)]
-    struct ControllerInfo {
+    struct ControllerEntry<'a> {
         cid: u32,
-        name: String,
-        created_date: DateTime<Utc>,
+        first_name: &'a str,
+        last_name: &'a str,
+        operating_initials: Option<&'a str>,
+        status: InitialStatus,
+    }
+
+    #[derive(Serialize)]
+    struct ResourceRow<'a> {
+        id: u32,
+        name: &'a str,
+        version_posted: DateTime<Utc>,
+        initialed: Vec<ControllerEntry<'a>>,
+        outstanding: Vec<ControllerEntry<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct CategoryGroup<'a> {
+        name: &'a str,
+        resources: Vec<ResourceRow<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct CategoryProgress {
+        initialed: usize,
+        total: usize,
+    }
+
+    #[derive(Serialize)]
+    struct OutstandingResource<'a> {
+        name: &'a str,
+        status: InitialStatus,
+    }
+
+    #[derive(Serialize)]
+    struct OutstandingGroup<'a> {
+        category: &'a str,
+        resources: Vec<OutstandingResource<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct ControllerRow<'a> {
+        cid: u32,
+        first_name: &'a str,
+        last_name: &'a str,
+        operating_initials: Option<&'a str>,
+        rating: i8,
+        is_visitor: bool,
+        /// One entry per category, in the same order as the category groups.
+        progress: Vec<CategoryProgress>,
+        outstanding: Vec<OutstandingGroup<'a>>,
+        outstanding_count: usize,
     }
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
-    if !is_user_member_of(&state, &user_info, PermissionsGroup::NamedPosition).await {
-        return Ok(StatusCode::FORBIDDEN.into_response());
+    if let Some(redirect) = reject_if_not_in(&state, &user_info, PermissionsGroup::SomeStaff).await
+    {
+        return Ok(redirect.into_response());
     }
-    let user_info = user_info.unwrap();
-    let resource: Option<Resource> = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?;
-    let resource = match resource {
-        Some(r) => r,
-        None => {
-            warn!(
-                "{} tried to get SOP initials on unknown resource {id}",
-                user_info.cid
-            );
-            return Ok(StatusCode::NOT_FOUND.into_response());
-        }
-    };
-    let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_SOP_INITIALS_FOR_RESOURCE)
-        .bind(resource.id)
+    let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    let all_controllers = get_controller_cids_and_names(&state.db)
-        .await
-        .map_err(|e| AppError::GenericFallback("getting names and CIDs from DB", e))?;
-    let data: Vec<ControllerInfo> = initials
+    // same categories and order as the Resources page; empty categories are skipped
+    let categories: Vec<(&str, Vec<&Resource>)> = state
+        .config
+        .database
+        .resource_category_ordering
         .iter()
-        .map(|entry| {
-            let name = all_controllers
-                .get(&entry.cid)
-                .map(|e| e.to_owned())
-                .unwrap_or_else(|| (String::new(), String::new()));
-            ControllerInfo {
-                cid: entry.cid,
-                name: format!("{} {}", name.0, name.1),
-                created_date: entry.created_date,
+        .map(|category| {
+            let in_category: Vec<&Resource> = resources
+                .iter()
+                .filter(|r| &r.category == category)
+                .sorted_by(|a, b| a.name.cmp(&b.name))
+                .collect();
+            (category.as_str(), in_category)
+        })
+        .filter(|(_, in_category)| !in_category.is_empty())
+        .collect();
+    let controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
+        .fetch_all(&state.db)
+        .await?;
+    let controllers: Vec<&Controller> = controllers
+        .iter()
+        .sorted_by_key(|c| (c.last_name.to_lowercase(), c.first_name.to_lowercase()))
+        .collect();
+    let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_ALL_SOP_INITIALS)
+        .fetch_all(&state.db)
+        .await?;
+    let latest = latest_initials(&initials);
+    let status_of = |controller: &Controller, resource: &Resource| {
+        InitialStatus::new(
+            latest.get(&(controller.cid, resource.id)).copied(),
+            resource.updated,
+        )
+    };
+
+    let groups: Vec<CategoryGroup> = categories
+        .iter()
+        .map(|(category, in_category)| CategoryGroup {
+            name: category,
+            resources: in_category
+                .iter()
+                .map(|resource| {
+                    let (initialed, outstanding) = controllers
+                        .iter()
+                        .map(|c| ControllerEntry {
+                            cid: c.cid,
+                            first_name: &c.first_name,
+                            last_name: &c.last_name,
+                            operating_initials: c.operating_initials.as_deref(),
+                            status: status_of(c, resource),
+                        })
+                        .partition(|entry| entry.status.is_current());
+                    ResourceRow {
+                        id: resource.id,
+                        name: &resource.name,
+                        version_posted: resource.updated,
+                        initialed,
+                        outstanding,
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let controller_rows: Vec<ControllerRow> = controllers
+        .iter()
+        .map(|c| {
+            let mut progress = Vec::new();
+            let mut outstanding = Vec::new();
+            for (category, in_category) in &categories {
+                let statuses: Vec<_> = in_category
+                    .iter()
+                    .map(|resource| (resource, status_of(c, resource)))
+                    .collect();
+                progress.push(CategoryProgress {
+                    initialed: statuses.iter().filter(|(_, s)| s.is_current()).count(),
+                    total: statuses.len(),
+                });
+                let missing: Vec<OutstandingResource> = statuses
+                    .iter()
+                    .filter(|(_, s)| !s.is_current())
+                    .map(|(resource, status)| OutstandingResource {
+                        name: &resource.name,
+                        status: *status,
+                    })
+                    .collect();
+                if !missing.is_empty() {
+                    outstanding.push(OutstandingGroup {
+                        category,
+                        resources: missing,
+                    });
+                }
+            }
+            ControllerRow {
+                cid: c.cid,
+                first_name: &c.first_name,
+                last_name: &c.last_name,
+                operating_initials: c.operating_initials.as_deref(),
+                rating: c.rating,
+                is_visitor: c.home_facility != "ZDV",
+                outstanding_count: outstanding.iter().map(|g| g.resources.len()).sum(),
+                progress,
+                outstanding,
             }
         })
         .collect();
+
     let template = state
         .templates
-        .get_template("admin/resources_initials.jinja")?;
-    let rendered = template.render(context! { user_info, data })?;
+        .get_template("admin/resource_initials.jinja")?;
+    let rendered = template.render(context! {
+        user_info,
+        groups,
+        controllers => controller_rows,
+        roster_count => controllers.len(),
+        expanded_resource => query.resource,
+    })?;
     Ok(Html(rendered).into_response())
 }
 
@@ -901,6 +1043,10 @@ async fn post_new_resource(
 }
 
 /// Edit an existing resource with new information.
+///
+/// Uploading a new file (or changing a link resource's link) posts a new version
+/// of the resource and moves its `updated` date, which means that controllers'
+/// initials on it no longer cover it. Renaming or recategorizing doesn't.
 async fn api_edit_resource(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -913,34 +1059,70 @@ async fn api_edit_resource(
         return Ok(redirect);
     }
     let user_info = user_info.unwrap();
-    let mut resource = Resource::default();
+    let mut id: Option<u32> = None;
+    let mut name = String::new();
+    let mut category = String::new();
+    let mut uploaded_file = None;
+    let mut submitted_link = None;
 
+    // the form always submits both the file and link inputs; empty ones mean "unchanged"
     while let Some(field) = form.next_field().await? {
-        let name = field.name().ok_or(AppError::MultipartFormGet)?.to_string();
-        match name.as_str() {
-            "id" => resource.id = field.text().await?.parse()?,
-            "name" => resource.name = field.text().await?,
-            "category" => resource.category = field.text().await?,
+        let field_name = field.name().ok_or(AppError::MultipartFormGet)?.to_string();
+        match field_name.as_str() {
+            "id" => id = Some(field.text().await?.parse()?),
+            "name" => name = field.text().await?,
+            "category" => category = field.text().await?,
             "file" => {
-                let new_uuid = Uuid::new_v4();
                 let file_name = field
                     .file_name()
                     .ok_or(AppError::MultipartFormGet)?
                     .to_string();
                 let file_data = field.bytes().await?;
                 if !file_data.is_empty() {
-                    let new_file_name = format!("{new_uuid}_{file_name}");
-                    let write_path = FilePath::new("./assets").join(&new_file_name);
-                    debug!(
-                        "Writing new file to assets dir as part of resource upload: {new_file_name}"
-                    );
-                    std::fs::write(write_path, file_data)?;
-                    resource.file_name = Some(new_file_name);
+                    uploaded_file = Some((file_name, file_data));
                 }
             }
-            "link" => resource.link = Some(field.text().await?),
+            "link" => {
+                let link = field.text().await?.trim().to_string();
+                if !link.is_empty() {
+                    submitted_link = Some(link);
+                }
+            }
             _ => {}
         }
+    }
+
+    let resource: Option<Resource> = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(mut resource) = resource else {
+        warn!("{} tried to edit unknown resource {id:?}", user_info.cid);
+        flashed_messages::push_flashed_message(session, MessageLevel::Error, "Unknown resource")
+            .await?;
+        return Ok(Redirect::to("/admin/resources"));
+    };
+    resource.name = name;
+    resource.category = category;
+
+    let mut new_version = false;
+    if let Some((file_name, file_data)) = uploaded_file {
+        let new_file_name = format!("{}_{file_name}", Uuid::new_v4());
+        let write_path = FilePath::new("./assets").join(&new_file_name);
+        debug!("Writing new file to assets dir as part of resource upload: {new_file_name}");
+        std::fs::write(write_path, file_data)?;
+        resource.file_name = Some(new_file_name);
+        resource.link = None;
+        new_version = true;
+    } else if resource.file_name.is_none()
+        && let Some(link) = submitted_link
+        && resource.link.as_ref() != Some(&link)
+    {
+        resource.link = Some(link);
+        new_version = true;
+    }
+    if new_version {
+        resource.updated = Utc::now();
     }
 
     // update the DB record
@@ -948,36 +1130,42 @@ async fn api_edit_resource(
         .bind(resource.id)
         .bind(&resource.category)
         .bind(&resource.name)
-        .bind(resource.file_name)
-        .bind(resource.link)
-        .bind(Utc::now())
+        .bind(&resource.file_name)
+        .bind(&resource.link)
+        .bind(resource.updated)
         .execute(&state.db)
         .await?;
 
-    // delete all access records for this SOP
-    sqlx::query(sql::DELETE_SOP_ACCESS_FOR_RESOURCE)
-        .bind(resource.id)
-        .execute(&state.db)
-        .await?;
-    // delete all initials for this SOP
-    sqlx::query(sql::DELETE_SOP_INITIALS_FOR_RESOURCE)
-        .bind(resource.id)
-        .execute(&state.db)
-        .await?;
+    // records of opening the document were for the old version; initials are kept
+    // as history, and only count if they're newer than the resource's `updated` date
+    if new_version {
+        sqlx::query(sql::DELETE_SOP_ACCESS_FOR_RESOURCE)
+            .bind(resource.id)
+            .execute(&state.db)
+            .await?;
+    }
 
     // record the update
     let update_message = format!(
-        "{} updated resource {} (name: {}, category: {})",
-        user_info.cid, resource.id, resource.name, resource.category
+        "{} updated resource {} (name: {}, category: {}){}",
+        user_info.cid,
+        resource.id,
+        resource.name,
+        resource.category,
+        if new_version {
+            ", posting a new version"
+        } else {
+            ""
+        }
     );
     record_log(update_message.clone(), &state.db, true).await?;
     post_audit(&state.config, update_message);
-    flashed_messages::push_flashed_message(
-        session,
-        flashed_messages::MessageLevel::Success,
-        "Resource updated",
-    )
-    .await?;
+    let flash = if new_version {
+        "New version posted. Controllers will need to initial it again."
+    } else {
+        "Resource updated"
+    };
+    flashed_messages::push_flashed_message(session, MessageLevel::Success, flash).await?;
 
     Ok(Redirect::to("/admin/resources"))
 }
@@ -1546,10 +1734,6 @@ pub fn router() -> Router<Arc<AppState>> {
         )
         .layer(DefaultBodyLimit::disable()) // no upload limit on this endpoint
         .route("/admin/resources/{id}", delete(api_delete_resource))
-        .route(
-            "/admin/resources/{id}/initials",
-            get(api_get_resource_initials),
-        )
         .route("/admin/resources/edit", post(api_edit_resource))
         .layer(DefaultBodyLimit::disable()) // no upload limit on this endpoint
         .route("/admin/off_roster_list", get(page_off_roster_list))
@@ -1567,6 +1751,7 @@ pub fn router() -> Router<Arc<AppState>> {
             post(page_activity_report_roster_remove),
         )
         .route("/admin/solo_cert_list", get(page_solo_cert_list))
+        .route("/admin/resource_initials", get(page_resource_initials))
         .route(
             "/admin/no_show_list",
             get(page_no_show_list).post(post_new_no_show),

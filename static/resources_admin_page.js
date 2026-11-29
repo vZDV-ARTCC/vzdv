@@ -1,21 +1,3 @@
-document.querySelectorAll(".button-view-initials").forEach((button) => {
-  button.addEventListener("click", () => {
-    const resourceId = button.getAttribute("resource-id");
-    fetch(`/admin/resources/${resourceId}/initials`)
-      .then((response) => {
-        return response.text();
-      })
-      .then((html) => {
-        document.getElementById("modalViewInitials-content").innerHTML = html;
-        document.getElementById("modalViewInitials").showModal();
-      })
-      .catch((error) => {
-        console.error(error);
-        window.alert(`Something went wrong: ${error}`);
-      });
-  });
-});
-
 document.querySelectorAll(".button-edit-resource").forEach((button) => {
     button.addEventListener("click", () => {
       const row = button.closest("tr");
@@ -53,9 +35,4 @@ document.querySelectorAll(".button-delete-resource").forEach((button) => {
 document.getElementById("btn-modal-edit-close").addEventListener("click", (e) => {
   e.preventDefault();
   document.getElementById("modalEditResource").close();
-});
-
-document.getElementById("btn-modal-view-initials-close").addEventListener("click", (e) => {
-  e.preventDefault();
-  document.getElementById("modalViewInitials").close();
 });

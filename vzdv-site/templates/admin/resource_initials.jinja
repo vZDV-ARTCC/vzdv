@@ -1,0 +1,157 @@
+{% extends "_layout.jinja" %}
+
+{% block title %}Resource initials | {{ super() }}{% endblock %}
+
+{% macro controller_name(entry) %}
+  <a href="/controller/{{ entry.cid }}" class="text-decoration-none">{{ entry.first_name }} {{ entry.last_name }}</a>
+  {% if entry.operating_initials %}<span class="text-body-secondary small">{{ entry.operating_initials }}</span>{% endif %}
+{% endmacro %}
+
+{% block body %}
+
+<style>
+  .initial-progress { width: 6rem; height: 4px; }
+  .resource-item { scroll-margin-top: 5rem; }
+  .initial-list li { padding: 0.15rem 0; }
+  #by-controller summary { cursor: pointer; }
+</style>
+
+<h2 class="pb-3">Resource initials</h2>
+
+<p>
+  Controllers on the roster initial each document on the <a href="/facility/resources" class="text-decoration-none">Resources</a> page
+  once they've read and understood it. Uploading a new version of a document (or changing a link) means everyone needs to initial it again.
+</p>
+
+{% if not groups %}
+  <p class="text-body-secondary">There are no resources to initial yet.</p>
+{% else %}
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#by-document" type="button" role="tab">By document</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#by-controller" type="button" role="tab">By controller</button>
+  </li>
+</ul>
+
+<div class="tab-content">
+  <div class="tab-pane show active" id="by-document" role="tabpanel">
+    {% for group in groups %}
+      <h4 class="h5 {% if loop.first %}mt-2{% else %}mt-4{% endif %} mb-2">{{ group.name }}</h4>
+      <div class="accordion">
+        {% for resource in group.resources %}
+          {% set expanded = expanded_resource == resource.id %}
+          <div class="accordion-item resource-item" id="resource-{{ resource.id }}">
+            <h3 class="accordion-header">
+              <button class="accordion-button{% if not expanded %} collapsed{% endif %}" type="button" data-bs-toggle="collapse" data-bs-target="#resource-{{ resource.id }}-body">
+                <span class="flex-grow-1">{{ resource.name }}</span>
+                <span class="small text-body-secondary me-3">{{ resource.initialed|length }} / {{ roster_count }}</span>
+                <span class="progress initial-progress me-3" role="progressbar" aria-label="Initialed" aria-valuenow="{{ resource.initialed|length }}" aria-valuemin="0" aria-valuemax="{{ roster_count }}">
+                  <span class="progress-bar bg-success" style="width: {% if roster_count %}{{ (resource.initialed|length * 100 / roster_count)|round }}{% else %}0{% endif %}%"></span>
+                </span>
+              </button>
+            </h3>
+            <div id="resource-{{ resource.id }}-body" class="accordion-collapse collapse{% if expanded %} show{% endif %}">
+              <div class="accordion-body">
+                <p class="small text-body-secondary">Current version posted {{ resource.version_posted|simple_date }}</p>
+                <div class="row">
+                  <div class="col-md-6 mb-3">
+                    <h6>Outstanding ({{ resource.outstanding|length }})</h6>
+                    {% if resource.outstanding %}
+                      <ul class="list-unstyled initial-list mb-0">
+                        {% for entry in resource.outstanding %}
+                          <li>
+                            {{ controller_name(entry) }}
+                            {% if entry.status.state == "outdated" %}
+                              <span class="small text-warning-emphasis ms-1">initialed an earlier version {{ entry.status.date|simple_date }}</span>
+                            {% endif %}
+                          </li>
+                        {% endfor %}
+                      </ul>
+                    {% else %}
+                      <p class="text-body-secondary small mb-0">Everyone has initialed this version.</p>
+                    {% endif %}
+                  </div>
+                  <div class="col-md-6 mb-3">
+                    <h6>Initialed ({{ resource.initialed|length }})</h6>
+                    {% if resource.initialed %}
+                      <ul class="list-unstyled initial-list mb-0">
+                        {% for entry in resource.initialed %}
+                          <li>
+                            {{ controller_name(entry) }}
+                            <span class="small text-body-secondary ms-1">{{ entry.status.date|simple_date }}</span>
+                          </li>
+                        {% endfor %}
+                      </ul>
+                    {% else %}
+                      <p class="text-body-secondary small mb-0">Nobody has initialed this version yet.</p>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="tab-pane" id="by-controller" role="tabpanel">
+    <table class="table table-striped table-hover sortable">
+      <thead>
+        <tr>
+          <th>Controller</th>
+          <th>Rating</th>
+          {% for group in groups %}
+            <th>{{ group.name }}</th>
+          {% endfor %}
+          <th>Outstanding</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for controller in controllers %}
+          <tr>
+            <td sorttable_customkey="{{ controller.last_name|lower }} {{ controller.first_name|lower }}">
+              {{ controller_name(controller) }}
+              {% if controller.is_visitor %}<span class="badge text-bg-secondary ms-1">Visitor</span>{% endif %}
+            </td>
+            <td sorttable_customkey="{{ controller.rating }}">{{ controller.rating|rating_str }}</td>
+            {% for progress in controller.progress %}
+              <td sorttable_customkey="{{ progress.initialed }}" class="{% if progress.initialed == progress.total %}text-success-emphasis{% endif %}">
+                {{ progress.initialed }} / {{ progress.total }}
+              </td>
+            {% endfor %}
+            <td sorttable_customkey="{{ controller.outstanding_count }}">
+              {% if controller.outstanding %}
+                <details>
+                  <summary class="small">{{ controller.outstanding_count }} outstanding</summary>
+                  {% for group in controller.outstanding %}
+                    <div class="small text-body-secondary mt-2">{{ group.category }}</div>
+                    <ul class="small mb-0">
+                      {% for resource in group.resources %}
+                        <li>
+                          {{ resource.name }}
+                          {% if resource.status.state == "outdated" %}<span class="text-warning-emphasis">(new version)</span>{% endif %}
+                        </li>
+                      {% endfor %}
+                    </ul>
+                  {% endfor %}
+                </details>
+              {% else %}
+                <span class="small text-success-emphasis"><i class="bi bi-check2"></i> All current</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endif %}
+
+<script src="/static/sorttable.js"></script>
+
+{% endblock %}
