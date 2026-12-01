@@ -7,6 +7,13 @@
 <style>
   .resource-row { scroll-margin-top: 5rem; }
   .resource-initial { min-width: 10.5rem; }
+  /* phones: the name takes its own line, so lay the date and initial out
+     beneath it, date on the left and initial on the right */
+  @media (max-width: 767.98px) {
+    .resource-card-body { padding-left: 0; padding-right: 0; }
+    .resource-meta { width: 100%; flex-wrap: wrap; justify-content: space-between; row-gap: 0.25rem; }
+    .resource-initial { min-width: 0; margin-left: auto; }
+  }
 </style>
 
 <h2>Resources</h2>
@@ -28,7 +35,7 @@
           <span class="small text-body-secondary">Initialed {{ progress[category].initialed }} of {{ progress[category].total }}</span>
         {% endif %}
       </div>
-      <div class="card-body pt-0 pb-0">
+      <div class="card-body resource-card-body pt-0 pb-0">
         <ul class="list-group list-group-flush">
           {% for resource in resources %}
             {% if resource.category == category %}
@@ -39,7 +46,7 @@
                   {% else %}
                     <a href="{{ resource.link }}" class="text-decoration-none" target="_blank">{{ resource.name }}</a>
                   {% endif %}
-                  <div class="d-flex align-items-center gap-3 ms-auto">
+                  <div class="resource-meta d-flex align-items-center column-gap-3 ms-auto">
                     <span>{{ resource.updated|simple_date }}</span>
                     {% if resource.id in initial_status %}
                       {% set status = initial_status[resource.id] %}
