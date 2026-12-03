@@ -11,7 +11,8 @@ use crate::{
 use axum::{
     Form, Router,
     extract::State,
-    response::{Html, Json, Redirect},
+    http::HeaderMap,
+    response::{Html, IntoResponse, Json, Redirect, Response},
     routing::get,
 };
 use chrono::{DateTime, Months, Utc};
@@ -490,9 +491,10 @@ async fn page_resources(
                     .fetch_all(&state.db)
                     .await?;
                 let latest = latest_initials(&initials);
+                let database_config = &state.config.database;
                 resources
                     .iter()
-                    .filter(|r| categories.contains(&&r.category))
+                    .filter(|r| database_config.category_needs_initials(&r.category))
                     .map(|r| {
                         let latest = latest.get(&(controller.cid, r.id)).copied();
                         (r.id, InitialStatus::new(latest, r.updated))
@@ -552,14 +554,28 @@ struct InitialResourceForm {
 
 /// Form submission handler for a roster controller initialing a resource, asserting
 /// that they've read and understood its current version.
+///
+/// The page posts this with htmx and swaps the re-rendered resource list in place, so
+/// initialing doesn't navigate or scroll. Without JavaScript, it's a plain form post
+/// that redirects back to the page.
 async fn post_page_resources_initial(
     State(state): State<Arc<AppState>>,
     session: Session,
+    headers: HeaderMap,
     Form(initial_form): Form<InitialResourceForm>,
-) -> Result<Redirect, AppError> {
+) -> Result<Response, AppError> {
+    let from_htmx = headers.contains_key("HX-Request");
+    // reload the whole page so it shows any flashed error
+    let reload = || {
+        if from_htmx {
+            [("HX-Refresh", "true")].into_response()
+        } else {
+            Redirect::to("/facility/resources").into_response()
+        }
+    };
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     if user_info.is_none() {
-        return Ok(Redirect::to("/facility/resources"));
+        return Ok(reload());
     }
     let Some(controller) = get_roster_controller(&state, &user_info).await? else {
         push_flashed_message(
@@ -568,22 +584,21 @@ async fn post_page_resources_initial(
             "Only controllers on the roster can initial resources",
         )
         .await?;
-        return Ok(Redirect::to("/facility/resources"));
+        return Ok(reload());
     };
     let resource: Option<Resource> = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
         .bind(initial_form.resource_id)
         .fetch_optional(&state.db)
         .await?;
-    // resources in categories that aren't configured aren't shown on the page
-    let listed_categories = &state.config.database.resource_category_ordering;
+    // resources in categories that aren't configured aren't shown on the page, and
+    // some listed categories don't need initials
     let resource = match resource {
-        Some(r) if listed_categories.contains(&r.category) => r,
+        Some(r) if state.config.database.category_needs_initials(&r.category) => r,
         _ => {
             push_flashed_message(session, MessageLevel::Error, "Unknown resource").await?;
-            return Ok(Redirect::to("/facility/resources"));
+            return Ok(reload());
         }
     };
-    let back_to_row = Redirect::to(&format!("/facility/resources#resource-{}", resource.id));
 
     let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_SOP_INITIALS_FOR_CID_AND_RESOURCE)
         .bind(controller.cid)
@@ -591,27 +606,33 @@ async fn post_page_resources_initial(
         .fetch_all(&state.db)
         .await?;
     let latest = initials.iter().map(|i| i.created_date).max();
-    if InitialStatus::new(latest, resource.updated).is_current() {
-        // double submission; they've already initialed this version
-        return Ok(back_to_row);
+    // if they've already initialed this version, it's a double submission
+    if !InitialStatus::new(latest, resource.updated).is_current() {
+        sqlx::query(sql::INSERT_SOP_INITIALS)
+            .bind(controller.cid)
+            .bind(resource.id)
+            .bind(Utc::now())
+            .execute(&state.db)
+            .await?;
+        record_log(
+            format!(
+                "{} initialed resource {}, '{}'",
+                controller.cid, resource.id, resource.name
+            ),
+            &state.db,
+            false,
+        )
+        .await?;
     }
 
-    sqlx::query(sql::INSERT_SOP_INITIALS)
-        .bind(controller.cid)
-        .bind(resource.id)
-        .bind(Utc::now())
-        .execute(&state.db)
-        .await?;
-    record_log(
-        format!(
-            "{} initialed resource {}, '{}'",
-            controller.cid, resource.id, resource.name
-        ),
-        &state.db,
-        false,
-    )
-    .await?;
-    Ok(back_to_row)
+    if from_htmx {
+        // the page picks out the resource list, with this row and the counts updated
+        let page = page_resources(State(state), session).await?;
+        Ok(page.into_response())
+    } else {
+        let back_to_row = format!("/facility/resources#resource-{}", resource.id);
+        Ok(Redirect::to(&back_to_row).into_response())
+    }
 }
 
 pub async fn fetch_and_parse_alias_file() -> Result<ParsedAlias, reqwest::Error> {

@@ -852,12 +852,13 @@ async fn page_resource_initials(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    // same categories and order as the Resources page; empty categories are skipped
-    let categories: Vec<(&str, Vec<&Resource>)> = state
-        .config
-        .database
+    // same categories and order as the Resources page, less the ones that don't need
+    // initials; empty categories are skipped
+    let database_config = &state.config.database;
+    let categories: Vec<(&str, Vec<&Resource>)> = database_config
         .resource_category_ordering
         .iter()
+        .filter(|category| database_config.category_needs_initials(category))
         .map(|category| {
             let in_category: Vec<&Resource> = resources
                 .iter()
