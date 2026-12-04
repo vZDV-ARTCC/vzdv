@@ -23,17 +23,12 @@
   </thead>
   <tbody>
     {% for resource in resources %}
-      <tr data-initials-not-needed="{{ 'true' if resource.initials_not_needed else 'false' }}">
+      <tr>
         <td class="r-type">
           {% if resource.file_name %}File{% else %}Link{% endif %}
         </td>
         <td class="r-category">{{ resource.category }}</td>
-        <td>
-          <span class="r-name">{{ resource.name }}</span>
-          {% if resource.category in categories and resource.id not in needs_initials %}
-            <span class="badge text-bg-secondary ms-1" title="Controllers don't need to read and initial this">No initials</span>
-          {% endif %}
-        </td>
+        <td class="r-name">{{ resource.name }}</td>
         <td>
           {% if resource.file_name %}
             <a href="/assets/{{ resource.file_name }}" class="text-decoration-none" target="_blank">/assets/{{ resource.file_name }}</a>
@@ -41,9 +36,14 @@
             <a href="{{ resource.link }}" class="text-decoration-none" target="_blank">{{ resource.link }}</a>
           {% endif %}
         </td>
-        <td>{{ resource.updated|simple_date }}</td>
+        <td>
+          {{ resource.updated|simple_date }}
+          {% if resource.initials_since and resource.category in categories_with_initials %}
+            <div class="small text-body-secondary" title="This version was posted as not needing to be read and initialed again">Initials since {{ resource.initials_since|simple_date }} count</div>
+          {% endif %}
+        </td>
         <td class="text-center">
-          {% if resource.id in needs_initials %}
+          {% if resource.category in categories_with_initials %}
             <a href="/admin/resource_initials?resource={{ resource.id }}#resource-{{ resource.id }}" class="btn btn-sm btn-info" title="See who has initialed this resource">
               <i class="bi bi-card-checklist"></i>
             </a>
@@ -93,11 +93,6 @@
           </div>
         </div>
       </div>
-      <div class="mb-3 form-check">
-        <input type="checkbox" class="form-check-input" name="initials_not_needed" id="file-initials-not-needed">
-        <label class="form-check-label" for="file-initials-not-needed">Read and initial not needed</label>
-        <div class="form-text">Controllers won't be asked to read and initial it.{% if categories_without_initials %} Documents in {{ categories_without_initials|join(", ") }} never need initials.{% endif %}</div>
-      </div>
       <div class="col">
         <button class="btn btn-success" role="button" type="submit">
           <i class="bi bi-floppy2-fill"></i>
@@ -134,11 +129,6 @@
             <input type="text" name="link" id="link" class="form-control" required>
           </div>
         </div>
-      </div>
-      <div class="mb-3 form-check">
-        <input type="checkbox" class="form-check-input" name="initials_not_needed" id="link-initials-not-needed">
-        <label class="form-check-label" for="link-initials-not-needed">Read and initial not needed</label>
-        <div class="form-text">Controllers won't be asked to read and initial it.{% if categories_without_initials %} Documents in {{ categories_without_initials|join(", ") }} never need initials.{% endif %}</div>
       </div>
       <div class="col">
         <button class="btn btn-success" role="button" type="submit">
@@ -193,7 +183,7 @@
     <div class="mb-3 form-check">
       <input type="checkbox" class="form-check-input" name="initials_not_needed" id="edit-resource-initials-not-needed">
       <label class="form-check-label" for="edit-resource-initials-not-needed">Read and initial not needed</label>
-      <div class="form-text">Controllers won't be asked to read and initial it.{% if categories_without_initials %} Documents in {{ categories_without_initials|join(", ") }} never need initials.{% endif %}</div>
+      <div class="form-text">Only applies when you post a new file or link. Controllers who initialed an earlier version won't need to initial this one. Anyone who hasn't initialed it yet still will.</div>
     </div>
     <div id="row">
       <div class="d-flex justify-content-between">

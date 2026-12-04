@@ -494,10 +494,13 @@ async fn page_resources(
                 let database_config = &state.config.database;
                 resources
                     .iter()
-                    .filter(|r| database_config.resource_needs_initials(r))
+                    .filter(|r| database_config.category_needs_initials(&r.category))
                     .map(|r| {
                         let latest = latest.get(&(controller.cid, r.id)).copied();
-                        (r.id, InitialStatus::new(latest, r.updated))
+                        (
+                            r.id,
+                            InitialStatus::new(latest, r.initials_required_since()),
+                        )
                     })
                     .collect()
             }
@@ -591,9 +594,9 @@ async fn post_page_resources_initial(
         .fetch_optional(&state.db)
         .await?;
     // resources in categories that aren't configured aren't shown on the page, and
-    // some categories and resources don't need initials
+    // some listed categories don't need initials
     let resource = match resource {
-        Some(r) if state.config.database.resource_needs_initials(&r) => r,
+        Some(r) if state.config.database.category_needs_initials(&r.category) => r,
         _ => {
             push_flashed_message(session, MessageLevel::Error, "Unknown resource").await?;
             return Ok(reload());
@@ -607,7 +610,7 @@ async fn post_page_resources_initial(
         .await?;
     let latest = initials.iter().map(|i| i.created_date).max();
     // if they've already initialed this version, it's a double submission
-    if !InitialStatus::new(latest, resource.updated).is_current() {
+    if !InitialStatus::new(latest, resource.initials_required_since()).is_current() {
         sqlx::query(sql::INSERT_SOP_INITIALS)
             .bind(controller.cid)
             .bind(resource.id)

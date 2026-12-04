@@ -7,7 +7,8 @@ document.querySelectorAll(".button-edit-resource").forEach((button) => {
       document.getElementById("edit-resource-link").style.setProperty("display", type === "File" ? "none" : "block");
       document.getElementById("edit-resource-category").value = row.querySelector(".r-category").innerText;
       document.getElementById("edit-resource-name").value = row.querySelector(".r-name").innerText;
-      document.getElementById("edit-resource-initials-not-needed").checked = row.dataset.initialsNotNeeded === "true";
+      // the box applies to a single upload, so it starts unticked each time
+      document.getElementById("edit-resource-initials-not-needed").checked = false;
       if (type === "Link") {
         // pre-populate the link field
         document.getElementById("modalEditResource").querySelector("#edit-resource-link input").value = row.querySelector("a").innerText;

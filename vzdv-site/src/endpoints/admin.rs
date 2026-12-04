@@ -25,13 +25,7 @@ use rev_buf_reader::RevBufReader;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
-use std::{
-    collections::{HashMap, HashSet},
-    io::BufRead,
-    path::Path as FilePath,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::HashMap, io::BufRead, path::Path as FilePath, sync::Arc, time::Instant};
 use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
@@ -721,15 +715,9 @@ async fn page_resources(
         .await?;
     let database_config = &state.config.database;
     let categories = &database_config.resource_category_ordering;
-    // the resources that show up on the initials report
-    let needs_initials: HashSet<u32> = resources
+    let categories_with_initials: Vec<&String> = categories
         .iter()
-        .filter(|r| database_config.resource_needs_initials(r))
-        .map(|r| r.id)
-        .collect();
-    let categories_without_initials: Vec<&String> = categories
-        .iter()
-        .filter(|c| !database_config.category_needs_initials(c))
+        .filter(|c| database_config.category_needs_initials(c))
         .collect();
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("admin/resources.jinja")?;
@@ -738,8 +726,7 @@ async fn page_resources(
         flashed_messages,
         resources,
         categories,
-        needs_initials,
-        categories_without_initials,
+        categories_with_initials,
     })?;
     Ok(Html(rendered).into_response())
 }
@@ -821,6 +808,8 @@ async fn page_resource_initials(
         id: u32,
         name: &'a str,
         version_posted: DateTime<Utc>,
+        /// Set when the current version didn't need initialing again.
+        initials_since: Option<DateTime<Utc>>,
         initialed: Vec<ControllerEntry<'a>>,
         outstanding: Vec<ControllerEntry<'a>>,
     }
@@ -871,8 +860,8 @@ async fn page_resource_initials(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    // same categories and order as the Resources page, less the categories and
-    // resources that don't need initials; empty categories are skipped
+    // same categories and order as the Resources page, less the ones that don't need
+    // initials; empty categories are skipped
     let database_config = &state.config.database;
     let categories: Vec<(&str, Vec<&Resource>)> = database_config
         .resource_category_ordering
@@ -881,7 +870,7 @@ async fn page_resource_initials(
         .map(|category| {
             let in_category: Vec<&Resource> = resources
                 .iter()
-                .filter(|r| &r.category == category && !r.initials_not_needed)
+                .filter(|r| &r.category == category)
                 .sorted_by(|a, b| a.name.cmp(&b.name))
                 .collect();
             (category.as_str(), in_category)
@@ -902,7 +891,7 @@ async fn page_resource_initials(
     let status_of = |controller: &Controller, resource: &Resource| {
         InitialStatus::new(
             latest.get(&(controller.cid, resource.id)).copied(),
-            resource.updated,
+            resource.initials_required_since(),
         )
     };
 
@@ -927,6 +916,7 @@ async fn page_resource_initials(
                         id: resource.id,
                         name: &resource.name,
                         version_posted: resource.updated,
+                        initials_since: resource.initials_since,
                         initialed,
                         outstanding,
                     }
@@ -1038,10 +1028,6 @@ async fn post_new_resource(
             "link" => {
                 resource.link = Some(field.text().await?);
             }
-            // checkboxes are only submitted when checked
-            "initials_not_needed" => {
-                resource.initials_not_needed = true;
-            }
             _ => {}
         }
     }
@@ -1053,21 +1039,13 @@ async fn post_new_resource(
         .bind(resource.file_name)
         .bind(resource.link)
         .bind(resource.updated)
-        .bind(resource.initials_not_needed)
         .execute(&state.db)
         .await?;
     flashed_messages::push_flashed_message(session, MessageLevel::Info, "New resource created")
         .await?;
     let message = format!(
-        "{} created a new resource name: {}, category: {}{}",
-        user_info.cid,
-        resource.name,
-        resource.category,
-        if resource.initials_not_needed {
-            ", initials not needed"
-        } else {
-            ""
-        },
+        "{} created a new resource name: {}, category: {}",
+        user_info.cid, resource.name, resource.category,
     );
     record_log(message.clone(), &state.db, true).await?;
     post_audit(&state.config, message);
@@ -1078,7 +1056,8 @@ async fn post_new_resource(
 ///
 /// Uploading a new file (or changing a link resource's link) posts a new version
 /// of the resource and moves its `updated` date, which means that controllers'
-/// initials on it no longer cover it. Renaming or recategorizing doesn't.
+/// initials on it no longer cover it, unless staff tick "Read and initial not
+/// needed". Renaming or recategorizing doesn't post a new version.
 async fn api_edit_resource(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1139,7 +1118,6 @@ async fn api_edit_resource(
     };
     resource.name = name;
     resource.category = category;
-    resource.initials_not_needed = initials_not_needed;
 
     let mut new_version = false;
     if let Some((file_name, file_data)) = uploaded_file {
@@ -1157,7 +1135,15 @@ async fn api_edit_resource(
         resource.link = Some(link);
         new_version = true;
     }
+    // the box only matters when posting a new version: it keeps initials on earlier
+    // versions counting, while controllers who never initialed it still need to
+    let keep_initials = new_version && initials_not_needed;
     if new_version {
+        resource.initials_since = if keep_initials {
+            Some(resource.initials_required_since())
+        } else {
+            None
+        };
         resource.updated = Utc::now();
     }
 
@@ -1169,7 +1155,7 @@ async fn api_edit_resource(
         .bind(&resource.file_name)
         .bind(&resource.link)
         .bind(resource.updated)
-        .bind(resource.initials_not_needed)
+        .bind(resource.initials_since)
         .execute(&state.db)
         .await?;
 
@@ -1184,17 +1170,14 @@ async fn api_edit_resource(
 
     // record the update
     let update_message = format!(
-        "{} updated resource {} (name: {}, category: {}){}{}",
+        "{} updated resource {} (name: {}, category: {}){}",
         user_info.cid,
         resource.id,
         resource.name,
         resource.category,
-        if resource.initials_not_needed {
-            ", initials not needed"
-        } else {
-            ""
-        },
-        if new_version {
+        if keep_initials {
+            ", posting a new version that doesn't need initialing again"
+        } else if new_version {
             ", posting a new version"
         } else {
             ""
@@ -1202,7 +1185,13 @@ async fn api_edit_resource(
     );
     record_log(update_message.clone(), &state.db, true).await?;
     post_audit(&state.config, update_message);
-    let flash = if new_version && state.config.database.resource_needs_initials(&resource) {
+    let needs_initials = state
+        .config
+        .database
+        .category_needs_initials(&resource.category);
+    let flash = if new_version && needs_initials && keep_initials {
+        "New version posted. Controllers who initialed an earlier version don't need to initial it again."
+    } else if new_version && needs_initials {
         "New version posted. Controllers will need to initial it again."
     } else if new_version {
         "New version posted"
