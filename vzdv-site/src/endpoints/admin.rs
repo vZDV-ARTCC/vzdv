@@ -25,7 +25,13 @@ use rev_buf_reader::RevBufReader;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
-use std::{collections::HashMap, io::BufRead, path::Path as FilePath, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    io::BufRead,
+    path::Path as FilePath,
+    sync::Arc,
+    time::Instant,
+};
 use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
@@ -713,7 +719,18 @@ async fn page_resources(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    let categories = &state.config.database.resource_category_ordering;
+    let database_config = &state.config.database;
+    let categories = &database_config.resource_category_ordering;
+    // the resources that show up on the initials report
+    let needs_initials: HashSet<u32> = resources
+        .iter()
+        .filter(|r| database_config.resource_needs_initials(r))
+        .map(|r| r.id)
+        .collect();
+    let categories_without_initials: Vec<&String> = categories
+        .iter()
+        .filter(|c| !database_config.category_needs_initials(c))
+        .collect();
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("admin/resources.jinja")?;
     let rendered = template.render(context! {
@@ -721,6 +738,8 @@ async fn page_resources(
         flashed_messages,
         resources,
         categories,
+        needs_initials,
+        categories_without_initials,
     })?;
     Ok(Html(rendered).into_response())
 }
@@ -852,8 +871,8 @@ async fn page_resource_initials(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    // same categories and order as the Resources page, less the ones that don't need
-    // initials; empty categories are skipped
+    // same categories and order as the Resources page, less the categories and
+    // resources that don't need initials; empty categories are skipped
     let database_config = &state.config.database;
     let categories: Vec<(&str, Vec<&Resource>)> = database_config
         .resource_category_ordering
@@ -862,7 +881,7 @@ async fn page_resource_initials(
         .map(|category| {
             let in_category: Vec<&Resource> = resources
                 .iter()
-                .filter(|r| &r.category == category)
+                .filter(|r| &r.category == category && !r.initials_not_needed)
                 .sorted_by(|a, b| a.name.cmp(&b.name))
                 .collect();
             (category.as_str(), in_category)
@@ -1019,6 +1038,10 @@ async fn post_new_resource(
             "link" => {
                 resource.link = Some(field.text().await?);
             }
+            // checkboxes are only submitted when checked
+            "initials_not_needed" => {
+                resource.initials_not_needed = true;
+            }
             _ => {}
         }
     }
@@ -1030,13 +1053,21 @@ async fn post_new_resource(
         .bind(resource.file_name)
         .bind(resource.link)
         .bind(resource.updated)
+        .bind(resource.initials_not_needed)
         .execute(&state.db)
         .await?;
     flashed_messages::push_flashed_message(session, MessageLevel::Info, "New resource created")
         .await?;
     let message = format!(
-        "{} created a new resource name: {}, category: {}",
-        user_info.cid, resource.name, resource.category,
+        "{} created a new resource name: {}, category: {}{}",
+        user_info.cid,
+        resource.name,
+        resource.category,
+        if resource.initials_not_needed {
+            ", initials not needed"
+        } else {
+            ""
+        },
     );
     record_log(message.clone(), &state.db, true).await?;
     post_audit(&state.config, message);
@@ -1065,6 +1096,8 @@ async fn api_edit_resource(
     let mut category = String::new();
     let mut uploaded_file = None;
     let mut submitted_link = None;
+    // checkboxes are only submitted when checked
+    let mut initials_not_needed = false;
 
     // the form always submits both the file and link inputs; empty ones mean "unchanged"
     while let Some(field) = form.next_field().await? {
@@ -1089,6 +1122,7 @@ async fn api_edit_resource(
                     submitted_link = Some(link);
                 }
             }
+            "initials_not_needed" => initials_not_needed = true,
             _ => {}
         }
     }
@@ -1105,6 +1139,7 @@ async fn api_edit_resource(
     };
     resource.name = name;
     resource.category = category;
+    resource.initials_not_needed = initials_not_needed;
 
     let mut new_version = false;
     if let Some((file_name, file_data)) = uploaded_file {
@@ -1134,6 +1169,7 @@ async fn api_edit_resource(
         .bind(&resource.file_name)
         .bind(&resource.link)
         .bind(resource.updated)
+        .bind(resource.initials_not_needed)
         .execute(&state.db)
         .await?;
 
@@ -1148,11 +1184,16 @@ async fn api_edit_resource(
 
     // record the update
     let update_message = format!(
-        "{} updated resource {} (name: {}, category: {}){}",
+        "{} updated resource {} (name: {}, category: {}){}{}",
         user_info.cid,
         resource.id,
         resource.name,
         resource.category,
+        if resource.initials_not_needed {
+            ", initials not needed"
+        } else {
+            ""
+        },
         if new_version {
             ", posting a new version"
         } else {
@@ -1161,8 +1202,10 @@ async fn api_edit_resource(
     );
     record_log(update_message.clone(), &state.db, true).await?;
     post_audit(&state.config, update_message);
-    let flash = if new_version {
+    let flash = if new_version && state.config.database.resource_needs_initials(&resource) {
         "New version posted. Controllers will need to initial it again."
+    } else if new_version {
+        "New version posted"
     } else {
         "Resource updated"
     };

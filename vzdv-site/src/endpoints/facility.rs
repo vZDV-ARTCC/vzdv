@@ -494,7 +494,7 @@ async fn page_resources(
                 let database_config = &state.config.database;
                 resources
                     .iter()
-                    .filter(|r| database_config.category_needs_initials(&r.category))
+                    .filter(|r| database_config.resource_needs_initials(r))
                     .map(|r| {
                         let latest = latest.get(&(controller.cid, r.id)).copied();
                         (r.id, InitialStatus::new(latest, r.updated))
@@ -591,9 +591,9 @@ async fn post_page_resources_initial(
         .fetch_optional(&state.db)
         .await?;
     // resources in categories that aren't configured aren't shown on the page, and
-    // some listed categories don't need initials
+    // some categories and resources don't need initials
     let resource = match resource {
-        Some(r) if state.config.database.category_needs_initials(&r.category) => r,
+        Some(r) if state.config.database.resource_needs_initials(&r) => r,
         _ => {
             push_flashed_message(session, MessageLevel::Error, "Unknown resource").await?;
             return Ok(reload());

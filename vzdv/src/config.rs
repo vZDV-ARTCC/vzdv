@@ -1,3 +1,4 @@
+use crate::sql::Resource;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -45,6 +46,12 @@ impl ConfigDatabase {
                 .resource_categories_without_initials
                 .iter()
                 .any(|c| c == category)
+    }
+
+    /// Whether roster controllers need to initial this resource: its category needs
+    /// initials, and staff haven't marked it as not needing them.
+    pub fn resource_needs_initials(&self, resource: &Resource) -> bool {
+        !resource.initials_not_needed && self.category_needs_initials(&resource.category)
     }
 }
 
@@ -200,6 +207,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::ConfigDatabase;
+    use crate::sql::Resource;
 
     #[test]
     fn test_category_needs_initials() {
@@ -228,5 +236,17 @@ mod tests {
         assert!(config.category_needs_initials("SOP"));
         assert!(!config.category_needs_initials("LOA"));
         assert!(config.category_needs_initials("Misc"));
+
+        // staff can mark a single resource as not needing initials
+        let mut resource = Resource {
+            category: "SOP".to_string(),
+            ..Default::default()
+        };
+        assert!(config.resource_needs_initials(&resource));
+        resource.initials_not_needed = true;
+        assert!(!config.resource_needs_initials(&resource));
+        resource.initials_not_needed = false;
+        resource.category = "LOA".to_string();
+        assert!(!config.resource_needs_initials(&resource));
     }
 }

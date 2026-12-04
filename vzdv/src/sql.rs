@@ -85,6 +85,8 @@ pub struct Resource {
     pub file_name: Option<String>,
     pub link: Option<String>,
     pub updated: DateTime<Utc>,
+    /// Staff marked this resource as not needing controllers to read and initial it.
+    pub initials_not_needed: bool,
 }
 
 #[derive(Debug, FromRow, Serialize)]
@@ -316,7 +318,8 @@ CREATE TABLE resource (
     name TEXT NOT NULL,
     file_name TEXT,
     link TEXT,
-    updated TEXT NOT NULL
+    updated TEXT NOT NULL,
+    initials_not_needed INTEGER NOT NULL DEFAULT FALSE
 ) STRICT;
 
 CREATE TABLE visitor_request (
@@ -613,9 +616,8 @@ pub const GET_ALL_RESOURCES: &str = "SELECT * FROM resource";
 pub const GET_RESOURCE_BY_ID: &str = "SELECT * FROM resource WHERE id=$1";
 pub const GET_RESOURCE_BY_FILE_NAME: &str = "SELECT * FROM resource WHERE file_name=$1";
 pub const DELETE_RESOURCE_BY_ID: &str = "DELETE FROM resource WHERE id=$1";
-pub const CREATE_NEW_RESOURCE: &str = "INSERT INTO resource VALUES (NULL, $1, $2, $3, $4, $5)";
-pub const UPDATE_RESOURCE: &str =
-    "UPDATE resource SET category=$2, name=$3, file_name=$4, link=$5, updated=$6 WHERE id=$1";
+pub const CREATE_NEW_RESOURCE: &str = "INSERT INTO resource (category, name, file_name, link, updated, initials_not_needed) VALUES ($1, $2, $3, $4, $5, $6)";
+pub const UPDATE_RESOURCE: &str = "UPDATE resource SET category=$2, name=$3, file_name=$4, link=$5, updated=$6, initials_not_needed=$7 WHERE id=$1";
 
 pub const GET_VISITOR_REQUEST_BY_ID: &str = "SELECT * FROM visitor_request WHERE id=$1";
 pub const GET_ALL_VISITOR_REQUESTS: &str = "SELECT * FROM visitor_request";
