@@ -4,7 +4,8 @@
 
 {% block body %}
 
-<script defer src="/static/resources_admin_page.js"></script>
+{# bump the version when the script changes, so browsers don't use a stale copy #}
+<script defer src="/static/resources_admin_page.js?v=2"></script>
 
 <h2 class="pb-3">Manage Resources</h2>
 
@@ -35,9 +36,14 @@
             <a href="{{ resource.link }}" class="text-decoration-none" target="_blank">{{ resource.link }}</a>
           {% endif %}
         </td>
-        <td>{{ resource.updated|simple_date }}</td>
+        <td>
+          {{ resource.updated|simple_date }}
+          {% if resource.initials_since and resource.category in categories_with_initials %}
+            <div class="small text-body-secondary" title="This version was posted as not needing to be read and initialed again">Initials since {{ resource.initials_since|simple_date }} count</div>
+          {% endif %}
+        </td>
         <td class="text-center">
-          {% if resource.category in categories %}
+          {% if resource.category in categories_with_initials %}
             <a href="/admin/resource_initials?resource={{ resource.id }}#resource-{{ resource.id }}" class="btn btn-sm btn-info" title="See who has initialed this resource">
               <i class="bi bi-card-checklist"></i>
             </a>
@@ -173,6 +179,11 @@
           <div class="form-text">Changing the link posts a new version, and controllers will need to initial it again.</div>
         </div>
       </div>
+    </div>
+    <div class="mb-3 form-check">
+      <input type="checkbox" class="form-check-input" name="initials_not_needed" id="edit-resource-initials-not-needed">
+      <label class="form-check-label" for="edit-resource-initials-not-needed">Read and initial not needed</label>
+      <div class="form-text">Only applies when you post a new file or link. Controllers who initialed an earlier version won't need to initial this one. Anyone who hasn't initialed it yet still will.</div>
     </div>
     <div id="row">
       <div class="d-flex justify-content-between">
