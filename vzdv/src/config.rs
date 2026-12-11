@@ -25,6 +25,27 @@ pub struct Config {
 pub struct ConfigDatabase {
     pub file: String,
     pub resource_category_ordering: Vec<String>,
+    /// Resource categories that controllers don't need to read and initial.
+    #[serde(default = "default_resource_categories_without_initials")]
+    pub resource_categories_without_initials: Vec<String>,
+}
+
+fn default_resource_categories_without_initials() -> Vec<String> {
+    vec!["Misc".to_string()]
+}
+
+impl ConfigDatabase {
+    /// Whether roster controllers need to initial resources in this category: it's
+    /// listed on the Resources page and isn't exempt.
+    pub fn category_needs_initials(&self, category: &str) -> bool {
+        self.resource_category_ordering
+            .iter()
+            .any(|c| c == category)
+            && !self
+                .resource_categories_without_initials
+                .iter()
+                .any(|c| c == category)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -173,5 +194,39 @@ impl Config {
         let text = fs::read_to_string(path)?;
         let config: Config = toml::from_str(&text)?;
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ConfigDatabase;
+
+    #[test]
+    fn test_category_needs_initials() {
+        // older config files don't have the option; Misc is exempt by default
+        let config: ConfigDatabase = toml::from_str(
+            r#"
+            file = "./vzdv_data.sqlite"
+            resource_category_ordering = ["SOP", "LOA", "Misc"]
+            "#,
+        )
+        .unwrap();
+        assert!(config.category_needs_initials("SOP"));
+        assert!(config.category_needs_initials("LOA"));
+        assert!(!config.category_needs_initials("Misc"));
+        // not listed on the Resources page
+        assert!(!config.category_needs_initials("Other"));
+
+        let config: ConfigDatabase = toml::from_str(
+            r#"
+            file = "./vzdv_data.sqlite"
+            resource_category_ordering = ["SOP", "LOA", "Misc"]
+            resource_categories_without_initials = ["LOA"]
+            "#,
+        )
+        .unwrap();
+        assert!(config.category_needs_initials("SOP"));
+        assert!(!config.category_needs_initials("LOA"));
+        assert!(config.category_needs_initials("Misc"));
     }
 }

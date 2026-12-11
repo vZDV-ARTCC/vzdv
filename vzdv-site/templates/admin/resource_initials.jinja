@@ -20,7 +20,7 @@
 
 <p>
   Controllers on the roster initial each document on the <a href="/facility/resources" class="text-decoration-none">Resources</a> page
-  once they've read and understood it. Uploading a new version of a document (or changing a link) means everyone needs to initial it again.
+  once they've read and understood it. Uploading a new version of a document (or changing a link) means everyone needs to initial it again, unless it's posted with "Read and initial not needed" ticked.
 </p>
 
 {% if not groups %}
@@ -55,7 +55,9 @@
             </h3>
             <div id="resource-{{ resource.id }}-body" class="accordion-collapse collapse{% if expanded %} show{% endif %}">
               <div class="accordion-body">
-                <p class="small text-body-secondary">Current version posted {{ resource.version_posted|simple_date }}</p>
+                <p class="small text-body-secondary">
+                  Current version posted {{ resource.version_posted|simple_date }}{% if resource.initials_since %}, without needing to be initialed again: initials since {{ resource.initials_since|simple_date }} count{% endif %}
+                </p>
                 <div class="row">
                   <div class="col-md-6 mb-3">
                     <h6>Outstanding ({{ resource.outstanding|length }})</h6>
