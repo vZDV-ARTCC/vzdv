@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Redirect, Response},
 };
-use chrono::{NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use itertools::Itertools;
 use log::{error, info, warn};
 use mini_moka::sync::Cache;
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
+    collections::HashMap,
     sync::Arc,
     sync::{LazyLock, OnceLock},
     time::Instant,
@@ -29,9 +30,51 @@ use vzdv::{
     config::Config,
     controller_can_see,
     email::{self, send_mail},
-    sql::{self, Controller},
+    sql::{self, Controller, SopInitial},
     vatusa::VatusaError,
 };
+
+/// Where a roster controller stands on reading and initialing one resource.
+///
+/// A resource's `updated` date is when its current version was posted, so an
+/// initial only covers that version if it was made at or after that date.
+/// Earlier initials stay in the DB as history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", content = "date", rename_all = "lowercase")]
+pub enum InitialStatus {
+    /// Initialed the current version, on this date.
+    Current(DateTime<Utc>),
+    /// Last initialed an earlier version, on this date.
+    Outdated(DateTime<Utc>),
+    /// Has never initialed this document.
+    Missing,
+}
+
+impl InitialStatus {
+    pub fn new(latest_initial: Option<DateTime<Utc>>, version_posted: DateTime<Utc>) -> Self {
+        match latest_initial {
+            Some(date) if date >= version_posted => Self::Current(date),
+            Some(date) => Self::Outdated(date),
+            None => Self::Missing,
+        }
+    }
+
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current(_))
+    }
+}
+
+/// Most recent initial date for each `(cid, resource_id)` pair.
+pub fn latest_initials(initials: &[SopInitial]) -> HashMap<(u32, u32), DateTime<Utc>> {
+    let mut latest: HashMap<(u32, u32), DateTime<Utc>> = HashMap::new();
+    for initial in initials {
+        latest
+            .entry((initial.cid, initial.resource_id))
+            .and_modify(|date| *date = (*date).max(initial.created_date))
+            .or_insert(initial.created_date);
+    }
+    latest
+}
 
 /// Discord webhook for reporting errors.
 ///
@@ -500,7 +543,54 @@ pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{UserInfo, strip_some_tags};
+    use super::{InitialStatus, UserInfo, latest_initials, strip_some_tags};
+    use chrono::{DateTime, TimeZone, Utc};
+    use vzdv::sql::SopInitial;
+
+    fn day(d: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, d, 12, 0, 0).unwrap()
+    }
+
+    fn initial(cid: u32, resource_id: u32, created_date: DateTime<Utc>) -> SopInitial {
+        SopInitial {
+            id: 0,
+            cid,
+            resource_id,
+            created_date,
+        }
+    }
+
+    #[test]
+    fn test_initial_status() {
+        let posted = day(10);
+        assert_eq!(
+            InitialStatus::new(Some(day(12)), posted),
+            InitialStatus::Current(day(12))
+        );
+        assert_eq!(
+            InitialStatus::new(Some(posted), posted),
+            InitialStatus::Current(posted)
+        );
+        assert_eq!(
+            InitialStatus::new(Some(day(3)), posted),
+            InitialStatus::Outdated(day(3))
+        );
+        assert_eq!(InitialStatus::new(None, posted), InitialStatus::Missing);
+    }
+
+    #[test]
+    fn test_latest_initials() {
+        let latest = latest_initials(&[
+            initial(1, 5, day(12)),
+            initial(1, 5, day(2)),
+            initial(1, 6, day(4)),
+            initial(2, 5, day(7)),
+        ]);
+        assert_eq!(latest.len(), 3);
+        assert_eq!(latest[&(1, 5)], day(12));
+        assert_eq!(latest[&(1, 6)], day(4));
+        assert_eq!(latest[&(2, 5)], day(7));
+    }
 
     #[test]
     fn legacy_user_info_defaults_off_roster() {

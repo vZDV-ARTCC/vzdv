@@ -20,6 +20,11 @@
     />
     <link rel="icon" type="image/x-icon" href="/static/favicon.ico" />
     <link rel="stylesheet" href="/static/index.css">
+    {# the error page renders this layout without the site's functions #}
+    {% set holiday = active_holiday() if active_holiday is defined %}
+    {% if holiday %}
+      <link rel="stylesheet" href="/static/holiday/{{ holiday }}.css">
+    {% endif %}
     {% block extra_head %}{% endblock %}
     <title>{% block title %}vZDV{% endblock %}</title>
   </head>
@@ -104,6 +109,7 @@
                     <li><a href="/admin/off_roster_list" class="dropdown-item">Off-roster list</a></li>
                     <li><a href="/admin/solo_cert_list" class="dropdown-item">Solo certs</a></li>
                     <li><a href="/admin/no_show_list" class="dropdown-item">No shows</a></li>
+                    <li><a href="/admin/resource_initials" class="dropdown-item">Resource initials</a></li>
                     {% if user_info.is_named_staff %}
                       <li><a href="/admin/resources" class="dropdown-item">Manage resources</a></li>
                     {% endif %}

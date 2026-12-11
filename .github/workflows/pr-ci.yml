@@ -4,6 +4,8 @@ on:
   pull_request:
     branches:
       - master
+      - pre-release
+      - ids
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
