@@ -407,8 +407,7 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
-    /// The `[discord]` table of a config file. (The example files don't load
-    /// as a whole `Config`: they have no `[airspace_maps]` table.)
+    /// The `[discord]` table of a config file.
     fn discord_table(text: &str) -> ConfigDiscord {
         let table: toml::Table = toml::from_str(text).unwrap();
         table["discord"].clone().try_into().unwrap()
