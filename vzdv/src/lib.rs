@@ -27,6 +27,7 @@ pub mod db;
 pub mod email;
 pub mod ids;
 pub mod kden;
+pub mod ntml;
 pub mod splits;
 pub mod sql;
 pub mod vatsim;

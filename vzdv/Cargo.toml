@@ -30,3 +30,6 @@ fern = { version = "0.7.1", features = ["colored"] }
 humantime = "2.1.0"
 scraper = "0.23.1"
 thiserror = "2.0.18"
+
+[dev-dependencies]
+tokio = { version = "1.43.0", features = ["macros", "rt"] }

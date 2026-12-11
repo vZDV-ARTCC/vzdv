@@ -252,6 +252,22 @@ pub struct ControllerActivityManualAdjustment {
     pub seconds: i32,
 }
 
+/// A post in the channel that follows vATCSCC's #ntml, stored as received.
+/// It is parsed when read; see `crate::ntml`.
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct NtmlMessage {
+    /// The mirror post's Discord id.
+    pub message_id: String,
+    /// The original's Discord id in vATCSCC's server, if known.
+    pub source_message_id: Option<String>,
+    pub content: String,
+    /// When the mirror was posted.
+    pub posted_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    /// The mirror was deleted, or its original was.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
 /// Statements to create tables. Only ran when the DB file does not exist,
 /// so no migration or "IF NOT EXISTS" conditions need to be added.
 pub const CREATE_TABLES: &str = r#"
@@ -505,6 +521,16 @@ CREATE TABLE controller_activity_manual_adjustment (
     month TEXT NOT NULL,
     seconds INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE ntml_message (
+    message_id TEXT PRIMARY KEY NOT NULL,
+    source_message_id TEXT,
+    content TEXT NOT NULL,
+    posted_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+) STRICT;
+CREATE INDEX ntml_message_posted_at ON ntml_message (posted_at);
 "#;
 
 pub const UPSERT_USER_LOGIN: &str = "
@@ -797,3 +823,18 @@ pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1";
 pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT_FOR_MONTH: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1 AND month = $2";
+
+/// A message already stored is left alone; edits go through `UPDATE_NTML_MESSAGE_CONTENT`.
+pub const INSERT_NTML_MESSAGE: &str = "
+INSERT INTO ntml_message
+    (message_id, source_message_id, content, posted_at, edited_at)
+VALUES
+    ($1, $2, $3, $4, $5)
+ON CONFLICT(message_id) DO NOTHING";
+pub const UPDATE_NTML_MESSAGE_CONTENT: &str =
+    "UPDATE ntml_message SET content=$2, edited_at=$3 WHERE message_id=$1";
+/// Keeps the row and the first deletion time.
+pub const MARK_NTML_MESSAGE_DELETED: &str =
+    "UPDATE ntml_message SET deleted_at=COALESCE(deleted_at, $2) WHERE message_id=$1";
+pub const GET_NTML_MESSAGES_SINCE: &str =
+    "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";
