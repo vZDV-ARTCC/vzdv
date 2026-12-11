@@ -37,10 +37,10 @@
         </td>
         <td>{{ resource.updated|simple_date }}</td>
         <td class="text-center">
-          {% if resource.category == "SOPs" %}
-            <button class="btn btn-sm btn-info button-view-initials" title="Check initials from controllers" resource-id="{{ resource.id }}">
+          {% if resource.category in categories %}
+            <a href="/admin/resource_initials?resource={{ resource.id }}#resource-{{ resource.id }}" class="btn btn-sm btn-info" title="See who has initialed this resource">
               <i class="bi bi-card-checklist"></i>
-            </button>
+            </a>
           {% endif %}
           <button class="btn btn-sm btn-warning button-edit-resource" title="Edit this resource" resource-id="{{ resource.id }}">
             <i class="bi bi-pencil"></i>
@@ -134,16 +134,6 @@
   </div>
 </div>
 
-<dialog id="modalViewInitials">
-  <h2 class="pb-3">View initialled controllers</h2>
-  <div id="modalViewInitials-content"></div>
-  <div id="row">
-    <div class="d-flex justify-content-end">
-      <button class="btn btn-primary" role="button" id="btn-modal-view-initials-close">Close</button>
-    </div>
-  </div>
-</dialog>
-
 <dialog id="modalEditResource">
   <h2 class="pb-3">Edit resource</h2>
   <form action="/admin/resources/edit" method="POST" enctype="multipart/form-data">
@@ -171,6 +161,7 @@
         <div class="mb-3">
           <label for="file" class="form-label">File</label>
           <input type="file" name="file" class="form-control">
+          <div class="form-text">Leave empty to keep the current file. Uploading a file posts a new version, and controllers will need to initial it again.</div>
         </div>
       </div>
     </div>
@@ -179,6 +170,7 @@
         <div class="mb-3">
           <label for="link" class="form-label">Link</label>
           <input type="text" name="link" class="form-control">
+          <div class="form-text">Changing the link posts a new version, and controllers will need to initial it again.</div>
         </div>
       </div>
     </div>

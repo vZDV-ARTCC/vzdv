@@ -38,6 +38,7 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
@@ -101,6 +102,10 @@ user = ""
 password = ""
 from = ""
 reply_to = ""
+
+[airspace_maps]
+# CARTO basemap key used by the sector splits map; may be left empty.
+carto_key = ""
 
 [ids]
 # How to treat the JWT vATIS attaches to IDS updates: "off", "log" (accept but

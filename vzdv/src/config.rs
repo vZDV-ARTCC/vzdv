@@ -91,6 +91,17 @@ pub struct ConfigDiscord {
     pub owner_id: u64,
     pub solo_cert_expiration_channel: u64,
     pub streamers: Vec<String>,
+    /// The channel that follows vATCSCC's #ntml (the national traffic
+    /// management log), read for the IDS. 0 or absent turns it off.
+    #[serde(default)]
+    pub ntml_channel: u64,
+}
+
+impl ConfigDiscord {
+    /// The #ntml channel, if one is set.
+    pub fn ntml_channel_id(&self) -> Option<u64> {
+        (self.ntml_channel != 0).then_some(self.ntml_channel)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -332,7 +343,7 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::ConfigIDS;
+    use super::{ConfigDiscord, ConfigIDS};
 
     fn config(value: serde_json::Value) -> ConfigIDS {
         serde_json::from_value(value).unwrap()
@@ -394,5 +405,30 @@ mod tests {
             }
         }));
         assert!(config.validate().is_err());
+    }
+
+    /// The `[discord]` table of a config file.
+    fn discord_table(text: &str) -> ConfigDiscord {
+        let table: toml::Table = toml::from_str(text).unwrap();
+        table["discord"].clone().try_into().unwrap()
+    }
+
+    #[test]
+    fn example_configs_have_ntml_off() {
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("\nntml_channel = 0\n"), "{file}");
+            assert_eq!(discord_table(&text).ntml_channel_id(), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn ntml_channel_is_optional() {
+        let text = std::fs::read_to_string("../vzdv.empty.toml").unwrap();
+        let without = discord_table(&text.replace("ntml_channel = 0\n", ""));
+        assert_eq!(without.ntml_channel, 0);
+        assert_eq!(without.ntml_channel_id(), None);
+        let with = discord_table(&text.replace("ntml_channel = 0", "ntml_channel = 1234567890"));
+        assert_eq!(with.ntml_channel_id(), Some(1234567890));
     }
 }

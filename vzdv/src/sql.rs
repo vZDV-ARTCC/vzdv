@@ -128,6 +128,12 @@ pub struct EventRegistration {
     pub choice_2: u32,
     pub choice_3: u32,
     pub notes: Option<String>,
+    /// Set to a position category when the matching choice is "Any <category>"
+    pub choice_1_any: Option<String>,
+    pub choice_2_any: Option<String>,
+    pub choice_3_any: Option<String>,
+    /// When the controller removed themselves from the event, if they did.
+    pub withdrawn_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, FromRow, Serialize)]
@@ -252,6 +258,22 @@ pub struct ControllerActivityManualAdjustment {
     pub seconds: i32,
 }
 
+/// A post in the channel that follows vATCSCC's #ntml, stored as received.
+/// It is parsed when read; see `crate::ntml`.
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct NtmlMessage {
+    /// The mirror post's Discord id.
+    pub message_id: String,
+    /// The original's Discord id in vATCSCC's server, if known.
+    pub source_message_id: Option<String>,
+    pub content: String,
+    /// When the mirror was posted.
+    pub posted_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    /// The mirror was deleted, or its original was.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
 /// Statements to create tables. Only ran when the DB file does not exist,
 /// so no migration or "IF NOT EXISTS" conditions need to be added.
 pub const CREATE_TABLES: &str = r#"
@@ -358,6 +380,10 @@ CREATE TABLE event_registration (
     choice_2 INTEGER,
     choice_3 INTEGER,
     notes TEXT,
+    choice_1_any TEXT,
+    choice_2_any TEXT,
+    choice_3_any TEXT,
+    withdrawn_at TEXT,
 
     UNIQUE(event_id, cid),
     FOREIGN KEY (event_id) REFERENCES event(id),
@@ -505,6 +531,16 @@ CREATE TABLE controller_activity_manual_adjustment (
     month TEXT NOT NULL,
     seconds INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE ntml_message (
+    message_id TEXT PRIMARY KEY NOT NULL,
+    source_message_id TEXT,
+    content TEXT NOT NULL,
+    posted_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+) STRICT;
+CREATE INDEX ntml_message_posted_at ON ntml_message (posted_at);
 "#;
 
 pub const UPSERT_USER_LOGIN: &str = "
@@ -638,24 +674,31 @@ pub const UPDATE_EVENT_CIC_POSITION_CONTROLLER: &str =
 pub const DELETE_EVENT_CIC_POSITION: &str =
     "DELETE FROM event_cic_position WHERE event_id=$1 AND id=$2";
 pub const DELETE_EVENT_CIC_POSITIONS_FOR: &str = "DELETE FROM event_cic_position WHERE event_id=$1";
-pub const CLEAR_CID_FROM_EVENT_CIC_POSITIONS: &str =
-    "UPDATE event_cic_position SET cid=NULL WHERE event_id=$1 AND cid=$2";
 
+// Controllers who withdrew from an event keep their registration row with `withdrawn_at`
+// set; they don't count as registered, so only the staff sign-ups list includes them.
 pub const GET_EVENT_REGISTRATION_FOR: &str =
-    "SELECT * FROM event_registration WHERE event_id=$1 AND cid=$2";
-pub const GET_EVENT_REGISTRATIONS: &str = "SELECT * FROM event_registration WHERE event_id=$1";
-pub const DELETE_EVENT_REGISTRATION: &str = "DELETE FROM event_registration WHERE id=$1";
+    "SELECT * FROM event_registration WHERE event_id=$1 AND cid=$2 AND withdrawn_at IS NULL";
+pub const GET_EVENT_REGISTRATIONS: &str =
+    "SELECT * FROM event_registration WHERE event_id=$1 AND withdrawn_at IS NULL";
+pub const GET_EVENT_REGISTRATIONS_WITH_WITHDRAWN: &str =
+    "SELECT * FROM event_registration WHERE event_id=$1 ORDER BY withdrawn_at IS NOT NULL, id";
+pub const WITHDRAW_EVENT_REGISTRATION: &str = "UPDATE event_registration SET withdrawn_at=$3 WHERE event_id=$1 AND cid=$2 AND withdrawn_at IS NULL";
 pub const DELETE_EVENT_REGISTRATIONS_FOR: &str = "DELETE FROM event_registration WHERE event_id=$1";
 pub const UPSERT_EVENT_REGISTRATION: &str = "
 INSERT INTO event_registration
-    (event_id, cid, choice_1, choice_2, choice_3, notes)
+    (event_id, cid, choice_1, choice_2, choice_3, notes, choice_1_any, choice_2_any, choice_3_any)
 VALUES
-    ($1, $2, $3, $4, $5, $6)
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT DO UPDATE SET
     choice_1=$3,
     choice_2=$4,
     choice_3=$5,
-    notes=$6";
+    notes=$6,
+    choice_1_any=$7,
+    choice_2_any=$8,
+    choice_3_any=$9,
+    withdrawn_at=NULL";
 pub const CLEAR_REGISTRATIONS_FOR_POSITION_1: &str =
     "UPDATE event_registration SET choice_1=NULL WHERE choice_1=$1";
 pub const CLEAR_REGISTRATIONS_FOR_POSITION_2: &str =
@@ -669,8 +712,6 @@ pub const INSERT_EVENT_POSITION: &str =
 pub const DELETE_EVENT_POSITION: &str = "DELETE FROM event_position WHERE id=$1";
 pub const DELETE_EVENT_POSITIONS_FOR: &str = "DELETE FROM event_position WHERE event_id=$1";
 pub const UPDATE_EVENT_POSITION_CONTROLLER: &str = "UPDATE event_position SET cid=$2 WHERE id=$1";
-pub const CLEAR_CID_FROM_EVENT_POSITIONS: &str =
-    "UPDATE event_position SET cid=NULL WHERE event_id=$1 AND cid=$2";
 
 pub const GET_STAFF_NOTES_FOR: &str = "SELECT * FROM staff_note WHERE cid=$1";
 pub const GET_STAFF_NOTE: &str = "SELECT * FROM staff_note WHERE id=$1";
@@ -703,14 +744,13 @@ pub const DELETE_IPC_MESSAGE: &str = "DELETE FROM ipc WHERE uuid=$1";
 
 pub const GET_ALL_SOP_INITIALS: &str = "SELECT * FROM sop_initial";
 pub const GET_ALL_SOP_INITIALS_FOR_CID: &str = "SELECT * FROM sop_initial WHERE cid=$1";
-pub const GET_SOP_INITIALS_FOR_RESOURCE: &str = "SELECT * FROM sop_initial WHERE resource_id=$1";
+pub const GET_SOP_INITIALS_FOR_CID_AND_RESOURCE: &str =
+    "SELECT * FROM sop_initial WHERE cid=$1 AND resource_id=$2";
 pub const INSERT_SOP_INITIALS: &str = "INSERT INTO sop_initial VALUES (NULL, $1, $2, $3)";
 pub const DELETE_SOP_INITIALS_FOR_RESOURCE: &str = "DELETE FROM sop_initial WHERE resource_id=$1";
 
 pub const GET_ALL_SOP_ACCESS: &str = "SELECT * FROM sop_access";
 pub const GET_SOP_ACCESS_FOR_CID: &str = "SELECT * FROM sop_access WHERE cid=$1";
-pub const GET_SOP_ACCESS_FOR_CID_AND_RESOURCE: &str =
-    "SELECT * FROM sop_access WHERE cid=$1 AND resource_id=$2";
 pub const UPSERT_SOP_ACCESS: &str = "
 INSERT INTO sop_access
     (id, cid, resource_id, created_date)
@@ -797,3 +837,18 @@ pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1";
 pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT_FOR_MONTH: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1 AND month = $2";
+
+/// A message already stored is left alone; edits go through `UPDATE_NTML_MESSAGE_CONTENT`.
+pub const INSERT_NTML_MESSAGE: &str = "
+INSERT INTO ntml_message
+    (message_id, source_message_id, content, posted_at, edited_at)
+VALUES
+    ($1, $2, $3, $4, $5)
+ON CONFLICT(message_id) DO NOTHING";
+pub const UPDATE_NTML_MESSAGE_CONTENT: &str =
+    "UPDATE ntml_message SET content=$2, edited_at=$3 WHERE message_id=$1";
+/// Keeps the row and the first deletion time.
+pub const MARK_NTML_MESSAGE_DELETED: &str =
+    "UPDATE ntml_message SET deleted_at=COALESCE(deleted_at, $2) WHERE message_id=$1";
+pub const GET_NTML_MESSAGES_SINCE: &str =
+    "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";
