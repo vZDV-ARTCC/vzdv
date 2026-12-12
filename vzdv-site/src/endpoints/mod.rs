@@ -32,6 +32,7 @@ pub mod facility;
 pub mod homepage;
 pub mod ids;
 pub mod ids_lookup;
+pub mod ids_traffic;
 pub mod user;
 
 /// 404 not found page.

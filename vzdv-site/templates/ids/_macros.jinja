@@ -66,8 +66,9 @@
 {{ warning_alert(warning) }}
 {% endmacro %}
 
-{# Weather and chart lookups beside the main content. #}
-{% macro tools(charts_icao="") %}
+{# Weather and chart lookups beside the main content. With `autoload`, the
+   charts of `charts_icao` are looked up when the page loads. #}
+{% macro tools(charts_icao="", autoload=true) %}
 <aside id="ids-tools" class="vstack gap-4">
   <section>
     <h5>Weather</h5>
@@ -79,8 +80,9 @@
   </section>
   <section>
     <h5>Charts</h5>
-    <form id="ids-charts-form" class="input-group input-group-sm" hx-get="/ids/lookup/charts" hx-target="#ids-charts-result" hx-disabled-elt="find button"{% if charts_icao %} hx-trigger="submit, load"{% endif %}>
-      <input type="text" name="icao" value="{{ charts_icao }}" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for charts" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{3,4}" autocomplete="off" spellcheck="false">
+    <form id="ids-charts-form" class="input-group input-group-sm" hx-get="/ids/lookup/charts" hx-target="#ids-charts-result" hx-disabled-elt="find button"{% if charts_icao and autoload %} hx-trigger="submit, load"{% endif %}>
+      {#- the pattern lets the airport buttons look up a short identifier like "1"; typing one is still too short -#}
+      <input type="text" name="icao" value="{{ charts_icao }}" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for charts" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{1,4}" autocomplete="off" spellcheck="false">
       <button type="submit" class="btn btn-outline-secondary">Charts</button>
     </form>
     <div id="ids-charts-result" class="mt-2" aria-live="polite"></div>

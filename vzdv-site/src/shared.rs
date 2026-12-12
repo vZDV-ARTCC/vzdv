@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
     sync::{LazyLock, OnceLock},
     time::Instant,
@@ -25,6 +25,7 @@ use std::{
 use tower_sessions_sqlx_store::sqlx::SqlitePool;
 use vzdv::aviation::{AirportWeather, parse_metar};
 use vzdv::config::ConfigIDS;
+use vzdv::runways::AirportRunways;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     config::Config,
@@ -230,6 +231,8 @@ pub struct AppState {
     pub sectors_config: vzdv::splits::SectorsConfig,
     /// IDS config
     pub ids_config: ConfigIDS,
+    /// Runways of the config's airports, by config code; see `vzdv::runways`.
+    pub runways: BTreeMap<String, AirportRunways>,
     pub ids_cache: crate::endpoints::ids::IdsCache,
     /// Recent IDS weather and chart lookups
     pub ids_lookups: crate::endpoints::ids_lookup::LookupCache,

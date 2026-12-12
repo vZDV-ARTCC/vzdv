@@ -142,7 +142,8 @@ function airport(icao = "KDEN", changes = {}) {
     icao, dep_rwys: "25", arr_rwys: "26", dep_name: "WEST", arr_name: "WEST", dep_source: "atis",
     arr_source: "weather", match_icao: null, suggestion: null, is_split: true, atis_info: "DEP A 1453Z",
     conditions: "VFR", wind: "270@10", altimeter: "30.01", raw_metar: "KDEN 27010KT",
-    metar_parts: [{ text: "KDEN 27010KT", conditions: null }], issue: null,
+    metar_parts: [{ text: "KDEN 27010KT", conditions: null }], issue: null, towered: true, has_traffic: false,
+    estimate_note: null,
     ...changes,
   };
 }
@@ -561,4 +562,115 @@ test("successful server stale warnings remain visible and unchanged polls do not
   await polling.refresh();
   assert.equal(textWrites(page), writes);
   polling.stop();
+});
+
+const estimated = (icao, changes) => airport(icao, {
+  is_split: false, dep_rwys: "28", arr_rwys: "28", dep_name: null, arr_name: null, dep_source: null,
+  arr_source: null, atis_info: "—", towered: false, estimate_note: "Estimated from the wind", ...changes,
+});
+
+// DEN, COS and GXY have flight plans; FLY is still listed after its last one.
+function list(changes = {}) {
+  return [
+    airport("KDEN", { has_traffic: true }),
+    airport("KAPA"),
+    airport("KCOS", { has_traffic: true }),
+    estimated("KBKF", { towered: true }),
+    estimated("KFLY"),
+    estimated("KGXY", { has_traffic: true }),
+  ].map((row) => ({ ...row, ...changes[row.icao] }));
+}
+
+test("rows carry whether a flight plan touches them and whether they are towered", () => {
+  const page = fixture();
+  applySnapshot(page, snapshot(list()));
+  const rows = page.querySelector("#ids-airports-rows").children;
+  assert.deepEqual(rows.map((row) => [row.dataset.key, row.dataset.traffic, row.dataset.towered]), [
+    ["KDEN", "true", "true"], ["KAPA", "false", "true"], ["KCOS", "true", "true"],
+    ["KBKF", "false", "true"], ["KFLY", "false", "false"], ["KGXY", "true", "false"],
+  ]);
+  const gxy = rows[5];
+  assert.equal(field(gxy, "flow_name").textContent, "Estimated from the wind");
+  assert.equal(field(gxy, "flow_name").className, "text-muted fst-italic");
+  assert.equal(field(gxy, "dep_rwys").textContent, "28");
+  assert.equal(field(gxy, "dep_source").hidden, true);
+
+  // the next refresh moves the marks
+  applySnapshot(page, snapshot(list({ KGXY: { has_traffic: false, estimate_note: "No runway data", dep_rwys: "" } })));
+  assert.equal(gxy.dataset.traffic, "false");
+  assert.equal(field(gxy, "flow_name").textContent, "No runway data");
+  assert.equal(field(gxy, "dep_rwys").textContent, "—");
+  applySnapshot(page, snapshot([airport("KGXY", { is_split: false })]));
+  assert.equal(field(gxy, "flow_name").textContent, "WEST");
+  assert.equal(field(gxy, "flow_name").className, "");
+});
+
+// The page of an airport without a procedure.
+function estimatePage() {
+  const page = new Element();
+  page.dataset = { mode: "estimate", url: "/ids/KGXY/data", warning: "" };
+  for (const id of ["ids-status", "ids-warning", "ids-updated", "ids-est", "ids-est-rwy", "ids-est-wind",
+    "ids-est-basis", "ids-est-end", "ids-est-along", "ids-est-crosswind", "ids-est-heading", "ids-est-source",
+    "ids-est-none", "ids-conditions", "ids-weather", "ids-metar"]) {
+    page.appendChild(new Element({ id }));
+  }
+  return page;
+}
+
+function estimateSnapshot(changes = {}) {
+  return {
+    updated_at: "2026-12-12T18:00:00Z", warning: null,
+    estimate: {
+      icao: "KGXY", name: "GREELEY-WELD COUNTY", location: "GREELEY, CO", towered: false, has_traffic: true,
+      conditions: "VFR", wind: "280@15G22", altimeter: "30.01", raw_metar: "KGXY 121853Z 28015G22KT",
+      metar_parts: [{ text: "KGXY 121853Z 28015G22KT", conditions: null }],
+      estimate_note: "Estimated from the wind",
+      runway: {
+        runway: "28", wind: "280° at 15 kt", basis: "Most headwind", along: "Headwind 15 kt",
+        crosswind: "Crosswind 1 kt", heading: "285° true", heading_source: "Runway heading from OurAirports",
+      },
+      ...changes,
+    },
+  };
+}
+
+test("an airport without a procedure shows its runway estimate and weather, and updates them", () => {
+  const page = estimatePage();
+  const text = (id) => page.querySelector(`#ids-${id}`).textContent;
+  const hidden = (id) => page.querySelector(`#ids-${id}`).hidden;
+  applySnapshot(page, estimateSnapshot());
+  assert.equal(text("est-rwy"), "28");
+  assert.equal(text("est-wind"), "280° at 15 kt");
+  assert.equal(text("est-basis"), "Most headwind");
+  assert.equal(text("est-along"), "Headwind 15 kt");
+  assert.equal(text("est-crosswind"), "Crosswind 1 kt");
+  assert.equal(text("est-heading"), "285° true");
+  assert.equal(text("est-source"), "Runway heading from OurAirports");
+  assert.equal(hidden("est"), false);
+  assert.equal(hidden("est-end"), false);
+  assert.equal(hidden("est-none"), true);
+  assert.equal(text("weather"), "280@15G22 · 30.01");
+  assert.equal(text("conditions"), "VFR");
+  assert.equal(text("metar"), "KGXY 121853Z 28015G22KT");
+
+  // calm: a whole runway, without wind components
+  applySnapshot(page, estimateSnapshot({
+    runway: { runway: "17/35", wind: "Calm", basis: "Calm wind: the longest runway", along: null, crosswind: null,
+      heading: null, heading_source: null },
+  }));
+  assert.equal(text("est-rwy"), "17/35");
+  assert.equal(hidden("est-end"), true);
+
+  // no runway data
+  applySnapshot(page, estimateSnapshot({ runway: null, estimate_note: "No runway data", conditions: null, wind: null,
+    altimeter: null, raw_metar: null, metar_parts: [] }));
+  assert.equal(hidden("est"), true);
+  assert.equal(hidden("est-none"), false);
+  assert.equal(text("est-none"), "No runway data");
+  assert.equal(text("weather"), "No METAR");
+  assert.equal(hidden("metar"), true);
+
+  for (const bad of [{ runway: { runway: "28" } }, { estimate_note: null }, { towered: "no" }]) {
+    assert.throws(() => applySnapshot(page, estimateSnapshot(bad)), /Invalid IDS estimate/);
+  }
 });

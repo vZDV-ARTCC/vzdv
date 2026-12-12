@@ -1,7 +1,7 @@
 //! Weather and chart lookups for any airport, shown beside the IDS.
 
 use crate::{
-    endpoints::ids::{WeatherSummary, roster_access},
+    endpoints::ids::{WeatherSummary, ids_ident, roster_access},
     shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo},
 };
 use anyhow::bail;
@@ -76,6 +76,21 @@ fn normalize(input: &str) -> Option<String> {
     let ident = input.trim().to_uppercase();
     (ident.chars().all(|c| c.is_ascii_alphanumeric()) && (3..=4).contains(&ident.len()))
         .then_some(ident)
+}
+
+/// A looked-up identifier: a typed one, or the IDS identifier of a config
+/// airport, which the IDS's airport buttons send and can be shorter, like "1".
+fn identifier(state: &AppState, input: &str) -> Option<String> {
+    normalize(input).or_else(|| {
+        let ident = input.trim().to_uppercase();
+        let known = state
+            .config
+            .airports
+            .all
+            .iter()
+            .any(|airport| ids_ident(&airport.code) == ident);
+        known.then_some(ident)
+    })
 }
 
 /// Identifiers to try, in order: "DEN" is probably KDEN, but could be an FAA
@@ -158,7 +173,7 @@ async fn lookup_weather(
     if let Some(response) = denied(&session).await? {
         return Ok(response);
     }
-    let Some(ident) = normalize(&query.icao) else {
+    let Some(ident) = identifier(&state, &query.icao) else {
         return Ok(message(
             StatusCode::BAD_REQUEST,
             "Enter a 3 or 4 character airport identifier.",
@@ -220,7 +235,7 @@ async fn lookup_charts(
     if let Some(response) = denied(&session).await? {
         return Ok(response);
     }
-    let Some(ident) = normalize(&query.icao) else {
+    let Some(ident) = identifier(&state, &query.icao) else {
         return Ok(message(
             StatusCode::BAD_REQUEST,
             "Enter a 3 or 4 character airport identifier.",
@@ -436,6 +451,36 @@ mod tests {
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
             assert!(body_text(response).await.contains("airport identifier"));
         }
+    }
+
+    #[tokio::test]
+    async fn config_airports_are_looked_up_by_their_ids_identifier() {
+        let state = state().await;
+        let session = roster_session(&state).await;
+        // Limon's identifier is "1": too short to type, but its buttons look it up
+        assert_eq!(identifier(&state, " 1 ").as_deref(), Some("1"));
+        assert_eq!(identifier(&state, "kgxy").as_deref(), Some("KGXY"));
+        assert_eq!(identifier(&state, "1v6").as_deref(), Some("1V6"));
+        for typed in ["2", "KD", "", "K/EN"] {
+            assert_eq!(identifier(&state, typed), None, "{typed}");
+        }
+        let now = Utc::now();
+        state.ids_lookups.charts.insert(
+            "1".into(),
+            CachedCharts {
+                charts: None,
+                expires: now + TimeDelta::hours(1),
+            },
+        );
+        state.ids_lookups.weather.insert("1".into(), None);
+        let response = request(&state, &session, "/ids/lookup/charts?icao=1").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("No charts found for 1."));
+        let response = request(&state, &session, "/ids/lookup/weather?icao=1").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("No METAR for 1"));
+        let response = request(&state, &session, "/ids/lookup/charts?icao=2").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
