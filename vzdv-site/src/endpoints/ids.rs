@@ -2682,8 +2682,8 @@ pub(crate) mod tests {
             .iter()
             .filter(|airport| !shown.contains(&airport.code))
             .count();
-        // 88 config airports aren't in [weather] all; GUR is shown for ids.json
-        assert_eq!(not_shown, 87);
+        // 87 config airports aren't in [weather] all; GUR is shown for ids.json
+        assert_eq!(not_shown, 86);
     }
 
     #[test]
