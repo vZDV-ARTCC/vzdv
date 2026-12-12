@@ -749,6 +749,59 @@ mod tests {
         assert!(!bounds.is_within_bounds(180));
     }
 
+    // Variable (VRB) winds
+
+    /// A variable wind above calm takes KAPA's calm rule, not a north wind's.
+    #[test]
+    fn kapa_variable_wind_takes_calm_rule() {
+        let config = load_config();
+        let weather =
+            crate::aviation::parse_metar("KAPA 081853Z VRB05KT 10SM SCT055 16/02 A3027").unwrap();
+        let flow = resolve(&config, "KAPA", Some(&weather), &[]);
+        assert_eq!(flow.dep_name(), Some("SOUTH VMC"));
+    }
+
+    /// KDEN's rules all have a direction, so a variable wind above calm
+    /// matches none of them instead of a north wind's.
+    #[test]
+    fn kden_variable_wind_matches_no_rule() {
+        let config = load_config();
+        let weather =
+            crate::aviation::parse_metar("KDEN 041853Z VRB05KT 10SM FEW085 24/07 A3034").unwrap();
+        let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+        assert_eq!((flow.dep_name(), flow.arr_name()), (None, None));
+        assert_eq!(flow.issues, [NO_RULE]);
+    }
+
+    /// Calm winds, VRB at 3 kt or less included, still take KAPA's calm rule.
+    #[test]
+    fn kapa_calm_winds_unchanged() {
+        let config = load_config();
+        for wind in ["VRB02KT", "00000KT"] {
+            let metar = format!("KAPA 081853Z {wind} 10SM SCT055 16/02 A3027");
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let flow = resolve(&config, "KAPA", Some(&weather), &[]);
+            assert_eq!(flow.dep_name(), Some("SOUTH VMC"), "{metar}");
+        }
+    }
+
+    /// Calm winds, VRB at 3 kt or less included, still give KDEN its north
+    /// calm flow: their direction of 0 counts as 360.
+    #[test]
+    fn kden_calm_winds_unchanged() {
+        let config = load_config();
+        for wind in ["VRB02KT", "00000KT"] {
+            let metar = format!("KDEN 041853Z {wind} 10SM FEW085 24/07 A3034");
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+            assert_eq!(
+                (flow.dep_name(), flow.arr_name()),
+                (Some("NORTH CALM"), Some("NORTH CALM")),
+                "{metar}"
+            );
+        }
+    }
+
     // ASE Tests
 
     #[test]
