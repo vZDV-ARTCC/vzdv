@@ -55,7 +55,8 @@ pub struct AirportWeather {
     /// Feet, or [`NO_CEILING`]. `None` if the sky condition is missing or the
     /// lowest broken or overcast layer has no height.
     pub ceiling: Option<u16>,
-    /// Direction (0 if variable), speed and gust (0 if none).
+    /// Direction (0 if variable, see [`is_variable_wind`]), speed and gust
+    /// (0 if none).
     pub wind: Option<(u16, u8, u8)>,
     pub altimeter: Option<f32>,
     pub raw: String,
@@ -160,6 +161,13 @@ fn knots(text: &str) -> Option<u8> {
         return None;
     }
     Some(digits.parse::<u16>().ok()?.min(u8::MAX.into()) as u8)
+}
+
+/// Whether a wind from [`AirportWeather::wind`] is variable, like "VRB05KT".
+/// The parser gives a variable wind a direction of 0; calm ("00000KT") is
+/// (0, 0, 0), and a north wind is 360.
+pub fn is_variable_wind((direction, speed, gust): (u16, u8, u8)) -> bool {
+    direction == 0 && (speed > 0 || gust > 0)
 }
 
 /// Direction, speed and gust from a wind group like "22013G25KT" or "VRB04KT".

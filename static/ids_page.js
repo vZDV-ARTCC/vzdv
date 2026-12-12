@@ -82,6 +82,9 @@
   }
 
   function updateOverviewRow(row, data) {
+    // for the list's filter
+    row.dataset.traffic = String(data.has_traffic);
+    row.dataset.towered = String(data.towered);
     const link = field(row, "airport-link");
     setText(link, data.icao);
     setAttribute(link, "href", `/ids/${encodeURIComponent(data.icao)}`);
@@ -106,7 +109,9 @@
     setText(field(row, "dep_name"), data.is_split ? `DEP: ${data.dep_name || "—"}` : "");
     setText(field(row, "arr_name"), data.is_split ? `ARR: ${data.arr_name || "—"}` : "");
     setHidden(field(row, "flow_name"), data.is_split);
-    setText(field(row, "flow_name"), data.is_split ? "" : data.dep_name || "—");
+    // airports without a procedure say their runways are estimated from the wind
+    setText(field(row, "flow_name"), data.is_split ? "" : data.estimate_note || data.dep_name || "—");
+    setClass(field(row, "flow_name"), data.estimate_note ? "text-muted fst-italic" : "");
     setOptionalText(field(row, "suggestion"), data.suggestion && `Suggested: ${data.suggestion}`);
     setOptionalText(field(row, "issue"), data.issue);
 
@@ -150,10 +155,32 @@
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
     setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-bg-warning" : "badge text-bg-info");
     setOptionalText(element("issue"), detail.issue);
+    updateWeather(page, detail);
+  }
+
+  function updateWeather(page, detail) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
     updateConditions(element("conditions"), detail.conditions);
     setText(element("weather"), [detail.wind, detail.altimeter].filter(Boolean).join(" · ") || "No METAR");
     updateMetar(element("metar"), detail.metar_parts, "");
     setHidden(element("metar"), !detail.metar_parts.length);
+  }
+
+  // The page of an airport without a procedure: the runway the wind favors, and the weather.
+  function updateEstimate(page, estimate) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    const runway = estimate.runway;
+    setHidden(element("est"), !runway);
+    setText(element("est-rwy"), runway?.runway);
+    setText(element("est-wind"), runway?.wind);
+    setText(element("est-basis"), runway?.basis);
+    setHidden(element("est-end"), !runway?.along);
+    setText(element("est-along"), runway?.along);
+    setText(element("est-crosswind"), runway?.crosswind);
+    setText(element("est-heading"), runway?.heading);
+    setText(element("est-source"), runway?.heading_source);
+    setOptionalText(element("est-none"), runway ? "" : estimate.estimate_note);
+    updateWeather(page, estimate);
   }
 
   const isString = (value) => typeof value === "string";
@@ -165,7 +192,19 @@
   const FLOW_FIELDS = ["dep_name", "arr_name", "dep_source", "arr_source", "match_icao", "suggestion",
     "conditions", "wind", "altimeter", "raw_metar", "issue"];
   const SHAPES = {
-    airport: { strings: ["icao", "dep_rwys", "arr_rwys", "atis_info"], nullable: FLOW_FIELDS, booleans: ["is_split"], metar: ["metar_parts"] },
+    airport: {
+      strings: ["icao", "dep_rwys", "arr_rwys", "atis_info"],
+      nullable: [...FLOW_FIELDS, "estimate_note"],
+      booleans: ["is_split", "towered", "has_traffic"],
+      metar: ["metar_parts"],
+    },
+    estimate: {
+      strings: ["icao", "name", "location", "estimate_note"],
+      nullable: ["conditions", "wind", "altimeter", "raw_metar"],
+      booleans: ["towered", "has_traffic"],
+      metar: ["metar_parts"],
+    },
+    runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
     detail: { strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"], metar: ["metar_parts"] },
     dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
     arr: { strings: ["rwy"], arrays: ["gates"] },
@@ -192,6 +231,7 @@
       { name: "arr", rows: (data) => data.detail.arr_rows, key: "rwy", shape: SHAPES.arr, update: updateArrivalRow },
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
     ],
+    estimate: [],
   };
 
   function reconcileRows(body, rows, key, createRow, updateRow) {
@@ -219,6 +259,10 @@
     }
     if (mode === "airport" && !matchesShape(data.detail, SHAPES.detail)) {
       throw new Error("Invalid IDS detail");
+    }
+    if (mode === "estimate" && !(matchesShape(data.estimate, SHAPES.estimate) &&
+        (data.estimate.runway === null || matchesShape(data.estimate.runway, SHAPES.runway)))) {
+      throw new Error("Invalid IDS estimate");
     }
     for (const section of SECTIONS[mode]) {
       const rows = section.rows(data);
@@ -249,9 +293,83 @@
       if (empty) setHidden(empty, rows.length !== 0);
     }
     if (mode === "airport") updateDetailSummary(page, data.detail);
+    if (mode === "estimate") updateEstimate(page, data.estimate);
+    if (mode === "overview") applyFilters(page);
     const timestamp = page.querySelector("#ids-updated");
     setText(timestamp, zulu(data.updated_at));
     setAttribute(timestamp, "datetime", data.updated_at);
+  }
+
+  // The list's filter: a switch for airports with flight plans and a set of
+  // airports, combined. The choice is kept in this browser only.
+  const FILTER_STORAGE_KEY = "vzdv.ids.filter";
+
+  function filterControls(page) {
+    const filters = page.querySelector("#ids-filters");
+    const traffic = page.querySelector("#ids-filter-traffic");
+    const set = page.querySelector("#ids-filter-set");
+    if (!filters || !traffic || !set) return null;
+    let presets = {};
+    try {
+      presets = JSON.parse(filters.dataset.presets || "{}") || {};
+    } catch {
+      presets = {};
+    }
+    return { traffic, set, presets };
+  }
+
+  function rowShown(row, filter, presets) {
+    if (filter.traffic && row.dataset.traffic !== "true") return false;
+    if (filter.set === "towered") return row.dataset.towered === "true";
+    if (Object.hasOwn(presets, filter.set)) return presets[filter.set].includes(row.dataset.key);
+    return true;
+  }
+
+  // Hide the rows the filter leaves out, or say that it leaves out every one.
+  function applyFilters(page) {
+    const controls = filterControls(page);
+    const body = page.querySelector("#ids-airports-rows");
+    if (!controls || !body) return;
+    const filter = { traffic: controls.traffic.checked, set: controls.set.value };
+    let shown = 0;
+    for (const row of body.children) {
+      const show = rowShown(row, filter, controls.presets);
+      setHidden(row, !show);
+      if (show) shown++;
+    }
+    setHidden(page.querySelector("#ids-airports-table"), shown === 0);
+    setHidden(page.querySelector("#ids-filter-empty"), body.children.length === 0 || shown > 0);
+  }
+
+  function savedFilter(storage) {
+    try {
+      const saved = JSON.parse(storage.getItem(FILTER_STORAGE_KEY));
+      return { traffic: saved?.traffic === true, set: typeof saved?.set === "string" ? saved.set : "all" };
+    } catch {
+      return { traffic: false, set: "all" };
+    }
+  }
+
+  // Restore this browser's choice, apply it, and keep each change.
+  function setUpFilters(page, storage) {
+    const controls = filterControls(page);
+    if (!controls) return;
+    const saved = savedFilter(storage);
+    controls.traffic.checked = saved.traffic;
+    controls.set.value = saved.set;
+    // a choice no longer offered leaves nothing selected
+    if (controls.set.value !== saved.set) controls.set.value = "all";
+    const changed = () => {
+      try {
+        storage.setItem(FILTER_STORAGE_KEY, JSON.stringify({ traffic: controls.traffic.checked, set: controls.set.value }));
+      } catch {
+        // not kept, but still applied
+      }
+      applyFilters(page);
+    };
+    controls.traffic.addEventListener("change", changed);
+    controls.set.addEventListener("change", changed);
+    applyFilters(page);
   }
 
   function startPolling(page, environment = globalThis) {
@@ -344,9 +462,23 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL };
+    module.exports = {
+      setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY,
+    };
   } else {
     const page = document.querySelector("#ids-page");
-    if (page) startPolling(page);
+    if (page) {
+      if (page.dataset.mode === "overview") {
+        let storage = null;
+        try {
+          storage = window.localStorage;
+        } catch {
+          // storage blocked: the filter still works, it just isn't kept
+        }
+        setUpFilters(page, storage);
+      }
+      startPolling(page);
+    }
   }
 })();

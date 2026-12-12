@@ -5,7 +5,7 @@ use crate::{
     flights::get_relevant_flights,
     shared::{
         AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, get_all_weather,
-        is_user_member_of, record_log, reject_if_not_in,
+        is_user_member_of, record_log, reject_if_not_in, weather_page_airports,
     },
 };
 use axum::{
@@ -114,12 +114,15 @@ async fn page_weather(
         state.cache.invalidate(&cache_key);
     }
 
-    let weather = match get_all_weather(&state).await {
+    let mut weather = match get_all_weather(&state).await {
         Ok(weather) => weather,
         Err(_) => {
             return Err(AppError::HttpResponse("METAR API returned an error", 500));
         }
     };
+    // the request also has every config airport, for the IDS
+    let shown = weather_page_airports(&state);
+    weather.retain(|airport| shown.contains(&airport.name));
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("airspace/weather.jinja")?;
@@ -442,8 +445,15 @@ async fn page_denver_data(
     let metar = metar_resp.text().await?;
     let weather =
         parse_metar(&metar).map_err(|e| AppError::GenericFallback("parsing METAR for KDEN", e))?;
-    // the runway config and components need the wind
-    let runway_config = weather.wind.map(determine_runway_config);
+    // the runway config needs the wind and, as in the IDS, the flight rules
+    let runway_config = weather
+        .wind
+        .zip(weather.conditions)
+        .map(|(wind, conditions)| {
+            let config = determine_runway_config(wind);
+            let (departing, landing) = config.runways(conditions);
+            (config.name(), departing, landing)
+        });
     let real_world = get_real_world_kden_atis().await?;
     let wind_components = weather.wind.map(wind_components).unwrap_or_default();
     let runway_selection = fetch_runway_assignments()
@@ -476,9 +486,9 @@ async fn page_denver_data(
         user_info,
         weather,
         wind,
-        runway_config => runway_config.as_ref().map(|c| c.name()),
-        departing => runway_config.as_ref().map(|c| c.departing()),
-        landing => runway_config.as_ref().map(|c| c.landing()),
+        runway_config => runway_config.map(|c| c.0),
+        departing => runway_config.map(|c| c.1),
+        landing => runway_config.map(|c| c.2),
         wind_components,
         runway_selection,
         real_world,

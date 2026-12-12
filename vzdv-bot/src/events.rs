@@ -6,7 +6,7 @@ use twilight_gateway::Event;
 use twilight_http::Client;
 use vzdv::config::Config;
 
-use crate::tasks::roles::process_single_member;
+use crate::{ntml, tasks::roles::process_single_member};
 
 /// Handle gateway events.
 pub async fn handler(
@@ -15,6 +15,9 @@ pub async fn handler(
     config: &Arc<Config>,
     db: &Pool<Sqlite>,
 ) -> Result<()> {
+    // logs its own failures, so the handling below always runs
+    ntml::handle_event(raw_event, config.discord.ntml_channel_id(), http, db).await;
+
     if let Event::MemberAdd(event) = raw_event {
         /*
          * When a new member joins the guild, try to locate a controller by that Discord user ID

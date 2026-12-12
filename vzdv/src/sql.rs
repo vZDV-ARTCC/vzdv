@@ -861,8 +861,8 @@ VALUES
 ON CONFLICT(message_id) DO NOTHING";
 pub const UPDATE_NTML_MESSAGE_CONTENT: &str =
     "UPDATE ntml_message SET content=$2, edited_at=$3 WHERE message_id=$1";
-/// Keeps the row and the first deletion time.
+/// Keeps the row and the first deletion time; a second mark changes no row.
 pub const MARK_NTML_MESSAGE_DELETED: &str =
-    "UPDATE ntml_message SET deleted_at=COALESCE(deleted_at, $2) WHERE message_id=$1";
+    "UPDATE ntml_message SET deleted_at=$2 WHERE message_id=$1 AND deleted_at IS NULL";
 pub const GET_NTML_MESSAGES_SINCE: &str =
     "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";
