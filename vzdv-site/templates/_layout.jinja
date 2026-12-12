@@ -31,7 +31,7 @@
   <body style="background-color: #212529">
     {% block above_nav %}{% endblock %}
     <nav class="navbar navbar-expand-lg bg-body-tertiary shadow-sm mb-3">
-      <div class="container-md">
+      <div class="{% block nav_container_class %}container-md{% endblock %}">
         <a class="navbar-brand" href="/">vZDV</a>
         <button
           class="navbar-toggler"
@@ -69,6 +69,9 @@
                   <li><a class="dropdown-item" href="/airspace/weather">Weather</a></li>
                   <li><a class="dropdown-item" href="/airspace/splits">Sector Splits</a></li>
                   <li><a class="dropdown-item" href="/airspace/staffing_request">Staffing Request</a></li>
+                  {% if user_info and user_info.on_roster %}
+                    <li><a class="dropdown-item" href="/ids">IDS</a></li>
+                  {% endif %}
                   <li><hr class="dropdown-divider"></li>
                   <li>
                     <a href="https://www.simbrief.com" class="dropdown-item" target="_blank">SimBrief</a>
@@ -164,7 +167,7 @@
         {% endfor %}
       </div>
     {% endif %}
-    <div class="container" style="min-height: 85vh">{% block body %}{% endblock %}</div>
+    <div class="{% block container_class %}container{% endblock %}" style="min-height: 85vh">{% block body %}{% endblock %}</div>
 
     <div class="mt-5">
       <div class="container">

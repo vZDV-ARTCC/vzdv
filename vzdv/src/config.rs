@@ -1,9 +1,15 @@
 use anyhow::{Result, bail};
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
+
+use crate::ids::AirportProcedure;
 
 /// Default place to look for the config file.
 pub const DEFAULT_CONFIG_FILE_NAME: &str = "vzdv.toml";
+pub const DEFAULT_IDS_CONFIG_FILE_NAME: &str = "ids.json";
+/// Default place to look for the runway data; see [`crate::runways`].
+pub const DEFAULT_RUNWAYS_FILE_NAME: &str = "runways.json";
 
 /// App configuration.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -19,6 +25,8 @@ pub struct Config {
     pub discord: ConfigDiscord,
     pub email: ConfigEmail,
     pub airspace_maps: ConfigAirspaceMaps,
+    #[serde(default)]
+    pub ids: ConfigIdsOptions,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -107,6 +115,17 @@ pub struct ConfigDiscord {
     pub owner_id: u64,
     pub solo_cert_expiration_channel: u64,
     pub streamers: Vec<String>,
+    /// The channel that follows vATCSCC's #ntml (the national traffic
+    /// management log), read for the IDS. 0 or absent turns it off.
+    #[serde(default)]
+    pub ntml_channel: u64,
+}
+
+impl ConfigDiscord {
+    /// The #ntml channel, if one is set.
+    pub fn ntml_channel_id(&self) -> Option<u64> {
+        (self.ntml_channel != 0).then_some(self.ntml_channel)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -185,6 +204,182 @@ pub struct ConfigAirspaceMaps {
     pub carto_key: String,
 }
 
+/// Site-side IDS options from the main config file. The airport procedures
+/// themselves live in the IDS config file; see [`ConfigIDS`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConfigIdsOptions {
+    #[serde(default)]
+    pub vatis_jwt: VatisJwtMode,
+    /// How many minutes an airport without an IDS procedure stays on the IDS
+    /// list after the last flight plan or prefile to or from it.
+    #[serde(default = "default_traffic_linger_minutes")]
+    pub traffic_linger_minutes: u32,
+}
+
+/// Default for [`ConfigIdsOptions::traffic_linger_minutes`].
+pub const DEFAULT_TRAFFIC_LINGER_MINUTES: u32 = 30;
+
+fn default_traffic_linger_minutes() -> u32 {
+    DEFAULT_TRAFFIC_LINGER_MINUTES
+}
+
+impl Default for ConfigIdsOptions {
+    fn default() -> Self {
+        Self {
+            vatis_jwt: VatisJwtMode::default(),
+            traffic_linger_minutes: DEFAULT_TRAFFIC_LINGER_MINUTES,
+        }
+    }
+}
+
+impl ConfigIdsOptions {
+    /// [`Self::traffic_linger_minutes`] as a duration.
+    pub fn traffic_linger(&self) -> TimeDelta {
+        TimeDelta::minutes(i64::from(self.traffic_linger_minutes))
+    }
+}
+
+/// How strictly to check the JWT that vATIS attaches to IDS updates.
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VatisJwtMode {
+    /// Don't check tokens.
+    Off,
+    /// Check tokens and log failures, but still accept the update.
+    #[default]
+    Log,
+    /// Reject updates without a valid token.
+    Enforce,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ConfigIDS(pub HashMap<String, AirportProcedure>);
+
+impl ConfigIDS {
+    /// Read the JSON file at the given path and load into the app's configuration file.
+    pub fn load_from_disk(path: &Path) -> Result<Self> {
+        if !Path::new(path).exists() {
+            bail!("Config file \"{}\" not found", path.display());
+        }
+        let text = fs::read_to_string(path)?;
+        let config: ConfigIDS = serde_json::from_str(&text)?;
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        for (icao, entry) in self.0.iter() {
+            match entry {
+                AirportProcedure::Combined(proc) => {
+                    // Check that all flow keys match their name field
+                    if let Some((bad_flow_name, bad_flow)) =
+                        proc.flows.iter().find(|f| *f.0 != f.1.name)
+                    {
+                        bail!(
+                            "{bad_flow_name} flow name ({}) does not match for {icao}",
+                            bad_flow.name
+                        )
+                    }
+                    // Check that every rule mentions a flow present in `flows`
+                    if let Some(bad_rule) = proc
+                        .rules
+                        .iter()
+                        .find(|r| !proc.flows.contains_key(&r.use_flow))
+                    {
+                        bail!(
+                            "Rule in {icao} references a flow that is not present in flows field! Rule: {bad_rule:?}"
+                        )
+                    }
+                    if let Some(try_match) = &proc.try_match {
+                        let Some(reference) = self.0.get(&try_match.icao) else {
+                            bail!(
+                                "tryMatch in {icao} references airport {} that is not configured",
+                                try_match.icao
+                            )
+                        };
+                        if matches!(
+                            reference,
+                            AirportProcedure::Combined(reference) if reference.try_match.is_some()
+                        ) {
+                            bail!(
+                                "tryMatch in {icao} references {}, which also has tryMatch configured",
+                                try_match.icao
+                            )
+                        }
+                        for (reference_flow, flows) in &try_match.match_flows {
+                            let reference_has_flow = match reference {
+                                AirportProcedure::Combined(reference) => {
+                                    reference.flows.contains_key(reference_flow)
+                                }
+                                AirportProcedure::Split(reference) => {
+                                    reference.dep_flows.contains_key(reference_flow)
+                                }
+                            };
+                            if !reference_has_flow {
+                                bail!(
+                                    "tryMatch in {icao} maps {}'s flow '{reference_flow}', which {} does not have",
+                                    try_match.icao,
+                                    try_match.icao
+                                )
+                            }
+                            for flow in [&flows.vmc, &flows.imc] {
+                                if !proc.flows.contains_key(flow) {
+                                    bail!(
+                                        "tryMatch in {icao} maps {reference_flow} to local flow '{flow}' that is not configured"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                AirportProcedure::Split(proc) => {
+                    // Check that every departure flow only uses defined corridors
+                    for (flow_name, flow) in &proc.dep_flows {
+                        if let Some(corridor) = flow
+                            .rwys
+                            .values()
+                            .flatten()
+                            .find(|corridor| !proc.dep_corridors.contains_key(*corridor))
+                        {
+                            bail!(
+                                "Dep flow '{flow_name}' in {icao} uses corridor '{corridor}' not present in depCorridors"
+                            )
+                        }
+                    }
+                    // Check that every rule references valid dep and arr flows
+                    for rule in &proc.rules {
+                        if !proc.dep_flows.contains_key(&rule.use_dep_flow) {
+                            bail!(
+                                "Rule in {icao} references dep flow '{}' not present in depFlows! Rule: {rule:?}",
+                                rule.use_dep_flow
+                            )
+                        }
+                        if !proc.arr_flows.contains_key(&rule.use_arr_flow) {
+                            bail!(
+                                "Rule in {icao} references arr flow '{}' not present in arrFlows! Rule: {rule:?}",
+                                rule.use_arr_flow
+                            )
+                        }
+                    }
+                }
+            }
+            for (direction_bounds, speed_bounds) in entry.rule_bounds() {
+                if let Some(bounds) = direction_bounds
+                    && (bounds.wind_from > 360 || bounds.wind_to > 360)
+                {
+                    bail!("Rule in {icao} has a wind direction over 360: {bounds:?}")
+                }
+                if let Some(bounds) = speed_bounds
+                    && bounds.min_kts > bounds.max_kts
+                {
+                    bail!("Rule in {icao} has minKts above maxKts: {bounds:?}")
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
 impl Config {
     /// Read the TOML file at the given path and load into the app's configuration file.
     pub fn load_from_disk(path: &Path) -> Result<Self> {
@@ -199,7 +394,120 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::ConfigDatabase;
+    use super::{ConfigDatabase, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use chrono::TimeDelta;
+
+    fn config(value: serde_json::Value) -> ConfigIDS {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn shipped_ids_config_is_valid() {
+        let text = std::fs::read_to_string("../ids.json").unwrap();
+        let config: ConfigIDS = serde_json::from_str(&text).unwrap();
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_departure_corridor() {
+        let config = config(serde_json::json!({
+            "KDEN": {
+                "type": "split",
+                "depCorridors": { "N": { "direction": "NORTH", "gates": [] } },
+                "depFlows": { "NORTH": { "rwys": { "34L": ["N", "E"] } } },
+                "arrFlows": {},
+                "rules": []
+            }
+        }));
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("corridor 'E'"), "{err}");
+    }
+
+    #[test]
+    fn rejects_try_match_of_missing_reference_flow() {
+        let config = config(serde_json::json!({
+            "KDEN": {
+                "type": "split",
+                "depCorridors": {},
+                "depFlows": { "NORTH": { "rwys": {} } },
+                "arrFlows": {},
+                "rules": []
+            },
+            "KAPA": {
+                "type": "combined",
+                "flows": { "N": { "name": "N", "depRwys": [], "arrRwys": [] } },
+                "rules": [],
+                "tryMatch": {
+                    "icao": "KDEN",
+                    "matchFlows": { "SOUTH": { "vmc": "N", "imc": "N" } }
+                }
+            }
+        }));
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("'SOUTH'"), "{err}");
+    }
+
+    #[test]
+    fn rejects_inverted_speed_bounds() {
+        let config = config(serde_json::json!({
+            "KAPA": {
+                "type": "combined",
+                "flows": { "N": { "name": "N", "depRwys": [], "arrRwys": [] } },
+                "rules": [{ "conds": ["VFR"], "useFlow": "N", "speedBounds": { "minKts": 10, "maxKts": 5 } }]
+            }
+        }));
+        assert!(config.validate().is_err());
+    }
+
+    /// The `[discord]` table of a config file.
+    fn discord_table(text: &str) -> ConfigDiscord {
+        let table: toml::Table = toml::from_str(text).unwrap();
+        table["discord"].clone().try_into().unwrap()
+    }
+
+    #[test]
+    fn example_configs_have_ntml_off() {
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("\nntml_channel = 0\n"), "{file}");
+            assert_eq!(discord_table(&text).ntml_channel_id(), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn ntml_channel_is_optional() {
+        let text = std::fs::read_to_string("../vzdv.empty.toml").unwrap();
+        let without = discord_table(&text.replace("ntml_channel = 0\n", ""));
+        assert_eq!(without.ntml_channel, 0);
+        assert_eq!(without.ntml_channel_id(), None);
+        let with = discord_table(&text.replace("ntml_channel = 0", "ntml_channel = 1234567890"));
+        assert_eq!(with.ntml_channel_id(), Some(1234567890));
+    }
+
+    /// The `[ids]` table of a config file.
+    fn ids_table(text: &str) -> ConfigIdsOptions {
+        let table: toml::Table = toml::from_str(text).unwrap();
+        table["ids"].clone().try_into().unwrap()
+    }
+
+    #[test]
+    fn traffic_linger_is_30_minutes_unless_set() {
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("\ntraffic_linger_minutes = 30\n"), "{file}");
+            assert_eq!(ids_table(&text).traffic_linger_minutes, 30, "{file}");
+        }
+        // config files from before the option still load
+        let text = std::fs::read_to_string("../vzdv.empty.toml").unwrap();
+        let without = ids_table(&text.replace("traffic_linger_minutes = 30\n", ""));
+        assert_eq!(without.traffic_linger(), TimeDelta::minutes(30));
+        let without: ConfigIdsOptions = toml::from_str("").unwrap();
+        assert_eq!(without.traffic_linger_minutes, 30);
+        assert_eq!(ConfigIdsOptions::default().traffic_linger_minutes, 30);
+        let with =
+            ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
+        assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
+    }
 
     #[test]
     fn test_category_needs_initials() {

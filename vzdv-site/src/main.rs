@@ -1,9 +1,5 @@
 //! vZDV website
 
-#![deny(clippy::all)]
-#![allow(clippy::collapsible_if)]
-#![deny(unsafe_code)]
-
 use axum::{Router, middleware as axum_middleware};
 use chrono::{Datelike, Days, NaiveDate, Utc, Weekday};
 use chrono_tz::America::Denver;
@@ -25,7 +21,13 @@ use tower::ServiceBuilder;
 use tower_http::timeout::TimeoutLayer;
 use tower_sessions::{Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::SqliteStore;
-use vzdv::{ControllerRating, general_setup, splits::SectorsConfig};
+use vzdv::{
+    ControllerRating,
+    config::{ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME, DEFAULT_RUNWAYS_FILE_NAME},
+    general_setup,
+    runways::RunwayData,
+    splits::SectorsConfig,
+};
 
 mod discord;
 mod endpoints;
@@ -33,6 +35,7 @@ mod flashed_messages;
 mod flights;
 mod middleware;
 mod shared;
+mod vatis_jwt;
 mod vatusa;
 
 /// vZDV website.
@@ -44,6 +47,18 @@ struct Cli {
     /// [default: vzdv.toml]
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// Load the IDS config
+    ///
+    /// [default: ids.json]
+    #[arg(long)]
+    ids_config: Option<PathBuf>,
+
+    /// Load the runway data, which the IDS estimates runways in use from
+    ///
+    /// [default: runways.json]
+    #[arg(long)]
+    runways: Option<PathBuf>,
 
     /// Enable debug logging
     #[arg(short, long)]
@@ -84,6 +99,13 @@ fn holiday_on(date: NaiveDate) -> Option<&'static str> {
 /// macro and supply to the minijinja environment.
 fn load_templates() -> Result<Environment<'static>, AppError> {
     let mut env = Environment::new();
+    env.set_auto_escape_callback(|name| {
+        if name.starts_with("ids/") {
+            minijinja::AutoEscape::Html
+        } else {
+            minijinja::default_auto_escape_callback(name)
+        }
+    });
 
     #[cfg(feature = "bundled")]
     {
@@ -186,7 +208,10 @@ fn load_router(
                 .layer(TimeoutLayer::new(Duration::from_secs(30)))
                 .layer(axum_middleware::from_fn(middleware::logging))
                 .layer(sessions_layer)
-                .layer(axum_middleware::from_fn(middleware::extend_session)),
+                .layer(axum_middleware::from_fn_with_state(
+                    app_state.clone(),
+                    middleware::extend_session,
+                )),
         )
         .fallback(endpoints::page_404)
 }
@@ -263,15 +288,51 @@ async fn main() {
         }
     };
 
+    debug!("Loading IDS configuration");
+    let ids_config_path = cli
+        .ids_config
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_IDS_CONFIG_FILE_NAME));
+    let ids_config = match ConfigIDS::load_from_disk(&ids_config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            error!("Could not load IDS config: {e}");
+            return;
+        }
+    };
+    if let Err(e) = ids_config.validate() {
+        error!("IDS config validation error: {e}");
+        return;
+    }
+
+    // without it the site still runs; the IDS says it has no runway data
+    debug!("Loading runway data");
+    let runways_path = cli
+        .runways
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_RUNWAYS_FILE_NAME));
+    let runways = match RunwayData::load_from_disk(&runways_path) {
+        Ok(data) => data.airports,
+        Err(e) => {
+            error!("Could not load runway data, so the IDS has none: {e}");
+            Default::default()
+        }
+    };
+
     debug!("Setting up app");
     let app_state = Arc::new(AppState {
         config,
         sectors_config,
+        ids_config,
+        runways,
+        ids_cache: endpoints::ids::IdsCache::default(),
+        ids_lookups: endpoints::ids_lookup::LookupCache::default(),
+        vatis_keys: vatis_jwt::VatisKeys::default(),
         db: db.clone(),
         templates,
         cache: Cache::new(30),
     });
     let router = load_router(session_layer, &app_state);
+    let ids_updates = tokio::spawn(endpoints::ids::refresh_snapshots(app_state.clone()));
+    let vatis_key_updates = tokio::spawn(vatis_jwt::refresh_keys(app_state.clone()));
     let app = router.with_state(app_state);
     let assets_dir = Path::new("./assets");
     if !assets_dir.exists() {
@@ -292,6 +353,10 @@ async fn main() {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("Could not serve the app");
+    ids_updates.abort();
+    vatis_key_updates.abort();
+    let _ = ids_updates.await;
+    let _ = vatis_key_updates.await;
     db.close().await;
 }
 

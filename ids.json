@@ -1,0 +1,1623 @@
+{
+  "KDEN": {
+    "type": "split",
+    "depCorridors": {
+      "EEONS": {
+        "direction": "East",
+        "gates": ["EEONS", "HCT", "AKO", "ASHBY"]
+      },
+      "EMMYS": {
+        "direction": "East",
+        "gates": ["EMMYS", "MCK", "BELKE"]
+      },
+      "EXTAN": {
+        "direction": "East",
+        "gates": ["EXTAN", "GLD", "TXC", "CABET"]
+      },
+      "EPKEE": {
+        "direction": "East",
+        "gates": ["EPKEE", "GCK", "WEEDS"]
+      },
+      "SMMUR": {
+        "direction": "South",
+        "gates": ["SMMUR", "ALS"]
+      },
+      "SUDDZ": {
+        "direction": "South",
+        "gates": ["SUDDZ"]
+      },
+      "SABTH": {
+        "direction": "South",
+        "gates": ["SABTH"]
+      },
+      "SLEEK": {
+        "direction": "South",
+        "gates": ["SLEEK", "V389", "COS", "PUB"]
+      },
+      "ZIMMR": {
+        "direction": "West",
+        "gates": ["ZIMMR", "EKR", "RLG"]
+      },
+      "COORZ": {
+        "direction": "West",
+        "gates": ["COORZ", "OAL", "TRUEL", "VOAXA"]
+      },
+      "CONNR": {
+        "direction": "West",
+        "gates": ["CONNR", "DBL"]
+      },
+      "BAYLR": {
+        "direction": "West",
+        "gates": ["BAYLR", "BOBBA", "DVC", "HBU", "MTJ"]
+      },
+      "DDRTH": {
+        "direction": "North",
+        "gates": ["DDRTH", "LAR", "MBW", "NATTI"]
+      },
+      "XXWNG": {
+        "direction": "North",
+        "gates": ["XXWNG", "CYS"]
+      },
+      "HHOTH": {
+        "direction": "North",
+        "gates": ["HHOTH", "RAP", "GLL"]
+      },
+      "CHUWY": {
+        "direction": "North",
+        "gates": ["CHUWY", "HANKI", "BFF"]
+      }
+    },
+    "depFlows": {
+      "NORTH CALM": {
+        "rwys": {
+          "8": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK"],
+          "25": ["ZIMMR", "COORZ", "CONNR", "BAYLR", "SMMUR", "SUDDZ"],
+          "34L": ["DDRTH", "XXWNG", "HHOTH", "CHUWY"]
+        }
+      },
+      "SOUTH CALM": {
+        "rwys": {
+          "8": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "HHOTH", "CHUWY"],
+          "25": ["ZIMMR", "COORZ", "CONNR", "BAYLR", "DDRTH", "XXWNG"],
+          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK"]
+        }
+      },
+      "NORTH EAST": {
+        "rwys": {
+          "8": [
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK"
+          ],
+          "34L": [
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY",
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR"
+          ]
+        }
+      },
+      "NORTH WEST": {
+        "rwys": {
+          "25": [
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR",
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK"
+          ],
+          "34L": [
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY",
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE"
+          ]
+        }
+      },
+      "SOUTH EAST": {
+        "rwys": {
+          "8": [
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY"
+          ],
+          "17L": [
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK",
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR"
+          ]
+        }
+      },
+      "SOUTH WEST (VMC)": {
+        "rwys": {
+          "25": ["DDRTH", "XXWNG", "HHOTH", "CHUWY", "ZIMMR", "COORZ", "CONNR"],
+          "17L": ["EEONS", "EMMYS", "EXTAN", "EPKEE"],
+          "17R": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "BAYLR"]
+        }
+      },
+      "SOUTH WEST (IMC)": {
+        "rwys": {
+          "25": [
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR",
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY"
+          ],
+          "16L": [
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK"
+          ]
+        }
+      },
+      "NORTH ALL": {
+        "rwys": {
+          "34L": [
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR",
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY",
+            "SMMUR",
+            "SUDDZ"
+          ],
+          "34R": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK"]
+        }
+      },
+      "SOUTH ALL": {
+        "rwys": {
+          "16L": ["ZIMMR", "COORZ", "CONNR", "BAYLR", "DDRTH", "XXWNG"],
+          "17L": [
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK",
+            "HHOTH",
+            "CHUWY",
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE"
+          ]
+        }
+      },
+      "EAST ALL": {
+        "rwys": {
+          "8": [
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY",
+            "ZIMMR",
+            "COORZ",
+            "CONNR",
+            "BAYLR",
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK"
+          ]
+        }
+      },
+      "WEST ALL": {
+        "rwys": {
+          "25": [
+            "BAYLR",
+            "COORZ",
+            "CONNR",
+            "ZIMMR",
+            "SMMUR",
+            "SUDDZ",
+            "SABTH",
+            "SLEEK",
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "DDRTH",
+            "XXWNG",
+            "HHOTH",
+            "CHUWY"
+          ]
+        }
+      },
+      "HONEY BADGER (ARR)": {
+        "rwys": {
+          "8": [
+            "EEONS",
+            "EMMYS",
+            "EXTAN",
+            "EPKEE",
+            "HHOTH",
+            "CHUWY",
+            "SABTH",
+            "SLEEK"
+          ],
+          "25": [
+            "BAYLR",
+            "COORZ",
+            "CONNR",
+            "ZIMMR",
+            "DDRTH",
+            "XXWNG",
+            "SMMUR",
+            "SUDDZ"
+          ]
+        }
+      },
+      "HONEY BADGER (DEP)": {
+        "rwys": {
+          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "EXTAN", "EPKEE"],
+          "17R": ["BAYLR", "CONNR"],
+          "34L": ["DDRTH", "XXWNG", "HHOTH", "CHUWY", "ZIMMR", "COORZ"],
+          "34R": ["EEONS", "EMMYS"]
+        }
+      }
+    },
+    "arrFlows": {
+      "SOUTH CALM": {
+        "rwys": {
+          "16L": [],
+          "16R": [],
+          "17R": []
+        }
+      },
+      "NORTH CALM": {
+        "rwys": {
+          "34R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "SOUTH IMC": {
+        "rwys": {
+          "16R": [],
+          "17L": [],
+          "17R": []
+        }
+      },
+      "NORTH IMC": {
+        "rwys": {
+          "34R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "SOUTH EAST": {
+        "rwys": {
+          "7": [],
+          "16L": [],
+          "16R": [],
+          "17R": []
+        }
+      },
+
+      "SOUTH WEST": {
+        "rwys": {
+          "16L": [],
+          "16R": [],
+          "17R": [],
+          "26": []
+        }
+      },
+      "NORTH EAST": {
+        "rwys": {
+          "7": [],
+          "34R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "NORTH WEST": {
+        "rwys": {
+          "26": [],
+          "34R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "SOUTH ALL (VMC)": {
+        "rwys": {
+          "16L": [],
+          "16R": [],
+          "17R": []
+        }
+      },
+      "NORTH ALL (VMC)": {
+        "rwys": {
+          "34R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "EAST ALL": {
+        "rwys": {
+          "7": [],
+          "8": []
+        }
+      },
+      "WEST ALL": {
+        "rwys": {
+          "25": [],
+          "26": []
+        }
+      },
+      "HONEY BADGER (ARR)": {
+        "rwys": {
+          "16L": [],
+          "16R": [],
+          "35L": [],
+          "35R": []
+        }
+      },
+      "HONEY BADGER (DEP)": {
+        "rwys": {
+          "7": [],
+          "26": []
+        }
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "SOUTH CALM",
+        "useArrFlow": "SOUTH CALM",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "SOUTH CALM",
+        "useArrFlow": "SOUTH IMC",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "NORTH CALM",
+        "useArrFlow": "NORTH CALM",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "NORTH CALM",
+        "useArrFlow": "NORTH IMC",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "NORTH EAST",
+        "useArrFlow": "NORTH EAST",
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "NORTH EAST",
+        "useArrFlow": "NORTH IMC",
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "SOUTH EAST",
+        "useArrFlow": "SOUTH EAST",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 169
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "SOUTH EAST",
+        "useArrFlow": "SOUTH IMC",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 169
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "SOUTH WEST (VMC)",
+        "useArrFlow": "SOUTH WEST",
+        "directionBounds": {
+          "windFrom": 170,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "SOUTH WEST (IMC)",
+        "useArrFlow": "SOUTH WEST",
+        "directionBounds": {
+          "windFrom": 170,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "NORTH WEST",
+        "useArrFlow": "NORTH WEST",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "NORTH WEST",
+        "useArrFlow": "NORTH IMC",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 25
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "NORTH ALL",
+        "useArrFlow": "NORTH ALL (VMC)",
+        "directionBounds": {
+          "windFrom": 300,
+          "clockDir": "cw",
+          "windTo": 39
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "NORTH ALL",
+        "useArrFlow": "NORTH IMC",
+        "directionBounds": {
+          "windFrom": 300,
+          "clockDir": "cw",
+          "windTo": 39
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useDepFlow": "SOUTH ALL",
+        "useArrFlow": "SOUTH ALL (VMC)",
+        "directionBounds": {
+          "windFrom": 120,
+          "clockDir": "cw",
+          "windTo": 219
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useDepFlow": "SOUTH ALL",
+        "useArrFlow": "SOUTH IMC",
+        "directionBounds": {
+          "windFrom": 120,
+          "clockDir": "cw",
+          "windTo": 219
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "useDepFlow": "EAST ALL",
+        "useArrFlow": "EAST ALL",
+        "directionBounds": {
+          "windFrom": 40,
+          "clockDir": "cw",
+          "windTo": 119
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "useDepFlow": "WEST ALL",
+        "useArrFlow": "WEST ALL",
+        "directionBounds": {
+          "windFrom": 220,
+          "clockDir": "cw",
+          "windTo": 299
+        },
+        "speedBounds": {
+          "minKts": 26,
+          "maxKts": 200
+        }
+      }
+    ]
+  },
+  "KAPA": {
+    "type": "combined",
+    "tryMatch": {
+      "icao": "KDEN",
+      "matchFlows": {
+        "NORTH CALM": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "NORTH WEST": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "NORTH EAST": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "SOUTH CALM": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH WEST (VMC)": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH WEST (IMC)": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH EAST": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        }
+      },
+      "matchWhenWindLt": 11
+    },
+    "flows": {
+      "SOUTH VMC": {
+        "name": "SOUTH VMC",
+        "depRwys": ["17L", "17R"],
+        "arrRwys": ["17L", "17R"]
+      },
+      "NORTH VMC": {
+        "name": "NORTH VMC",
+        "depRwys": ["35L", "35R"],
+        "arrRwys": ["35L", "35R"]
+      },
+      "SOUTH IMC": {
+        "name": "SOUTH IMC",
+        "depRwys": ["17L"],
+        "arrRwys": ["17L"]
+      },
+      "NORTH IMC": {
+        "name": "NORTH IMC",
+        "depRwys": ["35R"],
+        "arrRwys": ["35R"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "SOUTH VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "SOUTH IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "SOUTH VMC",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        }
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "NORTH VMC",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "SOUTH IMC",
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        }
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "NORTH IMC",
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        }
+      }
+    ]
+  },
+  "KASE": {
+    "type": "combined",
+    "flows": {
+      "VMC": {
+        "name": "VMC",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      },
+      "VMC 15 TAILWIND": {
+        "name": "VMC 15 TAILWIND",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      },
+      "VMC 33 TAILWIND": {
+        "name": "VMC 33 TAILWIND",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      },
+      "IMC": {
+        "name": "IMC",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      },
+      "IMC 15 TAILWIND": {
+        "name": "IMC 15 TAILWIND",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      },
+      "IMC 33 TAILWIND": {
+        "name": "IMC 33 TAILWIND",
+        "depRwys": ["33"],
+        "arrRwys": ["15"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR"],
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        },
+        "useFlow": "VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 239,
+          "clockDir": "cw",
+          "windTo": 59
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 200
+        },
+        "useFlow": "VMC 15 TAILWIND"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 60,
+          "clockDir": "cw",
+          "windTo": 240
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 200
+        },
+        "useFlow": "VMC 33 TAILWIND"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        },
+        "useFlow": "IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 239,
+          "clockDir": "cw",
+          "windTo": 59
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 200
+        },
+        "useFlow": "IMC 15 TAILWIND"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 60,
+          "clockDir": "cw",
+          "windTo": 240
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 200
+        },
+        "useFlow": "IMC 33 TAILWIND"
+      }
+    ]
+  },
+  "KBJC": {
+    "type": "combined",
+    "flows": {
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["30L", "30R"],
+        "arrRwys": ["30L", "30R"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["30R"],
+        "arrRwys": ["30R"]
+      },
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["12L", "12R"],
+        "arrRwys": ["12L", "12R"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["12L"],
+        "arrRwys": ["12L"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "WEST VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "WEST IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 30,
+          "clockDir": "cw",
+          "windTo": 209
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 210,
+          "clockDir": "cw",
+          "windTo": 29
+        },
+        "useFlow": "EAST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 30,
+          "clockDir": "cw",
+          "windTo": 209
+        },
+        "useFlow": "WEST IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 210,
+          "clockDir": "cw",
+          "windTo": 29
+        },
+        "useFlow": "EAST IMC"
+      }
+    ]
+  },
+  "KCFO": {
+    "type": "combined",
+    "tryMatch": {
+      "icao": "KDEN",
+      "matchFlows": {
+        "NORTH CALM": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "NORTH EAST": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "NORTH WEST": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "NORTH ALL": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "SOUTH CALM": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },  
+        "SOUTH EAST": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH WEST (VMC)": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH WEST (IMC)": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        },
+        "SOUTH ALL": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
+        }
+      },
+      "matchWhenWindLt": 10
+    },
+    "flows": {
+      "SOUTH VMC": {
+        "name": "SOUTH VMC",
+        "depRwys": ["17"],
+        "arrRwys": ["17"]
+      },
+      "SOUTH IMC": {
+        "name": "SOUTH IMC",
+        "depRwys": ["17"],
+        "arrRwys": ["17"]
+      },
+      "NORTH VMC": {
+        "name": "NORTH VMC",
+        "depRwys": ["35"],
+        "arrRwys": ["35"]
+      },
+      "NORTH IMC": {
+        "name": "NORTH IMC",
+        "depRwys": ["35"],
+        "arrRwys": ["35"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "SOUTH VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "SOUTH IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "useFlow": "NORTH VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "useFlow": "NORTH IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "useFlow": "SOUTH VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "useFlow": "SOUTH IMC"
+      }
+    ]
+  },
+  "KCOS": {
+    "type": "combined",
+    "flows": {
+      "NORTH VMC": {
+        "name": "NORTH VMC",
+        "depRwys": ["35L", "35R"],
+        "arrRwys": ["35L", "35R"]
+      },
+      "SOUTH VMC": {
+        "name": "SOUTH VMC",
+        "depRwys": ["17L", "17R"],
+        "arrRwys": ["17L", "17R"]
+      },
+      "NORTH IMC": {
+        "name": "NORTH IMC",
+        "depRwys": ["35L", "35R"],
+        "arrRwys": ["35L", "35R"]
+      },
+      "SOUTH IMC": {
+        "name": "SOUTH IMC",
+        "depRwys": ["17L", "17R"],
+        "arrRwys": ["17L", "17R"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "SOUTH VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "SOUTH IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "useFlow": "NORTH VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "useFlow": "SOUTH VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 260,
+          "clockDir": "cw",
+          "windTo": 79
+        },
+        "useFlow": "NORTH IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 80,
+          "clockDir": "cw",
+          "windTo": 259
+        },
+        "useFlow": "SOUTH IMC"
+      }
+    ]
+  },
+  "KCYS": {
+    "type": "combined",
+    "flows": {
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["27"],
+        "arrRwys": ["27"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["27"],
+        "arrRwys": ["27"]
+      },
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["9"],
+        "arrRwys": ["9"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["9"],
+        "arrRwys": ["9"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "WEST VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "WEST IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 0,
+          "clockDir": "cw",
+          "windTo": 180
+        },
+        "useFlow": "EAST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 181,
+          "clockDir": "cw",
+          "windTo": 359
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 0,
+          "clockDir": "cw",
+          "windTo": 180
+        },
+        "useFlow": "EAST IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 181,
+          "clockDir": "cw",
+          "windTo": 359
+        },
+        "useFlow": "WEST IMC"
+      }
+    ]
+  },
+  "KEGE": {
+    "type": "combined",
+    "flows": {
+      "WEST": {
+        "name": "WEST",
+        "depRwys": ["25"],
+        "arrRwys": ["25"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "useFlow": "WEST"
+      }
+    ]
+  },
+  "KFMN": {
+    "type": "combined",
+    "flows": {
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["25"],
+        "arrRwys": ["25"]
+      },
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["7"],
+        "arrRwys": ["7"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["25"],
+        "arrRwys": ["25"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["7"],
+        "arrRwys": ["7"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "WEST VMC"
+      },
+      {
+        "calm": true,
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "WEST IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 160,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 159
+        },
+        "useFlow": "EAST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 159
+        },
+        "useFlow": "EAST IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 160,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "useFlow": "WEST IMC"
+      }
+    ]
+  },
+  "KFNL": {
+    "type": "combined",
+    "flows": {
+      "NORTH": {
+        "name": "NORTH",
+        "depRwys": ["33"],
+        "arrRwys": ["33"]
+      },
+      "SOUTH": {
+        "name": "SOUTH",
+        "depRwys": ["15"],
+        "arrRwys": ["15"]
+      },
+      "IMC": {
+        "name": "IMC",
+        "depRwys": ["33"],
+        "arrRwys": ["33"]
+      }
+    },
+    "rules": [
+      {
+        "calm": true,
+        "conds": ["VFR", "MVFR"],
+        "useFlow": "NORTH"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 240,
+          "clockDir": "cw",
+          "windTo": 59
+        },
+        "useFlow": "NORTH"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 60,
+          "clockDir": "cw",
+          "windTo": 239
+        },
+        "useFlow": "SOUTH"
+      }
+    ]
+  },
+  "KGJT": {
+    "type": "combined",
+    "flows": {
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["11"],
+        "arrRwys": ["29"]
+      },
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["29"],
+        "arrRwys": ["11"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["11"],
+        "arrRwys": ["29"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["29"],
+        "arrRwys": ["11"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 20,
+          "clockDir": "cw",
+          "windTo": 209
+        },
+        "useFlow": "EAST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 20,
+          "clockDir": "cw",
+          "windTo": 209
+        },
+        "useFlow": "EAST IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 210,
+          "clockDir": "cw",
+          "windTo": 19
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 210,
+          "clockDir": "cw",
+          "windTo": 19
+        },
+        "useFlow": "WEST IMC"
+      }
+    ]
+  },
+  "KGUR": {
+    "type": "combined",
+    "flows": {
+      "32": {
+        "name": "32",
+        "depRwys": ["32"],
+        "arrRwys": ["32"]
+      },
+      "14": {
+        "name": "14",
+        "depRwys": ["14"],
+        "arrRwys": ["14"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 4
+        },
+        "useFlow": "32"
+      },
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 50,
+          "clockDir": "cw",
+          "windTo": 229
+        },
+        "speedBounds": {
+          "minKts": 5,
+          "maxKts": 200
+        },
+        "useFlow": "14"
+      },
+      {
+        "conds": ["VFR", "MVFR", "IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 230,
+          "clockDir": "cw",
+          "windTo": 49
+        },
+        "speedBounds": {
+          "minKts": 5,
+          "maxKts": 200
+        },
+        "useFlow": "32"
+      }
+    ]
+  },
+  "KPUB": {
+    "type": "combined",
+    "flows": {
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["8L", "8R"],
+        "arrRwys": ["8L", "8R"]
+      },
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["26L", "26R"],
+        "arrRwys": ["26L", "26R"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["8R"],
+        "arrRwys": ["8R"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["26L"],
+        "arrRwys": ["26L"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 179
+        },
+        "useFlow": "EAST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 180,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 350,
+          "clockDir": "cw",
+          "windTo": 179
+        },
+        "useFlow": "EAST IMC"
+      },
+      {
+        "conds": ["IFR", "LIFR"],
+        "directionBounds": {
+          "windFrom": 180,
+          "clockDir": "cw",
+          "windTo": 349
+        },
+        "useFlow": "WEST IMC"
+      }
+    ]
+  },
+  "KRAP": {
+    "type": "combined",
+    "flows": {
+      "NORTH": {
+        "name": "NORTH",
+        "depRwys": ["32"],
+        "arrRwys": ["32"]
+      },
+      "SOUTH": {
+        "name": "SOUTH",
+        "depRwys": ["14"],
+        "arrRwys": ["14"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "NORTH"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 50,
+          "clockDir": "ccw",
+          "windTo": 230
+        },
+        "useFlow": "NORTH"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 229,
+          "clockDir": "ccw",
+          "windTo": 49
+        },
+        "useFlow": "SOUTH"
+      }
+    ]
+  },
+  "KCPR": {
+    "type": "combined",
+    "flows": {
+      "EAST VMC": {
+        "name": "EAST VMC",
+        "depRwys": ["3"],
+        "arrRwys": ["3"]
+      },
+      "EAST IMC": {
+        "name": "EAST IMC",
+        "depRwys": ["3"],
+        "arrRwys": ["3"]
+      },
+      "WEST VMC": {
+        "name": "WEST VMC",
+        "depRwys": ["21"],
+        "arrRwys": ["21"]
+      },
+      "WEST IMC": {
+        "name": "WEST IMC",
+        "depRwys": ["21"],
+        "arrRwys": ["21"]
+      }
+    },
+    "rules": [
+      {
+        "conds": ["IFR", "LIFR"],
+        "useFlow": "EAST IMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 120,
+          "clockDir": "cw",
+          "windTo": 350
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 119,
+          "clockDir": "ccw",
+          "windTo": 351
+        },
+        "speedBounds": {
+          "minKts": 0,
+          "maxKts": 10
+        },
+        "useFlow": "WEST VMC"
+      },
+      {
+        "conds": ["VFR", "MVFR"],
+        "directionBounds": {
+          "windFrom": 119,
+          "clockDir": "ccw",
+          "windTo": 351
+        },
+        "speedBounds": {
+          "minKts": 11,
+          "maxKts": 200
+        },
+        "useFlow": "EAST VMC"
+      }
+    ]
+  }
+}

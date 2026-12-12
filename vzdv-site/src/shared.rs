@@ -1,12 +1,14 @@
 //! Structs and data to be shared across multiple parts of the site.
 
 use crate::vatusa;
+use anyhow::{Result, bail};
 use axum::extract::rejection::FormRejection;
 use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Redirect, Response},
 };
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use itertools::Itertools;
 use log::{error, info, warn};
 use mini_moka::sync::Cache;
 use minijinja::{Environment, context};
@@ -15,12 +17,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
     sync::{LazyLock, OnceLock},
     time::Instant,
 };
 use tower_sessions_sqlx_store::sqlx::SqlitePool;
+use vzdv::aviation::{AirportWeather, parse_metar};
+use vzdv::config::ConfigIDS;
+use vzdv::runways::AirportRunways;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     config::Config,
@@ -224,6 +229,15 @@ pub struct AppState {
     pub config: Config,
     /// Base sector configuration (frequencies and areas only; splits live in the DB).
     pub sectors_config: vzdv::splits::SectorsConfig,
+    /// IDS config
+    pub ids_config: ConfigIDS,
+    /// Runways of the config's airports, by config code; see `vzdv::runways`.
+    pub runways: BTreeMap<String, AirportRunways>,
+    pub ids_cache: crate::endpoints::ids::IdsCache,
+    /// Recent IDS weather and chart lookups
+    pub ids_lookups: crate::endpoints::ids_lookup::LookupCache,
+    /// Keys for checking vATIS IDS update tokens
+    pub vatis_keys: crate::vatis_jwt::VatisKeys,
     /// Access to the DB
     pub db: SqlitePool,
     /// Loaded templates
@@ -245,12 +259,33 @@ pub struct UserInfo {
     pub last_name: String,
 
     pub is_home: bool,
+    /// Sessions from before this field existed won't have it.
+    #[serde(default)]
+    pub on_roster: bool,
 
     pub is_some_staff: bool,
     pub is_named_staff: bool,
     pub is_training_staff: bool,
     pub is_event_staff: bool,
     pub is_admin: bool,
+}
+
+pub async fn refresh_roster_status(
+    db: &SqlitePool,
+    session: &tower_sessions::Session,
+) -> Result<(), AppError> {
+    if let Some(mut user) = session.get::<UserInfo>(SESSION_USER_INFO_KEY).await? {
+        let on_roster = sqlx::query_scalar::<_, bool>(sql::GET_CONTROLLER_ROSTER_STATUS)
+            .bind(user.cid)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(false);
+        if user.on_roster != on_roster {
+            user.on_roster = on_roster;
+            session.insert(SESSION_USER_INFO_KEY, user).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns a response to redirect to the homepage for non-staff users.
@@ -450,9 +485,84 @@ pub async fn remove_controller_from_roster(
     Ok(())
 }
 
+/// The airports on the weather page: `[weather] all` and the airports with an
+/// IDS procedure, by FAA identifier.
+pub fn weather_page_airports(state: &AppState) -> HashSet<String> {
+    state
+        .config
+        .weather
+        .all
+        .iter()
+        .cloned()
+        .chain(
+            state
+                .ids_config
+                .0
+                .keys()
+                .map(|icao| icao.strip_prefix('K').unwrap_or(icao).to_string()),
+        )
+        .collect()
+}
+
+/// The one request for [`get_all_weather`]'s METARs.
+pub(crate) fn all_weather_url(state: &AppState) -> String {
+    let config_airports = state.config.airports.all.iter().map(|a| a.code.clone());
+    format!(
+        "https://metar.vatsim.net/{}",
+        weather_page_airports(state)
+            .into_iter()
+            .chain(config_airports)
+            .unique()
+            .map(|s| format!("K{s}"))
+            .sorted()
+            .join(",")
+    )
+}
+
+/// METARs for the weather page and every config airport, which the IDS
+/// shows, in one request cached for 5 minutes.
+pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
+    let cache_key = "METAR_FULL".to_string();
+
+    if let Some(cached) = state.cache.get(&cache_key) {
+        let elapsed = Instant::now() - cached.inserted;
+        if elapsed.as_secs() < 300 {
+            return Ok(serde_json::from_str(&cached.data)?);
+        }
+        state.cache.invalidate(&cache_key);
+    }
+
+    let resp = GENERAL_HTTP_CLIENT
+        .get(all_weather_url(state))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        error!("METAR API returned status {}", resp.status());
+        bail!("METAR API returned status {}", resp.status());
+    }
+    let text = resp.text().await?;
+    let metar_list: Vec<_> = text
+        .split_terminator('\n')
+        .flat_map(|line| {
+            parse_metar(line).map_err(|e| {
+                let airport = line.split(' ').next().unwrap_or("Unknown");
+                warn!("Metar parsing failure for {airport}: {e}");
+                anyhow::anyhow!(e)
+            })
+        })
+        .collect();
+
+    let metar_list_json = serde_json::to_string(&metar_list)?;
+    state
+        .cache
+        .insert(cache_key, CacheEntry::new(metar_list_json));
+
+    Ok(metar_list)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{InitialStatus, latest_initials, strip_some_tags};
+    use super::{InitialStatus, UserInfo, latest_initials, strip_some_tags};
     use chrono::{DateTime, TimeZone, Utc};
     use vzdv::sql::{Resource, SopInitial};
 
@@ -531,6 +641,17 @@ mod tests {
         assert_eq!(latest[&(1, 5)], day(12));
         assert_eq!(latest[&(1, 6)], day(4));
         assert_eq!(latest[&(2, 5)], day(7));
+    }
+
+    #[test]
+    fn legacy_user_info_defaults_off_roster() {
+        let value = serde_json::json!({
+            "cid": 123, "first_name": "Test", "last_name": "User",
+            "is_home": true, "is_some_staff": false, "is_named_staff": false,
+            "is_training_staff": false, "is_event_staff": false, "is_admin": false
+        });
+        let user: UserInfo = serde_json::from_value(value).unwrap();
+        assert!(!user.on_roster);
     }
 
     #[test]

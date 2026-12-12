@@ -1,3 +1,4 @@
+use crate::ids::AtisType;
 use serde::{Deserialize, Serialize};
 use sqlx::{
     prelude::FromRow,
@@ -225,10 +226,9 @@ pub struct SopAccess {
     pub created_date: DateTime<Utc>,
 }
 
-/// Data incoming from vATIS.
-#[derive(Debug, Deserialize, Serialize, FromRow, Clone)]
+/// The latest update from a vATIS station, one row per facility and ATIS type.
+#[derive(Debug, Serialize, FromRow, Clone)]
 pub struct Atis {
-    // field not present when getting data from vATIS, but present with the DB
     #[serde(skip)]
     pub id: u32,
     pub facility: String,
@@ -236,12 +236,15 @@ pub struct Atis {
     #[serde(rename = "atisLetter")]
     pub atis_letter: String,
     #[serde(rename = "atisType")]
-    pub atis_type: String,
+    pub atis_type: AtisType,
     #[serde(rename = "airportConditions")]
     pub airport_conditions: String,
     pub notams: String,
+    /// When the site received the update (not the vATIS client's clock).
     pub timestamp: DateTime<Utc>,
     pub version: String,
+    #[serde(rename = "textAtis")]
+    pub text_atis: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, FromRow, Clone)]
@@ -266,6 +269,22 @@ pub struct ControllerActivityManualAdjustment {
     pub cid: u32,
     pub month: String,
     pub seconds: i32,
+}
+
+/// A post in the channel that follows vATCSCC's #ntml, stored as received.
+/// It is parsed when read; see `crate::ntml`.
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct NtmlMessage {
+    /// The mirror post's Discord id.
+    pub message_id: String,
+    /// The original's Discord id in vATCSCC's server, if known.
+    pub source_message_id: Option<String>,
+    pub content: String,
+    /// When the mirror was posted.
+    pub posted_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    /// The mirror was deleted, or its original was.
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// Statements to create tables. Only ran when the DB file does not exist,
@@ -490,8 +509,10 @@ CREATE TABLE atis (
     airport_conditions TEXT NOT NULL,
     notams TEXT NOT NULL,
     timestamp TEXT NOT NULL,
-    version TEXT NOT NULL
+    version TEXT NOT NULL,
+    text_atis TEXT NOT NULL DEFAULT ''
 ) STRICT;
+CREATE UNIQUE INDEX atis_facility_type ON atis (facility, atis_type);
 
 CREATE TABLE auxiliary_training_data (
   id INTEGER PRIMARY KEY NOT NULL,
@@ -524,6 +545,16 @@ CREATE TABLE controller_activity_manual_adjustment (
     month TEXT NOT NULL,
     seconds INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE ntml_message (
+    message_id TEXT PRIMARY KEY NOT NULL,
+    source_message_id TEXT,
+    content TEXT NOT NULL,
+    posted_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+) STRICT;
+CREATE INDEX ntml_message_posted_at ON ntml_message (posted_at);
 "#;
 
 pub const UPSERT_USER_LOGIN: &str = "
@@ -561,6 +592,7 @@ pub const INSERT_USER_SIMPLE: &str = "INSERT INTO controller
 VALUES
     (NULL, $1, $2, $3, $4, $5, FALSE)";
 
+pub const GET_CONTROLLER_ROSTER_STATUS: &str = "SELECT is_on_roster FROM controller WHERE cid=$1";
 pub const GET_ALL_CONTROLLERS: &str = "SELECT * FROM controller";
 pub const GET_ALL_CONTROLLERS_ON_ROSTER: &str = "SELECT * FROM controller WHERE is_on_roster=TRUE";
 pub const GET_ALL_CONTROLLERS_OFF_ROSTER: &str =
@@ -760,8 +792,20 @@ WHERE
 pub const DELETE_KVS_ENTRY: &str = "DELETE FROM kvs WHERE key=$1";
 
 pub const GET_ALL_ATIS_ENTRIES: &str = "SELECT * FROM atis";
-pub const INSERT_ATIS_ENTRY: &str =
-    "INSERT INTO atis VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8)";
+pub const UPSERT_ATIS_ENTRY: &str = "
+INSERT INTO atis
+    (facility, preset, atis_letter, atis_type, airport_conditions, notams, timestamp, version, text_atis)
+VALUES
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT(facility, atis_type) DO UPDATE SET
+    preset=excluded.preset,
+    atis_letter=excluded.atis_letter,
+    airport_conditions=excluded.airport_conditions,
+    notams=excluded.notams,
+    timestamp=excluded.timestamp,
+    version=excluded.version,
+    text_atis=excluded.text_atis";
+pub const DELETE_ATIS_FOR: &str = "DELETE FROM atis WHERE facility=$1 AND atis_type=$2";
 pub const DELETE_ATIS_ENTRY: &str = "DELETE FROM atis WHERE id=$1";
 
 pub const GET_AUX_TRAINING_DATA_FOR: &str = "SELECT * FROM auxiliary_training_data WHERE cid=$1";
@@ -807,3 +851,18 @@ pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1";
 pub const GET_CONTROLLER_ACTIVITY_MANUAL_ADJUSTMENT_FOR_MONTH: &str =
     "SELECT * FROM controller_activity_manual_adjustment WHERE cid = $1 AND month = $2";
+
+/// A message already stored is left alone; edits go through `UPDATE_NTML_MESSAGE_CONTENT`.
+pub const INSERT_NTML_MESSAGE: &str = "
+INSERT INTO ntml_message
+    (message_id, source_message_id, content, posted_at, edited_at)
+VALUES
+    ($1, $2, $3, $4, $5)
+ON CONFLICT(message_id) DO NOTHING";
+pub const UPDATE_NTML_MESSAGE_CONTENT: &str =
+    "UPDATE ntml_message SET content=$2, edited_at=$3 WHERE message_id=$1";
+/// Keeps the row and the first deletion time; a second mark changes no row.
+pub const MARK_NTML_MESSAGE_DELETED: &str =
+    "UPDATE ntml_message SET deleted_at=$2 WHERE message_id=$1 AND deleted_at IS NULL";
+pub const GET_NTML_MESSAGES_SINCE: &str =
+    "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";

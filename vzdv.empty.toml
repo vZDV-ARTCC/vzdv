@@ -39,6 +39,7 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
@@ -102,3 +103,16 @@ user = ""
 password = ""
 from = ""
 reply_to = ""
+
+[airspace_maps]
+# CARTO basemap key used by the sector splits map; may be left empty.
+carto_key = ""
+
+[ids]
+# How to treat the JWT vATIS attaches to IDS updates: "off", "log" (accept but
+# log failures), or "enforce" (reject updates without a valid token).
+vatis_jwt = "log"
+# Minutes an airport without an IDS procedure stays on the IDS list after the
+# last flight plan or prefile to or from it leaves the VATSIM data feed.
+# Optional; 30 when left out.
+traffic_linger_minutes = 30

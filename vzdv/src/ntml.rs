@@ -1,0 +1,3058 @@
+//! The vATCSCC #ntml channel: VATSIM's national traffic-management log (NTML).
+//!
+//! vATCSCC's channel is followed into the vZDV Discord, so each log post shows
+//! up as a mirror post from the follow webhook. [`parse_message`] reads one
+//! post into log entries (configs, restrictions, cancels, stops, resumes and
+//! notes), and [`board`] folds the entries into what is in effect at a given
+//! moment. Both are pure: messages are stored raw and parsed on each refresh,
+//! so a parser fix applies to messages that are already stored.
+//!
+//! The parser never fails. Every non-empty line becomes exactly one entry
+//! that keeps its raw text, a line the grammar doesn't recognise becomes a
+//! note, and fields that couldn't be read cleanly add a [`Warning`].
+
+use crate::sql::NtmlMessage;
+use chrono::{DateTime, Datelike, Months, NaiveTime, TimeDelta, Utc};
+use serde::Serialize;
+use std::{cmp::Reverse, collections::HashSet};
+
+// Rules: every value that decides what the board shows or how a time is read.
+
+/// A config is marked stale once it is older than this.
+pub const CONFIG_STALE_AFTER: TimeDelta = TimeDelta::hours(8);
+/// Notes are shown for this long after they were posted.
+pub const NOTE_SHOWN_FOR: TimeDelta = TimeDelta::hours(4);
+/// A restriction or stop without a time window (and a resume's restriction)
+/// is in effect for at most this long, unless something ends it earlier.
+pub const NO_WINDOW_MAX: TimeDelta = TimeDelta::hours(12);
+/// A window start more than this before the post is read as the next day.
+pub const WINDOW_START_MAX_BEFORE: TimeDelta = TimeDelta::hours(6);
+/// A window start this far or further after the post is read as the day before.
+pub const WINDOW_START_MAX_AFTER: TimeDelta = TimeDelta::hours(18);
+/// A header further than this from the post is marked suspect.
+pub const HEADER_SUSPECT_AFTER: TimeDelta = TimeDelta::hours(6);
+/// How far back the site loads stored messages to build the board.
+pub const DB_LOAD_WINDOW: TimeDelta = TimeDelta::hours(36);
+/// The original's time (read from its id) is only trusted when it is at most
+/// this long before the mirror post; otherwise the mirror's time is used.
+pub const SOURCE_TIME_MAX_LEAD: TimeDelta = TimeDelta::hours(24);
+/// The facilities the ZDV panel shows restrictions for.
+pub const ZDV_FACILITIES: [&str; 1] = ["ZDV"];
+
+/// Discord's text for a mirror post whose original was deleted.
+pub const DELETED_MARKER: &str = "[Original Message Deleted]";
+/// Discord ids count milliseconds from this moment (2015-01-01T00:00:00Z).
+const DISCORD_EPOCH_MS: i64 = 1_420_070_400_000;
+
+/// One post, read into log entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ParsedMessage {
+    /// The original was deleted: the post has no entries.
+    pub deleted: bool,
+    pub entries: Vec<Entry>,
+}
+
+/// One log entry: one line of a post (plus any continuation lines).
+///
+/// Identified by its message id, `block` and `line`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    /// Index of the code block in the post.
+    pub block: u16,
+    /// Index of the entry's first line among the block's non-empty lines.
+    pub line: u16,
+    /// The line as written (continuation lines joined with a newline).
+    pub raw: String,
+    pub header: Option<Header>,
+    pub kind: EntryKind,
+    /// The facility pair at the end of the line, `requester:providers`.
+    pub facilities: Option<FacilityPair>,
+    pub warnings: Vec<Warning>,
+}
+
+/// The `DD/HHMM` that starts each line. Shown as written; it never drives logic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Header {
+    pub day: String,
+    pub hhmm: String,
+    /// The date nearest the post with this day and time, if there is one.
+    pub time: Option<DateTime<Utc>>,
+    /// Malformed, unresolved, or more than [`HEADER_SUSPECT_AFTER`] from the post.
+    pub suspect: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EntryKind {
+    Config(AirportConfig),
+    Restriction(Restriction),
+    Cancel(Cancel),
+    Stop(Stop),
+    Resume(Resume),
+    Note(Note),
+}
+
+/// The requesting facility and the facilities that provide the restriction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FacilityPair {
+    pub requester: String,
+    /// Can hold `ALL`.
+    pub providers: Vec<String>,
+}
+
+/// An airport's runways and rates: `ATL VMC ARR:26R,27L DEP:26L AAR(Strat):76 ADR:76`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AirportConfig {
+    /// As written in the log: a 3-letter FAA identifier like `DEN`.
+    pub airport: String,
+    /// `VMC`, `LVMC`, `IMC`, ... as written.
+    pub weather: Option<String>,
+    pub arr: Vec<String>,
+    pub dep: Vec<String>,
+    pub aar: Option<u16>,
+    /// The `Strat` of `AAR(Strat)`.
+    pub aar_label: Option<String>,
+    pub adr: Option<u16>,
+    /// Other `key:value` items, like `AAR Adjustment:OTHER`.
+    pub extra: Vec<(String, String)>,
+}
+
+/// Miles-in-trail: `ATL via KTRYN,HLRRY 10 MIT AS ONE VOLUME:VOLUME 2359-0400 ZTL:ZID`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restriction {
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub miles: u16,
+    pub spacing: Option<Spacing>,
+    /// A second clause, like `, 20 MIT IF NO COMPETITION`.
+    pub alt: Option<AltMit>,
+    pub tags: Vec<Tag>,
+    pub window: Option<Window>,
+}
+
+/// `LAX via ALL CANCEL MIT ZLA:ZAB`. `CANCEL ALL MIT` means the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cancel {
+    pub scope: Scope,
+    pub fixes: Fixes,
+}
+
+/// `STOP D10 to PHX via ZUN, RRTE via EWM DRRVR PINNG1 VOLUME:VOLUME 0000-0400 ZAB:ZFW`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stop {
+    pub origin: Option<String>,
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub reroute: Option<String>,
+    pub tags: Vec<Tag>,
+    pub window: Option<Window>,
+}
+
+/// `RESUME MIA via HONID, ACORI 20 MIT 2245 ZJX:ZTL`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Resume {
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub miles: Option<u16>,
+    pub spacing: Option<Spacing>,
+    pub alt: Option<AltMit>,
+    pub tags: Vec<Tag>,
+    /// The single time, as written.
+    pub time: Option<String>,
+    /// That time, read like a window start: the start of the resumed flow.
+    pub from: Option<DateTime<Utc>>,
+}
+
+/// Free text, or a line the grammar doesn't recognise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// The line after its header, spaces collapsed.
+    pub text: String,
+}
+
+/// The destination(s): `ATL`, `ALL`, or `ALL EXCL LAX, LAS, SAN`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Scope {
+    pub all: bool,
+    pub airports: Vec<String>,
+    pub except: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fixes {
+    /// Every fix.
+    All,
+    /// Fixes as listed. A list separated by spaces alone (`DDANY CUUDA`) may
+    /// be a route segment rather than alternatives; it is kept as a list.
+    List(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spacing {
+    AsOne,
+    PerStream,
+    PerFix,
+    PerRoute,
+    PerTransition,
+    PerArrival,
+    PerArrGate,
+    Other(String),
+}
+
+/// A second MIT clause with its condition as text: `20 MIT IF NO COMPETITION`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AltMit {
+    pub miles: u16,
+    pub condition: Option<String>,
+}
+
+/// `TYPE:JET`, `EXCL:PROPS`, `VOLUME:VOLUME`, kept as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    pub key: String,
+    pub value: String,
+}
+
+/// An `HHMM-HHMM` validity window, resolved to full times (see [`resolve_window`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Window {
+    pub text: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+}
+
+/// Something in an entry that couldn't be read cleanly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Warning {
+    /// The header isn't `DD/HHMM` (like `13/004`); its time is a guess.
+    MalformedHeader,
+    /// No date near the post has the header's day and time.
+    UnresolvedHeader,
+    /// The entry doesn't start with a `DD/HHMM` header.
+    NoHeader,
+    /// A `via` line without a facility pair at its end.
+    NoFacilityPair,
+    /// Nothing before `via`.
+    NoScope,
+    /// No fixes after `via`.
+    NoFixes,
+    /// A `via` line with neither an MIT value nor `CANCEL`, kept as a note.
+    NoMit,
+    /// A config line that doesn't start with an airport.
+    NoAirport,
+    /// A config line without a weather word.
+    NoWeather,
+    /// A number that couldn't be read.
+    BadNumber { text: String },
+    /// A time or window that isn't a valid `HHMM` or `HHMM-HHMM`.
+    BadTime { text: String },
+    /// A second window; only the first is used.
+    ExtraWindow { text: String },
+    /// A tag without a value, like `EXCL:` at the end of a line.
+    EmptyTag { key: String },
+    /// Text the grammar doesn't place. It is still in the raw line.
+    UnreadText { text: String },
+}
+
+/// The time a Discord id was created, from its first 42 bits.
+pub fn snowflake_time(id: u64) -> Option<DateTime<Utc>> {
+    let ms = i64::try_from(id >> 22)
+        .ok()?
+        .checked_add(DISCORD_EPOCH_MS)?;
+    DateTime::from_timestamp_millis(ms)
+}
+
+/// The moment the original was posted, which every time in the text is read
+/// against: decoded from the original's id, else the mirror post's own time.
+pub fn anchor_time(source_message_id: Option<&str>, posted_at: DateTime<Utc>) -> DateTime<Utc> {
+    source_message_id
+        .and_then(|id| id.trim().parse::<u64>().ok())
+        .and_then(snowflake_time)
+        .filter(|time| *time <= posted_at && posted_at - *time <= SOURCE_TIME_MAX_LEAD)
+        .unwrap_or(posted_at)
+}
+
+/// Read one #ntml post. Never fails: every non-empty line becomes one entry.
+///
+/// `posted_at` is the moment the original was posted (see [`anchor_time`]).
+pub fn parse_message(content: &str, posted_at: DateTime<Utc>) -> ParsedMessage {
+    if content.trim() == DELETED_MARKER {
+        return ParsedMessage {
+            deleted: true,
+            entries: Vec::new(),
+        };
+    }
+    let mut entries = Vec::new();
+    for (block, text) in blocks(content).into_iter().enumerate() {
+        // a line without a header continues the entry before it in the block
+        let mut groups: Vec<(usize, Vec<&str>)> = Vec::new();
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        for (index, line) in lines.enumerate() {
+            match groups.last_mut() {
+                Some((_, group)) if split_header(&collapse(line)).is_none() => group.push(line),
+                _ => groups.push((index, vec![line])),
+            }
+        }
+        for (line, group) in groups {
+            entries.push(parse_entry(
+                index_u16(block),
+                index_u16(line),
+                group.join("\n"),
+                &collapse(&group.join(" ")),
+                posted_at,
+            ));
+        }
+    }
+    ParsedMessage {
+        deleted: false,
+        entries,
+    }
+}
+
+fn index_u16(index: usize) -> u16 {
+    u16::try_from(index).unwrap_or(u16::MAX)
+}
+
+/// The text inside triple-backtick fences. Text between fences counts as a
+/// block when it isn't blank, and an unclosed fence runs to the end.
+fn blocks(content: &str) -> Vec<&str> {
+    content
+        .split("```")
+        .enumerate()
+        .filter(|(index, segment)| index % 2 == 1 || !segment.trim().is_empty())
+        .map(|(_, segment)| segment)
+        .collect()
+}
+
+/// Runs of whitespace to single spaces.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `("14/0005", "ZJX, IGNORE ...")` if the (collapsed) line starts with
+/// `digits/digits` and a space.
+fn split_header(text: &str) -> Option<(&str, &str)> {
+    let (first, rest) = text.split_once(' ')?;
+    let (day, time) = first.split_once('/')?;
+    (is_digits(day) && is_digits(time)).then_some((first, rest))
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_hhmm(text: &str) -> bool {
+    text.len() == 4 && is_digits(text)
+}
+
+/// `HHMM` as a time of day. `2400` reads as midnight.
+pub fn parse_hhmm(text: &str) -> Option<NaiveTime> {
+    if !is_hhmm(text) {
+        return None;
+    }
+    let hours: u32 = text[..2].parse().ok()?;
+    let minutes: u32 = text[2..].parse().ok()?;
+    if hours == 24 && minutes == 0 {
+        return NaiveTime::from_hms_opt(0, 0, 0);
+    }
+    NaiveTime::from_hms_opt(hours, minutes, 0)
+}
+
+/// The date nearest `anchor` with this day of the month and time: tried in
+/// the anchor's month, the month before and the month after.
+pub fn header_time(day: &str, hhmm: &str, anchor: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let day: u32 = day.parse().ok()?;
+    if !is_digits(hhmm) || hhmm.len() > 4 {
+        return None;
+    }
+    let hours: u32 = hhmm[..hhmm.len().saturating_sub(2)].parse().unwrap_or(0);
+    let minutes: u32 = hhmm[hhmm.len().saturating_sub(2)..].parse().ok()?;
+    let time = NaiveTime::from_hms_opt(hours, minutes, 0)?;
+    let first = anchor.date_naive().with_day0(0)?;
+    [
+        first.checked_sub_months(Months::new(1)),
+        Some(first),
+        first.checked_add_months(Months::new(1)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|month| month.with_day(day))
+    .map(|date| date.and_time(time).and_utc())
+    .min_by_key(|candidate| (*candidate - anchor).abs())
+}
+
+/// A window start: on the anchor's date, moved a day later if that is more
+/// than [`WINDOW_START_MAX_BEFORE`] before the anchor, or a day earlier if it
+/// is [`WINDOW_START_MAX_AFTER`] or more after it.
+pub fn window_start(time: NaiveTime, anchor: DateTime<Utc>) -> DateTime<Utc> {
+    let start = anchor.date_naive().and_time(time).and_utc();
+    if start < anchor - WINDOW_START_MAX_BEFORE {
+        start + TimeDelta::days(1)
+    } else if start - anchor >= WINDOW_START_MAX_AFTER {
+        start - TimeDelta::days(1)
+    } else {
+        start
+    }
+}
+
+/// An `HHMM-HHMM` window: the start per [`window_start`], the end at the
+/// first occurrence of its time after the start.
+pub fn resolve_window(text: &str, anchor: DateTime<Utc>) -> Option<Window> {
+    let (start, end) = text.split_once('-')?;
+    let (start, end) = (parse_hhmm(start)?, parse_hhmm(end)?);
+    let start = window_start(start, anchor);
+    let mut end_at = start.date_naive().and_time(end).and_utc();
+    if end_at <= start {
+        end_at += TimeDelta::days(1);
+    }
+    Some(Window {
+        text: text.to_string(),
+        start,
+        end: end_at,
+    })
+}
+
+fn parse_entry(block: u16, line: u16, raw: String, text: &str, anchor: DateTime<Utc>) -> Entry {
+    let mut warnings = Vec::new();
+    let (header, body) = match split_header(text) {
+        Some((token, body)) => (Some(parse_header(token, anchor, &mut warnings)), body),
+        None => {
+            warnings.push(Warning::NoHeader);
+            (None, text)
+        }
+    };
+    let (kind, facilities) = parse_body(body, anchor, &mut warnings);
+    Entry {
+        block,
+        line,
+        raw,
+        header,
+        kind,
+        facilities,
+        warnings,
+    }
+}
+
+fn parse_header(token: &str, anchor: DateTime<Utc>, warnings: &mut Vec<Warning>) -> Header {
+    let (day, hhmm) = token.split_once('/').unwrap_or((token, ""));
+    let well_formed = (1..=2).contains(&day.len()) && hhmm.len() == 4;
+    if !well_formed {
+        warnings.push(Warning::MalformedHeader);
+    }
+    let time = header_time(day, hhmm, anchor);
+    if time.is_none() {
+        warnings.push(Warning::UnresolvedHeader);
+    }
+    let suspect =
+        !well_formed || time.is_none_or(|time| (time - anchor).abs() > HEADER_SUSPECT_AFTER);
+    Header {
+        day: day.to_string(),
+        hhmm: hhmm.to_string(),
+        time,
+        suspect,
+    }
+}
+
+fn eq(token: &str, keyword: &str) -> bool {
+    token.trim_end_matches(',').eq_ignore_ascii_case(keyword)
+}
+
+fn starts_with_ignore_case(token: &str, prefix: &str) -> bool {
+    token
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
+/// A token without a trailing comma.
+fn core(token: &str) -> &str {
+    token.trim_end_matches(',')
+}
+
+fn upper(token: &str) -> String {
+    core(token).to_ascii_uppercase()
+}
+
+fn is_word(token: &str) -> bool {
+    let token = core(token);
+    !token.is_empty() && token.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+/// The line after its header: the kind of entry and its facility pair.
+fn parse_body(
+    body: &str,
+    anchor: DateTime<Utc>,
+    warnings: &mut Vec<Warning>,
+) -> (EntryKind, Option<FacilityPair>) {
+    let tokens: Vec<&str> = body.split(' ').collect();
+    let has = |key: &str| tokens.iter().any(|t| starts_with_ignore_case(t, key));
+    // no facility pair here: the pattern would also match `ADR:76`
+    if has("ARR:") && has("DEP:") {
+        return (EntryKind::Config(parse_config(&tokens, warnings)), None);
+    }
+
+    let (tokens, facilities) = cut_facility_pair(&tokens);
+    let note = || {
+        EntryKind::Note(Note {
+            text: body.to_string(),
+        })
+    };
+    let Some(via) = tokens.iter().position(|t| t.eq_ignore_ascii_case("via")) else {
+        return (note(), facilities);
+    };
+    if facilities.is_none() {
+        warnings.push(Warning::NoFacilityPair);
+    }
+    let (lead, origin, scope) = parse_lead(&tokens[..via], warnings);
+    let fields = parse_fields(&tokens[via + 1..], anchor, warnings);
+    let unread = |warnings: &mut Vec<Warning>, text: Option<String>| {
+        if let Some(text) = text {
+            warnings.push(Warning::UnreadText { text });
+        }
+    };
+    let tags_text = |tags: &[Tag]| {
+        (!tags.is_empty()).then(|| {
+            tags.iter()
+                .map(|tag| format!("{}:{}", tag.key, tag.value))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    };
+
+    let kind = match lead {
+        Lead::Stop => {
+            unread(warnings, fields.mit.map(|mit| mit.text));
+            unread(warnings, fields.cancel);
+            unread(warnings, fields.time);
+            EntryKind::Stop(Stop {
+                origin,
+                scope,
+                fixes: fields.fixes,
+                reroute: fields.reroute,
+                tags: fields.tags,
+                window: fields.window,
+            })
+        }
+        Lead::Resume => {
+            unread(warnings, fields.cancel);
+            unread(
+                warnings,
+                fields.reroute.map(|route| format!("RRTE {route}")),
+            );
+            unread(warnings, fields.window.map(|window| window.text));
+            let from = fields
+                .time
+                .as_deref()
+                .and_then(parse_hhmm)
+                .map(|time| window_start(time, anchor));
+            let (miles, spacing, alt) = match fields.mit {
+                Some(mit) => (Some(mit.miles), mit.spacing, mit.alt),
+                None => (None, None, None),
+            };
+            EntryKind::Resume(Resume {
+                scope,
+                fixes: fields.fixes,
+                miles,
+                spacing,
+                alt,
+                tags: fields.tags,
+                time: fields.time,
+                from,
+            })
+        }
+        Lead::Plain if fields.cancel.is_some() => {
+            unread(warnings, fields.mit.map(|mit| mit.text));
+            unread(warnings, tags_text(&fields.tags));
+            unread(warnings, fields.window.map(|window| window.text));
+            unread(warnings, fields.time);
+            unread(
+                warnings,
+                fields.reroute.map(|route| format!("RRTE {route}")),
+            );
+            EntryKind::Cancel(Cancel {
+                scope,
+                fixes: fields.fixes,
+            })
+        }
+        Lead::Plain => match fields.mit {
+            Some(mit) => {
+                unread(warnings, fields.time);
+                unread(
+                    warnings,
+                    fields.reroute.map(|route| format!("RRTE {route}")),
+                );
+                EntryKind::Restriction(Restriction {
+                    scope,
+                    fixes: fields.fixes,
+                    miles: mit.miles,
+                    spacing: mit.spacing,
+                    alt: mit.alt,
+                    tags: fields.tags,
+                    window: fields.window,
+                })
+            }
+            None => {
+                warnings.push(Warning::NoMit);
+                note()
+            }
+        },
+    };
+    (kind, facilities)
+}
+
+fn is_facility(text: &str) -> bool {
+    (2..=5).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric())
+        && text.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+/// Tag keys that also look like facilities, so a line ending in `TYPE:JET`
+/// isn't read as the pair `TYPE:JET`.
+const TAG_KEYS: [&str; 2] = ["TYPE", "EXCL"];
+
+/// Cut the facility pair (`ZTL:ZJX`, `ZID:ZOB,ZAU`, `ZLA:ZOA, ZLC, ZDV, ZAB`,
+/// `ZDC:ALL`) from the end of the line. It must end the line, or `EXCL:PROPS`
+/// would match.
+fn cut_facility_pair<'a>(tokens: &'a [&'a str]) -> (&'a [&'a str], Option<FacilityPair>) {
+    let mut later: Vec<String> = Vec::new();
+    let mut end = tokens.len();
+    while end > 0 {
+        let token = tokens[end - 1];
+        let text = if end == tokens.len() {
+            if token.ends_with(',') {
+                break;
+            }
+            token
+        } else {
+            match token.strip_suffix(',') {
+                Some(text) => text,
+                None => break,
+            }
+        };
+        let (requester, providers) = match text.split_once(':') {
+            Some((requester, providers)) => (Some(requester), providers),
+            None => (None, text),
+        };
+        let providers: Vec<&str> = providers.split(',').collect();
+        if !providers.iter().all(|p| is_facility(p)) {
+            break;
+        }
+        let providers = providers.iter().map(|p| p.to_ascii_uppercase());
+        match requester {
+            Some(requester) => {
+                let requester = requester.to_ascii_uppercase();
+                if !is_facility(&requester) || TAG_KEYS.contains(&requester.as_str()) {
+                    break;
+                }
+                let providers = providers.chain(later.into_iter().rev()).collect();
+                return (
+                    &tokens[..end - 1],
+                    Some(FacilityPair {
+                        requester,
+                        providers,
+                    }),
+                );
+            }
+            None => later.extend(providers.rev()),
+        }
+        end -= 1;
+    }
+    (tokens, None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lead {
+    Plain,
+    Stop,
+    Resume,
+}
+
+/// The left side of `via`: `STOP`/`RESUME`, a stop's `ORIGIN to`, and the scope.
+fn parse_lead(tokens: &[&str], warnings: &mut Vec<Warning>) -> (Lead, Option<String>, Scope) {
+    let (lead, mut rest) = match tokens.first() {
+        Some(first) if eq(first, "STOP") => (Lead::Stop, &tokens[1..]),
+        Some(first) if eq(first, "RESUME") => (Lead::Resume, &tokens[1..]),
+        _ => (Lead::Plain, tokens),
+    };
+    let mut origin = None;
+    if lead == Lead::Stop
+        && let Some(to) = rest.iter().position(|t| eq(t, "TO"))
+    {
+        let words: Vec<String> = rest[..to].iter().map(|t| upper(t)).collect();
+        origin = (!words.is_empty()).then(|| words.join(" "));
+        rest = &rest[to + 1..];
+    }
+    (lead, origin, parse_scope(rest, warnings))
+}
+
+fn id_list(tokens: &[&str]) -> Vec<String> {
+    tokens
+        .iter()
+        .flat_map(|t| t.split(','))
+        .filter(|id| !id.is_empty())
+        .map(|id| id.to_ascii_uppercase())
+        .collect()
+}
+
+fn parse_scope(tokens: &[&str], warnings: &mut Vec<Warning>) -> Scope {
+    let ids = id_list(tokens);
+    if ids.is_empty() {
+        warnings.push(Warning::NoScope);
+        return Scope::default();
+    }
+    let (include, except) = match ids.iter().position(|id| id == "EXCL") {
+        Some(at) => (&ids[..at], ids[at + 1..].to_vec()),
+        None => (&ids[..], Vec::new()),
+    };
+    Scope {
+        all: include.iter().any(|id| id == "ALL"),
+        airports: include.iter().filter(|id| *id != "ALL").cloned().collect(),
+        except,
+    }
+}
+
+/// An MIT clause: the value, its spacing and an alternate clause.
+struct Mit {
+    text: String,
+    miles: u16,
+    spacing: Option<Spacing>,
+    alt: Option<AltMit>,
+}
+
+/// The right side of `via`, before the facility pair.
+struct Fields {
+    fixes: Fixes,
+    tags: Vec<Tag>,
+    window: Option<Window>,
+    mit: Option<Mit>,
+    /// `CANCEL [ALL] MIT` as written.
+    cancel: Option<String>,
+    /// A single `HHMM`.
+    time: Option<String>,
+    reroute: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Mit,
+    Window,
+    Time,
+    Cancel,
+    Reroute,
+    Tag,
+}
+
+/// What starts at `tokens[at]`, if it isn't a fix or an unknown word.
+fn field_at(tokens: &[&str], at: usize) -> Option<Field> {
+    let text = core(tokens[at]);
+    if mit_value(tokens, at).is_some() {
+        Some(Field::Mit)
+    } else if text
+        .split_once('-')
+        .is_some_and(|(start, end)| is_hhmm(start) && is_hhmm(end))
+    {
+        Some(Field::Window)
+    } else if is_hhmm(text) {
+        Some(Field::Time)
+    } else if text.eq_ignore_ascii_case("CANCEL") {
+        Some(Field::Cancel)
+    } else if text.eq_ignore_ascii_case("RRTE") {
+        Some(Field::Reroute)
+    } else if text
+        .split_once(':')
+        .is_some_and(|(key, _)| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        Some(Field::Tag)
+    } else {
+        None
+    }
+}
+
+/// `40 MIT` or `40MIT` at `tokens[at]`: the number, the index after it, and
+/// whether a comma follows.
+fn mit_value<'a>(tokens: &[&'a str], at: usize) -> Option<(&'a str, usize, bool)> {
+    let token = tokens[at];
+    let text = core(token);
+    if let Some(split) = text.len().checked_sub(3)
+        && let (Some(number), Some(unit)) = (text.get(..split), text.get(split..))
+        && unit.eq_ignore_ascii_case("MIT")
+        && is_digits(number)
+    {
+        return Some((number, at + 1, token.ends_with(',')));
+    }
+    let next = tokens.get(at + 1)?;
+    (is_digits(text) && !token.ends_with(',') && eq(next, "MIT"))
+        .then(|| (text, at + 2, next.ends_with(',')))
+}
+
+/// One MIT clause from `tokens[at]`: the value, `AS ONE`/`PER ...`, then any
+/// other words up to the next field or comma.
+struct Clause {
+    text: String,
+    miles: Option<u16>,
+    spacing: Vec<String>,
+    words: Vec<String>,
+    comma: bool,
+    end: usize,
+}
+
+fn mit_clause(tokens: &[&str], at: usize, warnings: &mut Vec<Warning>) -> Option<Clause> {
+    let (number, mut next, mut comma) = mit_value(tokens, at)?;
+    let miles = number.parse::<u16>().ok();
+    if miles.is_none() {
+        warnings.push(Warning::BadNumber {
+            text: number.to_string(),
+        });
+    }
+    let mut spacing = Vec::new();
+    if !comma && let Some(first) = tokens.get(next) {
+        if eq(first, "AS")
+            && !first.ends_with(',')
+            && let Some(second) = tokens.get(next + 1)
+            && eq(second, "ONE")
+        {
+            spacing = vec!["AS".to_string(), "ONE".to_string()];
+            comma = second.ends_with(',');
+            next += 2;
+        } else if eq(first, "PER") {
+            spacing.push("PER".to_string());
+            comma = first.ends_with(',');
+            next += 1;
+            while !comma
+                && next < tokens.len()
+                && field_at(tokens, next).is_none()
+                && is_word(tokens[next])
+                && !["IF", "VIA", "MIT", "AS"]
+                    .iter()
+                    .any(|w| eq(tokens[next], w))
+            {
+                spacing.push(upper(tokens[next]));
+                comma = tokens[next].ends_with(',');
+                next += 1;
+            }
+        }
+    }
+    let mut words = Vec::new();
+    while !comma && next < tokens.len() && field_at(tokens, next).is_none() && is_word(tokens[next])
+    {
+        words.push(upper(tokens[next]));
+        comma = tokens[next].ends_with(',');
+        next += 1;
+    }
+    Some(Clause {
+        text: tokens[at..next].join(" "),
+        miles,
+        spacing,
+        words,
+        comma,
+        end: next,
+    })
+}
+
+fn spacing_from(words: &[String]) -> Option<Spacing> {
+    if words.is_empty() {
+        return None;
+    }
+    Some(match words.join(" ").as_str() {
+        "AS ONE" => Spacing::AsOne,
+        "PER STREAM" => Spacing::PerStream,
+        "PER FIX" => Spacing::PerFix,
+        "PER ROUTE" => Spacing::PerRoute,
+        "PER TRANSITION" => Spacing::PerTransition,
+        "PER ARRIVAL" => Spacing::PerArrival,
+        "PER ARR GATE" => Spacing::PerArrGate,
+        other => Spacing::Other(other.to_string()),
+    })
+}
+
+/// A clause as an alternate: its miles, and everything after them as the condition.
+fn alt_from(clause: &Clause) -> Option<AltMit> {
+    let condition: Vec<&str> = clause
+        .spacing
+        .iter()
+        .chain(&clause.words)
+        .map(String::as_str)
+        .collect();
+    clause.miles.map(|miles| AltMit {
+        miles,
+        condition: (!condition.is_empty()).then(|| condition.join(" ")),
+    })
+}
+
+/// Read the right side of `via`. Tags, the window and the MIT clauses can
+/// stand in any order; what comes before the first of them is the fix list.
+fn parse_fields(tokens: &[&str], anchor: DateTime<Utc>, warnings: &mut Vec<Warning>) -> Fields {
+    let mut fields = Fields {
+        fixes: Fixes::All,
+        tags: Vec::new(),
+        window: None,
+        mit: None,
+        cancel: None,
+        time: None,
+        reroute: None,
+    };
+    let mut fixes: Vec<&str> = Vec::new();
+    let mut in_fixes = true;
+    // runs of words that aren't fixes or fields: (index after the run, words)
+    let mut unread: Vec<(usize, Vec<&str>)> = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = tokens[at];
+        let Some(field) = field_at(tokens, at) else {
+            if in_fixes {
+                fixes.push(token);
+            } else {
+                match unread.last_mut() {
+                    Some((end, words)) if *end == at => {
+                        words.push(token);
+                        *end = at + 1;
+                    }
+                    _ => unread.push((at + 1, vec![token])),
+                }
+            }
+            at += 1;
+            continue;
+        };
+        in_fixes = false;
+        let text = core(token);
+        at = match field {
+            Field::Mit => {
+                let Some(clause) = mit_clause(tokens, at, warnings) else {
+                    at += 1;
+                    continue;
+                };
+                let mut end = clause.end;
+                let second = if clause.comma {
+                    mit_clause(tokens, end, warnings)
+                } else {
+                    None
+                };
+                if let Some(second) = &second {
+                    end = second.end;
+                }
+                match (&mut fields.mit, clause.miles) {
+                    (None, Some(miles)) => {
+                        if !clause.words.is_empty() {
+                            warnings.push(Warning::UnreadText {
+                                text: clause.words.join(" "),
+                            });
+                        }
+                        fields.mit = Some(Mit {
+                            text: tokens[at..end].join(" "),
+                            miles,
+                            spacing: spacing_from(&clause.spacing),
+                            alt: second.as_ref().and_then(alt_from),
+                        });
+                    }
+                    // a second clause without the comma
+                    (Some(mit), Some(_)) if mit.alt.is_none() && second.is_none() => {
+                        mit.alt = alt_from(&clause);
+                        mit.text = format!("{} {}", mit.text, clause.text);
+                    }
+                    _ => warnings.push(Warning::UnreadText {
+                        text: tokens[at..end].join(" "),
+                    }),
+                }
+                end
+            }
+            Field::Window => {
+                if fields.window.is_some() {
+                    warnings.push(Warning::ExtraWindow {
+                        text: text.to_string(),
+                    });
+                } else {
+                    fields.window = resolve_window(text, anchor);
+                    if fields.window.is_none() {
+                        warnings.push(Warning::BadTime {
+                            text: text.to_string(),
+                        });
+                    }
+                }
+                at + 1
+            }
+            Field::Time => {
+                if fields.time.is_some() {
+                    warnings.push(Warning::UnreadText {
+                        text: text.to_string(),
+                    });
+                } else {
+                    if parse_hhmm(text).is_none() {
+                        warnings.push(Warning::BadTime {
+                            text: text.to_string(),
+                        });
+                    }
+                    fields.time = Some(text.to_string());
+                }
+                at + 1
+            }
+            Field::Cancel => {
+                let mut end = at + 1;
+                for keyword in ["ALL", "MIT"] {
+                    if tokens.get(end).is_some_and(|t| eq(t, keyword)) {
+                        end += 1;
+                    }
+                }
+                let words = tokens[at..end].join(" ");
+                if fields.cancel.is_some() {
+                    warnings.push(Warning::UnreadText { text: words });
+                } else {
+                    fields.cancel = Some(words);
+                }
+                end
+            }
+            Field::Reroute => {
+                let mut end = at + 1;
+                if tokens.get(end).is_some_and(|t| eq(t, "VIA")) {
+                    end += 1;
+                }
+                let start = end;
+                while end < tokens.len() && field_at(tokens, end).is_none() {
+                    end += 1;
+                }
+                let route = tokens[start..end].join(" ").to_ascii_uppercase();
+                if fields.reroute.is_some() || route.is_empty() {
+                    warnings.push(Warning::UnreadText {
+                        text: tokens[at..end].join(" "),
+                    });
+                } else {
+                    fields.reroute = Some(route);
+                }
+                end
+            }
+            Field::Tag => {
+                let (key, value) = text.split_once(':').unwrap_or((text, ""));
+                let key = key.to_ascii_uppercase();
+                if !value.is_empty() {
+                    fields.tags.push(Tag {
+                        key,
+                        value: value.to_ascii_uppercase(),
+                    });
+                    at + 1
+                } else if let Some(next) = tokens.get(at + 1)
+                    && field_at(tokens, at + 1).is_none()
+                    && is_word(next)
+                {
+                    // `EXCL: PROPS`
+                    fields.tags.push(Tag {
+                        key,
+                        value: upper(next),
+                    });
+                    at + 2
+                } else {
+                    warnings.push(Warning::EmptyTag { key: key.clone() });
+                    fields.tags.push(Tag {
+                        key,
+                        value: String::new(),
+                    });
+                    at + 1
+                }
+            }
+        };
+    }
+    for (_, words) in unread {
+        warnings.push(Warning::UnreadText {
+            text: words.join(" "),
+        });
+    }
+    let fixes = id_list(&fixes);
+    fields.fixes = if fixes.is_empty() {
+        warnings.push(Warning::NoFixes);
+        Fixes::List(Vec::new())
+    } else if fixes == ["ALL"] {
+        Fixes::All
+    } else {
+        Fixes::List(fixes)
+    };
+    fields
+}
+
+/// `ATL VMC ARR:26R,27L DEP:26L,27R AAR(Strat):76 AAR Adjustment:OTHER ADR:76`.
+fn parse_config(tokens: &[&str], warnings: &mut Vec<Warning>) -> AirportConfig {
+    let mut config = AirportConfig::default();
+    let mut rest = tokens;
+    match rest.first() {
+        Some(airport) if !airport.contains(':') => {
+            config.airport = airport.to_ascii_uppercase();
+            rest = &rest[1..];
+        }
+        _ => warnings.push(Warning::NoAirport),
+    }
+    match rest.first() {
+        Some(weather) if !weather.contains(':') => {
+            config.weather = Some(weather.to_string());
+            rest = &rest[1..];
+        }
+        _ => warnings.push(Warning::NoWeather),
+    }
+
+    // words without a colon start the next key (`AAR Adjustment:OTHER`)
+    let mut pending: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < rest.len() {
+        let token = rest[at];
+        at += 1;
+        let Some((key, value)) = token.split_once(':') else {
+            pending.push(token);
+            continue;
+        };
+        let mut value = value;
+        if value.is_empty()
+            && let Some(next) = rest.get(at)
+            && !next.contains(':')
+        {
+            value = next;
+            at += 1;
+        }
+        let key = if pending.is_empty() {
+            key.to_string()
+        } else if is_config_key(key) {
+            warnings.push(Warning::UnreadText {
+                text: pending.join(" "),
+            });
+            key.to_string()
+        } else {
+            format!("{} {key}", pending.join(" "))
+        };
+        pending.clear();
+        config_item(&mut config, &key, value, warnings);
+    }
+    if !pending.is_empty() {
+        warnings.push(Warning::UnreadText {
+            text: pending.join(" "),
+        });
+    }
+    config
+}
+
+fn is_config_key(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    ["ARR", "DEP", "AAR", "ADR"].contains(&key.as_str())
+        || (key.starts_with("AAR(") && key.ends_with(')'))
+}
+
+fn config_item(config: &mut AirportConfig, key: &str, value: &str, warnings: &mut Vec<Warning>) {
+    let runways = |value: &str| {
+        value
+            .split([',', '/'])
+            .filter(|rwy| !rwy.is_empty())
+            .map(|rwy| rwy.to_ascii_uppercase())
+            .collect::<Vec<_>>()
+    };
+    let mut number = |value: &str| {
+        let number = value.parse::<u16>().ok();
+        if number.is_none() {
+            warnings.push(Warning::BadNumber {
+                text: value.to_string(),
+            });
+        }
+        number
+    };
+    let upper_key = key.to_ascii_uppercase();
+    let aar_label = upper_key
+        .strip_prefix("AAR(")
+        .and_then(|label| label.strip_suffix(')'))
+        .map(|_| key[4..key.len() - 1].to_string());
+    match upper_key.as_str() {
+        "ARR" if config.arr.is_empty() => config.arr = runways(value),
+        "DEP" if config.dep.is_empty() => config.dep = runways(value),
+        "ADR" if config.adr.is_none() => match number(value) {
+            Some(adr) => config.adr = Some(adr),
+            None => config.extra.push((key.to_string(), value.to_string())),
+        },
+        "AAR" if config.aar.is_none() => match number(value) {
+            Some(aar) => config.aar = Some(aar),
+            None => config.extra.push((key.to_string(), value.to_string())),
+        },
+        _ if aar_label.is_some() && config.aar.is_none() => match number(value) {
+            Some(aar) => {
+                config.aar = Some(aar);
+                config.aar_label = aar_label;
+            }
+            None => config.extra.push((key.to_string(), value.to_string())),
+        },
+        _ => config.extra.push((key.to_string(), value.to_string())),
+    }
+}
+
+/// A stored post, parsed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Post {
+    pub message_id: String,
+    /// When the original was posted (see [`anchor_time`]).
+    pub posted_at: DateTime<Utc>,
+    pub parsed: ParsedMessage,
+}
+
+impl Post {
+    /// Parse a stored message. A deleted message keeps its row but has no entries.
+    pub fn from_row(row: &NtmlMessage) -> Self {
+        let posted_at = anchor_time(row.source_message_id.as_deref(), row.posted_at);
+        let parsed = if row.deleted_at.is_some() {
+            ParsedMessage {
+                deleted: true,
+                entries: Vec::new(),
+            }
+        } else {
+            parse_message(&row.content, posted_at)
+        };
+        Self {
+            message_id: row.message_id.clone(),
+            posted_at,
+            parsed,
+        }
+    }
+}
+
+/// Posts oldest first. Ids are compared as numbers.
+fn chronological(posts: &[Post]) -> Vec<&Post> {
+    let mut posts: Vec<&Post> = posts.iter().collect();
+    posts.sort_by(|a, b| {
+        (a.posted_at, a.message_id.len(), &a.message_id).cmp(&(
+            b.posted_at,
+            b.message_id.len(),
+            &b.message_id,
+        ))
+    });
+    posts
+}
+
+/// One line of the full log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LogLine {
+    pub message_id: String,
+    pub posted_at: DateTime<Utc>,
+    pub deleted: bool,
+    /// `None` for a deleted post.
+    pub entry: Option<Entry>,
+}
+
+/// Every entry of every post, oldest first, with a line for each deleted post.
+pub fn full_log(posts: &[Post]) -> Vec<LogLine> {
+    let mut lines = Vec::new();
+    for post in chronological(posts) {
+        let line = |entry| LogLine {
+            message_id: post.message_id.clone(),
+            posted_at: post.posted_at,
+            deleted: post.parsed.deleted,
+            entry,
+        };
+        if post.parsed.deleted {
+            lines.push(line(None));
+        }
+        lines.extend(post.parsed.entries.iter().cloned().map(Some).map(line));
+    }
+    lines
+}
+
+/// Where a board item comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct EntryId {
+    pub message_id: String,
+    pub block: u16,
+    pub line: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegStatus {
+    Upcoming,
+    Active,
+    /// The window ended.
+    Expired,
+    Cancelled,
+    /// A later post replaced it while that one is in effect.
+    Superseded,
+    /// A stop that a resume ended.
+    Resumed,
+}
+
+/// One provider's part of a restriction (or of a resume's MIT value).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RestrictionLeg {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    /// From a `RESUME` line with an MIT value.
+    pub resumed: bool,
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub miles: u16,
+    pub spacing: Option<Spacing>,
+    pub alt: Option<AltMit>,
+    pub tags: Vec<Tag>,
+    pub requester: Option<String>,
+    pub provider: Option<String>,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    /// The window as written; `None` if the line has none (see [`NO_WINDOW_MAX`]).
+    pub window: Option<String>,
+    pub status: LegStatus,
+    /// The cancel or the restriction that ended or replaced it.
+    pub ended_by: Option<EntryId>,
+    #[serde(skip)]
+    order: usize,
+}
+
+/// One provider's part of a stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StopLeg {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    pub origin: Option<String>,
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub reroute: Option<String>,
+    pub tags: Vec<Tag>,
+    pub requester: Option<String>,
+    pub provider: Option<String>,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub window: Option<String>,
+    pub status: LegStatus,
+    /// The resume that ended it.
+    pub ended_by: Option<EntryId>,
+    #[serde(skip)]
+    order: usize,
+}
+
+/// The newest config of an airport.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardConfig {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    pub config: AirportConfig,
+    /// Older than [`CONFIG_STALE_AFTER`].
+    pub stale: bool,
+}
+
+/// A note from the last [`NOTE_SHOWN_FOR`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardNote {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    pub text: String,
+    pub facilities: Option<FacilityPair>,
+}
+
+/// What the log says at a given moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Board {
+    /// Newest per airport, sorted by airport.
+    pub configs: Vec<BoardConfig>,
+    /// Every leg of every restriction posted so far, in posting order, with
+    /// its status; the display picks which statuses to show.
+    pub restrictions: Vec<RestrictionLeg>,
+    pub stops: Vec<StopLeg>,
+    pub notes: Vec<BoardNote>,
+}
+
+/// The requester and each provider; one leg with neither if there's no pair.
+fn legs_of(facilities: Option<&FacilityPair>) -> Vec<(Option<String>, Option<String>)> {
+    match facilities {
+        Some(pair) if !pair.providers.is_empty() => pair
+            .providers
+            .iter()
+            .map(|provider| (Some(pair.requester.clone()), Some(provider.clone())))
+            .collect(),
+        Some(pair) => vec![(Some(pair.requester.clone()), None)],
+        None => vec![(None, None)],
+    }
+}
+
+fn same_set(a: &[String], b: &[String]) -> bool {
+    a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
+}
+
+fn subset(a: &[String], b: &[String]) -> bool {
+    !a.is_empty() && a.iter().all(|id| b.contains(id))
+}
+
+fn same_scope(a: &Scope, b: &Scope) -> bool {
+    a.all == b.all && same_set(&a.airports, &b.airports) && same_set(&a.except, &b.except)
+}
+
+fn same_fixes(a: &Fixes, b: &Fixes) -> bool {
+    match (a, b) {
+        (Fixes::All, Fixes::All) => true,
+        (Fixes::List(a), Fixes::List(b)) => same_set(a, b),
+        _ => false,
+    }
+}
+
+/// Whether a cancel's destination covers a leg's: the same, `ALL`, a list
+/// that holds all of the leg's airports, or `ALL EXCL` leaving them all in.
+fn scope_covers(cancel: &Scope, leg: &Scope) -> bool {
+    if same_scope(cancel, leg) {
+        return true;
+    }
+    if cancel.all {
+        return cancel.except.is_empty()
+            || (!leg.all && !leg.airports.iter().any(|id| cancel.except.contains(id)));
+    }
+    !leg.all && leg.except.is_empty() && subset(&leg.airports, &cancel.airports)
+}
+
+fn fixes_cover(cancel: &Fixes, leg: &Fixes) -> bool {
+    match (cancel, leg) {
+        (Fixes::All, _) => true,
+        (Fixes::List(cancel), Fixes::List(leg)) => subset(leg, cancel),
+        (Fixes::List(_), Fixes::All) => false,
+    }
+}
+
+/// Whether a pair (of a cancel or resume) covers a leg's requester and provider.
+fn pair_covers(
+    pair: Option<&FacilityPair>,
+    requester: Option<&str>,
+    provider: Option<&str>,
+) -> bool {
+    let Some(pair) = pair else {
+        return false;
+    };
+    requester == Some(pair.requester.as_str())
+        && pair
+            .providers
+            .iter()
+            .any(|p| p == "ALL" || Some(p.as_str()) == provider)
+}
+
+fn overlaps(
+    a_start: DateTime<Utc>,
+    a_end: DateTime<Utc>,
+    b_start: DateTime<Utc>,
+    b_end: DateTime<Utc>,
+) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+/// Fold the posts, oldest first, into what is in effect at `now`. Posts
+/// from after `now` are left out.
+///
+/// - A restriction is split into one leg per provider.
+/// - A cancel ends every earlier leg it matches on destination (or `ALL`),
+///   fixes (or `ALL`), requester, and provider (or `ALL`).
+/// - A restriction in a later post replaces a leg with the same destination,
+///   fixes, requester and provider if their windows overlap, while it is in
+///   effect. Lines of the same post never replace each other.
+/// - A stop is in effect for its window, or until a resume with the same
+///   destination, fixes and pair takes effect.
+/// - Without a window, a restriction or stop is in effect from its post for
+///   at most [`NO_WINDOW_MAX`]. A resume's MIT value is in effect from its
+///   time for the same length.
+/// - The newest config per airport, stale after [`CONFIG_STALE_AFTER`].
+/// - Notes from the last [`NOTE_SHOWN_FOR`].
+pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
+    struct Ending<'a> {
+        order: usize,
+        id: EntryId,
+        at: DateTime<Utc>,
+        scope: &'a Scope,
+        fixes: &'a Fixes,
+        facilities: Option<&'a FacilityPair>,
+    }
+
+    let mut out = Board::default();
+    let mut cancels: Vec<Ending> = Vec::new();
+    let mut resumes: Vec<Ending> = Vec::new();
+    let mut configs: Vec<BoardConfig> = Vec::new();
+    let posts = chronological(posts);
+    let entries = posts
+        .iter()
+        .filter(|post| post.posted_at <= now)
+        .flat_map(|post| post.parsed.entries.iter().map(move |entry| (*post, entry)));
+
+    for (order, (post, entry)) in entries.enumerate() {
+        let id = EntryId {
+            message_id: post.message_id.clone(),
+            block: entry.block,
+            line: entry.line,
+        };
+        let open_ended = |from: DateTime<Utc>| (from, from + NO_WINDOW_MAX);
+        match &entry.kind {
+            EntryKind::Config(config) => {
+                configs.retain(|c| !c.config.airport.eq_ignore_ascii_case(&config.airport));
+                configs.push(BoardConfig {
+                    entry: id,
+                    posted_at: post.posted_at,
+                    raw: entry.raw.clone(),
+                    config: config.clone(),
+                    stale: now - post.posted_at > CONFIG_STALE_AFTER,
+                });
+            }
+            EntryKind::Restriction(restriction) => {
+                let (start, end) = match &restriction.window {
+                    Some(window) => (window.start, window.end),
+                    None => open_ended(post.posted_at),
+                };
+                for (requester, provider) in legs_of(entry.facilities.as_ref()) {
+                    out.restrictions.push(RestrictionLeg {
+                        entry: id.clone(),
+                        posted_at: post.posted_at,
+                        raw: entry.raw.clone(),
+                        resumed: false,
+                        scope: restriction.scope.clone(),
+                        fixes: restriction.fixes.clone(),
+                        miles: restriction.miles,
+                        spacing: restriction.spacing.clone(),
+                        alt: restriction.alt.clone(),
+                        tags: restriction.tags.clone(),
+                        requester,
+                        provider,
+                        start,
+                        end,
+                        window: restriction.window.as_ref().map(|w| w.text.clone()),
+                        status: LegStatus::Active,
+                        ended_by: None,
+                        order,
+                    });
+                }
+            }
+            EntryKind::Resume(resume) => {
+                // takes effect at its time, but not before it was posted
+                let at = resume.from.unwrap_or(post.posted_at).max(post.posted_at);
+                resumes.push(Ending {
+                    order,
+                    id: id.clone(),
+                    at,
+                    scope: &resume.scope,
+                    fixes: &resume.fixes,
+                    facilities: entry.facilities.as_ref(),
+                });
+                if let Some(miles) = resume.miles {
+                    let (start, end) = open_ended(at);
+                    for (requester, provider) in legs_of(entry.facilities.as_ref()) {
+                        out.restrictions.push(RestrictionLeg {
+                            entry: id.clone(),
+                            posted_at: post.posted_at,
+                            raw: entry.raw.clone(),
+                            resumed: true,
+                            scope: resume.scope.clone(),
+                            fixes: resume.fixes.clone(),
+                            miles,
+                            spacing: resume.spacing.clone(),
+                            alt: resume.alt.clone(),
+                            tags: resume.tags.clone(),
+                            requester,
+                            provider,
+                            start,
+                            end,
+                            window: None,
+                            status: LegStatus::Active,
+                            ended_by: None,
+                            order,
+                        });
+                    }
+                }
+            }
+            EntryKind::Stop(stop) => {
+                let (start, end) = match &stop.window {
+                    Some(window) => (window.start, window.end),
+                    None => open_ended(post.posted_at),
+                };
+                for (requester, provider) in legs_of(entry.facilities.as_ref()) {
+                    out.stops.push(StopLeg {
+                        entry: id.clone(),
+                        posted_at: post.posted_at,
+                        raw: entry.raw.clone(),
+                        origin: stop.origin.clone(),
+                        scope: stop.scope.clone(),
+                        fixes: stop.fixes.clone(),
+                        reroute: stop.reroute.clone(),
+                        tags: stop.tags.clone(),
+                        requester,
+                        provider,
+                        start,
+                        end,
+                        window: stop.window.as_ref().map(|w| w.text.clone()),
+                        status: LegStatus::Active,
+                        ended_by: None,
+                        order,
+                    });
+                }
+            }
+            EntryKind::Cancel(cancel) => cancels.push(Ending {
+                order,
+                id,
+                at: post.posted_at,
+                scope: &cancel.scope,
+                fixes: &cancel.fixes,
+                facilities: entry.facilities.as_ref(),
+            }),
+            EntryKind::Note(note) => {
+                if now - post.posted_at < NOTE_SHOWN_FOR {
+                    out.notes.push(BoardNote {
+                        entry: id,
+                        posted_at: post.posted_at,
+                        raw: entry.raw.clone(),
+                        text: note.text.clone(),
+                        facilities: entry.facilities.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    let by_time = |start: DateTime<Utc>| {
+        if now < start {
+            LegStatus::Upcoming
+        } else {
+            LegStatus::Active
+        }
+    };
+    let snapshot = out.restrictions.clone();
+    for leg in &mut out.restrictions {
+        let requester = leg.requester.as_deref();
+        let provider = leg.provider.as_deref();
+        let cancel = cancels.iter().find(|cancel| {
+            cancel.order > leg.order
+                && scope_covers(cancel.scope, &leg.scope)
+                && fixes_cover(cancel.fixes, &leg.fixes)
+                && pair_covers(cancel.facilities, requester, provider)
+        });
+        if let Some(cancel) = cancel
+            && cancel.at < leg.end
+        {
+            leg.status = LegStatus::Cancelled;
+            leg.ended_by = Some(cancel.id.clone());
+            continue;
+        }
+        if now >= leg.end {
+            leg.status = LegStatus::Expired;
+            continue;
+        }
+        // the newest later restriction in effect now, for the same thing
+        let newer = snapshot.iter().rev().find(|newer| {
+            newer.order > leg.order
+                && newer.entry.message_id != leg.entry.message_id
+                && same_scope(&newer.scope, &leg.scope)
+                && same_fixes(&newer.fixes, &leg.fixes)
+                && newer.requester == leg.requester
+                && newer.provider == leg.provider
+                && overlaps(newer.start, newer.end, leg.start, leg.end)
+                && newer.start.max(newer.posted_at) <= now
+                && now < newer.end
+        });
+        match newer {
+            Some(newer) => {
+                leg.status = LegStatus::Superseded;
+                leg.ended_by = Some(newer.entry.clone());
+            }
+            None => leg.status = by_time(leg.start),
+        }
+    }
+    for stop in &mut out.stops {
+        let requester = stop.requester.as_deref();
+        let provider = stop.provider.as_deref();
+        let resume = resumes.iter().find(|resume| {
+            resume.order > stop.order
+                && same_scope(resume.scope, &stop.scope)
+                && same_fixes(resume.fixes, &stop.fixes)
+                && pair_covers(resume.facilities, requester, provider)
+        });
+        if let Some(resume) = resume
+            && resume.at <= now
+            && resume.at <= stop.end
+        {
+            stop.status = LegStatus::Resumed;
+            stop.ended_by = Some(resume.id.clone());
+        } else if now >= stop.end {
+            stop.status = LegStatus::Expired;
+        } else {
+            stop.status = by_time(stop.start);
+        }
+    }
+    configs.sort_by(|a, b| a.config.airport.cmp(&b.config.airport));
+    out.configs = configs;
+    out.notes.sort_by_key(|note| Reverse(note.posted_at));
+    out
+}
+
+/// Whether an airport id from the log (3-letter FAA, like `DEN`) is the
+/// same airport as an IDS airport (ICAO, like `KDEN`). Only the contiguous
+/// US `K` prefix is mapped, which covers every IDS airport.
+pub fn same_airport(log_id: &str, icao: &str) -> bool {
+    let (log_id, icao) = (log_id.trim(), icao.trim());
+    log_id.eq_ignore_ascii_case(icao)
+        || (icao.len() == 4
+            && log_id.len() == 3
+            && icao.starts_with(['K', 'k'])
+            && icao[1..].eq_ignore_ascii_case(log_id))
+}
+
+/// The board for some facilities: legs where one of them is the requester or
+/// the provider (a provider of `ALL` includes them), configs of the given
+/// IDS airports (ICAO ids), and every recent note.
+pub fn facility_board(board: &Board, facilities: &[&str], ids_airports: &[&str]) -> Board {
+    let ours = |id: Option<&String>| {
+        id.is_some_and(|id| facilities.iter().any(|f| f.eq_ignore_ascii_case(id)))
+    };
+    let involved = |requester: Option<&String>, provider: Option<&String>| {
+        ours(requester) || ours(provider) || provider.is_some_and(|p| p == "ALL")
+    };
+    Board {
+        configs: board
+            .configs
+            .iter()
+            .filter(|c| {
+                ids_airports
+                    .iter()
+                    .any(|icao| same_airport(&c.config.airport, icao))
+            })
+            .cloned()
+            .collect(),
+        restrictions: board
+            .restrictions
+            .iter()
+            .filter(|leg| involved(leg.requester.as_ref(), leg.provider.as_ref()))
+            .cloned()
+            .collect(),
+        stops: board
+            .stops
+            .iter()
+            .filter(|leg| involved(leg.requester.as_ref(), leg.provider.as_ref()))
+            .cloned()
+            .collect(),
+        notes: board.notes.clone(),
+    }
+}
+
+/// The ZDV panel: [`facility_board`] for [`ZDV_FACILITIES`].
+pub fn zdv_board(board: &Board, ids_airports: &[&str]) -> Board {
+    facility_board(board, &ZDV_FACILITIES, ids_airports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+    use std::collections::HashMap;
+
+    /// The complete vATCSCC #ntml history as exported on 2026-11-21: 36 posts
+    /// from 2026-11-13 to 2026-11-21, one JSON object per line.
+    const FIXTURE: &str = include_str!("../testdata/vatcscc-ntml-2026-11-21.jsonl");
+    /// What the parser reads from the fixture, one log line per line.
+    const GOLDEN: &str = "testdata/vatcscc-ntml-2026-11-21.expected.jsonl";
+
+    #[derive(Deserialize)]
+    struct FixtureMessage {
+        id: String,
+        ts: DateTime<Utc>,
+        edited_ts: Option<DateTime<Utc>>,
+        src_message_id: String,
+        content: String,
+    }
+
+    fn fixture_rows() -> Vec<NtmlMessage> {
+        FIXTURE
+            .lines()
+            .map(|line| {
+                let message: FixtureMessage = serde_json::from_str(line).unwrap();
+                NtmlMessage {
+                    message_id: message.id,
+                    source_message_id: Some(message.src_message_id),
+                    content: message.content,
+                    posted_at: message.ts,
+                    edited_at: message.edited_ts,
+                    deleted_at: None,
+                }
+            })
+            .collect()
+    }
+
+    fn fixture_posts() -> Vec<Post> {
+        fixture_rows().iter().map(Post::from_row).collect()
+    }
+
+    /// The entries of one fixture post.
+    fn entries(message_id: &str) -> Vec<Entry> {
+        fixture_posts()
+            .into_iter()
+            .find(|post| post.message_id == message_id)
+            .unwrap()
+            .parsed
+            .entries
+    }
+
+    /// The entry of a one-line fixture post.
+    fn only(message_id: &str) -> Entry {
+        let mut entries = entries(message_id);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        entries.remove(0)
+    }
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().unwrap()
+    }
+
+    fn strings(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn list(ids: &[&str]) -> Fixes {
+        Fixes::List(strings(ids))
+    }
+
+    fn pair(requester: &str, providers: &[&str]) -> Option<FacilityPair> {
+        Some(FacilityPair {
+            requester: requester.to_string(),
+            providers: strings(providers),
+        })
+    }
+
+    fn airports(ids: &[&str]) -> Scope {
+        Scope {
+            all: false,
+            airports: strings(ids),
+            except: Vec::new(),
+        }
+    }
+
+    fn tag(key: &str, value: &str) -> Tag {
+        Tag {
+            key: key.to_string(),
+            value: value.to_string(),
+        }
+    }
+
+    fn restriction(entry: &Entry) -> &Restriction {
+        match &entry.kind {
+            EntryKind::Restriction(restriction) => restriction,
+            other => panic!("not a restriction: {other:?}"),
+        }
+    }
+
+    fn config(entry: &Entry) -> &AirportConfig {
+        match &entry.kind {
+            EntryKind::Config(config) => config,
+            other => panic!("not a config: {other:?}"),
+        }
+    }
+
+    fn note_text(entry: &Entry) -> &str {
+        match &entry.kind {
+            EntryKind::Note(note) => &note.text,
+            other => panic!("not a note: {other:?}"),
+        }
+    }
+
+    fn kind_name(kind: &EntryKind) -> &'static str {
+        match kind {
+            EntryKind::Config(_) => "config",
+            EntryKind::Restriction(_) => "restriction",
+            EntryKind::Cancel(_) => "cancel",
+            EntryKind::Stop(_) => "stop",
+            EntryKind::Resume(_) => "resume",
+            EntryKind::Note(_) => "note",
+        }
+    }
+
+    /// A post that isn't in the fixture, anchored at `posted_at`.
+    fn parse(content: &str) -> ParsedMessage {
+        parse_message(content, at("2026-11-21T01:00:00Z"))
+    }
+
+    // 1. golden file
+
+    /// Every entry of the fixture against the checked-in expected output.
+    /// Run with `NTML_GOLDEN_UPDATE=1` to rewrite the file after a parser
+    /// change, then review the diff line by line.
+    #[test]
+    fn golden_file() {
+        let actual: Vec<serde_json::Value> = full_log(&fixture_posts())
+            .iter()
+            .map(|line| serde_json::to_value(line).unwrap())
+            .collect();
+        let path = format!("{}/{GOLDEN}", env!("CARGO_MANIFEST_DIR"));
+        if std::env::var_os("NTML_GOLDEN_UPDATE").is_some() {
+            let text: String = actual.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(&path, text).unwrap();
+            return;
+        }
+        let golden = std::fs::read_to_string(&path).unwrap();
+        let expected: Vec<serde_json::Value> = golden
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(actual.len(), expected.len());
+        for (number, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(actual, expected, "line {} of {GOLDEN}", number + 1);
+        }
+    }
+
+    // 2. totals
+
+    #[test]
+    fn fixture_totals() {
+        let posts = fixture_posts();
+        assert_eq!(posts.len(), 36);
+        assert_eq!(posts.iter().filter(|post| post.parsed.deleted).count(), 1);
+
+        let all: Vec<&Entry> = posts.iter().flat_map(|post| &post.parsed.entries).collect();
+        let mut kinds: HashMap<&str, usize> = HashMap::new();
+        for entry in &all {
+            *kinds.entry(kind_name(&entry.kind)).or_default() += 1;
+        }
+        assert_eq!(all.len(), 86);
+        assert_eq!(kinds["restriction"], 68);
+        assert_eq!(kinds["cancel"], 7);
+        assert_eq!(kinds["config"], 5);
+        assert_eq!(kinds["note"], 3);
+        assert_eq!(kinds["stop"], 2);
+        assert_eq!(kinds["resume"], 1);
+
+        // no line lost: one entry per non-empty line, fences aside
+        let lines: usize = fixture_rows()
+            .iter()
+            .filter(|row| row.content.trim() != DELETED_MARKER)
+            .map(|row| {
+                row.content
+                    .replace("```", "\n")
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .count()
+            })
+            .sum();
+        assert_eq!(all.len(), lines);
+        assert!(all.iter().all(|entry| entry.header.is_some()));
+
+        // 13/004, four 29/ and eight 22/ headers
+        let suspect = all
+            .iter()
+            .filter(|entry| entry.header.as_ref().is_some_and(|h| h.suspect))
+            .count();
+        assert_eq!(suspect, 13);
+        let warnings: Vec<&Warning> = all.iter().flat_map(|entry| &entry.warnings).collect();
+        assert_eq!(warnings, [&Warning::MalformedHeader]);
+    }
+
+    // 3. edge cases
+
+    #[test]
+    fn five_blocks_with_blank_lines_between() {
+        // ```13/2307 ATL via FLASK 10 MIT VOLUME:VOLUME 2359-0400 ZTL:ZDC\n13/2307 ATL via LEAVI ...```\n```13/2307 ATL via KTRYN,HLRRY ...```\n...
+        let entries = entries("1570938284807299166");
+        let places: Vec<(u16, u16)> = entries.iter().map(|e| (e.block, e.line)).collect();
+        assert_eq!(
+            places,
+            [
+                (0, 0),
+                (0, 1),
+                (1, 0),
+                (2, 0),
+                (2, 1),
+                (2, 2),
+                (3, 0),
+                (3, 1),
+                (3, 2),
+                (3, 3),
+                (4, 0)
+            ]
+        );
+        assert_eq!(
+            entries[0].raw,
+            "13/2307 ATL via FLASK 10 MIT VOLUME:VOLUME 2359-0400 ZTL:ZDC"
+        );
+        assert_eq!(
+            entries[10].raw,
+            "13/2307 ATL via SHYRE 20 MIT VOLUME:VOLUME 2359-0400 ZTL:ZHU"
+        );
+        let providers: Vec<&str> = entries
+            .iter()
+            .map(|e| e.facilities.as_ref().unwrap().providers[0].as_str())
+            .collect();
+        assert_eq!(
+            providers,
+            [
+                "ZDC", "ZDC", "ZID", "ZME", "ZME", "ZME", "ZJX", "ZJX", "ZJX", "ZJX", "ZHU"
+            ]
+        );
+    }
+
+    #[test]
+    fn fences_on_their_own_lines_blank_lines_and_trailing_spaces() {
+        // "```\n20/2345  PHX via SCOLE, HOGGZ ...\n...\n\n20/2345  PHX via GUP ...\n...\n\n20/2345  STOP D10 to PHX ...\n\n```"
+        let entries = entries("1573484525198114820");
+        let lines: Vec<u16> = entries.iter().map(|e| e.line).collect();
+        assert_eq!(lines, [0, 1, 2, 3, 4, 5, 6]);
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.block == 0 && e.warnings.is_empty())
+        );
+
+        // "```\n\n21/0135 PHX via SCOLE, HOGGZ 20 MIT PER STREAM, 20 MIT IF NO COMPETITION EXCL:PROPS VOLUME:VOLUME 0100-0400 ZAB:ZLA \n\n```"
+        let entry = only("1573511406907695106");
+        assert_eq!(
+            entry.raw,
+            "21/0135 PHX via SCOLE, HOGGZ 20 MIT PER STREAM, 20 MIT IF NO COMPETITION EXCL:PROPS VOLUME:VOLUME 0100-0400 ZAB:ZLA"
+        );
+        assert_eq!(entry.facilities, pair("ZAB", &["ZLA"]));
+        assert_eq!(restriction(&entry).miles, 20);
+    }
+
+    #[test]
+    fn header_typo_13_004() {
+        // 13/004 ATL via CYBIL 35 MIT EXCL:PROPS VOLUME:VOLUME 0004-0300 ZID:ZAU
+        let entries = entries("1570952618396614843");
+        let header = entries[0].header.clone().unwrap();
+        assert_eq!((header.day.as_str(), header.hhmm.as_str()), ("13", "004"));
+        assert_eq!(header.time, Some(at("2026-11-13T00:04:00Z")));
+        assert!(header.suspect);
+        assert_eq!(entries[0].warnings, [Warning::MalformedHeader]);
+        // the header never drives logic: the window is read from the post time
+        let window = restriction(&entries[0]).window.clone().unwrap();
+        assert_eq!(window.start, at("2026-11-14T00:04:00Z"));
+        assert_eq!(window.end, at("2026-11-14T03:00:00Z"));
+        assert_eq!(entries[0].facilities, pair("ZID", &["ZAU"]));
+        // 14/0004 ATL via KTRYN, HLRRY 20 MIT PER ROUTE EXCL:PROPS VOLUME:VOLUME 0004-0300 ZID:ZOB
+        assert!(!entries[1].header.as_ref().unwrap().suspect);
+        assert!(entries[1].warnings.is_empty());
+    }
+
+    #[test]
+    fn headers_29_and_22_in_a_post_from_the_15th() {
+        let entries = entries("1571627131614527509");
+        // 29/1700    RSW via TYNEE 15 MIT TYPE:JET VOLUME:VOLUME 0030-0400 RSW:ZMA
+        let rsw = &entries[4];
+        assert!(rsw.raw.starts_with("29/1700    RSW via TYNEE 15 MIT"));
+        let header = rsw.header.as_ref().unwrap();
+        assert_eq!(header.time, Some(at("2026-11-29T17:00:00Z")));
+        assert!(header.suspect);
+        let window = restriction(rsw).window.clone().unwrap();
+        assert_eq!(window.start, at("2026-11-16T00:30:00Z"));
+        assert_eq!(window.end, at("2026-11-16T04:00:00Z"));
+        // 22/2330    FLL via TEEKY 20 MIT TYPE:JET VOLUME:VOLUME 2330-0300 ZMA:ZJX
+        let fll = &entries[8];
+        assert!(fll.raw.starts_with("22/2330    FLL via TEEKY 20 MIT"));
+        let header = fll.header.as_ref().unwrap();
+        assert_eq!(header.time, Some(at("2026-11-22T23:30:00Z")));
+        assert!(header.suspect);
+        let window = restriction(fll).window.clone().unwrap();
+        assert_eq!(window.start, at("2026-11-15T23:30:00Z"));
+        assert_eq!(window.end, at("2026-11-16T03:00:00Z"));
+        // the 15/ lines of the same post are not suspect, and nothing warns
+        let suspect: Vec<&str> = entries
+            .iter()
+            .filter(|e| e.header.as_ref().unwrap().suspect)
+            .map(|e| e.header.as_ref().unwrap().day.as_str())
+            .collect();
+        assert_eq!(
+            suspect,
+            ["29"; 4]
+                .iter()
+                .chain(&["22"; 8])
+                .copied()
+                .collect::<Vec<_>>()
+        );
+        assert!(entries.iter().all(|e| e.warnings.is_empty()));
+    }
+
+    #[test]
+    fn glued_mit_and_tag_with_a_space() {
+        let entries = entries("1571286485544603803");
+        // 14/2010   CLE via ROKNN 25MIT EXCL:PROPS VOLUME:VOLUME 2359-0400 ZOB:ZID
+        let rokkn = restriction(&entries[0]);
+        assert_eq!(rokkn.miles, 25);
+        assert_eq!(rokkn.fixes, list(&["ROKNN"]));
+        // 14/2010   CLE via FRYYE 25MIT AS ONE EXCL: PROPS VOLUME: VOLUME 2359-0400 ZOB:ZAU
+        let fryye = restriction(&entries[5]);
+        assert!(entries[5].raw.contains("EXCL: PROPS VOLUME: VOLUME"));
+        assert_eq!(fryye.miles, 25);
+        assert_eq!(fryye.spacing, Some(Spacing::AsOne));
+        assert_eq!(fryye.tags, [tag("EXCL", "PROPS"), tag("VOLUME", "VOLUME")]);
+        assert_eq!(entries[5].facilities, pair("ZOB", &["ZAU"]));
+        assert!(entries[5].warnings.is_empty());
+        // 14/2010   CLE via ALL 20MIT PER ARR GATE EXCL:PROPS VOLUME:VOLUME 2359-0400 CLE:ZOB
+        let all = restriction(&entries[8]);
+        assert_eq!(all.fixes, Fixes::All);
+        assert_eq!(all.spacing, Some(Spacing::PerArrGate));
+        assert_eq!(entries[8].facilities, pair("CLE", &["ZOB"]));
+    }
+
+    #[test]
+    fn type_tag_before_mit_and_space_separated_fixes() {
+        // 15/2118 MIA via DDANY CSTAL TYPE:JET 40 MIT VOLUME:VOLUME 2100-2359 ZMA:F11
+        let entry = only("1571635808744771730");
+        let restriction = restriction(&entry);
+        assert_eq!(restriction.fixes, list(&["DDANY", "CSTAL"]));
+        assert_eq!(restriction.miles, 40);
+        assert_eq!(
+            restriction.tags,
+            [tag("TYPE", "JET"), tag("VOLUME", "VOLUME")]
+        );
+        assert_eq!(restriction.window.as_ref().unwrap().text, "2100-2359");
+        assert_eq!(entry.facilities, pair("ZMA", &["F11"]));
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn second_clause_if_no_competition() {
+        // 20/2345  PHX via SCOLE, HOGGZ 40 MIT PER STREAM, 20 MIT IF NO COMPETITION EXCL:PROPS VOLUME:VOLUME 0100-0400 ZAB:ZLA
+        let entries = entries("1573484525198114820");
+        let phx = restriction(&entries[0]);
+        assert_eq!(phx.scope, airports(&["PHX"]));
+        assert_eq!(phx.fixes, list(&["SCOLE", "HOGGZ"]));
+        assert_eq!(phx.miles, 40);
+        assert_eq!(phx.spacing, Some(Spacing::PerStream));
+        assert_eq!(
+            phx.alt,
+            Some(AltMit {
+                miles: 20,
+                condition: Some("IF NO COMPETITION".to_string()),
+            })
+        );
+        assert_eq!(phx.tags, [tag("EXCL", "PROPS"), tag("VOLUME", "VOLUME")]);
+        assert_eq!(entries[0].facilities, pair("ZAB", &["ZLA"]));
+    }
+
+    #[test]
+    fn all_except_and_four_providers() {
+        // 20/2330    ALL EXCL LAX, LAS, SAN via ALL 20 MIT PER STREAM 0000-0400 ZLA:ZOA, ZLC, ZDV, ZAB       (trailing spaces)
+        let entries = entries("1573480782427717774");
+        let entry = &entries[3];
+        let restriction = restriction(entry);
+        assert_eq!(
+            restriction.scope,
+            Scope {
+                all: true,
+                airports: Vec::new(),
+                except: strings(&["LAX", "LAS", "SAN"]),
+            }
+        );
+        assert_eq!(restriction.fixes, Fixes::All);
+        assert_eq!(restriction.miles, 20);
+        assert_eq!(restriction.spacing, Some(Spacing::PerStream));
+        assert!(restriction.tags.is_empty());
+        assert_eq!(entry.facilities, pair("ZLA", &["ZOA", "ZLC", "ZDV", "ZAB"]));
+        assert!(entry.raw.ends_with("ZLA:ZOA, ZLC, ZDV, ZAB"));
+    }
+
+    #[test]
+    fn stop_with_origin_and_reroute() {
+        // 20/2345  STOP D10 to PHX via ZUN, RRTE via EWM DRRVR PINNG1 VOLUME:VOLUME 0000-0400 ZAB:ZFW
+        let entries = entries("1573484525198114820");
+        let entry = &entries[6];
+        let EntryKind::Stop(stop) = &entry.kind else {
+            panic!("not a stop: {entry:?}");
+        };
+        assert_eq!(stop.origin.as_deref(), Some("D10"));
+        assert_eq!(stop.scope, airports(&["PHX"]));
+        assert_eq!(stop.fixes, list(&["ZUN"]));
+        assert_eq!(stop.reroute.as_deref(), Some("EWM DRRVR PINNG1"));
+        assert_eq!(stop.tags, [tag("VOLUME", "VOLUME")]);
+        let window = stop.window.clone().unwrap();
+        assert_eq!(window.start, at("2026-11-21T00:00:00Z"));
+        assert_eq!(window.end, at("2026-11-21T04:00:00Z"));
+        assert_eq!(entry.facilities, pair("ZAB", &["ZFW"]));
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn stop_then_resume_with_a_single_time() {
+        // 15/2201 STOP MIA via HONID, ACORI 2202-2245 ZJX:ZTL
+        let entry = only("1571646772600897621");
+        let EntryKind::Stop(stop) = &entry.kind else {
+            panic!("not a stop: {entry:?}");
+        };
+        assert_eq!(stop.origin, None);
+        assert_eq!(stop.scope, airports(&["MIA"]));
+        assert_eq!(stop.fixes, list(&["HONID", "ACORI"]));
+        assert_eq!(stop.reroute, None);
+        let window = stop.window.clone().unwrap();
+        assert_eq!(window.start, at("2026-11-15T22:02:00Z"));
+        assert_eq!(window.end, at("2026-11-15T22:45:00Z"));
+        assert_eq!(entry.facilities, pair("ZJX", &["ZTL"]));
+
+        // 15/2242 RESUME MIA via HONID, ACORI 20 MIT 2245 ZJX:ZTL
+        let entry = only("1571656851794432020");
+        let EntryKind::Resume(resume) = &entry.kind else {
+            panic!("not a resume: {entry:?}");
+        };
+        assert_eq!(resume.scope, airports(&["MIA"]));
+        assert_eq!(resume.fixes, list(&["HONID", "ACORI"]));
+        assert_eq!(resume.miles, Some(20));
+        assert_eq!(resume.time.as_deref(), Some("2245"));
+        assert_eq!(resume.from, Some(at("2026-11-15T22:45:00Z")));
+        assert_eq!(entry.facilities, pair("ZJX", &["ZTL"]));
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn configs_with_adjustment_slash_runways_and_plain_aar() {
+        let entries = entries("1573484637358002438");
+        // 20/2345    PHX    VMC    ARR:25L/26 DEP:25R    AAR(Strat):66    ADR:36
+        let phx = config(&entries[0]);
+        assert_eq!(
+            *phx,
+            AirportConfig {
+                airport: "PHX".to_string(),
+                weather: Some("VMC".to_string()),
+                arr: strings(&["25L", "26"]),
+                dep: strings(&["25R"]),
+                aar: Some(66),
+                aar_label: Some("Strat".to_string()),
+                adr: Some(36),
+                extra: Vec::new(),
+            }
+        );
+        // 20/2345    ABQ    VMC    ARR:26 DEP:21    AAR(Strat):30 AAR Adjustment:OTHER    ADR:30
+        let abq = config(&entries[1]);
+        assert_eq!(abq.aar, Some(30));
+        assert_eq!(abq.aar_label.as_deref(), Some("Strat"));
+        assert_eq!(abq.adr, Some(30));
+        assert_eq!(
+            abq.extra,
+            [("AAR Adjustment".to_string(), "OTHER".to_string())]
+        );
+        // 14/2010    CLE    LVMC    ARR:24R  DEP:24L    AAR:40 ADR:30
+        let entry = only("1571286407563976796");
+        let cle = config(&entry);
+        assert_eq!(cle.weather.as_deref(), Some("LVMC"));
+        assert_eq!((cle.aar, cle.aar_label.as_deref()), (Some(40), None));
+        assert_eq!(cle.adr, Some(30));
+        assert!(
+            entries
+                .iter()
+                .chain([&entry])
+                .all(|e| e.warnings.is_empty())
+        );
+    }
+
+    #[test]
+    fn config_has_no_facility_pair() {
+        // 13/2307  ATL VMC  ARR:26R,27L,28 DEP:26L,27R AAR(Strat):96 ADR:76
+        let entry = only("1570938136404426823");
+        assert_eq!(entry.facilities, None);
+        let atl = config(&entry);
+        assert_eq!(atl.arr, strings(&["26R", "27L", "28"]));
+        assert_eq!(atl.dep, strings(&["26L", "27R"]));
+        assert_eq!(atl.adr, Some(76));
+    }
+
+    #[test]
+    fn notes_with_and_without_a_pair() {
+        // 14/0005 ZJX, IGNORE JJEDI TMI UNTIL 0035 ZTL:ZJX
+        let entry = only("1570953067921285202");
+        assert_eq!(
+            note_text(&entry),
+            "ZJX, IGNORE JJEDI TMI UNTIL 0035 ZTL:ZJX"
+        );
+        assert_eq!(entry.facilities, pair("ZTL", &["ZJX"]));
+        assert!(entry.warnings.is_empty());
+        // 14/0248  THE SERVERS ARE DYING
+        let entry = only("1570993881892257854");
+        assert_eq!(note_text(&entry), "THE SERVERS ARE DYING");
+        assert_eq!(entry.facilities, None);
+        // 14/0252 A80 BORDER CLSD DUE TO ... UPDATE 0330Z   TMU/MB
+        let entry = only("1570995123825676358");
+        assert!(note_text(&entry).ends_with("FURTHER UPDATE 0330Z TMU/MB"));
+        assert_eq!(entry.facilities, None);
+    }
+
+    #[test]
+    fn provider_all() {
+        // 21/1236 DCA via ALL 15 MIT EXCL:PROPS VOLUME:VOLUME 1300-1700 ZDC:ALL
+        let entry = only("1573678733406109788");
+        assert_eq!(entry.facilities, pair("ZDC", &["ALL"]));
+        assert_eq!(restriction(&entry).miles, 15);
+        // 21/1443 DCA via ALL CANCEL MIT ZDC:ALL
+        let entry = only("1573710611051839752");
+        assert!(matches!(entry.kind, EntryKind::Cancel(_)));
+        assert_eq!(entry.facilities, pair("ZDC", &["ALL"]));
+    }
+
+    #[test]
+    fn tombstone() {
+        // [Original Message Deleted]
+        let post = fixture_posts()
+            .into_iter()
+            .find(|post| post.message_id == "1570937794870775991")
+            .unwrap();
+        assert!(post.parsed.deleted);
+        assert!(post.parsed.entries.is_empty());
+    }
+
+    // 4. times
+
+    #[test]
+    fn anchor_is_the_originals_time() {
+        // 1573511406907695106 was mirrored at 01:32:33.835 from 1573511265458855989
+        assert_eq!(
+            snowflake_time(1_573_511_265_458_855_989),
+            Some(at("2026-11-21T01:32:00.111Z"))
+        );
+        let mirrored = at("2026-11-21T01:32:33.835Z");
+        assert_eq!(
+            anchor_time(Some("1573511265458855989"), mirrored),
+            at("2026-11-21T01:32:00.111Z")
+        );
+        // no id, a bad id, or an id from after the mirror: the mirror's time
+        assert_eq!(anchor_time(None, mirrored), mirrored);
+        assert_eq!(anchor_time(Some("abc"), mirrored), mirrored);
+        assert_eq!(anchor_time(Some("1573710549919735962"), mirrored), mirrored);
+        assert_eq!(anchor_time(Some("0"), mirrored), mirrored);
+    }
+
+    #[test]
+    fn window_times() {
+        // (window, original posted at, start, end)
+        let cases = [
+            // from the fixture
+            (
+                "2359-0400",
+                "2026-11-13T23:07:00Z",
+                "2026-11-13T23:59:00Z",
+                "2026-11-14T04:00:00Z",
+            ),
+            (
+                "0030-0400",
+                "2026-11-15T20:45:00Z",
+                "2026-11-16T00:30:00Z",
+                "2026-11-16T04:00:00Z",
+            ),
+            (
+                "1830-0400",
+                "2026-11-15T20:45:00Z",
+                "2026-11-15T18:30:00Z",
+                "2026-11-16T04:00:00Z",
+            ),
+            (
+                "0100-0400",
+                "2026-11-21T01:32:00Z",
+                "2026-11-21T01:00:00Z",
+                "2026-11-21T04:00:00Z",
+            ),
+            (
+                "0004-0300",
+                "2026-11-14T00:04:00Z",
+                "2026-11-14T00:04:00Z",
+                "2026-11-14T03:00:00Z",
+            ),
+            // 31 December into 1 January
+            (
+                "2330-0200",
+                "2026-12-31T22:00:00Z",
+                "2026-12-31T23:30:00Z",
+                "2027-01-01T02:00:00Z",
+            ),
+            (
+                "0030-0400",
+                "2026-12-31T20:45:00Z",
+                "2027-01-01T00:30:00Z",
+                "2027-01-01T04:00:00Z",
+            ),
+            (
+                "2330-0300",
+                "2027-01-01T00:10:00Z",
+                "2026-12-31T23:30:00Z",
+                "2027-01-01T03:00:00Z",
+            ),
+            // the 6 and 18 hour edges
+            (
+                "1400-1500",
+                "2026-11-21T20:00:00Z",
+                "2026-11-21T14:00:00Z",
+                "2026-11-21T15:00:00Z",
+            ),
+            (
+                "1359-1500",
+                "2026-11-21T20:00:00Z",
+                "2026-11-22T13:59:00Z",
+                "2026-11-22T15:00:00Z",
+            ),
+            (
+                "1759-1900",
+                "2026-11-21T00:00:00Z",
+                "2026-11-21T17:59:00Z",
+                "2026-11-21T19:00:00Z",
+            ),
+            (
+                "1800-1900",
+                "2026-11-21T00:00:00Z",
+                "2026-11-20T18:00:00Z",
+                "2026-11-20T19:00:00Z",
+            ),
+            // an end equal to the start is a day later; 2400 is midnight
+            (
+                "1200-1200",
+                "2026-11-21T12:00:00Z",
+                "2026-11-21T12:00:00Z",
+                "2026-11-22T12:00:00Z",
+            ),
+            (
+                "2000-2400",
+                "2026-11-21T19:00:00Z",
+                "2026-11-21T20:00:00Z",
+                "2026-11-22T00:00:00Z",
+            ),
+        ];
+        for (window, posted, start, end) in cases {
+            let resolved = resolve_window(window, at(posted)).unwrap();
+            assert_eq!(
+                (resolved.start, resolved.end),
+                (at(start), at(end)),
+                "{window} posted {posted}"
+            );
+        }
+        for bad in ["2500-0100", "0060-0100", "100-0200", "0100-02"] {
+            assert_eq!(
+                resolve_window(bad, at("2026-11-21T00:00:00Z")),
+                None,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_times() {
+        // (day, hhmm, posted at, time, suspect)
+        let cases = [
+            // from the fixture
+            (
+                "13",
+                "2307",
+                "2026-11-13T23:07:00Z",
+                Some("2026-11-13T23:07:00Z"),
+                false,
+            ),
+            (
+                "29",
+                "1700",
+                "2026-11-15T20:45:00Z",
+                Some("2026-11-29T17:00:00Z"),
+                true,
+            ),
+            (
+                "22",
+                "2330",
+                "2026-11-15T20:45:00Z",
+                Some("2026-11-22T23:30:00Z"),
+                true,
+            ),
+            (
+                "14",
+                "2010",
+                "2026-11-14T22:10:00Z",
+                Some("2026-11-14T20:10:00Z"),
+                false,
+            ),
+            (
+                "21",
+                "0250",
+                "2026-11-21T02:37:00Z",
+                Some("2026-11-21T02:50:00Z"),
+                false,
+            ),
+            // a header of the 31st posted on the 1st
+            (
+                "31",
+                "2350",
+                "2027-01-01T00:10:00Z",
+                Some("2026-12-31T23:50:00Z"),
+                false,
+            ),
+            // days the month doesn't have: the nearest month that has them
+            (
+                "29",
+                "1700",
+                "2027-02-15T12:00:00Z",
+                Some("2027-01-29T17:00:00Z"),
+                true,
+            ),
+            (
+                "31",
+                "1200",
+                "2026-11-15T12:00:00Z",
+                Some("2026-10-31T12:00:00Z"),
+                true,
+            ),
+            (
+                "30",
+                "0100",
+                "2027-03-01T00:30:00Z",
+                Some("2027-03-30T01:00:00Z"),
+                true,
+            ),
+            // no such day or time anywhere
+            ("32", "0100", "2026-11-15T12:00:00Z", None, true),
+            ("00", "0100", "2026-11-15T12:00:00Z", None, true),
+            ("15", "2460", "2026-11-15T12:00:00Z", None, true),
+        ];
+        for (day, hhmm, posted, time, suspect) in cases {
+            let mut warnings = Vec::new();
+            let header = parse_header(&format!("{day}/{hhmm}"), at(posted), &mut warnings);
+            assert_eq!(header.time, time.map(at), "{day}/{hhmm} posted {posted}");
+            assert_eq!(header.suspect, suspect, "{day}/{hhmm} posted {posted}");
+            assert_eq!(
+                warnings.contains(&Warning::UnresolvedHeader),
+                time.is_none(),
+                "{day}/{hhmm}"
+            );
+        }
+    }
+
+    // 5. replay
+
+    fn legs<'a>(board: &'a Board, raw: &str) -> Vec<&'a RestrictionLeg> {
+        board
+            .restrictions
+            .iter()
+            .filter(|leg| leg.raw.contains(raw))
+            .collect()
+    }
+
+    /// The status of each leg of the restrictions whose raw text has `raw`,
+    /// as `(miles, provider, status)`.
+    fn statuses(board: &Board, raw: &str) -> Vec<(u16, String, LegStatus)> {
+        legs(board, raw)
+            .iter()
+            .map(|leg| (leg.miles, leg.provider.clone().unwrap(), leg.status))
+            .collect()
+    }
+
+    #[test]
+    fn replay_atl_cancel() {
+        // 14/0210 ATL via ALL CANCEL ALL MIT ZID:ZOB,ZAU (posted 02:11)
+        let board = board(&fixture_posts(), at("2026-11-14T02:15:00Z"));
+        let cancel = EntryId {
+            message_id: "1570984618352451694".to_string(),
+            block: 0,
+            line: 0,
+        };
+        let zid: Vec<&RestrictionLeg> = board
+            .restrictions
+            .iter()
+            .filter(|leg| leg.requester.as_deref() == Some("ZID"))
+            .collect();
+        // CYBIL to ZAU, and both KTRYN, HLRRY lines to ZOB (20 then 10 MIT)
+        assert_eq!(zid.len(), 3);
+        for leg in zid {
+            assert_eq!(leg.status, LegStatus::Cancelled, "{}", leg.raw);
+            assert_eq!(leg.ended_by.as_ref(), Some(&cancel));
+        }
+        let ztl: Vec<&RestrictionLeg> = board
+            .restrictions
+            .iter()
+            .filter(|leg| leg.requester.as_deref() == Some("ZTL"))
+            .collect();
+        assert_eq!(ztl.len(), 16);
+        assert!(ztl.iter().all(|leg| leg.status == LegStatus::Active));
+        // ZME:ZID HITMN is still 20 MIT
+        assert_eq!(
+            statuses(&board, "HITMN"),
+            [
+                (35, "ZID".to_string(), LegStatus::Superseded),
+                (25, "ZID".to_string(), LegStatus::Superseded),
+                (20, "ZID".to_string(), LegStatus::Active),
+            ]
+        );
+    }
+
+    #[test]
+    fn replay_hitmn_superseded() {
+        // 13/2340 HITMN 35 MIT 2359-0400, 14/0018 25 MIT 0030-0400, 14/0039 20 MIT 0039-0400
+        let posts = fixture_posts();
+        let at_0045 = board(&posts, at("2026-11-14T00:45:00Z"));
+        assert_eq!(
+            statuses(&at_0045, "HITMN"),
+            [
+                (35, "ZID".to_string(), LegStatus::Superseded),
+                (25, "ZID".to_string(), LegStatus::Superseded),
+                (20, "ZID".to_string(), LegStatus::Active),
+            ]
+        );
+        let twenty = &legs(&at_0045, "HITMN 20 MIT")[0].entry;
+        assert!(
+            legs(&at_0045, "HITMN 3")
+                .iter()
+                .chain(&legs(&at_0045, "HITMN 25"))
+                .all(|leg| leg.ended_by.as_ref() == Some(twenty))
+        );
+        // 25 MIT is posted at 00:18 but starts at 00:30: 35 MIT holds until then
+        assert_eq!(
+            statuses(&board(&posts, at("2026-11-14T00:20:00Z")), "HITMN"),
+            [
+                (35, "ZID".to_string(), LegStatus::Active),
+                (25, "ZID".to_string(), LegStatus::Upcoming),
+            ]
+        );
+        assert_eq!(
+            statuses(&board(&posts, at("2026-11-14T04:00:00Z")), "HITMN"),
+            [
+                (35, "ZID".to_string(), LegStatus::Expired),
+                (25, "ZID".to_string(), LegStatus::Expired),
+                (20, "ZID".to_string(), LegStatus::Expired),
+            ]
+        );
+    }
+
+    #[test]
+    fn replay_mia_stop_and_resume() {
+        let posts = fixture_posts();
+        // 15/2201 STOP MIA via HONID, ACORI 2202-2245 ZJX:ZTL
+        let at_2210 = board(&posts, at("2026-11-15T22:10:00Z"));
+        assert_eq!(at_2210.stops.len(), 1);
+        assert_eq!(at_2210.stops[0].status, LegStatus::Active);
+        assert!(legs(&at_2210, "RESUME").is_empty());
+
+        // 15/2242 RESUME MIA via HONID, ACORI 20 MIT 2245 ZJX:ZTL
+        let at_2244 = board(&posts, at("2026-11-15T22:44:00Z"));
+        assert_eq!(at_2244.stops[0].status, LegStatus::Active);
+        assert_eq!(legs(&at_2244, "RESUME")[0].status, LegStatus::Upcoming);
+
+        let at_2250 = board(&posts, at("2026-11-15T22:50:00Z"));
+        let stop = &at_2250.stops[0];
+        assert_eq!(stop.status, LegStatus::Resumed);
+        assert_eq!(
+            stop.ended_by.as_ref().map(|id| id.message_id.as_str()),
+            Some("1571656851794432020")
+        );
+        let resumed = legs(&at_2250, "RESUME");
+        assert_eq!(resumed.len(), 1);
+        let resumed = resumed[0];
+        assert!(resumed.resumed);
+        assert_eq!(resumed.miles, 20);
+        assert_eq!(resumed.status, LegStatus::Active);
+        assert_eq!(
+            (resumed.start, resumed.end),
+            (at("2026-11-15T22:45:00Z"), at("2026-11-16T10:45:00Z"))
+        );
+        assert_eq!(resumed.window, None);
+    }
+
+    #[test]
+    fn replay_zla_four_providers() {
+        // 20/2330 ALL EXCL LAX, LAS, SAN via ALL 20 MIT PER STREAM 0000-0400 ZLA:ZOA, ZLC, ZDV, ZAB
+        // then 21/0133 LAX via ALL CANCEL MIT ZLA:ZAB and 21/0232 ALL via ALL CANCEL MIT ZLA:ZAB, ZDV
+        let board = board(&fixture_posts(), at("2026-11-21T02:40:00Z"));
+        assert_eq!(
+            statuses(&board, "ALL EXCL LAX"),
+            [
+                (20, "ZOA".to_string(), LegStatus::Active),
+                (20, "ZLC".to_string(), LegStatus::Active),
+                (20, "ZDV".to_string(), LegStatus::Cancelled),
+                (20, "ZAB".to_string(), LegStatus::Cancelled),
+            ]
+        );
+        // LAX went at 01:33; LAS and SAN at 02:32
+        for (raw, cancel) in [
+            ("LAX via ESTWD", "1573511595768942695"),
+            ("LAS via HAHAA", "1573526636979036306"),
+            ("SAN via HOGGZ", "1573526636979036306"),
+        ] {
+            let leg = legs(&board, raw)[0];
+            assert_eq!(leg.status, LegStatus::Cancelled, "{raw}");
+            assert_eq!(leg.ended_by.as_ref().unwrap().message_id, cancel, "{raw}");
+        }
+        // 21/0250 PHX via ALL CANCEL MIT ZAB:ZDV (posted 02:37); ABQ via DATME not until 02:55
+        assert_eq!(legs(&board, "PHX via GUP")[0].status, LegStatus::Cancelled);
+        assert_eq!(legs(&board, "ABQ via DATME")[0].status, LegStatus::Active);
+        // 21/0135 replaced the 40 MIT on SCOLE, HOGGZ; WOTRO, TENTS stays 40
+        assert_eq!(
+            statuses(&board, "SCOLE, HOGGZ"),
+            [
+                (40, "ZLA".to_string(), LegStatus::Superseded),
+                (20, "ZLA".to_string(), LegStatus::Active),
+            ]
+        );
+        assert_eq!(
+            statuses(&board, "WOTRO, TENTS"),
+            [(40, "ZLA".to_string(), LegStatus::Active)]
+        );
+        // the MIA stop was resumed on the 15th; the stop from D10 runs to 0400
+        let stops: Vec<LegStatus> = board.stops.iter().map(|s| s.status).collect();
+        assert_eq!(stops, [LegStatus::Resumed, LegStatus::Active]);
+        let configs: Vec<(&str, bool)> = board
+            .configs
+            .iter()
+            .map(|c| (c.config.airport.as_str(), c.stale))
+            .collect();
+        assert_eq!(
+            configs,
+            [("ABQ", false), ("ATL", true), ("CLE", true), ("PHX", false)]
+        );
+    }
+
+    #[test]
+    fn board_configs_notes_and_later_posts() {
+        let posts = fixture_posts();
+        // 14/0230 ATL replaced 13/2307 ATL; the notes from 00:05 to 02:53 are recent
+        let board_0300 = board(&posts, at("2026-11-14T03:00:00Z"));
+        assert_eq!(board_0300.configs.len(), 1);
+        assert_eq!(board_0300.configs[0].config.aar, Some(76));
+        assert!(!board_0300.configs[0].stale);
+        let notes: Vec<&str> = board_0300.notes.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(notes.len(), 3);
+        assert_eq!(notes[2], "ZJX, IGNORE JJEDI TMI UNTIL 0035 ZTL:ZJX");
+        assert_eq!(board_0300.notes[2].facilities, pair("ZTL", &["ZJX"]));
+        // nothing posted after `now` is on the board
+        assert!(
+            board_0300
+                .restrictions
+                .iter()
+                .all(|leg| leg.posted_at <= at("2026-11-14T03:00:00Z"))
+        );
+        // 4 hours after the ignore note, 8 after the ATL config
+        let board_0406 = board(&posts, at("2026-11-14T04:06:00Z"));
+        assert_eq!(board_0406.notes.len(), 2);
+        let board_1031 = board(&posts, at("2026-11-14T10:31:00Z"));
+        assert!(board_1031.notes.is_empty());
+        assert!(board_1031.configs[0].stale);
+    }
+
+    #[test]
+    fn zdv_panel() {
+        let posts = fixture_posts();
+        let ids_airports = ["KDEN", "KCOS", "KPHX"];
+        let full = board(&posts, at("2026-11-21T01:00:00Z"));
+        let zdv = zdv_board(&full, &ids_airports);
+        let raws: Vec<(&str, &str, LegStatus)> = zdv
+            .restrictions
+            .iter()
+            .map(|leg| {
+                (
+                    leg.raw.as_str(),
+                    leg.provider.as_deref().unwrap(),
+                    leg.status,
+                )
+            })
+            .collect();
+        assert_eq!(
+            raws,
+            [
+                (
+                    "20/2330    ALL EXCL LAX, LAS, SAN via ALL 20 MIT PER STREAM 0000-0400 ZLA:ZOA, ZLC, ZDV, ZAB",
+                    "ZDV",
+                    LegStatus::Active
+                ),
+                (
+                    "20/2345  PHX via GUP 30 MIT EXCL:PROPS VOLUME:VOLUME 0030-0400 ZAB:ZDV",
+                    "ZDV",
+                    LegStatus::Active
+                ),
+                (
+                    "20/2345  ABQ via DATME 30 MIT EXCL:PROPS VOLUME:VOLUME 0100-0400 ZAB:ZDV",
+                    "ZDV",
+                    LegStatus::Active
+                ),
+            ]
+        );
+        assert!(zdv.stops.is_empty());
+        // PHX is "KPHX" to the IDS; ABQ, ATL and CLE aren't IDS airports here
+        let configs: Vec<&str> = zdv
+            .configs
+            .iter()
+            .map(|c| c.config.airport.as_str())
+            .collect();
+        assert_eq!(configs, ["PHX"]);
+        assert!(full.configs.len() > zdv.configs.len());
+
+        // a provider of ALL includes ZDV
+        let dca = zdv_board(&board(&posts, at("2026-11-21T13:00:00Z")), &ids_airports);
+        let dca: Vec<_> = dca
+            .restrictions
+            .iter()
+            .filter(|leg| leg.provider.as_deref() == Some("ALL"))
+            .map(|leg| (leg.requester.as_deref(), leg.status))
+            .collect();
+        assert_eq!(dca, [(Some("ZDC"), LegStatus::Active)]);
+    }
+
+    #[test]
+    fn same_airport_maps_faa_to_icao() {
+        assert!(same_airport("DEN", "KDEN"));
+        assert!(same_airport("den", "KDEN"));
+        assert!(same_airport("KDEN", "KDEN"));
+        assert!(same_airport("MUHA", "MUHA"));
+        assert!(!same_airport("DEN", "KDENX"));
+        assert!(!same_airport("DEN", "KAPA"));
+        assert!(!same_airport("EN", "KDEN"));
+        assert!(!same_airport("ABQ", "PABQ"));
+    }
+
+    #[test]
+    fn full_log_lists_every_entry_and_deletion() {
+        let log = full_log(&fixture_posts());
+        assert_eq!(log.len(), 87);
+        assert!(log[0].deleted && log[0].entry.is_none());
+        assert_eq!(log[0].message_id, "1570937794870775991");
+        assert!(
+            log[1..]
+                .iter()
+                .all(|line| !line.deleted && line.entry.is_some())
+        );
+        assert!(
+            log.windows(2)
+                .all(|pair| pair[0].posted_at <= pair[1].posted_at)
+        );
+        assert_eq!(
+            log[86].entry.as_ref().unwrap().raw,
+            "21/1443 DCA via ALL CANCEL MIT ZDC:ALL"
+        );
+    }
+
+    // 6. edits and deletions
+
+    #[test]
+    fn edited_post_replaces_its_entries() {
+        let mut row = fixture_rows()
+            .into_iter()
+            .find(|row| row.message_id == "1571639309172478093")
+            .unwrap();
+        let before = Post::from_row(&row);
+        assert_eq!(restriction(&before.parsed.entries[0]).miles, 40);
+
+        row.content = "```15/2133 MIA via BNFSH 35MIT TYPE:JET VOLUME:VOLUME 2133-2359 ZMA:ZJX\n15/2133 MIA via FROGZ 25MIT TYPE:JET VOLUME:VOLUME 2133-2359 ZMA:ZJX```".to_string();
+        row.edited_at = Some(at("2026-11-15T21:50:05.699Z"));
+        let after = Post::from_row(&row);
+        assert_eq!(after.posted_at, before.posted_at);
+        let miles: Vec<u16> = after
+            .parsed
+            .entries
+            .iter()
+            .map(|e| restriction(e).miles)
+            .collect();
+        assert_eq!(miles, [35, 25]);
+
+        row.content = DELETED_MARKER.to_string();
+        let deleted = Post::from_row(&row);
+        assert!(deleted.parsed.deleted && deleted.parsed.entries.is_empty());
+        row.content = "```15/2133 MIA via BNFSH 35MIT 2133-2359 ZMA:ZJX```".to_string();
+        row.deleted_at = Some(at("2026-11-15T22:00:00Z"));
+        let deleted = Post::from_row(&row);
+        assert!(deleted.parsed.deleted && deleted.parsed.entries.is_empty());
+    }
+
+    async fn test_db() -> sqlx::SqlitePool {
+        use sqlx::{Executor, sqlite::SqlitePoolOptions};
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(crate::sql::CREATE_TABLES).await.unwrap();
+        db
+    }
+
+    async fn stored(db: &sqlx::SqlitePool, now: DateTime<Utc>) -> Vec<NtmlMessage> {
+        sqlx::query_as(crate::sql::GET_NTML_MESSAGES_SINCE)
+            .bind(now - DB_LOAD_WINDOW)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    }
+
+    async fn insert(db: &sqlx::SqlitePool, row: &NtmlMessage) {
+        sqlx::query(crate::sql::INSERT_NTML_MESSAGE)
+            .bind(&row.message_id)
+            .bind(&row.source_message_id)
+            .bind(&row.content)
+            .bind(row.posted_at)
+            .bind(row.edited_at)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stored_post_edit_and_delete() {
+        use crate::sql::{MARK_NTML_MESSAGE_DELETED, UPDATE_NTML_MESSAGE_CONTENT};
+        let db = test_db().await;
+        let rows = fixture_rows();
+        let row = rows
+            .iter()
+            .find(|row| row.message_id == "1573484525198114820")
+            .unwrap();
+        insert(&db, row).await;
+        // a second insert (a reconnect re-reading the channel) changes nothing
+        let mut again = row.clone();
+        again.content = "```20/2345 THE SAME ID```".to_string();
+        insert(&db, &again).await;
+        let now = at("2026-11-21T01:00:00Z");
+        let loaded = stored(&db, now).await;
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].content, row.content);
+        assert_eq!(loaded[0].posted_at, row.posted_at);
+        assert_eq!(loaded[0].source_message_id, row.source_message_id);
+        let post = Post::from_row(&loaded[0]);
+        assert_eq!(post.parsed.entries.len(), 7);
+        assert_eq!(board(&[post], now).restrictions.len(), 6);
+
+        // an edit replaces the entries
+        let edited = "```\n20/2345  PHX via SCOLE, HOGGZ 35 MIT PER STREAM 0100-0400 ZAB:ZLA\n```";
+        sqlx::query(UPDATE_NTML_MESSAGE_CONTENT)
+            .bind(&row.message_id)
+            .bind(edited)
+            .bind(at("2026-11-20T23:50:00Z"))
+            .execute(&db)
+            .await
+            .unwrap();
+        let loaded = stored(&db, now).await;
+        assert_eq!(loaded[0].edited_at, Some(at("2026-11-20T23:50:00Z")));
+        let post = Post::from_row(&loaded[0]);
+        assert_eq!(post.parsed.entries.len(), 1);
+        assert_eq!(restriction(&post.parsed.entries[0]).miles, 35);
+
+        // the original is deleted: the text becomes the marker, the row stays
+        sqlx::query(UPDATE_NTML_MESSAGE_CONTENT)
+            .bind(&row.message_id)
+            .bind(DELETED_MARKER)
+            .bind(at("2026-11-21T00:10:00Z"))
+            .execute(&db)
+            .await
+            .unwrap();
+        for deleted_at in ["2026-11-21T00:10:00Z", "2026-11-21T00:20:00Z"] {
+            sqlx::query(MARK_NTML_MESSAGE_DELETED)
+                .bind(&row.message_id)
+                .bind(at(deleted_at))
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let loaded = stored(&db, now).await;
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].deleted_at, Some(at("2026-11-21T00:10:00Z")));
+        let post = Post::from_row(&loaded[0]);
+        assert!(post.parsed.deleted && post.parsed.entries.is_empty());
+        assert!(board(&[post], now).restrictions.is_empty());
+
+        // only the last 36 hours are loaded
+        let old = rows
+            .iter()
+            .find(|row| row.message_id == "1571646772600897621")
+            .unwrap();
+        insert(&db, old).await;
+        assert_eq!(stored(&db, now).await.len(), 1);
+        let earlier: Vec<String> = stored(&db, at("2026-11-16T12:00:00Z"))
+            .await
+            .into_iter()
+            .map(|row| row.message_id)
+            .collect();
+        assert_eq!(earlier, ["1571646772600897621", "1573484525198114820"]);
+    }
+
+    // 7. invented variants
+
+    #[test]
+    fn lower_case_keywords() {
+        let message = parse(
+            "```21/0100 den via tomsn, Ramms 20 mit per stream type:jet 0100-0300 zdv:zkc```",
+        );
+        let entry = &message.entries[0];
+        let restriction = restriction(entry);
+        assert_eq!(restriction.scope, airports(&["DEN"]));
+        assert_eq!(restriction.fixes, list(&["TOMSN", "RAMMS"]));
+        assert_eq!(restriction.miles, 20);
+        assert_eq!(restriction.spacing, Some(Spacing::PerStream));
+        assert_eq!(restriction.tags, [tag("TYPE", "JET")]);
+        assert_eq!(entry.facilities, pair("ZDV", &["ZKC"]));
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn no_fence() {
+        let message = parse(
+            "21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC\n21/0101 DEN via ALL CANCEL MIT ZDV:ZKC",
+        );
+        let kinds: Vec<&str> = message.entries.iter().map(|e| kind_name(&e.kind)).collect();
+        assert_eq!(kinds, ["restriction", "cancel"]);
+        assert!(message.entries.iter().all(|e| e.block == 0));
+    }
+
+    #[test]
+    fn fence_with_a_language_tag() {
+        // the tag has no entry before it, so it is kept as a note without a header
+        let message = parse("```text\n21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC\n```");
+        assert_eq!(message.entries.len(), 2);
+        assert_eq!(note_text(&message.entries[0]), "text");
+        assert_eq!(message.entries[0].warnings, [Warning::NoHeader]);
+        assert_eq!(restriction(&message.entries[1]).miles, 20);
+        assert_eq!(message.entries[1].line, 1);
+    }
+
+    #[test]
+    fn unclosed_fence() {
+        let message = parse(
+            "```21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC```\n```21/0105 DEN via RAMMS 25 MIT 0100-0300 ZDV:ZKC",
+        );
+        let places: Vec<(u16, u16)> = message.entries.iter().map(|e| (e.block, e.line)).collect();
+        assert_eq!(places, [(0, 0), (1, 0)]);
+        assert_eq!(restriction(&message.entries[1]).fixes, list(&["RAMMS"]));
+    }
+
+    #[test]
+    fn windows_line_ends() {
+        let message = parse(
+            "```\r\n21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC\r\n21/0100 DEN VMC ARR:16L,17R DEP:25,34L AAR:120 ADR:90\r\n```",
+        );
+        assert_eq!(message.entries.len(), 2);
+        assert_eq!(
+            message.entries[0].raw,
+            "21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC"
+        );
+        assert_eq!(message.entries[0].facilities, pair("ZDV", &["ZKC"]));
+        assert_eq!(config(&message.entries[1]).adr, Some(90));
+        assert!(message.entries.iter().all(|e| e.warnings.is_empty()));
+    }
+
+    #[test]
+    fn continuation_line() {
+        let message = parse(
+            "```21/0100 DEN via TOMSN 20 MIT PER STREAM\n0100-0300 ZDV:ZKC\n21/0102 ZDV EXPECT DELAYS\nFOR DEN ARRIVALS```",
+        );
+        assert_eq!(message.entries.len(), 2);
+        let first = &message.entries[0];
+        assert_eq!(
+            first.raw,
+            "21/0100 DEN via TOMSN 20 MIT PER STREAM\n0100-0300 ZDV:ZKC"
+        );
+        assert_eq!(
+            restriction(first).window.as_ref().unwrap().text,
+            "0100-0300"
+        );
+        assert_eq!(first.facilities, pair("ZDV", &["ZKC"]));
+        assert_eq!(
+            note_text(&message.entries[1]),
+            "ZDV EXPECT DELAYS FOR DEN ARRIVALS"
+        );
+        assert_eq!(message.entries[1].line, 2);
+    }
+
+    #[test]
+    fn unrecognised_text_is_kept_with_warnings() {
+        // a via line without MIT or CANCEL, and one without a pair
+        let message = parse(
+            "```21/0100 DEN via TOMSN EXPECT HOLDING ZDV:ZKC\n21/0100 DEN via TOMSN 20 MIT 0100-0300\n21/0100 DEN via TOMSN 20 MIT FOO 0100-0300 2500-0100 ZDV:ZKC```",
+        );
+        let first = &message.entries[0];
+        assert_eq!(note_text(first), "DEN via TOMSN EXPECT HOLDING ZDV:ZKC");
+        assert_eq!(first.facilities, pair("ZDV", &["ZKC"]));
+        assert_eq!(first.warnings, [Warning::NoMit]);
+        let second = &message.entries[1];
+        assert_eq!(restriction(second).miles, 20);
+        assert_eq!(second.facilities, None);
+        assert_eq!(second.warnings, [Warning::NoFacilityPair]);
+        let third = &message.entries[2];
+        assert_eq!(restriction(third).miles, 20);
+        assert_eq!(
+            third.warnings,
+            [
+                Warning::UnreadText {
+                    text: "FOO".to_string()
+                },
+                Warning::ExtraWindow {
+                    text: "2500-0100".to_string()
+                },
+            ]
+        );
+        // a line ending in a tag has no pair
+        let message = parse("21/0100 DEN via TOMSN 20 MIT 0100-0300 TYPE:JET");
+        assert_eq!(message.entries[0].facilities, None);
+        assert_eq!(restriction(&message.entries[0]).tags, [tag("TYPE", "JET")]);
+    }
+}

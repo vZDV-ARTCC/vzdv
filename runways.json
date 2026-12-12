@@ -1,0 +1,6616 @@
+{
+  "airports": {
+    "00C": {
+      "ident": "K00C",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 21.0,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 201.0,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5010,
+          "surface": "ASPH-G",
+          "width_ft": 50
+        }
+      ]
+    },
+    "04V": {
+      "ident": "04V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 118.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 298.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7745,
+          "surface": "GRVL-G",
+          "width_ft": 55
+        }
+      ]
+    },
+    "05V": {
+      "ident": "05V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 41.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 221.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6160,
+          "surface": "DIRT-G",
+          "width_ft": 52
+        }
+      ]
+    },
+    "07V": {
+      "ident": "K07V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 76.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 256.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5798,
+          "surface": "ASPH-P",
+          "width_ft": 60
+        }
+      ]
+    },
+    "09K": {
+      "ident": "K09K",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 167.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 334.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3000,
+          "surface": "ASPH-E",
+          "width_ft": 50
+        }
+      ]
+    },
+    "0H1": {
+      "ident": "K0H1",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 172.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 352.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4008,
+          "surface": "ASPH-G",
+          "width_ft": 50
+        }
+      ]
+    },
+    "0P1": {
+      "ident": "0P1",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 167.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 347.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2590,
+          "surface": "TURF-P",
+          "width_ft": 128
+        }
+      ]
+    },
+    "0V7": {
+      "ident": "K0V7",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 62.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 242.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7101,
+          "surface": "ASPH-P",
+          "width_ft": 75
+        }
+      ]
+    },
+    "11V": {
+      "ident": "K11V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 91.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "TURF-DIRT-F",
+          "width_ft": 25
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 159.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2400,
+          "surface": "TURF-DIRT-G",
+          "width_ft": 65
+        }
+      ]
+    },
+    "13R": {
+      "ident": "US-2004",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 9.6,
+              "ident": "01W"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 189.6,
+              "ident": "19W"
+            }
+          ],
+          "kind": "water",
+          "length_ft": 6800,
+          "surface": "WATER",
+          "width_ft": 300
+        }
+      ]
+    },
+    "17V": {
+      "ident": "K17V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.9,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3860,
+          "surface": "ASPH-P",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1650,
+          "surface": "TURF-DIRT-P",
+          "width_ft": 30
+        }
+      ]
+    },
+    "18V": {
+      "ident": "K18V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 97.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 277.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2500,
+          "surface": "TURF-GRVL-F",
+          "width_ft": 90
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 165.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 345.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4100,
+          "surface": "ASPH-G",
+          "width_ft": 40
+        }
+      ]
+    },
+    "1F5": {
+      "ident": "K1F5",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1750,
+          "surface": "TURF-G",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4400,
+          "surface": "ASPH-F",
+          "width_ft": 50
+        }
+      ]
+    },
+    "1QK": {
+      "ident": "US-0885",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 180.3,
+              "ident": "17"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 0.3,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "1V0": {
+      "ident": "K1V0",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 71.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 250.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5022,
+          "surface": "ASPH-E",
+          "width_ft": 60
+        }
+      ]
+    },
+    "1V2": {
+      "ident": "K1V2",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3975,
+          "surface": "ASPH-G",
+          "width_ft": 50
+        }
+      ]
+    },
+    "1V6": {
+      "ident": "K1V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 120.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 300.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5399,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 179.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 359.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1800,
+          "surface": "TURF-GRVL-P",
+          "width_ft": 35
+        }
+      ]
+    },
+    "1V8": {
+      "ident": "K1V8",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 125.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7000,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "20V": {
+      "ident": "K20V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 104.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 284.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5540,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "24N": {
+      "ident": "K24N",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 182.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 2.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7500,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "2V5": {
+      "ident": "K2V5",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 150.2,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 330.2,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5040,
+          "surface": "ASP",
+          "width_ft": 70
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5399,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "2V6": {
+      "ident": "K2V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 129.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 309.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3277,
+          "surface": "ASPH-GRVL-F",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 169.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 349.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4201,
+          "surface": "CONC-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "33V": {
+      "ident": "K33V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 46.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 226.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5901,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 181.3,
+              "ident": "17"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 1.3,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4020,
+          "surface": "TURF-P",
+          "width_ft": 100
+        }
+      ]
+    },
+    "37V": {
+      "ident": "K37V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 157.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 337.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3000,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "3K3": {
+      "ident": "K3K3",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 138.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 318.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3000,
+          "surface": "ASPH-G",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 189.7,
+              "ident": "18"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 9.7,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4600,
+          "surface": "CONC-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "3K7": {
+      "ident": "K3K7",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2163,
+          "surface": "ASP",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5100,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "42V": {
+      "ident": "K42V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 150.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 330.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3500,
+          "surface": "CON",
+          "width_ft": 25
+        }
+      ]
+    },
+    "47V": {
+      "ident": "K47V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 128.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 308.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3402,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2200,
+          "surface": "GRS",
+          "width_ft": 120
+        }
+      ]
+    },
+    "49B": {
+      "ident": "K49B",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 60.5,
+              "ident": "05"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 240.5,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3580,
+          "surface": "",
+          "width_ft": 120
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 113.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 293.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5100,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "4D9": {
+      "ident": "4D9",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 178.7,
+              "ident": "17"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 358.7,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3200,
+          "surface": "TURF-G",
+          "width_ft": 60
+        }
+      ]
+    },
+    "4V0": {
+      "ident": "K4V0",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 44.2,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 224.2,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2100,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 77.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 257.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6408,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "4V1": {
+      "ident": "K4V1",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 30.0,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 210.0,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2500,
+          "surface": "GRS",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 94.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 274.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4896,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "4V6": {
+      "ident": "4V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 139.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 319.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2775,
+          "surface": "TURF-G",
+          "width_ft": 300
+        }
+      ]
+    },
+    "5K0": {
+      "ident": "5K0",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 90.3,
+              "ident": "08"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 270.3,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3460,
+          "surface": "TURF-G",
+          "width_ft": 70
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 180.3,
+              "ident": "17"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 0.3,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2270,
+          "surface": "TURF-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "5K2": {
+      "ident": "5K2",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5007,
+          "surface": "CONC-E",
+          "width_ft": 60
+        }
+      ]
+    },
+    "5V4": {
+      "ident": "5V4",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4565,
+          "surface": "TURF-GRVL-G",
+          "width_ft": 50
+        }
+      ]
+    },
+    "5V5": {
+      "ident": "K5V5",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 32.0,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 212.0,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5214,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "5V8": {
+      "ident": "5V8",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 52.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 232.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1600,
+          "surface": "TURF-F",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 135.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 315.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2600,
+          "surface": "TURF-GRVL-F",
+          "width_ft": 150
+        }
+      ]
+    },
+    "64V": {
+      "ident": "64V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 108.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 288.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2800,
+          "surface": "ASPH-F",
+          "width_ft": 50
+        }
+      ]
+    },
+    "66V": {
+      "ident": "K66V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 42.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 222.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3000,
+          "surface": "ASP",
+          "width_ft": 45
+        }
+      ]
+    },
+    "6V0": {
+      "ident": "K6V0",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 132.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 312.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3900,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 174.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 354.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2016,
+          "surface": "GRS",
+          "width_ft": 100
+        }
+      ]
+    },
+    "6V4": {
+      "ident": "K6V4",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3500,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 190.8,
+              "ident": "18"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 10.8,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1981,
+          "surface": "",
+          "width_ft": 100
+        }
+      ]
+    },
+    "76V": {
+      "ident": "76V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 171.2,
+              "ident": "16"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 351.2,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4397,
+          "surface": "TURF-DIRT-F",
+          "width_ft": 70
+        }
+      ]
+    },
+    "7V2": {
+      "ident": "K7V2",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 61.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 241.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4500,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "7V5": {
+      "ident": "K7V5",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 80.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 260.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4300,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "7V8": {
+      "ident": "K7V8",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 139.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 319.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4100,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "7V9": {
+      "ident": "K7V9",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 96.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 276.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3870,
+          "surface": "ASP",
+          "width_ft": 40
+        }
+      ]
+    },
+    "80V": {
+      "ident": "80V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 75.2,
+              "ident": "06"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 255.2,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2680,
+          "surface": "TURF-DIRT-P",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 112.6,
+              "ident": "10"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 292.6,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3170,
+          "surface": "TURF-DIRT-F",
+          "width_ft": 80
+        }
+      ]
+    },
+    "82V": {
+      "ident": "K82V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 89.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 269.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5330,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "83V": {
+      "ident": "83V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "runway-number",
+              "heading_true": 130.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "runway-number",
+              "heading_true": 310.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3710,
+          "surface": "GRVL-DIRT-F",
+          "width_ft": 80
+        }
+      ]
+    },
+    "8V6": {
+      "ident": "8V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 21.0,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 201.0,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4200,
+          "surface": "DIRT-F",
+          "width_ft": 50
+        }
+      ]
+    },
+    "99V": {
+      "ident": "K99V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "runway-number",
+              "heading_true": 90.0,
+              "ident": "E"
+            },
+            {
+              "heading_source": "runway-number",
+              "heading_true": 270.0,
+              "ident": "W"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2500,
+          "surface": "TURF-P",
+          "width_ft": 125
+        }
+      ]
+    },
+    "9V5": {
+      "ident": "K9V5",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 150.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 330.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3900,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "9V6": {
+      "ident": "K9V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 146.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 326.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3699,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "9V7": {
+      "ident": "K9V7",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3860,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "ADT": {
+      "ident": "KADT",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 41.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 221.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2400,
+          "surface": "GRS",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 173.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 353.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 174.0,
+              "ident": "17CL"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 354.0,
+              "ident": "35CL"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "GRS",
+          "width_ft": 75
+        }
+      ]
+    },
+    "AEJ": {
+      "ident": "KAEJ",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 162.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 342.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8303,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "AFF": {
+      "ident": "KAFF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 95.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 275.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2493,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "16C"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "34C"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4501,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 171.0,
+              "ident": "16L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 351.0,
+              "ident": "34R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3513,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "16R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "34L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4500,
+          "surface": "ASP",
+          "width_ft": 40
+        }
+      ]
+    },
+    "AIA": {
+      "ident": "KAIA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 89.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 269.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6190,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 134.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 314.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9203,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 179.3,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 359.3,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6311,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "AIB": {
+      "ident": "KAIB",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 59.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 239.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5212,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 124.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 304.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "GRE",
+          "width_ft": 80
+        }
+      ]
+    },
+    "AJZ": {
+      "ident": "KAJZ",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 41.7,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 221.7,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5598,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 149.4,
+              "ident": "14"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 329.4,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2494,
+          "surface": "DIRT-G",
+          "width_ft": 60
+        }
+      ]
+    },
+    "AKO": {
+      "ident": "KAKO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 119.3,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 299.3,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7001,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "ALS": {
+      "ident": "KALS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 32.0,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 212.0,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8521,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 76.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 256.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3200,
+          "surface": "GRE",
+          "width_ft": 100
+        }
+      ]
+    },
+    "ANK": {
+      "ident": "KANK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 71.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 251.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7351,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "ANW": {
+      "ident": "KANW",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 134.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 314.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5501,
+          "surface": "ASPH-F",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 179.3,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 359.3,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6824,
+          "surface": "ASP",
+          "width_ft": 110
+        }
+      ]
+    },
+    "APA": {
+      "ident": "KAPA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 111.0,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 291.0,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4800,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.0,
+              "ident": "35R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10001,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.0,
+              "ident": "35L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7001,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "ASE": {
+      "ident": "KASE",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 160.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 340.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8006,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "BBW": {
+      "ident": "KBBW",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 149.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 329.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4203,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "BDG": {
+      "ident": "KBDG",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5781,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "BDU": {
+      "ident": "KBDU",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 89.9,
+              "ident": "08"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 269.9,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4100,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 90.0,
+              "ident": "08G"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 270.0,
+              "ident": "26G"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4100,
+          "surface": "ASPH-TURF-F",
+          "width_ft": 20
+        }
+      ]
+    },
+    "BFF": {
+      "ident": "KBFF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 68.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 248.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8002,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 136.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 316.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8279,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "BJC": {
+      "ident": "KBJC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 34.3,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 214.3,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3600,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 124.0,
+              "ident": "12L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 304.0,
+              "ident": "30R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9000,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 124.0,
+              "ident": "12R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 304.0,
+              "ident": "30L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7002,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "BKF": {
+      "ident": "KBKF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 151.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 331.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 11006,
+          "surface": "PEM",
+          "width_ft": 150
+        }
+      ]
+    },
+    "BUB": {
+      "ident": "KBUB",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 159.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 339.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3900,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "C08": {
+      "ident": "KC08",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 148.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 328.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6954,
+          "surface": "ASP",
+          "width_ft": 55
+        }
+      ]
+    },
+    "C24": {
+      "ident": "KC24",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 81.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 261.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6880,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CAG": {
+      "ident": "KCAG",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 83.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 263.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5606,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "CBK": {
+      "ident": "KCBK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 46.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 226.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2600,
+          "surface": "GRS",
+          "width_ft": 80
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 136.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 316.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2660,
+          "surface": "GRS",
+          "width_ft": 90
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5110,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "CDR": {
+      "ident": "KCDR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 35.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 215.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5998,
+          "surface": "CON",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 125.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 305.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4400,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "CEZ": {
+      "ident": "KCEZ",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 42.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 222.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7205,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "CFO": {
+      "ident": "KFTG",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 91.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 271.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8002,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8000,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 179.9,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 359.9,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CNP": {
+      "ident": "KCNP",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 130.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 310.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "ASP",
+          "width_ft": 55
+        }
+      ]
+    },
+    "CNY": {
+      "ident": "KCNY",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 40.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 220.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7360,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 157.7,
+              "ident": "15"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 337.7,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2121,
+          "surface": "GRAVEL-G",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CO1": {
+      "ident": "US-0623",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 48.3,
+              "ident": "04W"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 228.3,
+              "ident": "22W"
+            }
+          ],
+          "kind": "water",
+          "length_ft": 10000,
+          "surface": "Water",
+          "width_ft": 300
+        }
+      ]
+    },
+    "CO4": {
+      "ident": "KA50",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3440,
+          "surface": "GVL",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4500,
+          "surface": "GVL",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4500,
+          "surface": "ASP",
+          "width_ft": 42
+        }
+      ]
+    },
+    "COS": {
+      "ident": "KCOS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8272,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 13500,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.1,
+              "ident": "17R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 0.1,
+              "ident": "35L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 11022,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "CPR": {
+      "ident": "KCPR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 44.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 224.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10165,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 89.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 269.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8679,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 134.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 314.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6484,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.9,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.9,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7696,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CSB": {
+      "ident": "KCSB",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 155.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 335.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4098,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CUT": {
+      "ident": "KCUT",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 84.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 264.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5500,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "CYS": {
+      "ident": "KCYS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 95.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 275.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9270,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6690,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "CZD": {
+      "ident": "KCZD",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 138.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 318.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "CON",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 190.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 10.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3000,
+          "surface": "GRE",
+          "width_ft": 300
+        }
+      ]
+    },
+    "D17": {
+      "ident": "KD17",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 52.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 232.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4100,
+          "surface": "ASP",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 142.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 322.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2000,
+          "surface": "GVL",
+          "width_ft": 70
+        }
+      ]
+    },
+    "DEN": {
+      "ident": "KDEN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 91.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 271.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 12000,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 91.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 271.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 12000,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.5,
+              "ident": "16L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 0.5,
+              "ident": "34R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 12000,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "16R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "34L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 16000,
+          "surface": "CON",
+          "width_ft": 200
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "17L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "35R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 12000,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "17R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "35L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 12000,
+          "surface": "CON",
+          "width_ft": 150
+        }
+      ]
+    },
+    "DGW": {
+      "ident": "KDGW",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 67.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 247.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4760,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 118.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 298.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6534,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "DRO": {
+      "ident": "KDRO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 37.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 217.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9201,
+          "surface": "ASPH-G",
+          "width_ft": 150
+        }
+      ]
+    },
+    "DWX": {
+      "ident": "K9U4",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 72.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 252.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7000,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "E91": {
+      "ident": "KE91",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 191.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 11.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6902,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "EAN": {
+      "ident": "KEAN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 89.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 269.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5900,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "ECS": {
+      "ident": "KECS",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 60.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 240.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2220,
+          "surface": "GRS",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 144.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 324.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5310,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2666,
+          "surface": "GRS",
+          "width_ft": 40
+        }
+      ]
+    },
+    "EEO": {
+      "ident": "KEEO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 40.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 220.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6503,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "EFC": {
+      "ident": "KEFC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 152.2,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 332.2,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4501,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 193.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 13.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3639,
+          "surface": "GRS",
+          "width_ft": 120
+        }
+      ]
+    },
+    "EGE": {
+      "ident": "KEGE",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 82.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 262.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9000,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5013,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "EIK": {
+      "ident": "KEIK",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 105.4,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 285.4,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2250,
+          "surface": "ASP",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 167.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 347.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4700,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "FCS": {
+      "ident": "KFCS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 137.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 317.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4521,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "FLY": {
+      "ident": "K00V",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 91.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 271.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2126,
+          "surface": "ASPH-GRVL-F",
+          "width_ft": 35
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 160.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 340.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6001,
+          "surface": "ASPH-F",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "runway-number",
+              "heading_true": 360.0,
+              "ident": "N"
+            },
+            {
+              "heading_source": "runway-number",
+              "heading_true": 180.0,
+              "ident": "S"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1800,
+          "surface": "ASPH-TURF-G",
+          "width_ft": 15
+        }
+      ]
+    },
+    "FMM": {
+      "ident": "KFMM",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2468,
+          "surface": "GRE",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 152.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 332.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5731,
+          "surface": "CON",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5216,
+          "surface": "GRE",
+          "width_ft": 80
+        }
+      ]
+    },
+    "FMN": {
+      "ident": "KFMN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 65.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 245.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6501,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 88.3,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 268.3,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6704,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "FNL": {
+      "ident": "KFNL",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 71.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 251.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2189,
+          "surface": "ASP",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 160.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 340.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8500,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "GCC": {
+      "ident": "KGCC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 38.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 218.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5804,
+          "surface": "CON",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 169.7,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 349.7,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7501,
+          "surface": "CON",
+          "width_ft": 150
+        }
+      ]
+    },
+    "GGF": {
+      "ident": "KGGF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 150.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 330.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4797,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "GJT": {
+      "ident": "KGJT",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 54.4,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 234.4,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5501,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 116.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 296.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9339,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "GLD": {
+      "ident": "KGLD",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 63.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 243.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4001,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 134.4,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 314.4,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5499,
+          "surface": "CON",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1754,
+          "surface": "GRS",
+          "width_ft": 40
+        }
+      ]
+    },
+    "GNB": {
+      "ident": "KGNB",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 101.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 281.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5001,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "GRN": {
+      "ident": "KGRN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 49.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 229.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5196,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 123.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 303.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2283,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "GTE": {
+      "ident": "KGTE",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 38.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 218.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2599,
+          "surface": "CON",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 149.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 329.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3300,
+          "surface": "GRS",
+          "width_ft": 150
+        }
+      ]
+    },
+    "GUC": {
+      "ident": "KGUC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2981,
+          "surface": "GVL",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 74.0,
+              "ident": "7"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 254.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 9400,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "GUR": {
+      "ident": "K7V6",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 152.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 332.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5060,
+          "surface": "ASP",
+          "width_ft": 90
+        }
+      ]
+    },
+    "GWS": {
+      "ident": "KGWS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 153.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 333.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3309,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "GXY": {
+      "ident": "KGXY",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 105.4,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 285.4,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5801,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10000,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.1,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.1,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3599,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "H63": {
+      "ident": "H63",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 90.2,
+              "ident": "E"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 270.2,
+              "ident": "W"
+            }
+          ],
+          "kind": "water",
+          "length_ft": 6000,
+          "surface": "WATER",
+          "width_ft": 200
+        }
+      ]
+    },
+    "HAD": {
+      "ident": "HAD",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "runway-number",
+              "heading_true": 70.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "runway-number",
+              "heading_true": 250.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3810,
+          "surface": "DIRT-G",
+          "width_ft": 30
+        }
+      ]
+    },
+    "HDE": {
+      "ident": "KHDE",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 126.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 306.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2429,
+          "surface": "GRE",
+          "width_ft": 300
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 189.6,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 9.6,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4701,
+          "surface": "PEM",
+          "width_ft": 75
+        }
+      ]
+    },
+    "HDN": {
+      "ident": "KHDN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 113.7,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 293.7,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10000,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "HEQ": {
+      "ident": "KHEQ",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 149.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 329.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "HLC": {
+      "ident": "KHLC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5001,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "HSR": {
+      "ident": "KHSR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 22.0,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 202.0,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4506,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 76.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 256.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3926,
+          "surface": "GRS",
+          "width_ft": 235
+        }
+      ]
+    },
+    "IBM": {
+      "ident": "KIBM",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 105.0,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 285.0,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6199,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "IEN": {
+      "ident": "KIEN",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 77.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 257.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3003,
+          "surface": "ASP",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 129.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 309.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "IML": {
+      "ident": "KIML",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 45.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 225.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2756,
+          "surface": "GRE",
+          "width_ft": 280
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 144.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 324.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5022,
+          "surface": "CON",
+          "width_ft": 100
+        }
+      ]
+    },
+    "ITR": {
+      "ident": "KITR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 160.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 340.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5199,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "K08": {
+      "ident": "K08",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 179.6,
+              "ident": "17"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 359.6,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4140,
+          "surface": "GRVL-G",
+          "width_ft": 40
+        }
+      ]
+    },
+    "LAA": {
+      "ident": "KLAA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5001,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 190.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 10.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6304,
+          "surface": "CON",
+          "width_ft": 100
+        }
+      ]
+    },
+    "LAR": {
+      "ident": "KLAR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 46.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 226.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8503,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6301,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "LBF": {
+      "ident": "KLBF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 126.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 306.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8001,
+          "surface": "CON",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.1,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.1,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4436,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "LHX": {
+      "ident": "KLHX",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6849,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5803,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "LIC": {
+      "ident": "KLIC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4700,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "LMO": {
+      "ident": "KLMO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 123.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 303.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4799,
+          "surface": "CONC-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "LSK": {
+      "ident": "KLSK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 115.5,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 295.5,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5058,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "LXN": {
+      "ident": "KLXN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 18.2,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 198.2,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3200,
+          "surface": "GRS",
+          "width_ft": 250
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 143.1,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 323.1,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5489,
+          "surface": "CON",
+          "width_ft": 100
+        }
+      ]
+    },
+    "LXV": {
+      "ident": "KLXV",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6400,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "MCK": {
+      "ident": "KMCK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 46.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 226.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4000,
+          "surface": "CONC-G",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 132.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 312.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6450,
+          "surface": "CON",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.5,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.5,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1330,
+          "surface": "GRS",
+          "width_ft": 160
+        }
+      ]
+    },
+    "MTJ": {
+      "ident": "KMTJ",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 139.4,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 319.4,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7510,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10000,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "MVI": {
+      "ident": "KMVI",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 29.0,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 209.0,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5902,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 118.0,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 298.0,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2100,
+          "surface": "GRE",
+          "width_ft": 50
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 172.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 352.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2300,
+          "surface": "GRE",
+          "width_ft": 30
+        }
+      ]
+    },
+    "N19": {
+      "ident": "KN19",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 53.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 233.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2850,
+          "surface": "ASP",
+          "width_ft": 40
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 94.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 274.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4314,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "N24": {
+      "ident": "KN24",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 180.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 360.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6861,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "NRN": {
+      "ident": "KNRN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 92.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 272.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2117,
+          "surface": "GRS",
+          "width_ft": 125
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 164.5,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 344.5,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4701,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "OEL": {
+      "ident": "KOEL",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2153,
+          "surface": "GRS",
+          "width_ft": 110
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 169.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 349.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "OGA": {
+      "ident": "KOGA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5102,
+          "surface": "CON",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 144.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 324.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3700,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "OIN": {
+      "ident": "KOIN",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 42.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 222.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1686,
+          "surface": "GRS",
+          "width_ft": 190
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2832,
+          "surface": "TURF-F",
+          "width_ft": 130
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 181.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 1.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4301,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "OKS": {
+      "ident": "KOKS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 134.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 314.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4699,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
+    "P10": {
+      "ident": "KP10",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 55.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 235.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4200,
+          "surface": "ASP",
+          "width_ft": 50
+        }
+      ]
+    },
+    "PGA": {
+      "ident": "KPGA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 82.0,
+              "ident": "07"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 262.0,
+              "ident": "25"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2201,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5950,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "PHG": {
+      "ident": "KPHG",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 36.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 216.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1755,
+          "surface": "GRS",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 143.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 323.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5101,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "PHP": {
+      "ident": "KPHP",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 63.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 243.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3588,
+          "surface": "GRS",
+          "width_ft": 120
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 128.2,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 308.2,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3998,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "PSO": {
+      "ident": "KPSO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 24.0,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 204.0,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8100,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "PUB": {
+      "ident": "KPUB",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 88.0,
+              "ident": "08L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 268.0,
+              "ident": "26R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4690,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 88.0,
+              "ident": "08R"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 268.0,
+              "ident": "26L"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 10498,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 133.0,
+              "ident": "12"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 313.0,
+              "ident": "30"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8268,
+          "surface": "ASP",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 178.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 358.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8310,
+          "surface": "ASP",
+          "width_ft": 150
+        }
+      ]
+    },
+    "RAP": {
+      "ident": "KRAP",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 62.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 242.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3601,
+          "surface": "ASP",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 152.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 332.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8701,
+          "surface": "CON",
+          "width_ft": 150
+        }
+      ]
+    },
+    "RBE": {
+      "ident": "KRBE",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 35.1,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 215.1,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2202,
+          "surface": "GRE",
+          "width_ft": 120
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 140.9,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 320.9,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4698,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "RCA": {
+      "ident": "KRCA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 138.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 318.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 13497,
+          "surface": "CON",
+          "width_ft": 300
+        }
+      ]
+    },
+    "RCP": {
+      "ident": "KRCP",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 181.2,
+              "ident": "18"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 1.2,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5000,
+          "surface": "CON",
+          "width_ft": 75
+        }
+      ]
+    },
+    "RCV": {
+      "ident": "K8V1",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 31.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 211.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4812,
+          "surface": "GRS",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 67.0,
+              "ident": "06"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 247.0,
+              "ident": "24"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6051,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "RIL": {
+      "ident": "KRIL",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 93.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 273.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7000,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "RWL": {
+      "ident": "KRWL",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 54.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 234.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7008,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 115.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 295.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4322,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "SAA": {
+      "ident": "KSAA",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 66.0,
+              "ident": "05"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 246.0,
+              "ident": "23"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 8801,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "SBS": {
+      "ident": "KSBS",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 153.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 333.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4452,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "SNY": {
+      "ident": "KSNY",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 36.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 216.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4705,
+          "surface": "TURF-G",
+          "width_ft": 75
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6600,
+          "surface": "CONC-G",
+          "width_ft": 100
+        }
+      ]
+    },
+    "SPF": {
+      "ident": "KSPF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 41.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 221.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1995,
+          "surface": "TURF-G",
+          "width_ft": 120
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4003,
+          "surface": "GRS",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 135.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 315.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6401,
+          "surface": "ASPH-G",
+          "width_ft": 75
+        }
+      ]
+    },
+    "STK": {
+      "ident": "KSTK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 45.0,
+              "ident": "04"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 225.0,
+              "ident": "22"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2809,
+          "surface": "GVL",
+          "width_ft": 150
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 166.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 346.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5201,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "SUO": {
+      "ident": "KSUO",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 169.7,
+              "ident": "16"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 349.7,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4801,
+          "surface": "",
+          "width_ft": 75
+        }
+      ]
+    },
+    "SYF": {
+      "ident": "KSYF",
+      "runways": [
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 98.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 278.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 1799,
+          "surface": "GRS",
+          "width_ft": 280
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 145.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 325.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5200,
+          "surface": "CON",
+          "width_ft": 75
+        },
+        {
+          "closed": true,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 145.0,
+              "ident": "14L"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 325.0,
+              "ident": "32R"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2833,
+          "surface": "TURF-G",
+          "width_ft": 180
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 199.0,
+              "ident": "18"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 19.0,
+              "ident": "36"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2313,
+          "surface": "GRS",
+          "width_ft": 280
+        }
+      ]
+    },
+    "T03": {
+      "ident": "KT03",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 160.0,
+              "ident": "15"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 340.0,
+              "ident": "33"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 6230,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "TAD": {
+      "ident": "KTAD",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 45.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 225.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5500,
+          "surface": "ASP",
+          "width_ft": 100
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 106.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 286.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5500,
+          "surface": "GVL",
+          "width_ft": 100
+        }
+      ]
+    },
+    "TEX": {
+      "ident": "KTEX",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 105.0,
+              "ident": "09"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 285.0,
+              "ident": "27"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 7111,
+          "surface": "ASP",
+          "width_ft": 100
+        }
+      ]
+    },
+    "TIF": {
+      "ident": "KTIF",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 118.0,
+              "ident": "11"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 298.0,
+              "ident": "29"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4402,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "TOR": {
+      "ident": "KTOR",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 29.0,
+              "ident": "02"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 209.0,
+              "ident": "20"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3401,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 115.4,
+              "ident": "10"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 295.4,
+              "ident": "28"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5703,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "TQK": {
+      "ident": "KTQK",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 90.0,
+              "ident": "08"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 270.0,
+              "ident": "26"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 2145,
+          "surface": "GRS",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 179.0,
+              "ident": "17"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 359.0,
+              "ident": "35"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5002,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "U07": {
+      "ident": "KU07",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 21.7,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 201.7,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3500,
+          "surface": "ASP",
+          "width_ft": 40
+        }
+      ]
+    },
+    "U64": {
+      "ident": "MXC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "thresholds",
+              "heading_true": 171.2,
+              "ident": "16"
+            },
+            {
+              "heading_source": "thresholds",
+              "heading_true": 351.2,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5998,
+          "surface": "ASPH-P",
+          "width_ft": 75
+        }
+      ]
+    },
+    "U96": {
+      "ident": "KU96",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 23.0,
+              "ident": "01"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 203.0,
+              "ident": "19"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5700,
+          "surface": "ASP",
+          "width_ft": 60
+        }
+      ]
+    },
+    "VTN": {
+      "ident": "KVTN",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 36.0,
+              "ident": "03"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 216.0,
+              "ident": "21"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 3701,
+          "surface": "ASP",
+          "width_ft": 60
+        },
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 145.0,
+              "ident": "14"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 325.0,
+              "ident": "32"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4705,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    },
+    "W43": {
+      "ident": "KW43",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 142.0,
+              "ident": "13"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 322.0,
+              "ident": "31"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 5500,
+          "surface": "ASP",
+          "width_ft": 75
+        }
+      ]
+    }
+  },
+  "missing": [],
+  "source": {
+    "airports_csv_sha256": "fc01f53f6bf92a1082836cc6d0c80d4cb35182c8003555f4e56ec60c90765921",
+    "license": "Public Domain",
+    "runways_csv_sha256": "4d03c6653baf6388a7f32773446be39d7a1e4ef7865e1871f20c9261558a4dc9",
+    "url": "https://ourairports.com/data/"
+  }
+}

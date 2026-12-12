@@ -167,7 +167,7 @@ all = [
   { code = "LAR", name = "LARAMIE RGNL", location = "LARAMIE, WY", towered = false, class = "" },
   { code = "LBF", name = "NORTH PLATTE RGNL/LEE BIRD FLD", location = "NORTH PLATTE, NE", towered = false, class = "" },
   { code = "LHX", name = "LA JUNTA MUNI", location = "LA JUNTA, CO", towered = false, class = "" },
-  { code = "1", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
+  { code = "LIC", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
   { code = "LMO", name = "VANCE BRAND", location = "LONGMONT, CO", towered = false, class = "" },
   { code = "LSK", name = "LUSK MUNI", location = "LUSK, WY", towered = false, class = "" },
   { code = "LXN", name = "JIM KELLY FLD", location = "LEXINGTON, NE", towered = false, class = "" },
@@ -347,6 +347,14 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+# The channel that follows vATCSCC's #ntml (the national traffic management
+# log), read for the IDS. 0 or absent turns it off.
+# vZDV's channel is 1570618021616025730.
+# vzdv-bot stores its posts. Before setting it, switch on the Message Content
+# intent for the bot in the Discord developer portal and let the bot see the
+# channel (View Channel, Read Message History); without the intent the bot
+# cannot connect.
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
@@ -410,3 +418,16 @@ user = ""
 password = ""
 from = ""
 reply_to = ""
+
+[airspace_maps]
+# CARTO basemap key used by the sector splits map; may be left empty.
+carto_key = ""
+
+[ids]
+# How to treat the JWT vATIS attaches to IDS updates: "off", "log" (accept but
+# log failures), or "enforce" (reject updates without a valid token).
+vatis_jwt = "log"
+# Minutes an airport without an IDS procedure stays on the IDS list after the
+# last flight plan or prefile to or from it leaves the VATSIM data feed.
+# Optional; 30 when left out.
+traffic_linger_minutes = 30

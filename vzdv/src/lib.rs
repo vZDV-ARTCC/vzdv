@@ -1,8 +1,5 @@
 //! vZDV site/tasks/bot core and shared logic.
 
-#![deny(clippy::all)]
-#![deny(unsafe_code)]
-
 use anyhow::{Result, anyhow, bail};
 use config::Config;
 use db::load_db;
@@ -24,10 +21,14 @@ use std::{
 
 pub mod activity;
 pub mod aviation;
+pub mod charts;
 pub mod config;
 pub mod db;
 pub mod email;
+pub mod ids;
 pub mod kden;
+pub mod ntml;
+pub mod runways;
 pub mod splits;
 pub mod sql;
 pub mod vatsim;

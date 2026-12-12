@@ -4,8 +4,8 @@ use crate::{
     flashed_messages,
     flights::get_relevant_flights,
     shared::{
-        AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, is_user_member_of,
-        record_log, reject_if_not_in,
+        AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, get_all_weather,
+        is_user_member_of, record_log, reject_if_not_in, weather_page_airports,
     },
 };
 use axum::{
@@ -17,7 +17,6 @@ use axum::{
 use chrono::Utc;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use log::warn;
 use minijinja::context;
 use num_format::{Locale, ToFormattedString};
 use reqwest::StatusCode;
@@ -115,34 +114,15 @@ async fn page_weather(
         state.cache.invalidate(&cache_key);
     }
 
-    let resp = GENERAL_HTTP_CLIENT
-        .get(format!(
-            "https://metar.vatsim.net/{}",
-            state
-                .config
-                .weather
-                .all
-                .iter()
-                .map(|s| format!("K{s}"))
-                .sorted()
-                .join(",")
-        ))
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        return Err(AppError::HttpResponse("METAR API", resp.status().as_u16()));
-    }
-    let text = resp.text().await?;
-    let weather: Vec<_> = text
-        .split_terminator('\n')
-        .flat_map(|line| {
-            parse_metar(line).map_err(|e| {
-                let airport = line.split(' ').next().unwrap_or("Unknown");
-                warn!("Metar parsing failure for {airport}: {e}");
-                e
-            })
-        })
-        .collect();
+    let mut weather = match get_all_weather(&state).await {
+        Ok(weather) => weather,
+        Err(_) => {
+            return Err(AppError::HttpResponse("METAR API returned an error", 500));
+        }
+    };
+    // the request also has every config airport, for the IDS
+    let shown = weather_page_airports(&state);
+    weather.retain(|airport| shown.contains(&airport.name));
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("airspace/weather.jinja")?;
@@ -465,15 +445,23 @@ async fn page_denver_data(
     let metar = metar_resp.text().await?;
     let weather =
         parse_metar(&metar).map_err(|e| AppError::GenericFallback("parsing METAR for KDEN", e))?;
-    let runway_config = determine_runway_config(&weather);
+    // the runway config needs the wind and, as in the IDS, the flight rules
+    let runway_config = weather
+        .wind
+        .zip(weather.conditions)
+        .map(|(wind, conditions)| {
+            let config = determine_runway_config(wind);
+            let (departing, landing) = config.runways(conditions);
+            (config.name(), departing, landing)
+        });
     let real_world = get_real_world_kden_atis().await?;
-    let wind_components = wind_components(&weather);
+    let wind_components = weather.wind.map(wind_components).unwrap_or_default();
     let runway_selection = fetch_runway_assignments()
         .await
         .map_err(|e| AppError::GenericFallback("determining recommended runways", e))?;
 
-    let wind = {
-        let dir = weather.wind.0 as i16 - 10;
+    let wind = weather.wind.map(|(dir, speed, gust)| {
+        let dir = dir as i16 - 10;
         let dir = if dir < 0 {
             360 + dir
         } else if dir > 360 {
@@ -484,23 +472,23 @@ async fn page_denver_data(
         format!(
             "{} at {}{}",
             dir,
-            weather.wind.1,
-            if weather.wind.2 > 0 {
-                format!(" gust {}", weather.wind.2)
+            speed,
+            if gust > 0 {
+                format!(" gust {}", gust)
             } else {
                 String::new()
             }
         )
-    };
+    });
 
     let template = state.templates.get_template("airspace/kden_data.jinja")?;
     let rendered = template.render(context! {
         user_info,
         weather,
         wind,
-        runway_config => runway_config.name(),
-        departing => runway_config.departing(),
-        landing => runway_config.landing(),
+        runway_config => runway_config.map(|c| c.0),
+        departing => runway_config.map(|c| c.1),
+        landing => runway_config.map(|c| c.2),
         wind_components,
         runway_selection,
         real_world,
