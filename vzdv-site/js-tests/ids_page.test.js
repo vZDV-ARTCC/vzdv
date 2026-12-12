@@ -462,6 +462,20 @@ test("polling waits 30 seconds, retains stale data on failure, and clears warnin
   assert.equal(env.timers.size, 0);
 });
 
+test("a refreshed snapshot shows a variable wind as VRB in the row", async () => {
+  const page = fixture("overview");
+  applySnapshot(page, snapshot());
+  const row = page.querySelector("#ids-airports-rows").children[0];
+  assert.equal(field(row, "wind").textContent, "270@10");
+  const env = environment(async () =>
+    response(snapshot([airport("KDEN", { wind: "VRB@5" })], { updated_at: "2026-09-05T12:01:00Z" })));
+  const polling = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  assert.equal(page.querySelector("#ids-airports-rows").children[0], row);
+  assert.equal(field(row, "wind").textContent, "VRB@5");
+  polling.stop();
+});
+
 for (const status of [401, 403]) {
   test(`HTTP ${status} stops polling and preserves data with an access/session warning`, async () => {
     const page = fixture();
