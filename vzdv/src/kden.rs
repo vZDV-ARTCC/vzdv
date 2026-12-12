@@ -1,11 +1,15 @@
 //! Data about KDEN.
 
-use crate::{GENERAL_HTTP_CLIENT, aviation::wind_between};
+use crate::{
+    GENERAL_HTTP_CLIENT,
+    aviation::{WeatherConditions, wind_between},
+};
 use anyhow::{Result, bail};
 use scraper::{Html, Selector};
 use serde::Serialize;
 
-/// KDEN runway configurations.
+/// KDEN runway configurations, named and chosen from the wind as in the IDS
+/// (`ids.json`).
 #[derive(Debug, PartialEq)]
 pub enum DenverConfig {
     NorthCalm,
@@ -36,34 +40,61 @@ impl DenverConfig {
         }
     }
 
+    /// Departing runways in visual conditions, as the IDS (`ids.json`) has them.
     pub fn departing(&self) -> &'static str {
         match self {
             DenverConfig::NorthCalm => "8, 25, 34L",
-            DenverConfig::SouthCalm => "8, 25, 16L or 17L",
-            DenverConfig::NorthEast => "7, 35L, 35R",
+            DenverConfig::SouthCalm => "8, 17L, 25",
+            DenverConfig::NorthEast => "8, 34L",
             DenverConfig::NorthWest => "25, 34L",
-            DenverConfig::SouthEast => "8, 16L or 17L",
+            DenverConfig::SouthEast => "8, 17L",
             DenverConfig::SouthWest => "17L, 17R, 25",
             DenverConfig::NorthAll => "34L, 34R",
-            DenverConfig::SouthAll => "Depends",
+            DenverConfig::SouthAll => "16L, 17L",
             DenverConfig::EastAll => "8",
             DenverConfig::WestAll => "25",
         }
     }
 
+    /// Landing runways in visual conditions, as the IDS (`ids.json`) has them.
     pub fn landing(&self) -> &'static str {
         match self {
             DenverConfig::NorthCalm => "34R, 35L, 35R",
             DenverConfig::SouthCalm => "16L, 16R, 17R",
-            DenverConfig::NorthEast => "34R, 35L, 35R",
+            DenverConfig::NorthEast => "7, 34R, 35L, 35R",
             DenverConfig::NorthWest => "26, 34R, 35L, 35R",
             DenverConfig::SouthEast => "7, 16L, 16R, 17R",
-            DenverConfig::SouthWest => "16L, 16R, 26",
-            DenverConfig::NorthAll => "35L, 35R",
-            DenverConfig::SouthAll => "Depends",
+            DenverConfig::SouthWest => "16L, 16R, 17R, 26",
+            DenverConfig::NorthAll => "34R, 35L, 35R",
+            DenverConfig::SouthAll => "16L, 16R, 17R",
             DenverConfig::EastAll => "7, 8",
             DenverConfig::WestAll => "25, 26",
         }
+    }
+
+    /// Departing and landing runways in these flight rules, as the IDS
+    /// (`ids.json`) has them: some change in instrument conditions.
+    pub fn runways(&self, conditions: WeatherConditions) -> (&'static str, &'static str) {
+        if matches!(conditions, WeatherConditions::VFR | WeatherConditions::MVFR) {
+            return (self.departing(), self.landing());
+        }
+        let departing = match self {
+            DenverConfig::SouthWest => "16L, 25",
+            _ => self.departing(),
+        };
+        let landing = match self {
+            DenverConfig::SouthCalm | DenverConfig::SouthEast | DenverConfig::SouthAll => {
+                "16R, 17L, 17R"
+            }
+            DenverConfig::NorthCalm
+            | DenverConfig::NorthEast
+            | DenverConfig::NorthWest
+            | DenverConfig::NorthAll => "34R, 35L, 35R",
+            DenverConfig::SouthWest | DenverConfig::EastAll | DenverConfig::WestAll => {
+                self.landing()
+            }
+        };
+        (departing, landing)
     }
 }
 
@@ -268,5 +299,50 @@ mod tests {
             "/airspace/KDEN and the IDS show different runways:\n{}",
             disagreements.into_iter().collect::<Vec<_>>().join("\n")
         );
+    }
+
+    /// The runways `/airspace/KDEN` shows in each flight category, including
+    /// instrument conditions, are the IDS's.
+    #[test]
+    fn kden_page_runways_follow_flight_rules() {
+        let ids: ConfigIDS =
+            serde_json::from_str(&std::fs::read_to_string("../ids.json").unwrap()).unwrap();
+        let sorted = |rwys: &str| {
+            let mut rwys: Vec<String> = rwys.split(", ").map(String::from).collect();
+            rwys.sort();
+            rwys
+        };
+        for conditions in [
+            WeatherConditions::VFR,
+            WeatherConditions::MVFR,
+            WeatherConditions::IFR,
+            WeatherConditions::LIFR,
+        ] {
+            for kts in 0..=40 {
+                for dir in 0..=360 {
+                    let weather = AirportWeather {
+                        name: "DEN".into(),
+                        conditions: Some(conditions),
+                        visibility: Some(10),
+                        ceiling: Some(NO_CEILING),
+                        wind: Some((dir, kts, 0)),
+                        altimeter: None,
+                        raw: String::new(),
+                    };
+                    let flow = ids.0["KDEN"].resolve("KDEN", Some(&weather), &[], &HashMap::new());
+                    let (dep, arr) = (flow.dep.unwrap(), flow.arr.unwrap());
+                    let config = determine_runway_config((dir, kts, 0));
+                    let (departing, landing) = config.runways(conditions);
+                    assert_eq!(
+                        (sorted(departing), sorted(landing)),
+                        (sorted_rwy_names(&dep.rwys), sorted_rwy_names(&arr.rwys)),
+                        "{} in {conditions:?} with wind {dir:03}{kts:02}KT, IDS {} + {}",
+                        config.name(),
+                        dep.name,
+                        arr.name
+                    );
+                }
+            }
+        }
     }
 }
