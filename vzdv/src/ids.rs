@@ -332,6 +332,7 @@ pub struct SplitFlowRule {
     pub conds: Vec<WeatherConditions>,
     pub use_dep_flow: String,
     pub use_arr_flow: String,
+    /// Wind directions this rule applies to, in degrees true (see [`WindDirectionBounds`]).
     pub direction_bounds: Option<WindDirectionBounds>,
     pub speed_bounds: Option<WindSpeedBounds>,
 }
@@ -375,6 +376,7 @@ pub struct FlowRule {
     pub calm: bool,
     pub conds: Vec<WeatherConditions>,
     pub use_flow: String,
+    /// Wind directions this rule applies to, in degrees true (see [`WindDirectionBounds`]).
     pub direction_bounds: Option<WindDirectionBounds>,
     pub speed_bounds: Option<WindSpeedBounds>,
 }
@@ -466,11 +468,25 @@ impl WindSpeedBounds {
     }
 }
 
+/// The wind directions a rule applies to, in degrees true: the same
+/// reference as the METAR wind they are compared with. The wind is compared
+/// as reported, with no magnetic conversion.
+///
+/// A runway's number is magnetic, so a bound worked out from a runway heading
+/// needs the local variation added (about 8° east in Colorado): runway 35
+/// points about 358° true, and its crosswind line is about 088°/268° true.
+///
+/// `cw` covers `windFrom` clockwise to `windTo`, both inclusive, wrapping
+/// through 360 (`260 cw 79` is 260 to 360 and 0 to 79); `ccw` runs the other
+/// way, from `windFrom` counterclockwise to `windTo`.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WindDirectionBounds {
+    /// Where the range starts, in degrees true (0 to 360), inclusive.
     pub wind_from: u16,
+    /// Which way the range runs from `windFrom` to `windTo`.
     pub clock_dir: ClockDir,
+    /// Where the range ends, in degrees true (0 to 360), inclusive.
     pub wind_to: u16,
 }
 
