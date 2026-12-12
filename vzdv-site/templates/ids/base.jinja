@@ -9,19 +9,19 @@
 
 {% macro airport_row(row) %}
 <tr data-key="{{ row.icao or '' }}">
-  <td class="text-nowrap">
+  <td class="text-nowrap ids-cell-wide">
     <strong><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
   </td>
-  <td class="text-nowrap">
+  <td class="text-nowrap" data-label="Departure Runways">
     <span data-field="dep_rwys"{% if not row.dep_rwys %} class="text-muted"{% endif %}>{{ row.dep_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.dep_source == "atis" else none, none, field="dep_source") }}
   </td>
-  <td class="text-nowrap">
+  <td class="text-nowrap" data-label="Arrival Runways">
     <span data-field="arr_rwys"{% if not row.arr_rwys %} class="text-muted"{% endif %}>{{ row.arr_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.arr_source == "atis" else none, none, field="arr_source") }}
   </td>
-  <td>
+  <td class="ids-cell-wide" data-label="Flow">
     <span data-field="split"{% if not row.is_split %} hidden{% endif %}>
       <span data-field="dep_name" class="text-muted">{% if row.is_split %}DEP: {{ row.dep_name or "—" }}{% endif %}</span>
       <span data-field="arr_name" class="text-muted">{% if row.is_split %}ARR: {{ row.arr_name or "—" }}{% endif %}</span>
@@ -30,11 +30,11 @@
     <div data-field="suggestion" class="small fst-italic text-muted"{% if not row.suggestion %} hidden{% endif %}>{% if row.suggestion %}Suggested: {{ row.suggestion }}{% endif %}</div>
     <div data-field="issue" class="small text-warning"{% if not row.issue %} hidden{% endif %}>{{ row.issue or '' }}</div>
   </td>
-  <td class="text-nowrap"><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
-  <td class="text-nowrap">{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
-  <td class="text-nowrap"><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
-  <td class="text-nowrap"><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
-  <td><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
+  <td class="text-nowrap" data-label="ATIS"><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
+  <td class="text-nowrap" data-label="Conditions">{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
+  <td class="text-nowrap" data-label="Wind"><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
+  <td class="text-nowrap" data-label="Altimeter"><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
+  <td class="ids-cell-wide" data-label="METAR"><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
 </tr>
 {% endmacro %}
 
