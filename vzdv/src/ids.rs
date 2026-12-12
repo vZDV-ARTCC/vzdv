@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::{
-    aviation::{AirportWeather, WeatherConditions},
+    aviation::{AirportWeather, WeatherConditions, is_variable_wind},
     sql::Atis,
 };
 
@@ -407,11 +407,16 @@ fn matches_wind_rule(
         weather.wind.1
     };
     let is_calm = wind_kts <= 3;
+    // A variable wind above calm ("VRB05KT") has no direction, so it matches
+    // no direction range, and it isn't calm, so calm rules don't take it:
+    // only rules without a direction range can. VRB 3 kt or less is calm.
+    let is_variable = !is_calm && is_variable_wind(weather.wind);
 
-    let within_directional_bounds = direction_bounds
-        .as_ref()
-        .is_some_and(|r| r.is_within_bounds(weather.wind.0))
-        || direction_bounds.is_none();
+    let within_directional_bounds = match direction_bounds {
+        None => true,
+        Some(_) if is_variable => false,
+        Some(bounds) => bounds.is_within_bounds(weather.wind.0),
+    };
     let within_speed_bounds = speed_bounds
         .as_ref()
         .is_some_and(|r| r.is_within_bounds(wind_kts))
@@ -493,6 +498,9 @@ pub struct WindDirectionBounds {
 impl WindDirectionBounds {
     #[inline]
     pub fn is_within_bounds(&self, wind_dir: u16) -> bool {
+        // METARs report a north wind as 360°, which is 000°
+        let wind_dir = wind_dir % 360;
+
         // If clock_dir is CW, then consider range (wind_from..=wind_to)
         // If clock_dir is CCW, then consider range (wind_to..=wind_from)
         // Adding 360 if we know the wind dir wraps around 360
@@ -518,7 +526,7 @@ impl WindDirectionBounds {
             }
         };
 
-        // The (+360) is solely for when the wind is exactly 000° (360°)
+        // The (+360) is for ranges that wrap past north, e.g. 350°-010° is 350..=370
         range.contains(&wind_dir) || range.contains(&(wind_dir + 360))
     }
 }
@@ -752,6 +760,23 @@ mod tests {
         assert_eq!(flow.dep_name(), Some("NORTH VMC"))
     }
 
+    /// METARs report a north wind as 360°, never 000°.
+    #[test]
+    fn kcys_north_winds_give_a_flow() {
+        let config = load_config();
+        for conditions in [WeatherConditions::VFR, WeatherConditions::IFR] {
+            for dir in [360, 10, 350] {
+                let weather = weather("CYS", conditions, (dir, 12, 0));
+                let flow = resolve(&config, "KCYS", Some(&weather), &[]);
+                assert!(
+                    flow.dep.is_some() && flow.arr.is_some(),
+                    "KCYS has no flow for {conditions:?} and wind {dir:03}12KT: {:?}",
+                    flow.issues
+                );
+            }
+        }
+    }
+
     #[test]
     fn dir_bounds_cw_north_wrap() {
         let bounds = WindDirectionBounds {
@@ -763,6 +788,162 @@ mod tests {
         assert!(bounds.is_within_bounds(350));
         assert!(bounds.is_within_bounds(0));
         assert!(!bounds.is_within_bounds(180));
+    }
+
+    // Variable (VRB) winds
+
+    /// The parsed weather for a VFR METAR at `icao` with this wind group.
+    fn metar_with_wind(icao: &str, wind: &str) -> AirportWeather {
+        crate::aviation::parse_metar(&format!("{icao} 081853Z {wind} 10SM SCT055 16/02 A3027"))
+            .unwrap()
+    }
+
+    /// The parsed weather for an IFR METAR at `icao` with this wind group.
+    fn ifr_metar_with_wind(icao: &str, wind: &str) -> AirportWeather {
+        crate::aviation::parse_metar(&format!("{icao} 081853Z {wind} 2SM BR OVC006 06/05 A3027"))
+            .unwrap()
+    }
+
+    /// Other airports' current flows: `icao`'s departures and arrivals are
+    /// `flow`, from its ATIS.
+    fn reference_flow(icao: &str, flow: &str) -> HashMap<String, ResolvedFlow> {
+        let side = FlowSide {
+            name: flow.into(),
+            rwys: HashMap::new(),
+            source: FlowSource::Atis,
+        };
+        HashMap::from([(
+            icao.to_string(),
+            ResolvedFlow {
+                dep: Some(side.clone()),
+                arr: Some(side),
+                issues: Vec::new(),
+            },
+        )])
+    }
+
+    /// A variable wind above calm has no direction, so KAPA's direction rules
+    /// can't take it, and it isn't calm, so its calm rule can't either. With no
+    /// KDEN flow to follow, no rule matches.
+    #[test]
+    fn kapa_variable_wind_matches_no_rule() {
+        let config = load_config();
+        let weather =
+            crate::aviation::parse_metar("KAPA 081853Z VRB05KT 10SM SCT055 16/02 A3027").unwrap();
+        let flow = resolve(&config, "KAPA", Some(&weather), &[]);
+        assert_eq!((flow.dep_name(), flow.arr_name()), (None, None));
+        assert_eq!(flow.issues, [NO_RULE]);
+    }
+
+    /// These airports have a calm rule and otherwise only rules with a
+    /// direction range, so a variable wind above calm matches none of them.
+    #[test]
+    fn calm_rules_do_not_take_a_variable_wind_above_calm() {
+        let config = load_config();
+        for icao in ["KBJC", "KCOS", "KCYS", "KFMN"] {
+            for weather in [
+                metar_with_wind(icao, "VRB05KT"),
+                ifr_metar_with_wind(icao, "VRB05KT"),
+            ] {
+                let flow = resolve(&config, icao, Some(&weather), &[]);
+                assert_eq!(
+                    (flow.dep_name(), flow.arr_name()),
+                    (None, None),
+                    "{}",
+                    weather.raw
+                );
+                assert_eq!(flow.issues, [NO_RULE], "{}", weather.raw);
+            }
+        }
+    }
+
+    /// A rule without a direction range applies whatever the direction, so
+    /// it takes a variable wind on its speeds and conditions.
+    #[test]
+    fn rules_without_a_direction_range_take_a_variable_wind() {
+        let config = load_config();
+        for (weather, expected) in [
+            (metar_with_wind("KEGE", "VRB05KT"), Some("WEST")),
+            (ifr_metar_with_wind("KEGE", "VRB25G35KT"), Some("WEST")),
+            // KASE's VMC and IMC rules are for up to 10 kt
+            (metar_with_wind("KASE", "VRB05KT"), Some("VMC")),
+            (ifr_metar_with_wind("KASE", "VRB10KT"), Some("IMC")),
+            (metar_with_wind("KASE", "VRB12KT"), None),
+            (metar_with_wind("KASE", "VRB05G15KT"), None),
+            // KGUR's runway 32 rule is for up to 4 kt
+            (metar_with_wind("KGUR", "VRB04KT"), Some("32")),
+            (metar_with_wind("KGUR", "VRB05KT"), None),
+            // KFNL's IMC rule is for IFR and LIFR; VFR has only a calm rule
+            (ifr_metar_with_wind("KFNL", "VRB05KT"), Some("IMC")),
+            (metar_with_wind("KFNL", "VRB05KT"), None),
+        ] {
+            let icao = format!("K{}", weather.name);
+            let flow = resolve(&config, &icao, Some(&weather), &[]);
+            assert_eq!(flow.dep_name(), expected, "{}", weather.raw);
+            match expected {
+                Some(_) => assert!(flow.issues.is_empty(), "{}", weather.raw),
+                None => assert_eq!(flow.issues, [NO_RULE], "{}", weather.raw),
+            }
+        }
+    }
+
+    /// `tryMatch` goes by the wind speed alone, so KAPA follows KDEN in a
+    /// variable wind below 11 kt, and above that no rule matches.
+    #[test]
+    fn kapa_follows_kden_in_a_light_variable_wind() {
+        let config = load_config();
+        let kden = reference_flow("KDEN", "SOUTH CALM");
+        let weather = metar_with_wind("KAPA", "VRB05KT");
+        let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
+        assert_eq!(flow.dep_name(), Some("SOUTH VMC"));
+        assert_eq!(flow.dep.unwrap().source, FlowSource::Matched);
+        assert!(flow.issues.is_empty());
+
+        let weather = metar_with_wind("KAPA", "VRB12KT");
+        let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
+        assert_eq!((flow.dep_name(), flow.arr_name()), (None, None));
+        assert_eq!(flow.issues, [NO_RULE]);
+    }
+
+    /// KDEN's rules all have a direction, so a variable wind above calm
+    /// matches none of them instead of a north wind's.
+    #[test]
+    fn kden_variable_wind_matches_no_rule() {
+        let config = load_config();
+        let weather =
+            crate::aviation::parse_metar("KDEN 041853Z VRB05KT 10SM FEW085 24/07 A3034").unwrap();
+        let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+        assert_eq!((flow.dep_name(), flow.arr_name()), (None, None));
+        assert_eq!(flow.issues, [NO_RULE]);
+    }
+
+    /// Calm winds, VRB at 3 kt or less included, still take KAPA's calm rule.
+    #[test]
+    fn kapa_calm_winds_unchanged() {
+        let config = load_config();
+        for wind in ["VRB02KT", "00000KT"] {
+            let metar = format!("KAPA 081853Z {wind} 10SM SCT055 16/02 A3027");
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let flow = resolve(&config, "KAPA", Some(&weather), &[]);
+            assert_eq!(flow.dep_name(), Some("SOUTH VMC"), "{metar}");
+        }
+    }
+
+    /// Calm winds, VRB at 3 kt or less included, still give KDEN its north
+    /// calm flow: their direction of 0 counts as 360.
+    #[test]
+    fn kden_calm_winds_unchanged() {
+        let config = load_config();
+        for wind in ["VRB02KT", "00000KT"] {
+            let metar = format!("KDEN 041853Z {wind} 10SM FEW085 24/07 A3034");
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+            assert_eq!(
+                (flow.dep_name(), flow.arr_name()),
+                (Some("NORTH CALM"), Some("NORTH CALM")),
+                "{metar}"
+            );
+        }
     }
 
     /// The METAR wind is in degrees true, like the bounds, and is compared
@@ -935,8 +1116,11 @@ mod tests {
         }
     }
 
-    /// Every airport has a rule for any wind and flight category, so the IDS
-    /// can always estimate a flow from the weather.
+    /// Every airport has a rule for any wind with a direction (or calm) and
+    /// flight category, so the IDS can always estimate a flow from the
+    /// weather. A variable wind above calm has no direction and only rules
+    /// without a direction range take it, so it's left out: see
+    /// [`variable_winds_without_a_flow`].
     #[test]
     fn rules_cover_all_weather() {
         let config = load_config();
@@ -949,6 +1133,9 @@ mod tests {
             ] {
                 for kts in 0..100 {
                     for dir in 0..360 {
+                        if dir == 0 && kts > 3 {
+                            continue;
+                        }
                         let weather = FlowWeather {
                             wind: (dir, kts, 0),
                             conditions,
@@ -968,6 +1155,114 @@ mod tests {
         }
     }
 
+    /// Every airport, flight category and speed range where a variable wind
+    /// above calm ("VRB04KT" to "VRB60KT") gives no flow from the weather,
+    /// with no other airport's flow to follow. Only rules without a direction
+    /// range take a variable wind; with a KDEN flow, KAPA and KCFO still
+    /// follow it below their `matchWhenWindLt`. Run with `--nocapture` to see
+    /// the table.
+    #[test]
+    fn variable_winds_without_a_flow() {
+        use WeatherConditions::{IFR, LIFR, MVFR, VFR};
+        type Gap = (String, WeatherConditions, u8, u8);
+
+        /// (airport, flight category, lowest and highest speed in kt) with no flow.
+        fn gaps(config: &ConfigIDS, current: &HashMap<String, ResolvedFlow>) -> Vec<Gap> {
+            let mut icaos: Vec<&String> = config.0.keys().collect();
+            icaos.sort();
+            let mut gaps: Vec<Gap> = Vec::new();
+            for icao in icaos {
+                for conditions in [VFR, MVFR, IFR, LIFR] {
+                    for kts in 4..=60 {
+                        let metar = format!("{icao} 081853Z VRB{kts:02}KT 10SM CLR A3000");
+                        let wind = crate::aviation::parse_metar(&metar).unwrap().wind;
+                        assert_eq!(wind, Some((0, kts, 0)), "{metar}");
+                        let weather = weather(&icao[1..], conditions, (0, kts, 0));
+                        let flow = config.0[icao].resolve(icao, Some(&weather), &[], current);
+                        if flow.dep.is_some() || flow.arr.is_some() {
+                            continue;
+                        }
+                        assert_eq!(flow.issues, [NO_RULE], "{metar} {conditions:?}");
+                        match gaps.last_mut() {
+                            Some((gap_icao, gap_conditions, _, to))
+                                if gap_icao == icao
+                                    && *gap_conditions == conditions
+                                    && *to + 1 == kts =>
+                            {
+                                *to = kts;
+                            }
+                            _ => gaps.push((icao.clone(), conditions, kts, kts)),
+                        }
+                    }
+                }
+            }
+            gaps
+        }
+
+        fn print(title: &str, gaps: &[Gap]) {
+            println!("{title}");
+            for (icao, conditions, from, to) in gaps {
+                println!("  {icao} {conditions:?} VRB {from}-{to} kt: no flow");
+            }
+        }
+
+        /// Every gap runs up to 60 kt.
+        fn expand(table: &[(&str, &[WeatherConditions], u8)]) -> Vec<Gap> {
+            table
+                .iter()
+                .flat_map(|(icao, all_conditions, from)| {
+                    all_conditions
+                        .iter()
+                        .map(|conditions| (icao.to_string(), *conditions, *from, 60))
+                })
+                .collect()
+        }
+
+        const ALL: &[WeatherConditions] = &[VFR, MVFR, IFR, LIFR];
+        const VMC: &[WeatherConditions] = &[VFR, MVFR];
+        // (airport, flight categories, lowest speed with no flow)
+        let mut expected = [
+            ("KAPA", ALL, 4),
+            ("KASE", ALL, 11),
+            ("KBJC", ALL, 4),
+            ("KCFO", ALL, 4),
+            ("KCOS", ALL, 4),
+            ("KCPR", VMC, 4),
+            ("KCYS", ALL, 4),
+            ("KDEN", ALL, 4),
+            // KEGE always has a flow
+            ("KFMN", ALL, 4),
+            ("KFNL", VMC, 4),
+            ("KGJT", ALL, 4),
+            ("KGUR", ALL, 5),
+            ("KPUB", ALL, 4),
+            ("KRAP", VMC, 4),
+        ];
+        let config = load_config();
+
+        let without = gaps(&config, &HashMap::new());
+        print(
+            "Variable winds with no flow, no other airport's flow to follow:",
+            &without,
+        );
+        assert_eq!(without, expand(&expected));
+
+        // in a variable wind above calm, KDEN's flow can only come from its ATIS
+        let with_kden = gaps(&config, &reference_flow("KDEN", "SOUTH CALM"));
+        print(
+            "Variable winds with no flow, KDEN in SOUTH CALM:",
+            &with_kden,
+        );
+        for (icao, _, from) in &mut expected {
+            *from = match *icao {
+                "KAPA" => 11, // matchWhenWindLt 11
+                "KCFO" => 10, // matchWhenWindLt 10
+                _ => *from,
+            };
+        }
+        assert_eq!(with_kden, expand(&expected));
+    }
+
     #[test]
     fn unknown_config_fields_are_rejected() {
         let result = serde_json::from_value::<AirportProcedure>(serde_json::json!({
@@ -983,5 +1278,40 @@ mod tests {
         assert_eq!(AtisType::Combined.callsign("KAPA"), "KAPA_ATIS");
         assert_eq!(AtisType::Departure.callsign("KDEN"), "KDEN_D_ATIS");
         assert_eq!(AtisType::Arrival.callsign("KDEN"), "KDEN_A_ATIS");
+    }
+
+    // COS tests
+
+    /// KCOS (17/35) takes the runway that faces the wind. Its flows change at
+    /// 080 and 260 true, each 8° from the crosswind line (088 / 268 true).
+    #[test]
+    fn kcos_flows_face_the_wind() {
+        let config = load_config();
+        for (metar, expected) in [
+            ("KCOS 121854Z 25512KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 25012KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 26012KT 10SM FEW120 08/M08 A3012", "NORTH VMC"),
+            ("KCOS 121854Z 08012KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 07012KT 10SM FEW120 08/M08 A3012", "NORTH VMC"),
+            (
+                "KCOS 121854Z 25512KT 2SM BR OVC005 03/02 A3012",
+                "SOUTH IMC",
+            ),
+            (
+                "KCOS 121854Z 26012KT 2SM BR OVC005 03/02 A3012",
+                "NORTH IMC",
+            ),
+        ] {
+            let weather = crate::aviation::parse_metar(metar).unwrap();
+            let flow = resolve(&config, "KCOS", Some(&weather), &[]);
+            assert_eq!(flow.dep_name(), Some(expected), "{metar}");
+            let rwys = if expected.starts_with("SOUTH") {
+                ["17L", "17R"]
+            } else {
+                ["35L", "35R"]
+            };
+            let dep = flow.dep.as_ref().unwrap();
+            assert_eq!(sorted_rwy_names(&dep.rwys), rwys, "{metar}");
+        }
     }
 }

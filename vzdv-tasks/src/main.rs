@@ -2,7 +2,7 @@
 
 use clap::Parser;
 use clokwerk::{AsyncScheduler, TimeUnits};
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
 use vzdv::general_setup;
@@ -182,13 +182,16 @@ async fn main() {
         });
     }
 
-    // every 5 minutes, clean up ATIS data
+    // every 5 minutes, check which ATISes are online and clean up ATIS data
     {
         let db = Arc::clone(&db);
         scheduler.every(5.minutes()).run(move || {
             let db = Arc::clone(&db);
             async move {
                 debug!("ATIS cleanup tick");
+                if let Err(e) = atis::check_online(&db).await {
+                    warn!("Could not check which ATISes are online: {e}");
+                }
                 if let Err(e) = atis::cleanup(&db).await {
                     error!("Error cleaning up ATIS data: {e}");
                 }

@@ -377,6 +377,26 @@ mod tests {
         assert_eq!(blank.raw_metar.as_deref(), Some(""));
     }
 
+    /// A variable wind is summarized as VRB; calm and north winds keep
+    /// their directions.
+    #[test]
+    fn variable_winds_are_summarized_as_vrb() {
+        for (wind, expected) in [
+            ("VRB05KT", "VRB@5"),
+            ("VRB05G15KT", "VRB@5G15"),
+            ("VRB02KT", "VRB@2"),
+            ("00000KT", "000@0"),
+            ("36005KT", "360@5"),
+        ] {
+            let metar = format!("KCOS 081854Z {wind} 10SM FEW120 08/M06 A3044");
+            assert_eq!(
+                summarize_metar(&metar).wind.as_deref(),
+                Some(expected),
+                "{metar}"
+            );
+        }
+    }
+
     #[test]
     fn charts_are_kept_until_the_next_cycle() {
         let now = time("2026-10-04T19:00:00Z");
@@ -524,6 +544,15 @@ mod tests {
         assert!(html.contains("220@13 · 30.34"), "{html}");
         let html = body_text(request(&state, &session, "/ids/lookup/weather?icao=ZZZ").await).await;
         assert!(html.contains("No METAR for ZZZ"), "{html}");
+        state.ids_lookups.weather.insert(
+            "COS".into(),
+            Some(WeatherLookup {
+                icao: "KCOS".into(),
+                summary: summarize_metar("KCOS 081854Z VRB05G15KT 10SM FEW120 08/M06 A3044"),
+            }),
+        );
+        let html = body_text(request(&state, &session, "/ids/lookup/weather?icao=COS").await).await;
+        assert!(html.contains("VRB@5G15 · 30.44"), "{html}");
 
         let now = Utc::now();
         let current = ChartCycle::containing(now);
