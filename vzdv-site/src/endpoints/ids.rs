@@ -33,7 +33,9 @@ use vatsim_utils::live_api::Vatsim;
 use vzdv::{
     aviation::{AirportWeather, MetarPart, highlight_metar},
     config::{ConfigIDS, VatisJwtMode},
-    ids::{AirportProcedure, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow},
+    ids::{
+        AirportProcedure, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow, SplitProcedure,
+    },
     sql::{self, Atis},
 };
 
@@ -341,6 +343,9 @@ struct AirportDetail {
     issue: Option<String>,
     dep_rows: Vec<DepRow>,
     arr_rows: Vec<ArrRow>,
+    /// Whether the page shows the arrival-gate table: only when `ids.json`
+    /// lists arrival gates for the airport. The rows are still sent either way.
+    show_arr_gates: bool,
     atis: Vec<AtisDetail>,
 }
 
@@ -407,6 +412,14 @@ fn build_dep_rows(side: &FlowSide, dep_corridors: &HashMap<String, DepCorridor>)
     rows
 }
 
+/// Whether any arrival flow assigns a gate to any runway. The arrival-gate
+/// table is left out of the page until `ids.json` lists arrival gates.
+fn has_arrival_gates(proc: &SplitProcedure) -> bool {
+    proc.arr_flows
+        .values()
+        .any(|flow| flow.rwys.values().any(|gates| !gates.is_empty()))
+}
+
 fn build_arr_rows(side: &FlowSide) -> Vec<ArrRow> {
     side.rwys
         .iter()
@@ -468,7 +481,7 @@ impl AirportState<'_> {
     }
 
     fn detail(&self, now: DateTime<Utc>) -> AirportDetail {
-        let (dep_rows, arr_rows) = match self.procedure {
+        let (dep_rows, arr_rows, show_arr_gates) = match self.procedure {
             AirportProcedure::Split(proc) => (
                 self.flow
                     .dep
@@ -480,9 +493,10 @@ impl AirportState<'_> {
                     .as_ref()
                     .map(build_arr_rows)
                     .unwrap_or_default(),
+                has_arrival_gates(proc),
             ),
             // combined flows have no corridors or gates; the summary covers them
-            AirportProcedure::Combined(_) => (Vec::new(), Vec::new()),
+            AirportProcedure::Combined(_) => (Vec::new(), Vec::new(), false),
         };
         let atis = self
             .atis
@@ -513,6 +527,7 @@ impl AirportState<'_> {
             issue: self.issue(),
             dep_rows,
             arr_rows,
+            show_arr_gates,
             atis,
         }
     }
@@ -1400,11 +1415,13 @@ pub(crate) mod tests {
             "ids-atis-empty",
             "ids-atis-template",
         ];
-        let split_ids = [
+        let dep_ids = [
             "ids-dep-table",
             "ids-dep-rows",
             "ids-dep-empty",
             "ids-dep-template",
+        ];
+        let arr_ids = [
             "ids-arr-table",
             "ids-arr-rows",
             "ids-arr-empty",
@@ -1433,18 +1450,116 @@ pub(crate) mod tests {
         has(&overview, "id", &common);
         has(&overview, "id", &overview_ids);
         has(&overview, "data-field", &overview_fields);
-        for icao in ["KDEN", "KAPA"] {
+        // KDEN as configured (no arrival gates yet), KDEN with the gate table, and KAPA
+        let mut with_arr_gates = snapshot.airports["KDEN"].clone();
+        with_arr_gates.show_arr_gates = true;
+        let details = [
+            snapshot.airports["KDEN"].clone(),
+            with_arr_gates,
+            snapshot.airports["KAPA"].clone(),
+        ];
+        for detail in details {
             let html = render(
                 "ids/airport.jinja",
-                context! { detail => snapshot.airports[icao].clone(), updated_at => "" },
+                context! { detail => detail.clone(), updated_at => "" },
             );
             has(&html, "id", &common);
             has(&html, "id", &airport_ids);
-            if icao == "KDEN" {
-                has(&html, "id", &split_ids);
+            if detail.is_split {
+                has(&html, "id", &dep_ids);
                 has(&html, "data-field", &airport_fields);
+                if detail.show_arr_gates {
+                    has(&html, "id", &arr_ids);
+                } else {
+                    for id in arr_ids {
+                        assert!(!html.contains(&format!("id=\"{id}\"")), "unexpected {id}");
+                    }
+                }
             }
         }
+    }
+
+    /// KDEN's arrival flows have no gates in `ids.json` yet, so its page leaves the
+    /// arrival-gate table out; the table comes back once a gate is configured.
+    #[tokio::test]
+    async fn arrival_gate_table_shows_only_when_ids_json_has_arrival_gates() {
+        let state = state().await;
+        register_user(&state, true, "ZDV").await;
+        let session = session();
+        session
+            .insert(SESSION_USER_INFO_KEY, user(true, true))
+            .await
+            .unwrap();
+        let AirportProcedure::Split(configured) = &state.ids_config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        assert!(!has_arrival_gates(configured));
+
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let den = &snapshot.airports["KDEN"];
+        assert!(!den.show_arr_gates);
+        // the rows are still built and sent to the page script
+        assert!(!den.arr_rows.is_empty());
+        let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
+        assert_eq!(data["detail"]["show_arr_gates"], false);
+        assert!(data["detail"]["arr_rows"][0]["rwy"].is_string());
+
+        let response = request(&state, &session, "/ids/KDEN").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = body_text(response).await;
+        for absent in [
+            "ids-arr-table",
+            "ids-arr-rows",
+            "ids-arr-empty",
+            "ids-arr-template",
+            "Arrival Gates",
+        ] {
+            assert!(!html.contains(absent), "unexpected {absent}");
+        }
+        for present in [
+            "ids-dep-table",
+            "ids-dep-rows",
+            "ids-dep-template",
+            "Departure Corridors",
+            // the arrival runways and flow at the top of the page stay
+            "id=\"ids-arr-rwys\"",
+            "id=\"ids-arr-name\"",
+        ] {
+            assert!(html.contains(present), "missing {present}");
+        }
+
+        // add one gate to the arrival flow KDEN is using, as `ids.json` will later
+        let arr_name = den.flow.arr_name.clone().expect("KDEN has an arrival flow");
+        let mut with_gate = configured.clone();
+        let flow = with_gate.arr_flows.get_mut(&arr_name).unwrap();
+        let rwy = flow.rwys.keys().min().unwrap().clone();
+        flow.rwys.get_mut(&rwy).unwrap().push("TESTGATE".into());
+        assert!(has_arrival_gates(&with_gate));
+
+        let mut state = self::state().await;
+        Arc::get_mut(&mut state)
+            .unwrap()
+            .ids_config
+            .0
+            .insert("KDEN".into(), AirportProcedure::Split(with_gate));
+        register_user(&state, true, "ZDV").await;
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let den = &snapshot.airports["KDEN"];
+        assert!(den.show_arr_gates);
+        assert!(
+            den.arr_rows
+                .iter()
+                .any(|row| row.rwy == rwy && row.gates == ["TESTGATE"])
+        );
+        let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
+        assert!(html.contains("Arrival Gates"));
+        assert!(html.contains(
+            "id=\"ids-arr-table\" class=\"table table-bordered table-sm align-middle\">"
+        ));
+        assert!(html.contains("id=\"ids-arr-template\""));
+        assert!(html.contains(&format!("<tr data-key=\"{rwy}\">")));
+        assert!(html.contains("TESTGATE"));
+        assert!(html.contains("Departure Corridors"));
     }
 
     #[tokio::test]
