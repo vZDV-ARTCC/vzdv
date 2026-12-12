@@ -1748,4 +1748,124 @@ pub(crate) mod tests {
         // clock skew never shows a negative age
         assert_eq!(age(now + TimeDelta::minutes(2), now), "just now");
     }
+
+    /// KDEN's detail page lists every corridor of its departure flow; combined airports have no corridor table.
+    #[tokio::test]
+    async fn kden_detail_page_shows_a_row_for_every_corridor_of_each_departure_flow() {
+        /// The opening tag of the element with this id, from the id on.
+        fn tag<'a>(html: &'a str, id: &str) -> &'a str {
+            let start = html.find(&format!("id=\"{id}\"")).unwrap();
+            &html[start..start + html[start..].find('>').unwrap()]
+        }
+        /// The text of the first element marked with this `data-field`.
+        fn cell<'a>(html: &'a str, field: &str) -> &'a str {
+            let start = html.find(&format!("data-field=\"{field}\"")).unwrap();
+            let text = &html[start..];
+            let text = &text[text.find('>').unwrap() + 1..];
+            &text[..text.find('<').unwrap()]
+        }
+        /// The corridor table is shown, with exactly these rows.
+        fn assert_shows_rows(html: &str, rows: &[DepRow]) {
+            assert!(!tag(html, "ids-dep-table").contains("hidden"));
+            assert!(tag(html, "ids-dep-empty").contains("hidden"));
+            let tbody = &html[html.find("<tbody id=\"ids-dep-rows\">").unwrap()..];
+            let tbody = &tbody[..tbody.find("</tbody>").unwrap()];
+            assert_eq!(tbody.matches("<tr data-key=").count(), rows.len());
+            for row in rows {
+                let key = format!("<tr data-key=\"{}\">", row.corridor);
+                assert_eq!(html.matches(&key).count(), 1, "{}", row.corridor);
+                let tr = &tbody[tbody.find(&key).unwrap()..];
+                let tr = &tr[..tr.find("</tr>").unwrap()];
+                assert_eq!(cell(tr, "direction"), row.direction, "{}", row.corridor);
+                assert_eq!(cell(tr, "rwy"), row.rwy, "{}", row.corridor);
+                assert_eq!(cell(tr, "gates"), row.gates.join(" "), "{}", row.corridor);
+            }
+        }
+
+        let state = state().await;
+        let AirportProcedure::Split(kden) = &state.ids_config.0["KDEN"] else {
+            panic!("KDEN should have departure corridors");
+        };
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let render = |detail: AirportDetail| {
+            state
+                .templates
+                .get_template("ids/airport.jinja")
+                .unwrap()
+                .render(context! { detail, updated_at => "" })
+                .unwrap()
+        };
+        let flow_rows = |name: &str| {
+            let side = FlowSide {
+                name: name.to_string(),
+                rwys: kden.dep_flows[name].rwys.clone(),
+                source: FlowSource::Atis,
+            };
+            build_dep_rows(&side, &kden.dep_corridors)
+        };
+
+        // every configured departure flow, as if an ATIS selected it
+        for (name, flow) in kden.dep_flows.iter().sorted_by_key(|(name, _)| *name) {
+            let rows = flow_rows(name);
+            assert_eq!(rows.len(), flow.rwys.values().flatten().count(), "{name}");
+            for corridor in flow.rwys.values().flatten() {
+                assert!(
+                    kden.dep_corridors.contains_key(corridor),
+                    "{name}: {corridor}"
+                );
+            }
+            for row in &rows {
+                let corridor = &kden.dep_corridors[&row.corridor];
+                assert_eq!(
+                    row.direction, corridor.direction,
+                    "{name}: {}",
+                    row.corridor
+                );
+                assert_eq!(row.gates, corridor.gates, "{name}: {}", row.corridor);
+                assert!(
+                    flow.rwys[&row.rwy].contains(&row.corridor),
+                    "{name}: {}",
+                    row.corridor
+                );
+            }
+            let mut detail = snapshot.airports["KDEN"].clone();
+            detail.dep_rows = rows.clone();
+            assert_shows_rows(&render(detail), &rows);
+        }
+
+        // the served page shows the rows of the flow the stubbed 180° wind at 5 kt selects
+        register_user(&state, true, "ZDV").await;
+        let session = session();
+        session
+            .insert(SESSION_USER_INFO_KEY, user(true, true))
+            .await
+            .unwrap();
+        let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
+        let rows = flow_rows(data["detail"]["dep_name"].as_str().unwrap());
+        assert!(!rows.is_empty());
+        assert_eq!(
+            data["detail"]["dep_rows"],
+            serde_json::to_value(&rows).unwrap()
+        );
+        let response = request(&state, &session, "/ids/KDEN").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_shows_rows(&body_text(response).await, &rows);
+
+        // every other airport's page still has no corridor table
+        let others: Vec<_> = state
+            .ids_config
+            .0
+            .keys()
+            .filter(|icao| *icao != "KDEN")
+            .sorted()
+            .collect();
+        assert!(!others.is_empty());
+        for icao in others {
+            let response = request(&state, &session, &format!("/ids/{icao}")).await;
+            assert_eq!(response.status(), StatusCode::OK, "{icao}");
+            let html = body_text(response).await;
+            assert!(!html.contains("ids-dep-table"), "{icao}");
+            assert!(!html.contains("ids-dep-template"), "{icao}");
+        }
+    }
 }
