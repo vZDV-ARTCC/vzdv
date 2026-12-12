@@ -45,8 +45,16 @@
   .metar-mvfr { color: var(--bs-info-text-emphasis); }
   .metar-ifr { color: var(--bs-danger-text-emphasis); }
   .metar-lifr { color: #e599f7; }
+  /* the IDS pages are as tall as their content, so the overview fits a 1080p screen */
+  .ids-container { min-height: 0 !important; }
+
+  /* Overview: a flow's DEP and ARR share a line when there's room */
+  #ids-airports-table [data-field="dep_name"], #ids-airports-table [data-field="arr_name"] { display: inline-block; white-space: nowrap; margin-right: .5rem; }
+  #ids-airports-table [data-field="suggestion"], #ids-airports-table [data-field="issue"] { max-width: 24rem; }
+  /* lookups under the overview: long chart lists use the width */
+  .ids-tools-row [data-chart-group] > ul { columns: 13rem; column-gap: 1.5rem; }
   @media (min-width: 1200px) {
-    #ids-tools { border-left: 1px solid var(--bs-border-color-translucent); padding-left: 1.5rem; }
+    .ids-tools-side { border-left: 1px solid var(--bs-border-color-translucent); padding-left: 1.5rem; }
   }
 </style>
 {% endmacro %}
@@ -66,10 +74,11 @@
 {{ warning_alert(warning) }}
 {% endmacro %}
 
-{# Weather and chart lookups beside the main content. #}
-{% macro tools(charts_icao="") %}
-<aside id="ids-tools" class="vstack gap-4">
-  <section>
+{# Weather and chart lookups: beside the main content ("side"), or in a row under it ("row"). #}
+{% macro tools(charts_icao="", layout="side") %}
+{%- set section_class = "col-12 col-md-6 col-xl-4" if layout == "row" else "" %}
+<aside id="ids-tools" class="{{ 'ids-tools-row row g-4' if layout == 'row' else 'ids-tools-side vstack gap-4' }}">
+  <section{% if section_class %} class="{{ section_class }}"{% endif %}>
     <h5>Weather</h5>
     <form id="ids-weather-form" class="input-group input-group-sm" hx-get="/ids/lookup/weather" hx-target="#ids-weather-result" hx-disabled-elt="find button">
       <input type="text" name="icao" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for the METAR" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{3,4}" autocomplete="off" spellcheck="false">
@@ -77,7 +86,7 @@
     </form>
     <div id="ids-weather-result" class="mt-2" aria-live="polite"></div>
   </section>
-  <section>
+  <section{% if section_class %} class="{{ section_class }}"{% endif %}>
     <h5>Charts</h5>
     <form id="ids-charts-form" class="input-group input-group-sm" hx-get="/ids/lookup/charts" hx-target="#ids-charts-result" hx-disabled-elt="find button"{% if charts_icao %} hx-trigger="submit, load"{% endif %}>
       <input type="text" name="icao" value="{{ charts_icao }}" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for charts" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{3,4}" autocomplete="off" spellcheck="false">
