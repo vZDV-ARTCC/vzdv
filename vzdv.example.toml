@@ -3,6 +3,8 @@ hosted_domain = "http://localhost:3000/"
 [database]
 file = "./vzdv_data.sqlite"
 resource_category_ordering = ["General", "SOP", "LOA", "Misc"]
+# categories that controllers don't need to initial; defaults to ["Misc"]
+resource_categories_without_initials = ["Misc"]
 
 [staff]
 email_domain = "zdvartcc.org"

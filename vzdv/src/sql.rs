@@ -85,7 +85,20 @@ pub struct Resource {
     pub name: String,
     pub file_name: Option<String>,
     pub link: Option<String>,
+    /// When the current version was posted.
     pub updated: DateTime<Utc>,
+    /// Set when staff posted the current version as not needing to be read and
+    /// initialed again: when the last version that did need it was posted, so
+    /// initials since then still count. `None` means the current version needs them.
+    pub initials_since: Option<DateTime<Utc>>,
+}
+
+impl Resource {
+    /// Controllers' initials count for the current version if they're from this
+    /// date or later.
+    pub fn initials_required_since(&self) -> DateTime<Utc> {
+        self.initials_since.unwrap_or(self.updated)
+    }
 }
 
 #[derive(Debug, FromRow, Serialize)]
@@ -335,7 +348,8 @@ CREATE TABLE resource (
     name TEXT NOT NULL,
     file_name TEXT,
     link TEXT,
-    updated TEXT NOT NULL
+    updated TEXT NOT NULL,
+    initials_since TEXT
 ) STRICT;
 
 CREATE TABLE visitor_request (
@@ -645,9 +659,9 @@ pub const GET_ALL_RESOURCES: &str = "SELECT * FROM resource";
 pub const GET_RESOURCE_BY_ID: &str = "SELECT * FROM resource WHERE id=$1";
 pub const GET_RESOURCE_BY_FILE_NAME: &str = "SELECT * FROM resource WHERE file_name=$1";
 pub const DELETE_RESOURCE_BY_ID: &str = "DELETE FROM resource WHERE id=$1";
-pub const CREATE_NEW_RESOURCE: &str = "INSERT INTO resource VALUES (NULL, $1, $2, $3, $4, $5)";
-pub const UPDATE_RESOURCE: &str =
-    "UPDATE resource SET category=$2, name=$3, file_name=$4, link=$5, updated=$6 WHERE id=$1";
+pub const CREATE_NEW_RESOURCE: &str =
+    "INSERT INTO resource (category, name, file_name, link, updated) VALUES ($1, $2, $3, $4, $5)";
+pub const UPDATE_RESOURCE: &str = "UPDATE resource SET category=$2, name=$3, file_name=$4, link=$5, updated=$6, initials_since=$7 WHERE id=$1";
 
 pub const GET_VISITOR_REQUEST_BY_ID: &str = "SELECT * FROM visitor_request WHERE id=$1";
 pub const GET_ALL_VISITOR_REQUESTS: &str = "SELECT * FROM visitor_request";

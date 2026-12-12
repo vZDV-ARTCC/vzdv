@@ -3,6 +3,7 @@ hosted_domain = ""
 [database]
 file = "./vzdv_data.sqlite"
 resource_category_ordering = []
+resource_categories_without_initials = []
 
 [staff]
 email_domain = ""
