@@ -30,7 +30,7 @@
             <p class="mb-1">Wind <span id="ids-est-wind" class="fw-semibold">{{ rwy.wind or '' }}</span> · <span id="ids-est-basis">{{ rwy.basis or '' }}</span></p>
             <div id="ids-est-end"{% if not rwy.along %} hidden{% endif %}>
               <p class="mb-1"><span id="ids-est-along">{{ rwy.along or '' }}</span> · <span id="ids-est-crosswind">{{ rwy.crosswind or '' }}</span></p>
-              <p class="small text-muted mb-0">Runway heading <span id="ids-est-heading">{{ rwy.heading or '' }}</span>: <span id="ids-est-source">{{ rwy.heading_source or '' }}</span></p>
+              <p class="small text-muted mb-0">Runway heading <span id="ids-est-heading">{{ rwy.heading or '' }}</span>, <span id="ids-est-source">{{ rwy.heading_source or '' }}</span></p>
             </div>
           </div>
           <p id="ids-est-none" class="text-muted"{% if detail.runway %} hidden{% endif %}>{{ detail.estimate_note if not detail.runway else '' }}</p>

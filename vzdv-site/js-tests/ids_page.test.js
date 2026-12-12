@@ -833,7 +833,7 @@ function estimateSnapshot(changes = {}) {
       estimate_note: "Estimated from the wind",
       runway: {
         runway: "28", wind: "280° at 15 kt", basis: "Most headwind", along: "Headwind 15 kt",
-        crosswind: "Crosswind 1 kt", heading: "285° true", heading_source: "Runway heading from OurAirports",
+        crosswind: "Crosswind 1 kt", heading: "285° true", heading_source: "from OurAirports",
       },
       ...changes,
     },
@@ -851,7 +851,7 @@ test("an airport without a procedure shows its runway estimate and weather, and 
   assert.equal(text("est-along"), "Headwind 15 kt");
   assert.equal(text("est-crosswind"), "Crosswind 1 kt");
   assert.equal(text("est-heading"), "285° true");
-  assert.equal(text("est-source"), "Runway heading from OurAirports");
+  assert.equal(text("est-source"), "from OurAirports");
   assert.equal(hidden("est"), false);
   assert.equal(hidden("est-end"), false);
   assert.equal(hidden("est-none"), true);

@@ -530,7 +530,7 @@ struct RunwayEstimate {
     crosswind: Option<String>,
     /// The chosen end's heading, like "263° true".
     heading: Option<String>,
-    /// Where that heading came from.
+    /// Where that heading came from, like "from OurAirports".
     heading_source: Option<String>,
 }
 
@@ -571,9 +571,11 @@ impl RunwayEstimate {
             }),
             heading_source: end.map(|end| {
                 match end.heading_source {
-                    HeadingSource::File => "Runway heading from OurAirports",
-                    HeadingSource::Thresholds => "Bearing between the runway thresholds",
-                    HeadingSource::RunwayNumber => "Runway number; magnetic, not converted to true",
+                    HeadingSource::File => "from OurAirports",
+                    HeadingSource::Thresholds => "from the runway threshold positions",
+                    HeadingSource::RunwayNumber => {
+                        "from the runway number; magnetic, not converted to true"
+                    }
                 }
                 .to_string()
             }),
@@ -1848,7 +1850,7 @@ pub(crate) mod tests {
             along: Some("Headwind 15 kt".into()),
             crosswind: Some("Crosswind 1 kt".into()),
             heading: Some("285° true".into()),
-            heading_source: Some("Runway heading from OurAirports".into()),
+            heading_source: Some("from OurAirports".into()),
         });
         for detail in [snapshot.estimates["1"].clone(), with_runway] {
             let html = render("ids/estimate.jinja", context! { detail, updated_at => "" });
@@ -2297,7 +2299,7 @@ pub(crate) mod tests {
         assert!(html.contains("<span id=\"ids-est-along\">Headwind 15 kt</span>"));
         assert!(html.contains("<span id=\"ids-est-crosswind\">Crosswind 1 kt</span>"));
         assert!(html.contains("<span id=\"ids-est-heading\">285° true</span>"));
-        assert!(html.contains("Runway heading from OurAirports"));
+        assert!(html.contains("Runway heading <span id=\"ids-est-heading\">285° true</span>, <span id=\"ids-est-source\">from OurAirports</span>"));
         assert!(html.contains("280@15G22 · 30.01"));
         assert!(html.contains("KGXY 121853Z 28015G22KT"));
         // one button runs the chart lookup for it, which isn't run on load
@@ -2315,10 +2317,7 @@ pub(crate) mod tests {
         let estimate = &data["estimate"];
         assert_eq!(estimate["icao"], "KGXY");
         assert_eq!(estimate["runway"]["runway"], "28");
-        assert_eq!(
-            estimate["runway"]["heading_source"],
-            "Runway heading from OurAirports"
-        );
+        assert_eq!(estimate["runway"]["heading_source"], "from OurAirports");
         assert_eq!(estimate["estimate_note"], "Estimated from the wind");
         assert!(data.get("detail").is_none());
         // calm: the longest runway as a whole, without wind components
@@ -2449,6 +2448,87 @@ pub(crate) mod tests {
             .count();
         // 88 config airports aren't in [weather] all; GUR is shown for ids.json
         assert_eq!(not_shown, 87);
+    }
+
+    #[test]
+    fn runway_estimates_read_naturally() {
+        use vzdv::runways::EndWind;
+        let end = |headwind_kt: f64, heading_true: f64, heading_source| EndWind {
+            heading_true,
+            heading_source,
+            headwind_kt,
+            crosswind_kt: 1.41,
+        };
+        let choice = |runway: &str, reason, wind, end| {
+            RunwayEstimate::new(&RunwayInUse {
+                runway: runway.to_string(),
+                reason,
+                wind,
+                end,
+            })
+        };
+        let from = |direction_true, speed_kt| Wind::From {
+            direction_true,
+            speed_kt,
+        };
+        let head = choice(
+            "28",
+            ChoiceReason::Headwind,
+            from(280, 15),
+            Some(end(14.93, 285.4, HeadingSource::File)),
+        );
+        assert_eq!(head.wind, "280° at 15 kt");
+        assert_eq!(head.basis, "Most headwind");
+        assert_eq!(head.along.as_deref(), Some("Headwind 15 kt"));
+        assert_eq!(head.crosswind.as_deref(), Some("Crosswind 1 kt"));
+        assert_eq!(head.heading.as_deref(), Some("285° true"));
+        assert_eq!(head.heading_source.as_deref(), Some("from OurAirports"));
+        // every end into a tailwind: the least of it
+        let tail = choice(
+            "N",
+            ChoiceReason::Headwind,
+            from(90, 6),
+            Some(end(-2.4, 360.0, HeadingSource::RunwayNumber)),
+        );
+        assert_eq!(tail.along.as_deref(), Some("Tailwind 2 kt"));
+        assert_eq!(tail.heading.as_deref(), Some("360° magnetic"));
+        assert_eq!(
+            tail.heading_source.as_deref(),
+            Some("from the runway number; magnetic, not converted to true")
+        );
+        let slight = choice(
+            "09",
+            ChoiceReason::Headwind,
+            from(5, 6),
+            Some(end(-0.3, 5.2, HeadingSource::Thresholds)),
+        );
+        assert_eq!(slight.along.as_deref(), Some("Headwind 0 kt"));
+        assert_eq!(slight.heading.as_deref(), Some("005° true"));
+        assert_eq!(
+            slight.heading_source.as_deref(),
+            Some("from the runway threshold positions")
+        );
+        // a whole runway: no end, so no components
+        let light = choice("08/26", ChoiceReason::Calm, from(80, 3), None);
+        assert_eq!(light.wind, "080° at 3 kt");
+        assert_eq!(light.basis, "Light wind: the longest runway");
+        assert_eq!(
+            (light.along, light.crosswind, light.heading),
+            (None, None, None)
+        );
+        let variable = choice(
+            "08/26",
+            ChoiceReason::Variable,
+            Wind::Variable { speed_kt: 5 },
+            None,
+        );
+        assert_eq!(variable.wind, "Variable at 5 kt");
+        assert_eq!(variable.basis, "Variable wind: the longest runway");
+        let calm = choice("08/26", ChoiceReason::Calm, Wind::Calm, None);
+        assert_eq!(
+            (calm.wind.as_str(), calm.basis.as_str()),
+            ("Calm", "Calm wind: the longest runway")
+        );
     }
 
     #[test]
