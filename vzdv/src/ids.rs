@@ -405,11 +405,16 @@ fn matches_wind_rule(
         weather.wind.1
     };
     let is_calm = wind_kts <= 3;
+    // A direction of 0 above calm is a variable wind ("VRB05KT"). It has no
+    // direction, so it matches no direction range, and calm rules take it.
+    // Calm winds, VRB 3 kt or less included, match as before.
+    let is_variable = !is_calm && weather.wind.0 == 0;
 
-    let within_directional_bounds = direction_bounds
-        .as_ref()
-        .is_some_and(|r| r.is_within_bounds(weather.wind.0))
-        || direction_bounds.is_none();
+    let within_directional_bounds = match direction_bounds {
+        None => true,
+        Some(_) if is_variable => false,
+        Some(bounds) => bounds.is_within_bounds(weather.wind.0),
+    };
     let within_speed_bounds = speed_bounds
         .as_ref()
         .is_some_and(|r| r.is_within_bounds(wind_kts))
@@ -417,9 +422,10 @@ fn matches_wind_rule(
     let matches_conditions = conds.contains(&weather.conditions);
 
     if calm {
-        // Calm rules: wind must be calm, conditions must match, and direction
-        // bounds (if specified) must also match
-        is_calm && matches_conditions && within_directional_bounds
+        // Calm rules: wind must be calm or variable, conditions must match,
+        // and direction bounds (if specified) must also match, which a
+        // variable wind never does
+        (is_calm || is_variable) && matches_conditions && within_directional_bounds
     } else {
         within_directional_bounds && within_speed_bounds && matches_conditions
     }
@@ -916,8 +922,10 @@ mod tests {
         }
     }
 
-    /// Every airport has a rule for any wind and flight category, so the IDS
-    /// can always estimate a flow from the weather.
+    /// Every airport has a rule for any wind with a direction (or calm) and
+    /// flight category, so the IDS can always estimate a flow from the
+    /// weather. A variable wind above calm has no direction and only calm
+    /// rules or rules without a direction range take it, so it's left out.
     #[test]
     fn rules_cover_all_weather() {
         let config = load_config();
@@ -930,6 +938,9 @@ mod tests {
             ] {
                 for kts in 0..100 {
                     for dir in 0..360 {
+                        if dir == 0 && kts > 3 {
+                            continue;
+                        }
                         let weather = FlowWeather {
                             wind: (dir, kts, 0),
                             conditions,
