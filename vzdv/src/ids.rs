@@ -477,6 +477,9 @@ pub struct WindDirectionBounds {
 impl WindDirectionBounds {
     #[inline]
     pub fn is_within_bounds(&self, wind_dir: u16) -> bool {
+        // METARs report a north wind as 360°, which is 000°
+        let wind_dir = wind_dir % 360;
+
         // If clock_dir is CW, then consider range (wind_from..=wind_to)
         // If clock_dir is CCW, then consider range (wind_to..=wind_from)
         // Adding 360 if we know the wind dir wraps around 360
@@ -502,7 +505,7 @@ impl WindDirectionBounds {
             }
         };
 
-        // The (+360) is solely for when the wind is exactly 000° (360°)
+        // The (+360) is for ranges that wrap past north, e.g. 350°-010° is 350..=370
         range.contains(&wind_dir) || range.contains(&(wind_dir + 360))
     }
 }
