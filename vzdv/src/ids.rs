@@ -765,6 +765,62 @@ mod tests {
         assert!(!bounds.is_within_bounds(180));
     }
 
+    /// The METAR wind is in degrees true, like the bounds, and is compared
+    /// unconverted. An 8° magnetic conversion would move 080 to NORTH, so this
+    /// fails if anyone adds one.
+    #[test]
+    fn direction_bounds_are_true_like_the_metar() {
+        let rule = |use_flow: &str, wind_from, wind_to| FlowRule {
+            calm: false,
+            conds: vec![WeatherConditions::VFR, WeatherConditions::MVFR],
+            use_flow: use_flow.into(),
+            direction_bounds: Some(WindDirectionBounds {
+                wind_from,
+                clock_dir: ClockDir::Clockwise,
+                wind_to,
+            }),
+            speed_bounds: None,
+        };
+        let rules = [rule("NORTH", 260, 79), rule("SOUTH", 80, 259)];
+        for (direction, expected) in [(80, "SOUTH"), (79, "NORTH"), (260, "NORTH"), (259, "SOUTH")]
+        {
+            let metar = format!("KDEN 111853Z {direction:03}12KT 10SM FEW100 05/M10 A3010");
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let weather = flow_weather(Some(&weather)).unwrap();
+            assert_eq!(weather.wind.0, direction, "{metar}");
+            let rule = find_matching_rule(&rules, &weather).unwrap();
+            assert_eq!(rule.use_flow, expected, "{metar}");
+        }
+    }
+
+    /// Every bound in the shipped config is a compass direction in degrees.
+    #[test]
+    fn ids_json_direction_bounds_are_compass_degrees() {
+        let config = load_config();
+        let mut checked = 0;
+        for (icao, procedure) in &config.0 {
+            let bounds: Vec<&WindDirectionBounds> = match procedure {
+                AirportProcedure::Combined(proc) => proc
+                    .rules
+                    .iter()
+                    .filter_map(|rule| rule.direction_bounds.as_ref())
+                    .collect(),
+                AirportProcedure::Split(proc) => proc
+                    .rules
+                    .iter()
+                    .filter_map(|rule| rule.direction_bounds.as_ref())
+                    .collect(),
+            };
+            for bounds in bounds {
+                for degrees in [bounds.wind_from, bounds.wind_to] {
+                    assert!((0..=360).contains(&degrees), "{icao}: {bounds:?}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "ids.json has no direction bounds to check");
+    }
+
     // ASE Tests
 
     #[test]
