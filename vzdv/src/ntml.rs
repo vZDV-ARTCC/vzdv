@@ -2,14 +2,17 @@
 //!
 //! vATCSCC's channel is followed into the vZDV Discord, so each log post shows
 //! up as a mirror post from the follow webhook. [`parse_message`] reads one
-//! post into log entries (configs, restrictions, cancels, stops, resumes and
-//! notes), and [`board`] folds the entries into what is in effect at a given
-//! moment. Both are pure: messages are stored raw and parsed on each refresh,
-//! so a parser fix applies to messages that are already stored.
+//! post into log entries (configs, restrictions, cancels, stops, resumes,
+//! calls for release, delays and notes), and [`board`] folds the entries into
+//! what is in effect at a given moment. Both are pure: messages are stored raw
+//! and parsed on each refresh, so a parser fix applies to messages that are
+//! already stored.
 //!
 //! The parser never fails. Every non-empty line becomes exactly one entry
 //! that keeps its raw text, a line the grammar doesn't recognise becomes a
-//! note, and fields that couldn't be read cleanly add a [`Warning`].
+//! note, and fields that couldn't be read cleanly add a [`Warning`]. The one
+//! exception: a line without a `DD/HHMM` header that would only be a note is
+//! read as the wrapped end of the entry before it.
 
 use crate::sql::NtmlMessage;
 use chrono::{DateTime, Datelike, Months, NaiveTime, TimeDelta, Utc};
@@ -63,6 +66,8 @@ pub struct Entry {
     pub line: u16,
     /// The line as written (continuation lines joined with a newline).
     pub raw: String,
+    /// `None` for a line written without one; its times are read against
+    /// the post all the same.
     pub header: Option<Header>,
     pub kind: EntryKind,
     /// The facility pair at the end of the line, `requester:providers`.
@@ -89,15 +94,29 @@ pub enum EntryKind {
     Cancel(Cancel),
     Stop(Stop),
     Resume(Resume),
+    Cfr(Cfr),
+    Delay(Delay),
     Note(Note),
 }
 
 /// The requesting facility and the facilities that provide the restriction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FacilityPair {
+    /// The first requester.
     pub requester: String,
+    /// The others, when the pair names several: `PCT` of `ZDC,PCT:ALL`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more_requesters: Vec<String>,
     /// Can hold `ALL`.
     pub providers: Vec<String>,
+}
+
+impl FacilityPair {
+    /// Every requester, the first one first.
+    pub fn requesters(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.requester.as_str())
+            .chain(self.more_requesters.iter().map(String::as_str))
+    }
 }
 
 /// An airport's runways and rates: `ATL VMC ARR:26R,27L DEP:26L AAR(Strat):76 ADR:76`.
@@ -120,6 +139,9 @@ pub struct AirportConfig {
 /// Miles-in-trail: `ATL via KTRYN,HLRRY 10 MIT AS ONE VOLUME:VOLUME 2359-0400 ZTL:ZID`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Restriction {
+    /// The `CLT` of `CLT DEPS TO MCO via ...`: only departures from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub scope: Scope,
     pub fixes: Fixes,
     pub miles: u16,
@@ -133,11 +155,16 @@ pub struct Restriction {
 /// `LAX via ALL CANCEL MIT ZLA:ZAB`. `CANCEL ALL MIT` means the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Cancel {
+    /// As in [`Restriction::origin`]; without one, every origin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub scope: Scope,
     pub fixes: Fixes,
 }
 
-/// `STOP D10 to PHX via ZUN, RRTE via EWM DRRVR PINNG1 VOLUME:VOLUME 0000-0400 ZAB:ZFW`.
+/// `STOP D10 to PHX via ZUN, RRTE via EWM DRRVR PINNG1 VOLUME:VOLUME 0000-0400 ZAB:ZFW`,
+/// or with `STOP` after the fixes: `IAD via PSB STOP VOLUME:VOLUME 2300-0300 ZOB:ZAU`,
+/// `MCO via ALYNA STOP RRTE SNFLD/GTOUT VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZDC`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stop {
     pub origin: Option<String>,
@@ -163,6 +190,50 @@ pub struct Resume {
     pub from: Option<DateTime<Utc>>,
 }
 
+/// Call for release: `DCA via SITTR CFR VOLUME:VOLUME 2359-0300 ZID:CLT`, or
+/// without fixes, `TPA DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 TPA:F11`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cfr {
+    /// As in [`Restriction::origin`].
+    pub origin: Option<String>,
+    pub scope: Scope,
+    /// [`Fixes::All`] when the line has no `via`.
+    pub fixes: Fixes,
+    pub tags: Vec<Tag>,
+    pub window: Option<Window>,
+}
+
+/// A delay report: `ZBW A/D for BOS +45/2353/7+ FIX/NAVAID:SEETS VOLUME:VOLUME`.
+///
+/// The numbers are read by their position only; what each one means is
+/// still to be confirmed, so `report` keeps them as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Delay {
+    /// The facility that reports it: `ZBW`.
+    pub facility: String,
+    /// `A/D`, as written.
+    pub delay_type: String,
+    /// The airport after `for`.
+    pub airport: String,
+    /// `+45/2353/7+`, as written.
+    pub report: String,
+    /// The sign before the minutes: `+` or `-`.
+    pub trend: Option<String>,
+    /// The first number: `45`.
+    pub minutes: Option<u16>,
+    /// The `HHMM` in the middle, as written.
+    pub as_of: Option<String>,
+    /// That time, nearest the post.
+    pub as_of_time: Option<DateTime<Utc>>,
+    /// The last number: `7`.
+    pub count: Option<u16>,
+    /// A `+` after the last number.
+    pub count_plus: bool,
+    /// From `FIX/NAVAID:`; [`Fixes::All`] without one.
+    pub fixes: Fixes,
+    pub tags: Vec<Tag>,
+}
+
 /// Free text, or a line the grammar doesn't recognise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Note {
@@ -183,8 +254,10 @@ pub struct Scope {
 pub enum Fixes {
     /// Every fix.
     All,
-    /// Fixes as listed. A list separated by spaces alone (`DDANY CUUDA`) may
-    /// be a route segment rather than alternatives; it is kept as a list.
+    /// Fixes as listed, separated by commas, slashes (`SNFLD/GTOUT`) or
+    /// spaces. A list separated by spaces alone (`DDANY CUUDA`, or a fix and
+    /// a STAR like `MJKAL JAFAR3`) may be a route segment rather than
+    /// alternatives; it is kept as a list.
     List(Vec<String>),
 }
 
@@ -218,6 +291,7 @@ pub struct Tag {
 /// An `HHMM-HHMM` validity window, resolved to full times (see [`resolve_window`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Window {
+    /// As written, spaces collapsed: `0000-0300`, or `0000 - 0300`.
     pub text: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
@@ -287,12 +361,17 @@ pub fn parse_message(content: &str, posted_at: DateTime<Utc>) -> ParsedMessage {
     }
     let mut entries = Vec::new();
     for (block, text) in blocks(content).into_iter().enumerate() {
-        // a line without a header continues the entry before it in the block
+        // a line without a header that would only be a note continues the
+        // entry before it in the block; one that reads as a restriction,
+        // stop, ... is an entry of its own
         let mut groups: Vec<(usize, Vec<&str>)> = Vec::new();
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         for (index, line) in lines.enumerate() {
+            let collapsed = collapse(line);
+            let continues =
+                split_header(&collapsed).is_none() && !reads_as_entry(&collapsed, posted_at);
             match groups.last_mut() {
-                Some((_, group)) if split_header(&collapse(line)).is_none() => group.push(line),
+                Some((_, group)) if continues => group.push(line),
                 _ => groups.push((index, vec![line])),
             }
         }
@@ -314,6 +393,15 @@ pub fn parse_message(content: &str, posted_at: DateTime<Utc>) -> ParsedMessage {
 
 fn index_u16(index: usize) -> u16 {
     u16::try_from(index).unwrap_or(u16::MAX)
+}
+
+/// Whether a (collapsed) line without a header reads as an entry of its own:
+/// anything but a note.
+fn reads_as_entry(text: &str, anchor: DateTime<Utc>) -> bool {
+    !matches!(
+        parse_body(text, anchor, &mut Vec::new()).0,
+        EntryKind::Note(_)
+    )
 }
 
 /// The text inside triple-backtick fences. Text between fences counts as a
@@ -499,14 +587,69 @@ fn parse_body(
             text: body.to_string(),
         })
     };
-    let Some(via) = tokens.iter().position(|t| t.eq_ignore_ascii_case("via")) else {
-        return (note(), facilities);
-    };
+    if let Some(via) = tokens.iter().position(|t| t.eq_ignore_ascii_case("via")) {
+        let kind = parse_fields_line(
+            &tokens[..via],
+            &tokens[via + 1..],
+            true,
+            &facilities,
+            anchor,
+            warnings,
+        )
+        .unwrap_or_else(|| {
+            warnings.push(Warning::NoMit);
+            note()
+        });
+        return (kind, facilities);
+    }
+    if let Some(delay) = parse_delay(tokens, anchor, warnings) {
+        return (EntryKind::Delay(delay), facilities);
+    }
+    // `TPA DEPS TO MCO CFR ...`: the fields start after the destination;
+    // read as a note, with no warnings, unless it is a named kind
+    if let Some(split) = deps_to_fields(tokens) {
+        let mut tried = Vec::new();
+        if let Some(kind) = parse_fields_line(
+            &tokens[..split],
+            &tokens[split..],
+            false,
+            &facilities,
+            anchor,
+            &mut tried,
+        ) {
+            warnings.append(&mut tried);
+            return (kind, facilities);
+        }
+    }
+    (note(), facilities)
+}
+
+/// Where the fields of a line without `via` start: the first field after
+/// `<ORIGIN> DEPS TO <destination>`.
+fn deps_to_fields(tokens: &[&str]) -> Option<usize> {
+    let deps = tokens
+        .windows(2)
+        .position(|pair| eq(pair[0], "DEPS") && eq(pair[1], "TO"))?;
+    let destination = deps + 2;
+    (destination + 1..tokens.len()).find(|&at| field_at(tokens, at).is_some())
+}
+
+/// A line with a lead (the destination and what comes before it) and fields
+/// (after `via`, or after the destination of a line without one). `None`
+/// if it has neither an MIT value, `CANCEL`, `STOP` nor `CFR`.
+fn parse_fields_line(
+    lead_tokens: &[&str],
+    field_tokens: &[&str],
+    via: bool,
+    facilities: &Option<FacilityPair>,
+    anchor: DateTime<Utc>,
+    warnings: &mut Vec<Warning>,
+) -> Option<EntryKind> {
     if facilities.is_none() {
         warnings.push(Warning::NoFacilityPair);
     }
-    let (lead, origin, scope) = parse_lead(&tokens[..via], warnings);
-    let fields = parse_fields(&tokens[via + 1..], anchor, warnings);
+    let (lead, origin, scope) = parse_lead(lead_tokens, warnings);
+    let fields = parse_fields(field_tokens, via, anchor, warnings);
     let unread = |warnings: &mut Vec<Warning>, text: Option<String>| {
         if let Some(text) = text {
             warnings.push(Warning::UnreadText { text });
@@ -521,11 +664,15 @@ fn parse_body(
         })
     };
 
+    let reroute_text = |reroute: Option<String>| reroute.map(|route| format!("RRTE {route}"));
+
     let kind = match lead {
         Lead::Stop => {
             unread(warnings, fields.mit.map(|mit| mit.text));
             unread(warnings, fields.cancel);
             unread(warnings, fields.time);
+            unread(warnings, fields.stop);
+            unread(warnings, fields.cfr);
             EntryKind::Stop(Stop {
                 origin,
                 scope,
@@ -537,11 +684,10 @@ fn parse_body(
         }
         Lead::Resume => {
             unread(warnings, fields.cancel);
-            unread(
-                warnings,
-                fields.reroute.map(|route| format!("RRTE {route}")),
-            );
+            unread(warnings, reroute_text(fields.reroute));
             unread(warnings, fields.window.map(|window| window.text));
+            unread(warnings, fields.stop);
+            unread(warnings, fields.cfr);
             let from = fields
                 .time
                 .as_deref()
@@ -567,39 +713,164 @@ fn parse_body(
             unread(warnings, tags_text(&fields.tags));
             unread(warnings, fields.window.map(|window| window.text));
             unread(warnings, fields.time);
-            unread(
-                warnings,
-                fields.reroute.map(|route| format!("RRTE {route}")),
-            );
+            unread(warnings, reroute_text(fields.reroute));
+            unread(warnings, fields.stop);
+            unread(warnings, fields.cfr);
             EntryKind::Cancel(Cancel {
+                origin,
                 scope,
                 fixes: fields.fixes,
             })
         }
-        Lead::Plain => match fields.mit {
-            Some(mit) => {
-                unread(warnings, fields.time);
-                unread(
-                    warnings,
-                    fields.reroute.map(|route| format!("RRTE {route}")),
-                );
-                EntryKind::Restriction(Restriction {
-                    scope,
-                    fixes: fields.fixes,
-                    miles: mit.miles,
-                    spacing: mit.spacing,
-                    alt: mit.alt,
-                    tags: fields.tags,
-                    window: fields.window,
-                })
-            }
-            None => {
-                warnings.push(Warning::NoMit);
-                note()
-            }
-        },
+        // `IAD via PSB STOP ...`, `MCO via ALYNA STOP RRTE SNFLD/GTOUT ...`
+        Lead::Plain if fields.stop.is_some() => {
+            unread(warnings, fields.mit.map(|mit| mit.text));
+            unread(warnings, fields.time);
+            unread(warnings, fields.cfr);
+            EntryKind::Stop(Stop {
+                origin,
+                scope,
+                fixes: fields.fixes,
+                reroute: fields.reroute,
+                tags: fields.tags,
+                window: fields.window,
+            })
+        }
+        Lead::Plain if fields.cfr.is_some() => {
+            unread(warnings, fields.mit.map(|mit| mit.text));
+            unread(warnings, fields.time);
+            unread(warnings, reroute_text(fields.reroute));
+            EntryKind::Cfr(Cfr {
+                origin,
+                scope,
+                fixes: fields.fixes,
+                tags: fields.tags,
+                window: fields.window,
+            })
+        }
+        Lead::Plain => {
+            let mit = fields.mit?;
+            unread(warnings, fields.time);
+            unread(warnings, reroute_text(fields.reroute));
+            EntryKind::Restriction(Restriction {
+                origin,
+                scope,
+                fixes: fields.fixes,
+                miles: mit.miles,
+                spacing: mit.spacing,
+                alt: mit.alt,
+                tags: fields.tags,
+                window: fields.window,
+            })
+        }
     };
-    (kind, facilities)
+    Some(kind)
+}
+
+/// `ZBW A/D for BOS +45/2353/7+ FIX/NAVAID:SEETS VOLUME:VOLUME`, if the
+/// line starts like that.
+fn parse_delay(
+    tokens: &[&str],
+    anchor: DateTime<Utc>,
+    warnings: &mut Vec<Warning>,
+) -> Option<Delay> {
+    let [facility, delay_type, for_word, airport, report, rest @ ..] = tokens else {
+        return None;
+    };
+    // `A/D`, and by its shape `D/D` or `E/D`
+    let is_delay_type = |text: &str| match text.as_bytes() {
+        [kind, b'/', b'D' | b'd'] => kind.is_ascii_alphabetic(),
+        _ => false,
+    };
+    if !is_facility(facility) || !is_delay_type(delay_type) || !eq(for_word, "FOR") {
+        return None;
+    }
+    let mut delay = Delay {
+        facility: facility.to_ascii_uppercase(),
+        delay_type: delay_type.to_ascii_uppercase(),
+        airport: upper(airport),
+        report: report.to_string(),
+        trend: None,
+        minutes: None,
+        as_of: None,
+        as_of_time: None,
+        count: None,
+        count_plus: false,
+        fixes: Fixes::All,
+        tags: Vec::new(),
+    };
+    // [+|-]minutes/HHMM/count[+]
+    let (trend, numbers) = match report.strip_prefix(['+', '-']) {
+        Some(numbers) => (Some(report[..1].to_string()), numbers),
+        None => (None, *report),
+    };
+    let parts: Vec<&str> = numbers.split('/').collect();
+    match parts[..] {
+        [minutes, hhmm, count]
+            if is_digits(minutes)
+                && parse_hhmm(hhmm).is_some()
+                && is_digits(count.strip_suffix('+').unwrap_or(count)) =>
+        {
+            delay.trend = trend;
+            delay.minutes = minutes.parse().ok();
+            delay.as_of = Some(hhmm.to_string());
+            delay.as_of_time = parse_hhmm(hhmm).map(|time| nearest(time, anchor));
+            delay.count_plus = count.ends_with('+');
+            delay.count = count.trim_end_matches('+').parse().ok();
+        }
+        _ => warnings.push(Warning::UnreadText {
+            text: report.to_string(),
+        }),
+    }
+    let mut fixes = Vec::new();
+    let mut at = 0;
+    while at < rest.len() {
+        let token = rest[at];
+        at += 1;
+        let Some((key, mut value)) = token.split_once(':') else {
+            warnings.push(Warning::UnreadText {
+                text: token.to_string(),
+            });
+            continue;
+        };
+        if value.is_empty()
+            && let Some(next) = rest.get(at)
+            && !next.contains(':')
+        {
+            value = next;
+            at += 1;
+        }
+        if value.is_empty() {
+            warnings.push(Warning::EmptyTag {
+                key: key.to_ascii_uppercase(),
+            });
+        }
+        if key.eq_ignore_ascii_case("FIX/NAVAID") {
+            fixes.extend(fix_list(&[value]));
+        } else {
+            delay.tags.push(Tag {
+                key: key.to_ascii_uppercase(),
+                value: value.to_ascii_uppercase(),
+            });
+        }
+    }
+    if !fixes.is_empty() {
+        delay.fixes = Fixes::List(fixes);
+    }
+    Some(delay)
+}
+
+/// The time of day nearest `anchor`: on its date, the day before or after.
+fn nearest(time: NaiveTime, anchor: DateTime<Utc>) -> DateTime<Utc> {
+    let same_day = anchor.date_naive().and_time(time).and_utc();
+    [
+        same_day - TimeDelta::days(1),
+        same_day,
+        same_day + TimeDelta::days(1),
+    ]
+    .into_iter()
+    .min_by_key(|candidate| (*candidate - anchor).abs())
+    .unwrap_or(same_day)
 }
 
 fn is_facility(text: &str) -> bool {
@@ -613,8 +884,8 @@ fn is_facility(text: &str) -> bool {
 const TAG_KEYS: [&str; 2] = ["TYPE", "EXCL"];
 
 /// Cut the facility pair (`ZTL:ZJX`, `ZID:ZOB,ZAU`, `ZLA:ZOA, ZLC, ZDV, ZAB`,
-/// `ZDC:ALL`) from the end of the line. It must end the line, or `EXCL:PROPS`
-/// would match.
+/// `ZDC:ALL`, `ZDC,PCT:ALL`) from the end of the line. It must end the line,
+/// or `EXCL:PROPS` would match.
 fn cut_facility_pair<'a>(tokens: &'a [&'a str]) -> (&'a [&'a str], Option<FacilityPair>) {
     let mut later: Vec<String> = Vec::new();
     let mut end = tokens.len();
@@ -642,8 +913,14 @@ fn cut_facility_pair<'a>(tokens: &'a [&'a str]) -> (&'a [&'a str], Option<Facili
         let providers = providers.iter().map(|p| p.to_ascii_uppercase());
         match requester {
             Some(requester) => {
-                let requester = requester.to_ascii_uppercase();
-                if !is_facility(&requester) || TAG_KEYS.contains(&requester.as_str()) {
+                // several requesters: `ZDC,PCT:ALL`
+                let mut requesters = requester.split(',').map(|r| r.to_ascii_uppercase());
+                let requester = requesters.next().unwrap_or_default();
+                let more_requesters: Vec<String> = requesters.collect();
+                if std::iter::once(&requester)
+                    .chain(&more_requesters)
+                    .any(|r| !is_facility(r) || TAG_KEYS.contains(&r.as_str()))
+                {
                     break;
                 }
                 let providers = providers.chain(later.into_iter().rev()).collect();
@@ -651,6 +928,7 @@ fn cut_facility_pair<'a>(tokens: &'a [&'a str]) -> (&'a [&'a str], Option<Facili
                     &tokens[..end - 1],
                     Some(FacilityPair {
                         requester,
+                        more_requesters,
                         providers,
                     }),
                 );
@@ -669,18 +947,31 @@ enum Lead {
     Resume,
 }
 
-/// The left side of `via`: `STOP`/`RESUME`, a stop's `ORIGIN to`, and the scope.
+/// The left side of `via`: `STOP`/`RESUME`, the origin (a stop's `ORIGIN to`,
+/// or `ORIGIN DEPS TO` before any line), and the scope.
 fn parse_lead(tokens: &[&str], warnings: &mut Vec<Warning>) -> (Lead, Option<String>, Scope) {
     let (lead, mut rest) = match tokens.first() {
         Some(first) if eq(first, "STOP") => (Lead::Stop, &tokens[1..]),
         Some(first) if eq(first, "RESUME") => (Lead::Resume, &tokens[1..]),
         _ => (Lead::Plain, tokens),
     };
+    let to = match lead {
+        Lead::Stop => rest.iter().position(|t| eq(t, "TO")),
+        Lead::Plain => rest
+            .windows(2)
+            .position(|pair| eq(pair[0], "DEPS") && eq(pair[1], "TO"))
+            .map(|deps| deps + 1),
+        Lead::Resume => None,
+    };
     let mut origin = None;
-    if lead == Lead::Stop
-        && let Some(to) = rest.iter().position(|t| eq(t, "TO"))
-    {
-        let words: Vec<String> = rest[..to].iter().map(|t| upper(t)).collect();
+    if let Some(to) = to {
+        let mut words = &rest[..to];
+        if let [before @ .., last] = words
+            && eq(last, "DEPS")
+        {
+            words = before;
+        }
+        let words: Vec<String> = words.iter().map(|t| upper(t)).collect();
         origin = (!words.is_empty()).then(|| words.join(" "));
         rest = &rest[to + 1..];
     }
@@ -688,9 +979,18 @@ fn parse_lead(tokens: &[&str], warnings: &mut Vec<Warning>) -> (Lead, Option<Str
 }
 
 fn id_list(tokens: &[&str]) -> Vec<String> {
+    split_ids(tokens, &[','])
+}
+
+/// Fixes, which can also be joined by `/`: `SNFLD/GTOUT`.
+fn fix_list(tokens: &[&str]) -> Vec<String> {
+    split_ids(tokens, &[',', '/'])
+}
+
+fn split_ids(tokens: &[&str], separators: &[char]) -> Vec<String> {
     tokens
         .iter()
-        .flat_map(|t| t.split(','))
+        .flat_map(|t| t.split(separators))
         .filter(|id| !id.is_empty())
         .map(|id| id.to_ascii_uppercase())
         .collect()
@@ -732,6 +1032,10 @@ struct Fields {
     /// A single `HHMM`.
     time: Option<String>,
     reroute: Option<String>,
+    /// `STOP` after the fixes, as written.
+    stop: Option<String>,
+    /// `CFR`, as written.
+    cfr: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -741,7 +1045,43 @@ enum Field {
     Time,
     Cancel,
     Reroute,
+    Stop,
+    Cfr,
     Tag,
+}
+
+/// An `HHMM-HHMM` window at `tokens[at]`, also written with spaces around
+/// the dash (`0000 - 0300`, `0030- 0300`): the text as written and the index
+/// after it.
+fn window_at(tokens: &[&str], at: usize) -> Option<(String, usize)> {
+    let text = |end: usize| {
+        let words: Vec<&str> = tokens[at..end].iter().map(|t| core(t)).collect();
+        (words.join(" "), end)
+    };
+    let first = core(tokens[at]);
+    if first
+        .split_once('-')
+        .is_some_and(|(start, end)| is_hhmm(start) && is_hhmm(end))
+    {
+        return Some(text(at + 1));
+    }
+    let second = tokens.get(at + 1).map(|t| core(t));
+    if let Some(start) = first.strip_suffix('-')
+        && is_hhmm(start)
+        && second.is_some_and(is_hhmm)
+    {
+        return Some(text(at + 2));
+    }
+    if !is_hhmm(first) {
+        return None;
+    }
+    if let Some(end) = second.and_then(|t| t.strip_prefix('-'))
+        && is_hhmm(end)
+    {
+        return Some(text(at + 2));
+    }
+    (second == Some("-") && tokens.get(at + 2).is_some_and(|t| is_hhmm(core(t))))
+        .then(|| text(at + 3))
 }
 
 /// What starts at `tokens[at]`, if it isn't a fix or an unknown word.
@@ -749,10 +1089,7 @@ fn field_at(tokens: &[&str], at: usize) -> Option<Field> {
     let text = core(tokens[at]);
     if mit_value(tokens, at).is_some() {
         Some(Field::Mit)
-    } else if text
-        .split_once('-')
-        .is_some_and(|(start, end)| is_hhmm(start) && is_hhmm(end))
-    {
+    } else if window_at(tokens, at).is_some() {
         Some(Field::Window)
     } else if is_hhmm(text) {
         Some(Field::Time)
@@ -760,6 +1097,10 @@ fn field_at(tokens: &[&str], at: usize) -> Option<Field> {
         Some(Field::Cancel)
     } else if text.eq_ignore_ascii_case("RRTE") {
         Some(Field::Reroute)
+    } else if text.eq_ignore_ascii_case("STOP") {
+        Some(Field::Stop)
+    } else if text.eq_ignore_ascii_case("CFR") {
+        Some(Field::Cfr)
     } else if text
         .split_once(':')
         .is_some_and(|(key, _)| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -883,7 +1224,13 @@ fn alt_from(clause: &Clause) -> Option<AltMit> {
 
 /// Read the right side of `via`. Tags, the window and the MIT clauses can
 /// stand in any order; what comes before the first of them is the fix list.
-fn parse_fields(tokens: &[&str], anchor: DateTime<Utc>, warnings: &mut Vec<Warning>) -> Fields {
+/// Without `via` (`TPA DEPS TO MCO CFR ...`) there are no fixes: every fix.
+fn parse_fields(
+    tokens: &[&str],
+    via: bool,
+    anchor: DateTime<Utc>,
+    warnings: &mut Vec<Warning>,
+) -> Fields {
     let mut fields = Fields {
         fixes: Fixes::All,
         tags: Vec::new(),
@@ -892,6 +1239,8 @@ fn parse_fields(tokens: &[&str], anchor: DateTime<Utc>, warnings: &mut Vec<Warni
         cancel: None,
         time: None,
         reroute: None,
+        stop: None,
+        cfr: None,
     };
     let mut fixes: Vec<&str> = Vec::new();
     let mut in_fixes = true;
@@ -958,17 +1307,36 @@ fn parse_fields(tokens: &[&str], anchor: DateTime<Utc>, warnings: &mut Vec<Warni
                 end
             }
             Field::Window => {
+                let Some((text, end)) = window_at(tokens, at) else {
+                    at += 1;
+                    continue;
+                };
                 if fields.window.is_some() {
-                    warnings.push(Warning::ExtraWindow {
+                    warnings.push(Warning::ExtraWindow { text });
+                } else {
+                    // read without the spaces around the dash, kept as written
+                    fields.window =
+                        resolve_window(&text.replace(' ', ""), anchor).map(|window| Window {
+                            text: text.clone(),
+                            ..window
+                        });
+                    if fields.window.is_none() {
+                        warnings.push(Warning::BadTime { text });
+                    }
+                }
+                end
+            }
+            Field::Stop | Field::Cfr => {
+                let slot = match field {
+                    Field::Stop => &mut fields.stop,
+                    _ => &mut fields.cfr,
+                };
+                if slot.is_some() {
+                    warnings.push(Warning::UnreadText {
                         text: text.to_string(),
                     });
                 } else {
-                    fields.window = resolve_window(text, anchor);
-                    if fields.window.is_none() {
-                        warnings.push(Warning::BadTime {
-                            text: text.to_string(),
-                        });
-                    }
+                    *slot = Some(text.to_string());
                 }
                 at + 1
             }
@@ -1056,8 +1424,10 @@ fn parse_fields(tokens: &[&str], anchor: DateTime<Utc>, warnings: &mut Vec<Warni
             text: words.join(" "),
         });
     }
-    let fixes = id_list(&fixes);
-    fields.fixes = if fixes.is_empty() {
+    let fixes = fix_list(&fixes);
+    fields.fixes = if fixes.is_empty() && !via {
+        Fixes::All
+    } else if fixes.is_empty() {
         warnings.push(Warning::NoFixes);
         Fixes::List(Vec::new())
     } else if fixes == ["ALL"] {
@@ -1276,6 +1646,9 @@ pub struct RestrictionLeg {
     pub raw: String,
     /// From a `RESUME` line with an MIT value.
     pub resumed: bool,
+    /// See [`Restriction::origin`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub scope: Scope,
     pub fixes: Fixes,
     pub miles: u16,
@@ -1318,6 +1691,37 @@ pub struct StopLeg {
     order: usize,
 }
 
+/// One provider's part of a call for release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CfrLeg {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    pub origin: Option<String>,
+    pub scope: Scope,
+    pub fixes: Fixes,
+    pub tags: Vec<Tag>,
+    pub requester: Option<String>,
+    pub provider: Option<String>,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub window: Option<String>,
+    pub status: LegStatus,
+    /// The call for release that replaced it.
+    pub ended_by: Option<EntryId>,
+    #[serde(skip)]
+    order: usize,
+}
+
+/// A delay report from the last [`NOTE_SHOWN_FOR`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardDelay {
+    pub entry: EntryId,
+    pub posted_at: DateTime<Utc>,
+    pub raw: String,
+    pub delay: Delay,
+}
+
 /// The newest config of an airport.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BoardConfig {
@@ -1348,20 +1752,31 @@ pub struct Board {
     /// its status; the display picks which statuses to show.
     pub restrictions: Vec<RestrictionLeg>,
     pub stops: Vec<StopLeg>,
+    /// Calls for release, like `restrictions`.
+    pub cfrs: Vec<CfrLeg>,
+    /// Newest first.
+    pub delays: Vec<BoardDelay>,
+    /// Newest first.
     pub notes: Vec<BoardNote>,
 }
 
-/// The requester and each provider; one leg with neither if there's no pair.
+/// Each requester with each provider; one leg with neither if there's no pair.
 fn legs_of(facilities: Option<&FacilityPair>) -> Vec<(Option<String>, Option<String>)> {
-    match facilities {
-        Some(pair) if !pair.providers.is_empty() => pair
-            .providers
-            .iter()
-            .map(|provider| (Some(pair.requester.clone()), Some(provider.clone())))
-            .collect(),
-        Some(pair) => vec![(Some(pair.requester.clone()), None)],
-        None => vec![(None, None)],
-    }
+    let Some(pair) = facilities else {
+        return vec![(None, None)];
+    };
+    pair.requesters()
+        .flat_map(|requester| {
+            let providers: Vec<Option<String>> = if pair.providers.is_empty() {
+                vec![None]
+            } else {
+                pair.providers.iter().cloned().map(Some).collect()
+            };
+            providers
+                .into_iter()
+                .map(move |provider| (Some(requester.to_string()), provider))
+        })
+        .collect()
 }
 
 fn same_set(a: &[String], b: &[String]) -> bool {
@@ -1405,7 +1820,8 @@ fn fixes_cover(cancel: &Fixes, leg: &Fixes) -> bool {
     }
 }
 
-/// Whether a pair (of a cancel or resume) covers a leg's requester and provider.
+/// Whether a pair (of a cancel or resume) covers a leg's requester (any of
+/// the pair's requesters) and provider.
 fn pair_covers(
     pair: Option<&FacilityPair>,
     requester: Option<&str>,
@@ -1414,11 +1830,16 @@ fn pair_covers(
     let Some(pair) = pair else {
         return false;
     };
-    requester == Some(pair.requester.as_str())
+    pair.requesters().any(|r| requester == Some(r))
         && pair
             .providers
             .iter()
             .any(|p| p == "ALL" || Some(p.as_str()) == provider)
+}
+
+/// A cancel without an origin covers every origin.
+fn origin_covers(cancel: Option<&str>, leg: Option<&str>) -> bool {
+    cancel.is_none() || cancel == leg
 }
 
 fn overlaps(
@@ -1430,27 +1851,103 @@ fn overlaps(
     a_start < b_end && b_start < a_end
 }
 
+/// What the supersede rule compares between two legs of the same kind.
+struct LegKey<'a> {
+    order: usize,
+    entry: &'a EntryId,
+    posted_at: DateTime<Utc>,
+    origin: Option<&'a str>,
+    scope: &'a Scope,
+    fixes: &'a Fixes,
+    requester: Option<&'a str>,
+    provider: Option<&'a str>,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+}
+
+impl RestrictionLeg {
+    fn key(&self) -> LegKey<'_> {
+        LegKey {
+            order: self.order,
+            entry: &self.entry,
+            posted_at: self.posted_at,
+            origin: self.origin.as_deref(),
+            scope: &self.scope,
+            fixes: &self.fixes,
+            requester: self.requester.as_deref(),
+            provider: self.provider.as_deref(),
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+impl CfrLeg {
+    fn key(&self) -> LegKey<'_> {
+        LegKey {
+            order: self.order,
+            entry: &self.entry,
+            posted_at: self.posted_at,
+            origin: self.origin.as_deref(),
+            scope: &self.scope,
+            fixes: &self.fixes,
+            requester: self.requester.as_deref(),
+            provider: self.provider.as_deref(),
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+/// The newest later leg (of another post) in effect at `now` for the same
+/// origin, destination, fixes, requester and provider, with an overlapping
+/// window: the one that replaces `leg`.
+fn superseded_by(later: &[LegKey], leg: &LegKey, now: DateTime<Utc>) -> Option<EntryId> {
+    later
+        .iter()
+        .rev()
+        .find(|newer| {
+            newer.order > leg.order
+                && newer.entry.message_id != leg.entry.message_id
+                && newer.origin == leg.origin
+                && same_scope(newer.scope, leg.scope)
+                && same_fixes(newer.fixes, leg.fixes)
+                && newer.requester == leg.requester
+                && newer.provider == leg.provider
+                && overlaps(newer.start, newer.end, leg.start, leg.end)
+                && newer.start.max(newer.posted_at) <= now
+                && now < newer.end
+        })
+        .map(|newer| newer.entry.clone())
+}
+
 /// Fold the posts, oldest first, into what is in effect at `now`. Posts
 /// from after `now` are left out.
 ///
-/// - A restriction is split into one leg per provider.
-/// - A cancel ends every earlier leg it matches on destination (or `ALL`),
-///   fixes (or `ALL`), requester, and provider (or `ALL`).
-/// - A restriction in a later post replaces a leg with the same destination,
-///   fixes, requester and provider if their windows overlap, while it is in
-///   effect. Lines of the same post never replace each other.
+/// - A restriction is split into one leg per provider (and per requester,
+///   when the pair names several).
+/// - A cancel ends every earlier restriction leg it matches on origin (a
+///   cancel without one matches every origin), destination (or `ALL`), fixes
+///   (or `ALL`), requester (any of its requesters), and provider (or `ALL`).
+///   It doesn't end a stop or a call for release.
+/// - A restriction in a later post replaces a leg with the same origin,
+///   destination, fixes, requester and provider if their windows overlap,
+///   while it is in effect. Lines of the same post never replace each other.
 /// - A stop is in effect for its window, or until a resume with the same
 ///   destination, fixes and pair takes effect.
-/// - Without a window, a restriction or stop is in effect from its post for
-///   at most [`NO_WINDOW_MAX`]. A resume's MIT value is in effect from its
-///   time for the same length.
+/// - A call for release is in effect for its window; a later one replaces it
+///   like a restriction replaces a restriction.
+/// - Without a window, a restriction, stop or call for release is in effect
+///   from its post for at most [`NO_WINDOW_MAX`]. A resume's MIT value is in
+///   effect from its time for the same length.
 /// - The newest config per airport, stale after [`CONFIG_STALE_AFTER`].
-/// - Notes from the last [`NOTE_SHOWN_FOR`].
+/// - Delays and notes from the last [`NOTE_SHOWN_FOR`].
 pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
     struct Ending<'a> {
         order: usize,
         id: EntryId,
         at: DateTime<Utc>,
+        origin: Option<&'a str>,
         scope: &'a Scope,
         fixes: &'a Fixes,
         facilities: Option<&'a FacilityPair>,
@@ -1495,6 +1992,7 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
                         posted_at: post.posted_at,
                         raw: entry.raw.clone(),
                         resumed: false,
+                        origin: restriction.origin.clone(),
                         scope: restriction.scope.clone(),
                         fixes: restriction.fixes.clone(),
                         miles: restriction.miles,
@@ -1519,6 +2017,7 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
                     order,
                     id: id.clone(),
                     at,
+                    origin: None,
                     scope: &resume.scope,
                     fixes: &resume.fixes,
                     facilities: entry.facilities.as_ref(),
@@ -1531,6 +2030,7 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
                             posted_at: post.posted_at,
                             raw: entry.raw.clone(),
                             resumed: true,
+                            origin: None,
                             scope: resume.scope.clone(),
                             fixes: resume.fixes.clone(),
                             miles,
@@ -1575,14 +2075,50 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
                     });
                 }
             }
+            EntryKind::Cfr(cfr) => {
+                let (start, end) = match &cfr.window {
+                    Some(window) => (window.start, window.end),
+                    None => open_ended(post.posted_at),
+                };
+                for (requester, provider) in legs_of(entry.facilities.as_ref()) {
+                    out.cfrs.push(CfrLeg {
+                        entry: id.clone(),
+                        posted_at: post.posted_at,
+                        raw: entry.raw.clone(),
+                        origin: cfr.origin.clone(),
+                        scope: cfr.scope.clone(),
+                        fixes: cfr.fixes.clone(),
+                        tags: cfr.tags.clone(),
+                        requester,
+                        provider,
+                        start,
+                        end,
+                        window: cfr.window.as_ref().map(|w| w.text.clone()),
+                        status: LegStatus::Active,
+                        ended_by: None,
+                        order,
+                    });
+                }
+            }
             EntryKind::Cancel(cancel) => cancels.push(Ending {
                 order,
                 id,
                 at: post.posted_at,
+                origin: cancel.origin.as_deref(),
                 scope: &cancel.scope,
                 fixes: &cancel.fixes,
                 facilities: entry.facilities.as_ref(),
             }),
+            EntryKind::Delay(delay) => {
+                if now - post.posted_at < NOTE_SHOWN_FOR {
+                    out.delays.push(BoardDelay {
+                        entry: id,
+                        posted_at: post.posted_at,
+                        raw: entry.raw.clone(),
+                        delay: delay.clone(),
+                    });
+                }
+            }
             EntryKind::Note(note) => {
                 if now - post.posted_at < NOTE_SHOWN_FOR {
                     out.notes.push(BoardNote {
@@ -1604,46 +2140,52 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
             LegStatus::Active
         }
     };
-    let snapshot = out.restrictions.clone();
-    for leg in &mut out.restrictions {
+    let mut statuses = Vec::with_capacity(out.restrictions.len());
+    let keys: Vec<LegKey> = out.restrictions.iter().map(RestrictionLeg::key).collect();
+    for (leg, key) in out.restrictions.iter().zip(&keys) {
         let requester = leg.requester.as_deref();
         let provider = leg.provider.as_deref();
         let cancel = cancels.iter().find(|cancel| {
             cancel.order > leg.order
+                && origin_covers(cancel.origin, leg.origin.as_deref())
                 && scope_covers(cancel.scope, &leg.scope)
                 && fixes_cover(cancel.fixes, &leg.fixes)
                 && pair_covers(cancel.facilities, requester, provider)
         });
-        if let Some(cancel) = cancel
-            && cancel.at < leg.end
-        {
-            leg.status = LegStatus::Cancelled;
-            leg.ended_by = Some(cancel.id.clone());
-            continue;
-        }
-        if now >= leg.end {
-            leg.status = LegStatus::Expired;
-            continue;
-        }
-        // the newest later restriction in effect now, for the same thing
-        let newer = snapshot.iter().rev().find(|newer| {
-            newer.order > leg.order
-                && newer.entry.message_id != leg.entry.message_id
-                && same_scope(&newer.scope, &leg.scope)
-                && same_fixes(&newer.fixes, &leg.fixes)
-                && newer.requester == leg.requester
-                && newer.provider == leg.provider
-                && overlaps(newer.start, newer.end, leg.start, leg.end)
-                && newer.start.max(newer.posted_at) <= now
-                && now < newer.end
-        });
-        match newer {
-            Some(newer) => {
-                leg.status = LegStatus::Superseded;
-                leg.ended_by = Some(newer.entry.clone());
+        statuses.push(
+            if let Some(cancel) = cancel
+                && cancel.at < leg.end
+            {
+                (LegStatus::Cancelled, Some(cancel.id.clone()))
+            } else if now >= leg.end {
+                (LegStatus::Expired, None)
+            } else {
+                match superseded_by(&keys, key, now) {
+                    Some(newer) => (LegStatus::Superseded, Some(newer)),
+                    None => (by_time(leg.start), None),
+                }
+            },
+        );
+    }
+    for (leg, (status, ended_by)) in out.restrictions.iter_mut().zip(statuses) {
+        leg.status = status;
+        leg.ended_by = ended_by;
+    }
+    let mut statuses = Vec::with_capacity(out.cfrs.len());
+    let keys: Vec<LegKey> = out.cfrs.iter().map(CfrLeg::key).collect();
+    for (leg, key) in out.cfrs.iter().zip(&keys) {
+        statuses.push(if now >= leg.end {
+            (LegStatus::Expired, None)
+        } else {
+            match superseded_by(&keys, key, now) {
+                Some(newer) => (LegStatus::Superseded, Some(newer)),
+                None => (by_time(leg.start), None),
             }
-            None => leg.status = by_time(leg.start),
-        }
+        });
+    }
+    for (leg, (status, ended_by)) in out.cfrs.iter_mut().zip(statuses) {
+        leg.status = status;
+        leg.ended_by = ended_by;
     }
     for stop in &mut out.stops {
         let requester = stop.requester.as_deref();
@@ -1668,6 +2210,7 @@ pub fn board(posts: &[Post], now: DateTime<Utc>) -> Board {
     }
     configs.sort_by(|a, b| a.config.airport.cmp(&b.config.airport));
     out.configs = configs;
+    out.delays.sort_by_key(|delay| Reverse(delay.posted_at));
     out.notes.sort_by_key(|note| Reverse(note.posted_at));
     out
 }
@@ -1686,7 +2229,8 @@ pub fn same_airport(log_id: &str, icao: &str) -> bool {
 
 /// The board for some facilities: legs where one of them is the requester or
 /// the provider (a provider of `ALL` includes them), configs of the given
-/// IDS airports (ICAO ids), and every recent note.
+/// IDS airports (ICAO ids), delays one of them reports or for one of those
+/// airports, and every recent note.
 pub fn facility_board(board: &Board, facilities: &[&str], ids_airports: &[&str]) -> Board {
     let ours = |id: Option<&String>| {
         id.is_some_and(|id| facilities.iter().any(|f| f.eq_ignore_ascii_case(id)))
@@ -1694,15 +2238,24 @@ pub fn facility_board(board: &Board, facilities: &[&str], ids_airports: &[&str])
     let involved = |requester: Option<&String>, provider: Option<&String>| {
         ours(requester) || ours(provider) || provider.is_some_and(|p| p == "ALL")
     };
+    let ids_airport = |airport: &str| ids_airports.iter().any(|icao| same_airport(airport, icao));
     Board {
         configs: board
             .configs
             .iter()
-            .filter(|c| {
-                ids_airports
-                    .iter()
-                    .any(|icao| same_airport(&c.config.airport, icao))
-            })
+            .filter(|c| ids_airport(&c.config.airport))
+            .cloned()
+            .collect(),
+        cfrs: board
+            .cfrs
+            .iter()
+            .filter(|leg| involved(leg.requester.as_ref(), leg.provider.as_ref()))
+            .cloned()
+            .collect(),
+        delays: board
+            .delays
+            .iter()
+            .filter(|d| ours(Some(&d.delay.facility)) || ids_airport(&d.delay.airport))
             .cloned()
             .collect(),
         restrictions: board
@@ -1737,6 +2290,12 @@ mod tests {
     const FIXTURE: &str = include_str!("../testdata/vatcscc-ntml-2026-11-21.jsonl");
     /// What the parser reads from the fixture, one log line per line.
     const GOLDEN: &str = "testdata/vatcscc-ntml-2026-11-21.expected.jsonl";
+    /// Every post after the 2026-11-21 export (after 1573710611051839752),
+    /// exported on 2026-12-12: 38 posts from 2026-11-27 to 2026-12-12, in the
+    /// same format plus Discord's message flags.
+    const FIXTURE_1212: &str = include_str!("../testdata/vatcscc-ntml-2026-12-12.jsonl");
+    /// What the parser reads from the 2026-12-12 fixture.
+    const GOLDEN_1212: &str = "testdata/vatcscc-ntml-2026-12-12.expected.jsonl";
 
     #[derive(Deserialize)]
     struct FixtureMessage {
@@ -1745,27 +2304,64 @@ mod tests {
         edited_ts: Option<DateTime<Utc>>,
         src_message_id: String,
         content: String,
+        /// Discord's message flags, in the 2026-12-12 export only: 2 for a
+        /// post from a followed channel, plus 8 once its original is deleted.
+        #[serde(default)]
+        flags: Option<u64>,
     }
 
-    fn fixture_rows() -> Vec<NtmlMessage> {
-        FIXTURE
+    fn messages_of(fixture: &str) -> Vec<FixtureMessage> {
+        fixture
             .lines()
-            .map(|line| {
-                let message: FixtureMessage = serde_json::from_str(line).unwrap();
-                NtmlMessage {
-                    message_id: message.id,
-                    source_message_id: Some(message.src_message_id),
-                    content: message.content,
-                    posted_at: message.ts,
-                    edited_at: message.edited_ts,
-                    deleted_at: None,
-                }
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn rows_of(fixture: &str) -> Vec<NtmlMessage> {
+        messages_of(fixture)
+            .into_iter()
+            .map(|message| NtmlMessage {
+                message_id: message.id,
+                source_message_id: Some(message.src_message_id),
+                content: message.content,
+                posted_at: message.ts,
+                edited_at: message.edited_ts,
+                deleted_at: None,
             })
             .collect()
     }
 
+    fn fixture_rows() -> Vec<NtmlMessage> {
+        rows_of(FIXTURE)
+    }
+
     fn fixture_posts() -> Vec<Post> {
         fixture_rows().iter().map(Post::from_row).collect()
+    }
+
+    fn posts_1212() -> Vec<Post> {
+        rows_of(FIXTURE_1212).iter().map(Post::from_row).collect()
+    }
+
+    /// The entries of one post of the 2026-12-12 fixture.
+    fn entries_1212(message_id: &str) -> Vec<Entry> {
+        posts_1212()
+            .into_iter()
+            .find(|post| post.message_id == message_id)
+            .unwrap()
+            .parsed
+            .entries
+    }
+
+    /// The one entry of the 2026-12-12 fixture whose line is `raw`, as written.
+    fn line_1212(raw: &str) -> Entry {
+        let mut found: Vec<Entry> = posts_1212()
+            .into_iter()
+            .flat_map(|post| post.parsed.entries)
+            .filter(|entry| entry.raw == raw)
+            .collect();
+        assert_eq!(found.len(), 1, "{raw}");
+        found.remove(0)
     }
 
     /// The entries of one fixture post.
@@ -1800,6 +2396,7 @@ mod tests {
     fn pair(requester: &str, providers: &[&str]) -> Option<FacilityPair> {
         Some(FacilityPair {
             requester: requester.to_string(),
+            more_requesters: Vec::new(),
             providers: strings(providers),
         })
     }
@@ -1847,6 +2444,8 @@ mod tests {
             EntryKind::Cancel(_) => "cancel",
             EntryKind::Stop(_) => "stop",
             EntryKind::Resume(_) => "resume",
+            EntryKind::Cfr(_) => "cfr",
+            EntryKind::Delay(_) => "delay",
             EntryKind::Note(_) => "note",
         }
     }
@@ -1858,30 +2457,40 @@ mod tests {
 
     // 1. golden file
 
-    /// Every entry of the fixture against the checked-in expected output.
-    /// Run with `NTML_GOLDEN_UPDATE=1` to rewrite the file after a parser
+    /// Every entry of a fixture against its checked-in expected output.
+    /// Run with `NTML_GOLDEN_UPDATE=1` to rewrite the files after a parser
     /// change, then review the diff line by line.
-    #[test]
-    fn golden_file() {
-        let actual: Vec<serde_json::Value> = full_log(&fixture_posts())
+    fn check_golden(fixture: &str, golden: &str) {
+        let posts: Vec<Post> = rows_of(fixture).iter().map(Post::from_row).collect();
+        let actual: Vec<serde_json::Value> = full_log(&posts)
             .iter()
             .map(|line| serde_json::to_value(line).unwrap())
             .collect();
-        let path = format!("{}/{GOLDEN}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/{golden}", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("NTML_GOLDEN_UPDATE").is_some() {
             let text: String = actual.iter().map(|line| format!("{line}\n")).collect();
             std::fs::write(&path, text).unwrap();
             return;
         }
-        let golden = std::fs::read_to_string(&path).unwrap();
-        let expected: Vec<serde_json::Value> = golden
+        let text = std::fs::read_to_string(&path).unwrap();
+        let expected: Vec<serde_json::Value> = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(actual.len(), expected.len());
         for (number, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
-            assert_eq!(actual, expected, "line {} of {GOLDEN}", number + 1);
+            assert_eq!(actual, expected, "line {} of {golden}", number + 1);
         }
+    }
+
+    #[test]
+    fn golden_file() {
+        check_golden(FIXTURE, GOLDEN);
+    }
+
+    #[test]
+    fn golden_file_2026_12_12() {
+        check_golden(FIXTURE_1212, GOLDEN_1212);
     }
 
     // 2. totals
@@ -3054,5 +3663,1154 @@ mod tests {
         let message = parse("21/0100 DEN via TOMSN 20 MIT 0100-0300 TYPE:JET");
         assert_eq!(message.entries[0].facilities, None);
         assert_eq!(restriction(&message.entries[0]).tags, [tag("TYPE", "JET")]);
+    }
+
+    // 8. the 2026-12-12 export: totals and new line forms
+
+    fn stop(entry: &Entry) -> &Stop {
+        match &entry.kind {
+            EntryKind::Stop(stop) => stop,
+            other => panic!("not a stop: {other:?}"),
+        }
+    }
+
+    fn cfr(entry: &Entry) -> &Cfr {
+        match &entry.kind {
+            EntryKind::Cfr(cfr) => cfr,
+            other => panic!("not a call for release: {other:?}"),
+        }
+    }
+
+    fn cancel(entry: &Entry) -> &Cancel {
+        match &entry.kind {
+            EntryKind::Cancel(cancel) => cancel,
+            other => panic!("not a cancel: {other:?}"),
+        }
+    }
+
+    fn requesters(requesters: &[&str], providers: &[&str]) -> Option<FacilityPair> {
+        Some(FacilityPair {
+            requester: requesters[0].to_string(),
+            more_requesters: strings(&requesters[1..]),
+            providers: strings(providers),
+        })
+    }
+
+    #[test]
+    fn fixture_2026_12_12_totals() {
+        let messages = messages_of(FIXTURE_1212);
+        assert_eq!(messages.len(), 38);
+        assert_eq!(messages[0].ts, at("2026-11-27T22:59:52.223Z"));
+        assert_eq!(messages[37].ts, at("2026-12-12T01:40:57.977Z"));
+        // the export has no author fields
+        assert!(FIXTURE_1212.lines().all(|line| !line.contains("author")));
+        // flags 2 on every post, 10 (8: the original was deleted) on one
+        let flagged: Vec<(&str, Option<u64>)> = messages
+            .iter()
+            .filter(|message| message.flags != Some(2))
+            .map(|message| (message.id.as_str(), message.flags))
+            .collect();
+        assert_eq!(flagged, [("1579299857863155745", Some(10))]);
+
+        let posts = posts_1212();
+        let deleted: Vec<&str> = posts
+            .iter()
+            .filter(|post| post.parsed.deleted)
+            .map(|post| post.message_id.as_str())
+            .collect();
+        assert_eq!(deleted, ["1579299857863155745"]);
+
+        let all: Vec<&Entry> = posts.iter().flat_map(|post| &post.parsed.entries).collect();
+        let mut kinds: HashMap<&str, usize> = HashMap::new();
+        for entry in &all {
+            *kinds.entry(kind_name(&entry.kind)).or_default() += 1;
+        }
+        assert_eq!(all.len(), 99);
+        assert_eq!(kinds["restriction"], 74);
+        assert_eq!(kinds["stop"], 11);
+        assert_eq!(kinds["cancel"], 5);
+        assert_eq!(kinds["cfr"], 4);
+        assert_eq!(kinds["delay"], 2);
+        assert_eq!(kinds["config"], 1);
+        assert_eq!(kinds["resume"], 1);
+        assert_eq!(kinds["note"], 1);
+
+        // no line lost and none merged: one entry per non-empty line
+        let lines: usize = rows_of(FIXTURE_1212)
+            .iter()
+            .filter(|row| row.content.trim() != DELETED_MARKER)
+            .map(|row| {
+                row.content
+                    .replace("```", "\n")
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .count()
+            })
+            .sum();
+        assert_eq!(lines, 99);
+        assert_eq!(all.len(), lines);
+        assert!(all.iter().all(|entry| !entry.raw.contains('\n')));
+
+        // the MCO lines of 11 and 12 December have no header
+        let headerless: Vec<&&Entry> = all.iter().filter(|e| e.header.is_none()).collect();
+        assert_eq!(headerless.len(), 24);
+        assert!(headerless.iter().all(|e| e.warnings == [Warning::NoHeader]));
+        // 06/ headers on posts of the 7th, and 04/0050 on a post of the 5th
+        let suspect = all
+            .iter()
+            .filter(|entry| entry.header.as_ref().is_some_and(|h| h.suspect))
+            .count();
+        assert_eq!(suspect, 15);
+        // every other warning: the alternate in parentheses
+        let warnings: Vec<&Warning> = all
+            .iter()
+            .flat_map(|entry| &entry.warnings)
+            .filter(|warning| **warning != Warning::NoHeader)
+            .collect();
+        assert_eq!(
+            warnings,
+            [&Warning::UnreadText {
+                text: "(40 NO COMP) PER ROUTE".to_string()
+            }]
+        );
+        assert_eq!(full_log(&posts).len(), 100);
+    }
+
+    #[test]
+    fn headerless_lines_are_entries_of_their_own() {
+        // "```\nMCO via SNFLD/GTOUT 40 MIT VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZDC\nMCO via ALYNA STOP RRTE ...\n\n...\nJAX DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 JAX:ZJX\n```"
+        let entries = entries_1212("1581098007074578533");
+        let lines: Vec<u16> = entries.iter().map(|e| e.line).collect();
+        assert_eq!(lines, (0..20).collect::<Vec<u16>>());
+        let kinds: Vec<&str> = entries.iter().map(|e| kind_name(&e.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                "restriction",
+                "stop",
+                "restriction",
+                "restriction",
+                "restriction",
+                "stop",
+                "stop",
+                "stop",
+                "stop",
+                "stop",
+                "stop",
+                "restriction",
+                "restriction",
+                "restriction",
+                "stop",
+                "cfr",
+                "restriction",
+                "restriction",
+                "stop",
+                "cfr",
+            ]
+        );
+        assert!(entries.iter().all(|e| e.header.is_none() && e.block == 0));
+        assert_eq!(
+            entries[0].raw,
+            "MCO via SNFLD/GTOUT 40 MIT VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZDC"
+        );
+        assert_eq!(
+            entries[19].raw,
+            "JAX DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 JAX:ZJX"
+        );
+        // times are read against the post (23:58 on the 11th)
+        // MCO via MUNGI 30 MIT VOLUME:VOLUME EXCL:PROPS 2359-0300 ZJX:ZMA
+        let window = restriction(&entries[2]).window.clone().unwrap();
+        assert_eq!(
+            (window.start, window.end),
+            (at("2026-12-11T23:59:00Z"), at("2026-12-12T03:00:00Z"))
+        );
+        assert_eq!(entries[2].facilities, pair("ZJX", &["ZMA"]));
+        // MCO via SNFLD/GTOUT 15 MIT ... 0106-0300 F11:ZJX / MCO via GRNCH 15 MIT ... 0115-0300 F11:ZJX
+        let entries = entries_1212("1581115168648204290");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(restriction(&entries[1]).fixes, list(&["GRNCH"]));
+        assert_eq!(restriction(&entries[1]).miles, 15);
+    }
+
+    #[test]
+    fn stop_after_the_fixes() {
+        for (raw, airport) in [
+            (
+                "04/2350   IAD via PSB STOP VOLUME:VOLUME 2300-0300 ZOB:ZAU",
+                "IAD",
+            ),
+            (
+                "04/2350   DCA via PSB STOP VOLUME:VOLUME 2300-0300 ZOB:ZAU",
+                "DCA",
+            ),
+        ] {
+            let entry = line_1212(raw);
+            let stop = stop(&entry);
+            assert_eq!(stop.origin, None);
+            assert_eq!(stop.scope, airports(&[airport]));
+            assert_eq!(stop.fixes, list(&["PSB"]));
+            assert_eq!(stop.reroute, None);
+            assert_eq!(stop.tags, [tag("VOLUME", "VOLUME")]);
+            // posted at 00:06 on the 5th: the window started the day before
+            let window = stop.window.clone().unwrap();
+            assert_eq!(
+                (window.start, window.end),
+                (at("2026-12-04T23:00:00Z"), at("2026-12-05T03:00:00Z"))
+            );
+            assert_eq!(entry.facilities, pair("ZOB", &["ZAU"]));
+            assert!(entry.warnings.is_empty());
+        }
+    }
+
+    #[test]
+    fn stop_with_a_reroute() {
+        let entry = line_1212(
+            "MCO via ALYNA STOP RRTE SNFLD/GTOUT VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZDC",
+        );
+        let alyna = stop(&entry);
+        assert_eq!(alyna.scope, airports(&["MCO"]));
+        assert_eq!(alyna.fixes, list(&["ALYNA"]));
+        assert_eq!(alyna.reroute.as_deref(), Some("SNFLD/GTOUT"));
+        assert_eq!(alyna.tags, [tag("VOLUME", "VOLUME"), tag("EXCL", "PROPS")]);
+        assert_eq!(alyna.window.as_ref().unwrap().text, "0030-0300");
+        assert_eq!(entry.facilities, pair("ZJX", &["ZDC"]));
+
+        // a fix and a STAR before STOP, a route and a STAR after RRTE
+        let entry = line_1212(
+            "MCO via MJKAL JAFAR3 STOP RRTE ZJAYX GRNCH5 VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
+        );
+        let mjkal = stop(&entry);
+        assert_eq!(mjkal.fixes, list(&["MJKAL", "JAFAR3"]));
+        assert_eq!(mjkal.reroute.as_deref(), Some("ZJAYX GRNCH5"));
+        assert_eq!(entry.facilities, pair("ZJX", &["ZTL"]));
+
+        let entry = line_1212(
+            "MCO via DEFUN STOP RRTE BLVNS Y280 CHRGE PRICY5 VOLUME:VOLUME EXCL:PROPS 2359-0300 ZJX:ZHU",
+        );
+        let defun = stop(&entry);
+        assert_eq!(defun.fixes, list(&["DEFUN"]));
+        assert_eq!(defun.reroute.as_deref(), Some("BLVNS Y280 CHRGE PRICY5"));
+        let window = defun.window.clone().unwrap();
+        assert_eq!(
+            (window.start, window.end),
+            (at("2026-12-11T23:59:00Z"), at("2026-12-12T03:00:00Z"))
+        );
+        assert_eq!(entry.facilities, pair("ZJX", &["ZHU"]));
+        assert!(entry.warnings == [Warning::NoHeader]);
+    }
+
+    #[test]
+    fn call_for_release() {
+        // 04/2358    DCA via SITTR CFR VOLUME:VOLUME 2359-0300 ZID:CLT
+        let entry = line_1212("04/2358    DCA via SITTR CFR VOLUME:VOLUME 2359-0300 ZID:CLT");
+        assert_eq!(
+            *cfr(&entry),
+            Cfr {
+                origin: None,
+                scope: airports(&["DCA"]),
+                fixes: list(&["SITTR"]),
+                tags: vec![tag("VOLUME", "VOLUME")],
+                window: resolve_window("2359-0300", at("2026-12-04T23:58:00Z")),
+            }
+        );
+        assert_eq!(
+            cfr(&entry).window.as_ref().map(|w| (w.start, w.end)),
+            Some((at("2026-12-04T23:59:00Z"), at("2026-12-05T03:00:00Z")))
+        );
+        assert_eq!(entry.facilities, pair("ZID", &["CLT"]));
+        assert!(entry.warnings.is_empty());
+
+        // a header of the 4th on a post of the 5th at 01:12
+        let entry = line_1212("04/0050    DCA via HVQ/SITTR CFR  VOLUME:VOLUME 2359-0300 ZID:BNA");
+        let hvq = cfr(&entry);
+        assert_eq!(hvq.fixes, list(&["HVQ", "SITTR"]));
+        let window = hvq.window.clone().unwrap();
+        assert_eq!(
+            (window.start, window.end),
+            (at("2026-12-04T23:59:00Z"), at("2026-12-05T03:00:00Z"))
+        );
+        assert_eq!(entry.facilities, pair("ZID", &["BNA"]));
+        let header = entry.header.as_ref().unwrap();
+        assert_eq!(header.time, Some(at("2026-12-04T00:50:00Z")));
+        assert!(header.suspect);
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn call_for_release_without_via() {
+        for (raw, origin, pair_) in [
+            (
+                "TPA DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 TPA:F11",
+                "TPA",
+                pair("TPA", &["F11"]),
+            ),
+            (
+                "JAX DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 JAX:ZJX",
+                "JAX",
+                pair("JAX", &["ZJX"]),
+            ),
+        ] {
+            let entry = line_1212(raw);
+            let cfr = cfr(&entry);
+            assert_eq!(cfr.origin.as_deref(), Some(origin), "{raw}");
+            assert_eq!(cfr.scope, airports(&["MCO"]));
+            assert_eq!(cfr.fixes, Fixes::All);
+            assert_eq!(cfr.tags, [tag("VOLUME", "VOLUME")]);
+            let window = cfr.window.clone().unwrap();
+            assert_eq!(
+                (window.start, window.end),
+                (at("2026-12-12T00:30:00Z"), at("2026-12-12T03:00:00Z"))
+            );
+            assert_eq!(entry.facilities, pair_);
+            assert_eq!(entry.warnings, [Warning::NoHeader]);
+        }
+    }
+
+    #[test]
+    fn delay_report() {
+        // 27/2353    ZBW A/D for BOS +45/2353/7+  FIX/NAVAID:SEETS VOLUME:VOLUME
+        let entry =
+            line_1212("27/2353    ZBW A/D for BOS +45/2353/7+  FIX/NAVAID:SEETS VOLUME:VOLUME");
+        let EntryKind::Delay(delay) = &entry.kind else {
+            panic!("not a delay: {entry:?}");
+        };
+        assert_eq!(
+            *delay,
+            Delay {
+                facility: "ZBW".to_string(),
+                delay_type: "A/D".to_string(),
+                airport: "BOS".to_string(),
+                report: "+45/2353/7+".to_string(),
+                trend: Some("+".to_string()),
+                minutes: Some(45),
+                as_of: Some("2353".to_string()),
+                as_of_time: Some(at("2026-11-27T23:53:00Z")),
+                count: Some(7),
+                count_plus: true,
+                fixes: list(&["SEETS"]),
+                tags: vec![tag("VOLUME", "VOLUME")],
+            }
+        );
+        assert_eq!(entry.facilities, None);
+        assert!(entry.warnings.is_empty());
+
+        // posted at 00:00 on the 28th: 2358 is the 27th
+        let entry =
+            line_1212("28/0000    ZBW A/D for BOS +30/2358/5  FIX/NAVAID:PROVI VOLUME:VOLUME");
+        let EntryKind::Delay(delay) = &entry.kind else {
+            panic!("not a delay: {entry:?}");
+        };
+        assert_eq!(delay.minutes, Some(30));
+        assert_eq!(delay.as_of_time, Some(at("2026-11-27T23:58:00Z")));
+        assert_eq!((delay.count, delay.count_plus), (Some(5), false));
+        assert_eq!(delay.fixes, list(&["PROVI"]));
+        assert!(entry.warnings.is_empty());
+    }
+
+    #[test]
+    fn fixes_joined_by_a_slash() {
+        for (raw, fixes) in [
+            (
+                "04/2247 DCA via FIMPA/POMYK 80 MIT (40 NO COMP) PER ROUTE EXCL:PROPS VOLUME:VOLUME 2330-0400 ZDC:ZID",
+                &["FIMPA", "POMYK"][..],
+            ),
+            (
+                "MCO via PRICY/JOKRS 30 MIT AS ONE VOLUME:VOLUME EXCL:PROPS 2359-0300 ZJX:ZMA",
+                &["PRICY", "JOKRS"],
+            ),
+            (
+                "MCO via ZJX78COMBINED/ZJX17COMBINED 25 MIT AS ONE VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
+                &["ZJX78COMBINED", "ZJX17COMBINED"],
+            ),
+            (
+                "MCO via SNFLD/GTOUT 25 MIT VOLUME:VOLUME EXCL:PROPS 0140-0300 F11:ZJX",
+                &["SNFLD", "GTOUT"],
+            ),
+        ] {
+            assert_eq!(restriction(&line_1212(raw)).fixes, list(fixes), "{raw}");
+        }
+    }
+
+    #[test]
+    fn origin_deps_to() {
+        let entry = line_1212(
+            "CLT DEPS TO MCO via ZJX66COMBINED 20 MIT AS ONE VOLUME:VOLUME EXCL:NONE 0030-0300 ZJX:CLT",
+        );
+        let clt = restriction(&entry);
+        assert_eq!(clt.origin.as_deref(), Some("CLT"));
+        assert_eq!(clt.scope, airports(&["MCO"]));
+        assert_eq!(clt.fixes, list(&["ZJX66COMBINED"]));
+        assert_eq!((clt.miles, clt.spacing.clone()), (20, Some(Spacing::AsOne)));
+        assert_eq!(clt.tags, [tag("VOLUME", "VOLUME"), tag("EXCL", "NONE")]);
+        assert_eq!(entry.facilities, pair("ZJX", &["CLT"]));
+        // the origin is left out of the JSON of a line without one
+        let mco = line_1212(
+            "MCO via ZJX66COMBINED 40 MIT AS ONE VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
+        );
+        assert_eq!(restriction(&mco).origin, None);
+        assert!(
+            serde_json::to_value(&mco.kind)
+                .unwrap()
+                .get("origin")
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(&entry.kind).unwrap()["origin"],
+            serde_json::json!("CLT")
+        );
+    }
+
+    #[test]
+    fn window_with_spaces_around_the_dash() {
+        for (raw, text, start, end) in [
+            (
+                "06/0000   MSY via MCB 10 MIT EXCL:PROPS VOLUME:VOLUME 0000 - 0300 ZHU:ZME",
+                "0000 - 0300",
+                "2026-12-07T00:00:00Z",
+                "2026-12-07T03:00:00Z",
+            ),
+            (
+                "06/0023   MSY via LSU 15 MIT EXCL:PROPS VOLUME:VOLUME 0030- 0300 ZHU:ZFW",
+                "0030- 0300",
+                "2026-12-07T00:30:00Z",
+                "2026-12-07T03:00:00Z",
+            ),
+            (
+                "06/0130   MSY via SJI 15 MIT AS ONE EXCL:PROPS VOLUME:VOLUME 0130 - 0230 ZHU:ZTL",
+                "0130 - 0230",
+                "2026-12-07T01:30:00Z",
+                "2026-12-07T02:30:00Z",
+            ),
+        ] {
+            let entry = line_1212(raw);
+            let window = restriction(&entry).window.clone().unwrap();
+            assert_eq!(
+                (window.text.as_str(), window.start, window.end),
+                (text, at(start), at(end)),
+                "{raw}"
+            );
+            assert!(entry.warnings.is_empty(), "{raw}");
+        }
+        // invented: `-` glued to the end, and a bad time as written
+        let message = parse(
+            "21/0100 DEN via TOMSN 20 MIT 0100 -0300 ZDV:ZKC\n21/0100 DEN via TOMSN 20 MIT 0100 - 2500 ZDV:ZKC",
+        );
+        assert_eq!(
+            restriction(&message.entries[0])
+                .window
+                .as_ref()
+                .unwrap()
+                .text,
+            "0100 -0300"
+        );
+        assert_eq!(restriction(&message.entries[1]).window, None);
+        assert_eq!(
+            message.entries[1].warnings,
+            [Warning::BadTime {
+                text: "0100 - 2500".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn several_requesters() {
+        for raw in [
+            "05/0330 IAD via ALL CANCEL MIT ZDC,PCT:ALL",
+            "05/0330 BWI via ALL CANCEL MIT ZDC,PCT:ALL",
+            "05/0340 DCA via ALL CANCEL MIT ZDC,PCT:ALL",
+        ] {
+            let entry = line_1212(raw);
+            assert_eq!(cancel(&entry).fixes, Fixes::All, "{raw}");
+            assert_eq!(entry.facilities, requesters(&["ZDC", "PCT"], &["ALL"]));
+            assert!(entry.warnings.is_empty(), "{raw}");
+        }
+        let entry = line_1212("06/0300   MSY via ALL CANCEL MIT ZHU,MSY:ZFW,ZME,ZTL,ZJX");
+        assert_eq!(cancel(&entry).scope, airports(&["MSY"]));
+        assert_eq!(
+            entry.facilities,
+            requesters(&["ZHU", "MSY"], &["ZFW", "ZME", "ZTL", "ZJX"])
+        );
+        let pair = entry.facilities.as_ref().unwrap();
+        assert_eq!(pair.requesters().collect::<Vec<_>>(), ["ZHU", "MSY"]);
+        // a pair with one requester has no `more_requesters` in its JSON
+        assert_eq!(
+            serde_json::to_string(&FacilityPair {
+                requester: "ZDC".to_string(),
+                more_requesters: Vec::new(),
+                providers: strings(&["ALL"]),
+            })
+            .unwrap(),
+            r#"{"requester":"ZDC","providers":["ALL"]}"#
+        );
+    }
+
+    #[test]
+    fn forms_seen_once() {
+        // no colon after DEP: not a config, kept as a note
+        let entry = line_1212("06/0040   MSY IMC  ARR:20 DEP29 AAR(Strat):45 ADR:45");
+        assert_eq!(
+            note_text(&entry),
+            "MSY IMC ARR:20 DEP29 AAR(Strat):45 ADR:45"
+        );
+        assert_eq!(entry.facilities, None);
+        assert!(entry.warnings.is_empty());
+        // an alternate in parentheses: 80 MIT, the rest left unread
+        let entry = line_1212(
+            "04/2247 DCA via FIMPA/POMYK 80 MIT (40 NO COMP) PER ROUTE EXCL:PROPS VOLUME:VOLUME 2330-0400 ZDC:ZID",
+        );
+        let fimpa = restriction(&entry);
+        assert_eq!(
+            (fimpa.miles, fimpa.spacing.clone(), fimpa.alt.clone()),
+            (80, None, None)
+        );
+        assert_eq!(fimpa.tags, [tag("EXCL", "PROPS"), tag("VOLUME", "VOLUME")]);
+        assert_eq!(entry.facilities, pair("ZDC", &["ZID"]));
+        assert_eq!(
+            entry.warnings,
+            [Warning::UnreadText {
+                text: "(40 NO COMP) PER ROUTE".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn forms_that_already_worked() {
+        // provider CZYZ, four airports
+        let entry = line_1212(
+            "27/2300 BOS,JFK,LGA,EWR via ALL 25 MIT PER STREAM EXCL:PROPS VOLUME:VOLUME 2359-0330 ZOB:CZYZ",
+        );
+        assert_eq!(
+            restriction(&entry).scope,
+            airports(&["BOS", "JFK", "LGA", "EWR"])
+        );
+        assert_eq!(entry.facilities, pair("ZOB", &["CZYZ"]));
+        // EXCL:NONE, requester PCT
+        let entry =
+            line_1212("04/2247 DCA via CLIPR 35 MIT EXCL:NONE VOLUME:VOLUME 2330-0400 PCT:ZNY");
+        assert_eq!(restriction(&entry).tags[0], tag("EXCL", "NONE"));
+        assert_eq!(entry.facilities, pair("PCT", &["ZNY"]));
+        // requester A90
+        let entry = line_1212("28/0030    BOS via JFUND 10 MIT VOLUME:VOLUME 0030-0400 A90:ZBW");
+        assert_eq!(entry.facilities, pair("A90", &["ZBW"]));
+        // requester EUG; a cancel for every provider
+        let entry =
+            line_1212("04/0215    EUG via CVO 20 MIT TYPE:JET VOLUME:VOLUME 0215-0400 EUG:ZSE");
+        assert_eq!(entry.facilities, pair("EUG", &["ZSE"]));
+        let entry = line_1212("04/0327 EUG via ALL CANCEL MIT ZSE:ALL");
+        assert_eq!(entry.facilities, pair("ZSE", &["ALL"]));
+        // a header of the 6th on a post of the 6th at 23:56, read as written
+        let entry = line_1212("06/0000   MSY via TBD 15 MIT EXCL:PROPS 0000 - 0300 MSY:ZHU");
+        let header = entry.header.as_ref().unwrap();
+        assert_eq!(header.time, Some(at("2026-12-06T00:00:00Z")));
+        assert!(header.suspect);
+        // the config and the resume
+        let entry =
+            line_1212("28/0029    BOS    LVMC    ARR:22L/27 DEP:22L/22R    AAR(Strat):42 ADR:42");
+        assert_eq!(config(&entry).dep, strings(&["22L", "22R"]));
+        let entry = line_1212("06/0105   RESUME MSY via HRV 10 MIT 0114 MSY:ZHU");
+        let EntryKind::Resume(resume) = &entry.kind else {
+            panic!("not a resume: {entry:?}");
+        };
+        assert_eq!(resume.from, Some(at("2026-12-07T01:14:00Z")));
+        assert!(entry.warnings.is_empty());
+    }
+
+    // 9. the 2026-12-12 export replayed
+
+    /// `(requester, provider, status)` of each restriction leg whose raw text has `raw`.
+    fn leg_states(board: &Board, raw: &str) -> Vec<(String, String, LegStatus)> {
+        legs(board, raw)
+            .iter()
+            .map(|leg| {
+                (
+                    leg.requester.clone().unwrap(),
+                    leg.provider.clone().unwrap(),
+                    leg.status,
+                )
+            })
+            .collect()
+    }
+
+    fn stop_states(board: &Board, raw: &str) -> Vec<(String, String, LegStatus)> {
+        board
+            .stops
+            .iter()
+            .filter(|leg| leg.raw.contains(raw))
+            .map(|leg| {
+                (
+                    leg.requester.clone().unwrap(),
+                    leg.provider.clone().unwrap(),
+                    leg.status,
+                )
+            })
+            .collect()
+    }
+
+    fn cfr_states(board: &Board, raw: &str) -> Vec<(String, String, LegStatus)> {
+        board
+            .cfrs
+            .iter()
+            .filter(|leg| leg.raw.contains(raw))
+            .map(|leg| {
+                (
+                    leg.requester.clone().unwrap(),
+                    leg.provider.clone().unwrap(),
+                    leg.status,
+                )
+            })
+            .collect()
+    }
+
+    fn state(requester: &str, provider: &str, status: LegStatus) -> (String, String, LegStatus) {
+        (requester.to_string(), provider.to_string(), status)
+    }
+
+    #[test]
+    fn replay_eug_cancel_for_all_providers() {
+        // 04/0215 EUG via OED ... ZSE:ZOA, 04/0215 EUG via CVO ... EUG:ZSE,
+        // then 04/0327 EUG via ALL CANCEL MIT ZSE:ALL
+        let board = board(&posts_1212(), at("2026-12-04T03:30:00Z"));
+        assert_eq!(
+            leg_states(&board, "EUG via"),
+            [
+                state("ZSE", "ZOA", LegStatus::Cancelled),
+                state("EUG", "ZSE", LegStatus::Active),
+            ]
+        );
+        assert_eq!(
+            legs(&board, "EUG via OED")[0]
+                .ended_by
+                .as_ref()
+                .unwrap()
+                .message_id,
+            "1578251076761817182"
+        );
+    }
+
+    #[test]
+    fn replay_inside_the_psb_stops() {
+        let posts = posts_1212();
+        // 04/2350 IAD (and DCA) via PSB STOP VOLUME:VOLUME 2300-0300 ZOB:ZAU
+        let board_0100 = board(&posts, at("2026-12-05T01:00:00Z"));
+        assert_eq!(
+            stop_states(&board_0100, "via PSB STOP"),
+            [
+                state("ZOB", "ZAU", LegStatus::Active),
+                state("ZOB", "ZAU", LegStatus::Active),
+            ]
+        );
+        assert_eq!(
+            leg_states(&board_0100, "DCA via PSB 60 MIT"),
+            [state("ZOB", "ZYZ", LegStatus::Active)]
+        );
+        // 04/2358 DCA via SITTR CFR 2359-0300 ZID:CLT; HVQ/SITTR is posted at 01:12
+        assert_eq!(
+            cfr_states(&board_0100, "CFR"),
+            [state("ZID", "CLT", LegStatus::Active)]
+        );
+        let board_0115 = board(&posts, at("2026-12-05T01:15:00Z"));
+        assert_eq!(
+            cfr_states(&board_0115, "CFR"),
+            [
+                state("ZID", "CLT", LegStatus::Active),
+                state("ZID", "BNA", LegStatus::Active),
+            ]
+        );
+        // the window ends at 03:00
+        let board_0310 = board(&posts, at("2026-12-05T03:10:00Z"));
+        assert_eq!(
+            stop_states(&board_0310, "via PSB STOP"),
+            [
+                state("ZOB", "ZAU", LegStatus::Expired),
+                state("ZOB", "ZAU", LegStatus::Expired),
+            ]
+        );
+        assert!(
+            board_0310
+                .cfrs
+                .iter()
+                .all(|leg| leg.status == LegStatus::Expired)
+        );
+    }
+
+    #[test]
+    fn replay_cancels_with_two_requesters() {
+        let posts = posts_1212();
+        let iad_cancel = "1578615131368067072";
+        let dca_cancel = "1578616674179883146";
+        let of = |board: &Board, airport: &str, requesters: &[&str]| -> Vec<RestrictionLeg> {
+            board
+                .restrictions
+                .iter()
+                .filter(|leg| leg.posted_at >= at("2026-12-04T00:00:00Z"))
+                .filter(|leg| leg.scope == airports(&[airport]))
+                .filter(|leg| requesters.contains(&leg.requester.as_deref().unwrap()))
+                .cloned()
+                .collect()
+        };
+        // 05/0330 IAD via ALL CANCEL MIT ZDC,PCT:ALL (and BWI, which has no legs)
+        let board_0335 = board(&posts, at("2026-12-05T03:35:00Z"));
+        let iad = of(&board_0335, "IAD", &["ZDC", "PCT"]);
+        assert_eq!(iad.len(), 10);
+        for leg in &iad {
+            assert_eq!(leg.status, LegStatus::Cancelled, "{}", leg.raw);
+            assert_eq!(leg.ended_by.as_ref().unwrap().message_id, iad_cancel);
+        }
+        // ZOB asked for IAD via BRNDN 20 MIT: not ZDC's or PCT's to cancel
+        assert_eq!(
+            leg_states(&board_0335, "IAD via BRNDN 20 MIT"),
+            [state("ZOB", "ZID", LegStatus::Active)]
+        );
+        // DCA isn't cancelled until 03:39
+        let dca = of(&board_0335, "DCA", &["ZDC", "PCT"]);
+        assert_eq!(dca.len(), 15);
+        assert!(dca.iter().all(|leg| leg.status != LegStatus::Cancelled));
+        assert_eq!(
+            leg_states(&board_0335, "05/0240 DCA via JOOLI"),
+            [state("ZDC", "ZTL", LegStatus::Active)]
+        );
+        assert_eq!(
+            leg_states(&board_0335, "04/2247 DCA via JOOLI"),
+            [state("ZDC", "ZTL", LegStatus::Superseded)]
+        );
+        assert!(
+            board_0335
+                .restrictions
+                .iter()
+                .all(|leg| !leg.raw.contains("BWI"))
+        );
+
+        // 05/0340 DCA via ALL CANCEL MIT ZDC,PCT:ALL
+        let board_0345 = board(&posts, at("2026-12-05T03:45:00Z"));
+        let dca = of(&board_0345, "DCA", &["ZDC", "PCT"]);
+        assert_eq!(dca.len(), 15);
+        for leg in &dca {
+            assert_eq!(leg.status, LegStatus::Cancelled, "{}", leg.raw);
+            assert_eq!(leg.ended_by.as_ref().unwrap().message_id, dca_cancel);
+        }
+        assert_eq!(
+            leg_states(&board_0345, "04/2350   DCA via BUCKO 60 MIT"),
+            [state("ZOB", "ZID", LegStatus::Active)]
+        );
+    }
+
+    #[test]
+    fn replay_after_the_deleted_post() {
+        let posts = posts_1212();
+        let deleted = "1579299857863155745";
+        let post = posts
+            .iter()
+            .find(|post| post.message_id == deleted)
+            .unwrap();
+        assert!(post.parsed.deleted && post.parsed.entries.is_empty());
+        let log = full_log(&posts);
+        let lines: Vec<&LogLine> = log
+            .iter()
+            .filter(|line| line.message_id == deleted)
+            .collect();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].deleted && lines[0].entry.is_none());
+
+        // posted at 00:53 on the 7th; nothing on the board comes from it
+        let board_0100 = board(&posts, at("2026-12-07T01:00:00Z"));
+        assert!(
+            board_0100
+                .restrictions
+                .iter()
+                .all(|leg| leg.entry.message_id != deleted)
+        );
+        assert!(
+            board_0100
+                .stops
+                .iter()
+                .all(|leg| leg.entry.message_id != deleted)
+        );
+        assert!(
+            board_0100
+                .cfrs
+                .iter()
+                .all(|leg| leg.entry.message_id != deleted)
+        );
+        assert!(
+            board_0100
+                .notes
+                .iter()
+                .all(|note| note.entry.message_id != deleted)
+        );
+        let msy: Vec<(String, String, LegStatus)> = leg_states(&board_0100, "MSY via");
+        assert_eq!(
+            msy,
+            [
+                state("ZHU", "ZME", LegStatus::Active),
+                state("ZHU", "ZTL", LegStatus::Active),
+                state("MSY", "ZHU", LegStatus::Active),
+                state("MSY", "ZHU", LegStatus::Active),
+                state("MSY", "ZHU", LegStatus::Active),
+                state("ZHU", "ZFW", LegStatus::Active),
+                state("ZHU", "ZJX", LegStatus::Active),
+            ]
+        );
+        assert!(stop_states(&board_0100, "MSY").is_empty());
+        // the DEP29 line is the one recent note
+        let notes: Vec<&str> = board_0100.notes.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(notes, ["MSY IMC ARR:20 DEP29 AAR(Strat):45 ADR:45"]);
+
+        // 06/0105 RESUME MSY via HRV 10 MIT 0114 MSY:ZHU: no stop to resume
+        let board_0120 = board(&posts, at("2026-12-07T01:20:00Z"));
+        assert_eq!(
+            leg_states(&board_0120, "RESUME MSY via HRV"),
+            [state("MSY", "ZHU", LegStatus::Active)]
+        );
+        assert!(stop_states(&board_0120, "MSY").is_empty());
+    }
+
+    #[test]
+    fn replay_msy_cancel_with_two_requesters() {
+        // 06/0300 MSY via ALL CANCEL MIT ZHU,MSY:ZFW,ZME,ZTL,ZJX (posted 02:57)
+        let board = board(&posts_1212(), at("2026-12-07T02:58:00Z"));
+        let cancel = "1579331067356123259";
+        assert_eq!(
+            leg_states(&board, "MSY via"),
+            [
+                // MCB, SJI 10 MIT 0000 - 0300
+                state("ZHU", "ZME", LegStatus::Cancelled),
+                state("ZHU", "ZTL", LegStatus::Cancelled),
+                // AWDAD, LGECY, TBD: ZHU provides them, and isn't a provider of the cancel
+                state("MSY", "ZHU", LegStatus::Active),
+                state("MSY", "ZHU", LegStatus::Active),
+                state("MSY", "ZHU", LegStatus::Active),
+                // LSU, MURRY
+                state("ZHU", "ZFW", LegStatus::Cancelled),
+                state("ZHU", "ZJX", LegStatus::Cancelled),
+                // RESUME MSY via HRV 10 MIT 0114 MSY:ZHU
+                state("MSY", "ZHU", LegStatus::Active),
+                // SJI 15 and 20 MIT ended at 02:30, SJI 40 MIT runs to 03:00
+                state("ZHU", "ZTL", LegStatus::Expired),
+                state("ZHU", "ZTL", LegStatus::Expired),
+                state("ZHU", "ZTL", LegStatus::Cancelled),
+            ]
+        );
+        assert!(
+            board
+                .restrictions
+                .iter()
+                .filter(|leg| leg.status == LegStatus::Cancelled && leg.raw.contains("MSY"))
+                .all(|leg| leg.ended_by.as_ref().unwrap().message_id == cancel)
+        );
+    }
+
+    #[test]
+    fn replay_mco_stops_and_superseded_mit() {
+        let posts = posts_1212();
+        let board_0145 = board(&posts, at("2026-12-12T01:45:00Z"));
+        // six stops from ZJX to ZTL with a reroute, one to ZDC, one to ZHU, one from F11
+        let stops: Vec<(String, String, LegStatus, Option<&str>)> = board_0145
+            .stops
+            .iter()
+            .filter(|leg| leg.scope == airports(&["MCO"]))
+            .map(|leg| {
+                (
+                    leg.requester.clone().unwrap(),
+                    leg.provider.clone().unwrap(),
+                    leg.status,
+                    leg.reroute.as_deref(),
+                )
+            })
+            .collect();
+        let active = |requester: &str, provider: &str, reroute: &'static str| {
+            (
+                requester.to_string(),
+                provider.to_string(),
+                LegStatus::Active,
+                Some(reroute),
+            )
+        };
+        assert_eq!(
+            stops,
+            [
+                active("ZJX", "ZDC", "SNFLD/GTOUT"),
+                active("ZJX", "ZTL", "ZJAYX"),
+                active("ZJX", "ZTL", "ZJAYX"),
+                active("ZJX", "ZTL", "ZJAYX"),
+                active("ZJX", "ZTL", "ZJAYX"),
+                active("ZJX", "ZTL", "ZJAYX GRNCH5"),
+                active("ZJX", "ZTL", "ZJAYX GRNCH5"),
+                active("ZJX", "ZHU", "BLVNS Y280 CHRGE PRICY5"),
+                active("F11", "ZJX", "SNFLD"),
+            ]
+        );
+        // F11:ZJX SNFLD/GTOUT 20, then 15 from 01:06, then 25 from 01:40
+        let snfld: Vec<(u16, LegStatus)> = legs(&board_0145, "via SNFLD/GTOUT")
+            .iter()
+            .filter(|leg| leg.requester.as_deref() == Some("F11"))
+            .map(|leg| (leg.miles, leg.status))
+            .collect();
+        assert_eq!(
+            snfld,
+            [
+                (20, LegStatus::Superseded),
+                (15, LegStatus::Superseded),
+                (25, LegStatus::Active),
+            ]
+        );
+        assert!(
+            legs(&board_0145, "via SNFLD/GTOUT")
+                .iter()
+                .filter(|leg| leg.status == LegStatus::Superseded)
+                .all(|leg| leg.ended_by.as_ref().unwrap().message_id == "1581123666610102365")
+        );
+        // ZJX:ZDC's 40 MIT on the same fixes is another pair
+        assert_eq!(
+            leg_states(&board_0145, "SNFLD/GTOUT 40 MIT"),
+            [state("ZJX", "ZDC", LegStatus::Active)]
+        );
+        assert_eq!(
+            cfr_states(&board_0145, "DEPS TO MCO CFR"),
+            [
+                state("TPA", "F11", LegStatus::Active),
+                state("JAX", "ZJX", LegStatus::Active),
+            ]
+        );
+
+        // at 01:10 the 15 MIT replaced the 20 MIT on SNFLD/GTOUT; GRNCH's 15 starts at 01:15
+        let board_0110 = board(&posts, at("2026-12-12T01:10:00Z"));
+        let f11 = |board: &Board, fixes: &str| -> Vec<(u16, LegStatus)> {
+            legs(board, fixes)
+                .iter()
+                .filter(|leg| leg.requester.as_deref() == Some("F11"))
+                .map(|leg| (leg.miles, leg.status))
+                .collect()
+        };
+        assert_eq!(
+            f11(&board_0110, "via SNFLD/GTOUT"),
+            [(20, LegStatus::Superseded), (15, LegStatus::Active)]
+        );
+        assert_eq!(
+            f11(&board_0110, "via GRNCH"),
+            [(20, LegStatus::Active), (15, LegStatus::Upcoming)]
+        );
+    }
+
+    #[test]
+    fn delays_are_shown_like_notes() {
+        let posts = posts_1212();
+        // 27/2353 ... +45/2353/7+ FIX/NAVAID:SEETS (posted 23:54), 28/0000 ... PROVI (00:00)
+        let fixes = |board: &Board| -> Vec<Fixes> {
+            board.delays.iter().map(|d| d.delay.fixes.clone()).collect()
+        };
+        let board_0005 = board(&posts, at("2026-11-28T00:05:00Z"));
+        assert_eq!(fixes(&board_0005), [list(&["PROVI"]), list(&["SEETS"])]);
+        assert_eq!(
+            fixes(&board(&posts, at("2026-11-28T03:58:00Z"))),
+            [list(&["PROVI"])]
+        );
+        assert!(board(&posts, at("2026-11-28T04:05:00Z")).delays.is_empty());
+        // ZDV's panel leaves out ZBW's delays for BOS
+        assert!(zdv_board(&board_0005, &["KDEN"]).delays.is_empty());
+        assert_eq!(facility_board(&board_0005, &["ZBW"], &[]).delays.len(), 2);
+        assert_eq!(facility_board(&board_0005, &[], &["KBOS"]).delays.len(), 2);
+    }
+
+    #[test]
+    fn zdv_panel_2026_12_12() {
+        // no line names ZDV or an IDS airport
+        let posts = posts_1212();
+        let ids_airports = [
+            "KDEN", "KAPA", "KASE", "KBJC", "KCFO", "KCOS", "KCYS", "KEGE", "KFMN", "KFNL", "KGJT",
+            "KGUR", "KPUB", "KRAP", "KCPR",
+        ];
+        for now in [
+            "2026-11-28T00:05:00Z",
+            "2026-12-04T03:30:00Z",
+            "2026-12-05T01:00:00Z",
+            "2026-12-05T03:35:00Z",
+            "2026-12-07T01:00:00Z",
+            "2026-12-07T02:58:00Z",
+            "2026-12-12T01:45:00Z",
+        ] {
+            let full = board(&posts, at(now));
+            let zdv = zdv_board(&full, &ids_airports);
+            assert!(zdv.restrictions.is_empty(), "{now}");
+            assert!(zdv.stops.is_empty(), "{now}");
+            assert!(zdv.cfrs.is_empty(), "{now}");
+            assert!(zdv.configs.is_empty(), "{now}");
+            assert!(zdv.delays.is_empty(), "{now}");
+            assert_eq!(zdv.notes, full.notes, "{now}");
+        }
+    }
+
+    // 10. invented variants of the new forms
+
+    fn post(message_id: &str, posted_at: &str, content: &str) -> Post {
+        let posted_at = at(posted_at);
+        Post {
+            message_id: message_id.to_string(),
+            posted_at,
+            parsed: parse_message(content, posted_at),
+        }
+    }
+
+    #[test]
+    fn headerless_line_after_a_header() {
+        // a stop or cancel without a header is its own entry; a note continues
+        let message = parse(
+            "```21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV:ZKC\nDEN via RAMMS STOP 0100-0300 ZDV:ZKC\nDEN via ALL CANCEL MIT ZDV:ZKC\n21/0105 ZDV EXPECT\nDELAYS```",
+        );
+        let kinds: Vec<&str> = message.entries.iter().map(|e| kind_name(&e.kind)).collect();
+        assert_eq!(kinds, ["restriction", "stop", "cancel", "note"]);
+        let lines: Vec<u16> = message.entries.iter().map(|e| e.line).collect();
+        assert_eq!(lines, [0, 1, 2, 3]);
+        assert_eq!(message.entries[1].header, None);
+        assert_eq!(message.entries[1].warnings, [Warning::NoHeader]);
+        assert_eq!(message.entries[3].raw, "21/0105 ZDV EXPECT\nDELAYS");
+    }
+
+    #[test]
+    fn a_leg_per_requester() {
+        let posts = [
+            post(
+                "1",
+                "2026-11-21T01:00:00Z",
+                "21/0100 DEN via TOMSN 20 MIT 0100-0300 ZDV,D01:ZKC",
+            ),
+            post(
+                "2",
+                "2026-11-21T01:30:00Z",
+                "21/0130 DEN via ALL CANCEL MIT D01:ZKC",
+            ),
+        ];
+        let board = board(&posts, at("2026-11-21T01:45:00Z"));
+        assert_eq!(
+            leg_states(&board, "TOMSN"),
+            [
+                state("ZDV", "ZKC", LegStatus::Active),
+                state("D01", "ZKC", LegStatus::Cancelled),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cancel_with_an_origin() {
+        let restrictions = "MCO via ZJX66COMBINED 40 MIT 0030-0300 ZJX:CLT\nCLT DEPS TO MCO via ZJX66COMBINED 20 MIT 0030-0300 ZJX:CLT";
+        let posted = "2026-12-12T00:00:00Z";
+        let now = at("2026-12-12T01:00:00Z");
+        // only the CLT departures
+        let posts = [
+            post("1", posted, restrictions),
+            post(
+                "2",
+                "2026-12-12T00:40:00Z",
+                "CLT DEPS TO MCO via ALL CANCEL MIT ZJX:CLT",
+            ),
+        ];
+        let miles: Vec<(u16, LegStatus)> = board(&posts, now)
+            .restrictions
+            .iter()
+            .map(|leg| (leg.miles, leg.status))
+            .collect();
+        assert_eq!(miles, [(40, LegStatus::Active), (20, LegStatus::Cancelled)]);
+        assert_eq!(
+            cancel(&posts[1].parsed.entries[0]).origin.as_deref(),
+            Some("CLT")
+        );
+        // a cancel without an origin: every origin
+        let posts = [
+            post("1", posted, restrictions),
+            post(
+                "2",
+                "2026-12-12T00:40:00Z",
+                "MCO via ALL CANCEL MIT ZJX:CLT",
+            ),
+        ];
+        assert!(
+            board(&posts, now)
+                .restrictions
+                .iter()
+                .all(|leg| leg.status == LegStatus::Cancelled)
+        );
+    }
+
+    #[test]
+    fn cancel_mit_leaves_stops_and_calls_for_release() {
+        let posts = [
+            post(
+                "1",
+                "2026-12-12T00:00:00Z",
+                "MCO via ALYNA STOP 0030-0300 ZJX:ZDC\nMCO via ALYNA CFR 0030-0300 ZJX:ZDC\nMCO via ALYNA 20 MIT 0030-0300 ZJX:ZDC",
+            ),
+            post(
+                "2",
+                "2026-12-12T00:40:00Z",
+                "MCO via ALL CANCEL MIT ZJX:ALL",
+            ),
+        ];
+        let board = board(&posts, at("2026-12-12T01:00:00Z"));
+        assert_eq!(board.restrictions[0].status, LegStatus::Cancelled);
+        assert_eq!(board.stops[0].status, LegStatus::Active);
+        assert_eq!(board.cfrs[0].status, LegStatus::Active);
+    }
+
+    #[test]
+    fn a_later_call_for_release_replaces_one() {
+        let posts = [
+            post(
+                "1",
+                "2026-12-04T23:58:00Z",
+                "04/2358 DCA via SITTR CFR 2359-0300 ZID:CLT",
+            ),
+            post(
+                "2",
+                "2026-12-05T01:00:00Z",
+                "05/0100 DCA via SITTR CFR 0100-0400 ZID:CLT",
+            ),
+        ];
+        let at_0030 = board(&posts, at("2026-12-05T00:30:00Z"));
+        assert_eq!(
+            cfr_states(&at_0030, "SITTR"),
+            [state("ZID", "CLT", LegStatus::Active)]
+        );
+        let at_0130 = board(&posts, at("2026-12-05T01:30:00Z"));
+        assert_eq!(
+            cfr_states(&at_0130, "SITTR"),
+            [
+                state("ZID", "CLT", LegStatus::Superseded),
+                state("ZID", "CLT", LegStatus::Active),
+            ]
+        );
+        assert_eq!(at_0130.cfrs[0].ended_by.as_ref().unwrap().message_id, "2");
+    }
+
+    #[test]
+    fn delay_variants() {
+        // a minus, no count plus, a fix list, and a report that doesn't read
+        let message = parse(
+            "21/0100 ZDV D/D for DEN -15/0055/3 FIX/NAVAID:TOMSN/RAMMS\n21/0100 ZDV A/D for DEN SOON",
+        );
+        let EntryKind::Delay(delay) = &message.entries[0].kind else {
+            panic!("not a delay: {:?}", message.entries[0]);
+        };
+        assert_eq!(delay.delay_type, "D/D");
+        assert_eq!(delay.trend.as_deref(), Some("-"));
+        assert_eq!(
+            (delay.minutes, delay.count, delay.count_plus),
+            (Some(15), Some(3), false)
+        );
+        assert_eq!(delay.as_of_time, Some(at("2026-11-21T00:55:00Z")));
+        assert_eq!(delay.fixes, list(&["TOMSN", "RAMMS"]));
+        assert!(message.entries[0].warnings.is_empty());
+        let EntryKind::Delay(delay) = &message.entries[1].kind else {
+            panic!("not a delay: {:?}", message.entries[1]);
+        };
+        assert_eq!((delay.minutes, delay.as_of.as_deref()), (None, None));
+        assert_eq!(delay.fixes, Fixes::All);
+        assert_eq!(
+            message.entries[1].warnings,
+            [Warning::UnreadText {
+                text: "SOON".to_string()
+            }]
+        );
+        // not a delay: no `for`, or a type that isn't X/D
+        let message = parse("21/0100 ZDV A/D DEN +15/0055/3\n21/0100 ZDV A/B for DEN +15/0055/3");
+        assert!(message.entries.iter().all(|e| kind_name(&e.kind) == "note"));
     }
 }
