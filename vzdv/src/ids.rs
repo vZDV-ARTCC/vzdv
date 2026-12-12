@@ -984,4 +984,39 @@ mod tests {
         assert_eq!(AtisType::Departure.callsign("KDEN"), "KDEN_D_ATIS");
         assert_eq!(AtisType::Arrival.callsign("KDEN"), "KDEN_A_ATIS");
     }
+
+    // COS tests
+
+    /// KCOS (17/35) takes the runway that faces the wind. Its flows change at
+    /// 080 and 260 true, each 8° from the crosswind line (088 / 268 true).
+    #[test]
+    fn kcos_flows_face_the_wind() {
+        let config = load_config();
+        for (metar, expected) in [
+            ("KCOS 121854Z 25512KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 25012KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 26012KT 10SM FEW120 08/M08 A3012", "NORTH VMC"),
+            ("KCOS 121854Z 08012KT 10SM FEW120 08/M08 A3012", "SOUTH VMC"),
+            ("KCOS 121854Z 07012KT 10SM FEW120 08/M08 A3012", "NORTH VMC"),
+            (
+                "KCOS 121854Z 25512KT 2SM BR OVC005 03/02 A3012",
+                "SOUTH IMC",
+            ),
+            (
+                "KCOS 121854Z 26012KT 2SM BR OVC005 03/02 A3012",
+                "NORTH IMC",
+            ),
+        ] {
+            let weather = crate::aviation::parse_metar(metar).unwrap();
+            let flow = resolve(&config, "KCOS", Some(&weather), &[]);
+            assert_eq!(flow.dep_name(), Some(expected), "{metar}");
+            let rwys = if expected.starts_with("SOUTH") {
+                ["17L", "17R"]
+            } else {
+                ["35L", "35R"]
+            };
+            let dep = flow.dep.as_ref().unwrap();
+            assert_eq!(sorted_rwy_names(&dep.rwys), rwys, "{metar}");
+        }
+    }
 }
