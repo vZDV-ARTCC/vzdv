@@ -454,7 +454,7 @@ pub async fn remove_controller_from_roster(
 mod tests {
     use super::{InitialStatus, latest_initials, strip_some_tags};
     use chrono::{DateTime, TimeZone, Utc};
-    use vzdv::sql::SopInitial;
+    use vzdv::sql::{Resource, SopInitial};
 
     fn day(d: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, d, 12, 0, 0).unwrap()
@@ -485,6 +485,38 @@ mod tests {
             InitialStatus::Outdated(day(3))
         );
         assert_eq!(InitialStatus::new(None, posted), InitialStatus::Missing);
+    }
+
+    #[test]
+    fn test_initial_status_after_new_version_without_initials() {
+        // the version posted on the 10th needed initials; the one on the 20th didn't
+        let resource = Resource {
+            updated: day(20),
+            initials_since: Some(day(10)),
+            ..Default::default()
+        };
+        let since = resource.initials_required_since();
+        assert_eq!(
+            InitialStatus::new(Some(day(12)), since),
+            InitialStatus::Current(day(12))
+        );
+        assert_eq!(
+            InitialStatus::new(Some(day(3)), since),
+            InitialStatus::Outdated(day(3))
+        );
+        // controllers who never initialed it still need to
+        assert_eq!(InitialStatus::new(None, since), InitialStatus::Missing);
+
+        // a new version that needs initials doesn't keep earlier ones
+        let resource = Resource {
+            updated: day(20),
+            initials_since: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            InitialStatus::new(Some(day(12)), resource.initials_required_since()),
+            InitialStatus::Outdated(day(12))
+        );
     }
 
     #[test]
