@@ -498,6 +498,9 @@ pub struct WindDirectionBounds {
 impl WindDirectionBounds {
     #[inline]
     pub fn is_within_bounds(&self, wind_dir: u16) -> bool {
+        // METARs report a north wind as 360°, which is 000°
+        let wind_dir = wind_dir % 360;
+
         // If clock_dir is CW, then consider range (wind_from..=wind_to)
         // If clock_dir is CCW, then consider range (wind_to..=wind_from)
         // Adding 360 if we know the wind dir wraps around 360
@@ -523,7 +526,7 @@ impl WindDirectionBounds {
             }
         };
 
-        // The (+360) is solely for when the wind is exactly 000° (360°)
+        // The (+360) is for ranges that wrap past north, e.g. 350°-010° is 350..=370
         range.contains(&wind_dir) || range.contains(&(wind_dir + 360))
     }
 }
@@ -755,6 +758,23 @@ mod tests {
         let weather = weather("APA", WeatherConditions::VFR, (350, 5, 10));
         let flow = resolve(&config, "KAPA", Some(&weather), &[]);
         assert_eq!(flow.dep_name(), Some("NORTH VMC"))
+    }
+
+    /// METARs report a north wind as 360°, never 000°.
+    #[test]
+    fn kcys_north_winds_give_a_flow() {
+        let config = load_config();
+        for conditions in [WeatherConditions::VFR, WeatherConditions::IFR] {
+            for dir in [360, 10, 350] {
+                let weather = weather("CYS", conditions, (dir, 12, 0));
+                let flow = resolve(&config, "KCYS", Some(&weather), &[]);
+                assert!(
+                    flow.dep.is_some() && flow.arr.is_some(),
+                    "KCYS has no flow for {conditions:?} and wind {dir:03}12KT: {:?}",
+                    flow.issues
+                );
+            }
+        }
     }
 
     #[test]
