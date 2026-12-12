@@ -31,7 +31,7 @@ use tokio::sync::{Mutex, Notify, RwLock};
 use tower_sessions::Session;
 use vatsim_utils::live_api::Vatsim;
 use vzdv::{
-    aviation::{AirportWeather, MetarPart, highlight_metar},
+    aviation::{AirportWeather, MetarPart, highlight_metar, is_variable_wind},
     config::{ConfigIDS, VatisJwtMode},
     ids::{AirportProcedure, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow},
     sql::{self, Atis},
@@ -261,11 +261,17 @@ impl WeatherSummary {
         };
         Self {
             conditions: weather.conditions.map(|c| format!("{c:?}")),
-            wind: weather.wind.map(|(dir, mag, gust)| {
-                if gust > 0 {
-                    format!("{dir:03}@{mag}G{gust}")
+            wind: weather.wind.map(|wind @ (dir, mag, gust)| {
+                // a variable wind's direction of 0 isn't a direction
+                let dir = if is_variable_wind(wind) {
+                    "VRB".to_string()
                 } else {
-                    format!("{dir:03}@{mag}")
+                    format!("{dir:03}")
+                };
+                if gust > 0 {
+                    format!("{dir}@{mag}G{gust}")
+                } else {
+                    format!("{dir}@{mag}")
                 }
             }),
             altimeter: weather.altimeter.map(|a| format!("{a:.2}")),
