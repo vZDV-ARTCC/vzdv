@@ -1,7 +1,10 @@
 //! Endpoints for the integrated IDS.
 
 use crate::{
-    endpoints::ids_traffic::{AirportMatcher, Feed, FeedRead, TrafficState},
+    endpoints::{
+        ids_presets::TRACON_PRESETS,
+        ids_traffic::{AirportMatcher, Feed, FeedRead, TrafficState},
+    },
     flashed_messages,
     shared::{AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo},
     vatis_jwt::Verdict,
@@ -1120,6 +1123,22 @@ async fn page_airport(
     Ok(Html(rendered).into_response())
 }
 
+/// The list's filter choices for the overview page: the TRACON presets by
+/// name, with the IDS identifiers of their airports.
+fn filter_presets() -> (Vec<&'static str>, String) {
+    let names = TRACON_PRESETS.iter().map(|preset| preset.name).collect();
+    let idents: BTreeMap<&str, Vec<String>> = TRACON_PRESETS
+        .iter()
+        .map(|preset| {
+            (
+                preset.name,
+                preset.codes.iter().map(|c| ids_ident(c)).collect(),
+            )
+        })
+        .collect();
+    (names, serde_json::to_string(&idents).unwrap_or_default())
+}
+
 /// Show the base IDS page.
 async fn page_home(
     State(state): State<Arc<AppState>>,
@@ -1132,8 +1151,9 @@ async fn page_home(
     let snapshot = get_snapshot(&state).await?;
     let template = state.templates.get_template("ids/base.jinja")?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
+    let (presets, presets_json) = filter_presets();
     let rendered = template.render(context! {
-        user_info, flashed_messages,
+        user_info, flashed_messages, presets, presets_json,
         traffic_linger_minutes => state.config.ids.traffic_linger_minutes,
         rows => snapshot.rows,
         updated_at => snapshot.updated_at.to_rfc3339(),
@@ -1718,6 +1738,10 @@ pub(crate) mod tests {
             "ids-airports-rows",
             "ids-airports-empty",
             "ids-airports-template",
+            "ids-filters",
+            "ids-filter-traffic",
+            "ids-filter-set",
+            "ids-filter-empty",
         ];
         let overview_fields = [
             "airport-link",
@@ -2353,6 +2377,44 @@ pub(crate) mod tests {
             snapshot.estimates["KBDU"].estimate_note,
             "No METAR to estimate from"
         );
+    }
+
+    #[tokio::test]
+    async fn overview_has_the_list_filters() {
+        let state = state().await;
+        let session = roster_session(&state).await;
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(html.contains("id=\"ids-filter-traffic\""));
+        assert!(html.contains("Show only airports with flight plans"));
+        for option in [
+            "all\">All airports",
+            "towered\">Towered only",
+            "D01\">D01",
+            "D01 Combined\">D01 Combined",
+            "COS\">COS",
+            "RAP\">RAP",
+            "CYS\">CYS",
+            "PUB\">PUB",
+            "ASE\">ASE",
+        ] {
+            assert!(
+                html.contains(&format!("<option value=\"{option}</option>")),
+                "{option}"
+            );
+        }
+        assert!(html.contains(
+            "id=\"ids-filter-empty\" class=\"text-muted\" hidden>No airports match this filter"
+        ));
+        assert!(html.contains("and for 30 minutes after"));
+        // the presets, by the identifiers the rows have
+        let (_, json) = filter_presets();
+        let presets: BTreeMap<String, Vec<String>> = serde_json::from_str(&json).unwrap();
+        assert_eq!(presets["COS"], ["KCOS", "KAFF", "KFCS", "KFLY"]);
+        assert_eq!(presets["PUB"], ["KPUB", "1V6"]);
+        assert_eq!(presets.len(), 7);
+        assert!(html.contains(
+            "&quot;COS&quot;:[&quot;KCOS&quot;,&quot;KAFF&quot;,&quot;KFCS&quot;,&quot;KFLY&quot;]"
+        ));
     }
 
     #[tokio::test]

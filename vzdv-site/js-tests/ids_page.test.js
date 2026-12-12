@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { applySnapshot, startPolling, POLL_INTERVAL } = require("../../static/ids_page.js");
+const {
+  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY,
+} = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
 const DOCUMENT = {
@@ -564,6 +566,62 @@ test("successful server stale warnings remain visible and unchanged polls do not
   polling.stop();
 });
 
+// The list's filter: base.jinja's switch, select and presets (by row key).
+const PRESETS = {
+  D01: ["KDEN", "KAPA", "KBJC", "KBKF", "KCFO", "KFNL", "KGXY", "KBDU", "KLMO", "KEIK"],
+  COS: ["KCOS", "KAFF", "KFCS", "KFLY"],
+};
+const OPTIONS = ["all", "towered", "D01", "COS"];
+
+class Control extends Element {
+  constructor(attributes) {
+    super(attributes);
+    this.listeners = {};
+    this.checked = false;
+    this._value = "all";
+  }
+
+  addEventListener(name, callback) {
+    (this.listeners[name] ||= []).push(callback);
+  }
+
+  // like a select, its value can only be one of its options
+  get value() {
+    return this._value;
+  }
+
+  set value(value) {
+    this._value = OPTIONS.includes(value) ? value : "";
+  }
+
+  change(changes) {
+    Object.assign(this, changes);
+    for (const callback of this.listeners.change || []) callback();
+  }
+}
+
+function filterPage() {
+  const page = fixture();
+  const filters = new Element({ id: "ids-filters" });
+  filters.dataset = { presets: JSON.stringify(PRESETS) };
+  page.appendChild(filters);
+  page.appendChild(new Control({ id: "ids-filter-traffic" }));
+  page.appendChild(new Control({ id: "ids-filter-set" }));
+  page.appendChild(new Element({ id: "ids-filter-empty" }));
+  page.querySelector("#ids-filter-empty").hidden = true;
+  return page;
+}
+
+// A browser's localStorage.
+function storage(items = {}) {
+  const map = new Map(Object.entries(items));
+  return {
+    map,
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+  };
+}
+
 const estimated = (icao, changes) => airport(icao, {
   is_split: false, dep_rwys: "28", arr_rwys: "28", dep_name: null, arr_name: null, dep_source: null,
   arr_source: null, atis_info: "—", towered: false, estimate_note: "Estimated from the wind", ...changes,
@@ -580,6 +638,10 @@ function list(changes = {}) {
     estimated("KGXY", { has_traffic: true }),
   ].map((row) => ({ ...row, ...changes[row.icao] }));
 }
+
+const shown = (page) => page.querySelector("#ids-airports-rows").children
+  .filter((row) => !row.hidden).map((row) => row.dataset.key);
+const controls = (page) => ({ traffic: page.querySelector("#ids-filter-traffic"), set: page.querySelector("#ids-filter-set") });
 
 test("rows carry whether a flight plan touches them and whether they are towered", () => {
   const page = fixture();
@@ -603,6 +665,150 @@ test("rows carry whether a flight plan touches them and whether they are towered
   applySnapshot(page, snapshot([airport("KGXY", { is_split: false })]));
   assert.equal(field(gxy, "flow_name").textContent, "WEST");
   assert.equal(field(gxy, "flow_name").className, "");
+});
+
+test("flight-plan switch lists only airports with flight plans, and off shows the chosen set again", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  const { traffic, set } = controls(page);
+  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]);
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KGXY"]);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]);
+  set.change({ value: "COS" });
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), ["KCOS"]);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
+});
+
+test("each filter lists its own airports", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  const { set } = controls(page);
+  for (const [choice, expected] of [
+    ["towered", ["KDEN", "KAPA", "KCOS", "KBKF"]],
+    ["D01", ["KDEN", "KAPA", "KBKF", "KGXY"]],
+    ["COS", ["KCOS", "KFLY"]],
+    ["all", ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]],
+  ]) {
+    set.change({ value: choice });
+    assert.deepEqual(shown(page), expected, choice);
+    assert.equal(page.querySelector("#ids-airports-table").hidden, false, choice);
+    assert.equal(page.querySelector("#ids-filter-empty").hidden, true, choice);
+  }
+});
+
+test("the switch and the set combine", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  const { traffic, set } = controls(page);
+  traffic.change({ checked: true });
+  for (const [choice, expected] of [
+    ["towered", ["KDEN", "KCOS"]],
+    ["D01", ["KDEN", "KGXY"]],
+    ["COS", ["KCOS"]],
+    ["all", ["KDEN", "KCOS", "KGXY"]],
+  ]) {
+    set.change({ value: choice });
+    assert.deepEqual(shown(page), expected, choice);
+  }
+});
+
+test("a filter that matches nothing says so in one line", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list({ KCOS: { has_traffic: false } })));
+  const { traffic, set } = controls(page);
+  set.change({ value: "COS" });
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), []);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, true);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  // with no airports at all, the page says that instead
+  applySnapshot(page, snapshot([]));
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, false);
+});
+
+test("the choice is kept across a reload, in this browser only", () => {
+  const browser = storage();
+  const page = filterPage();
+  setUpFilters(page, browser);
+  applySnapshot(page, snapshot(list()));
+  controls(page).traffic.change({ checked: true });
+  controls(page).set.change({ value: "D01" });
+  assert.deepEqual(JSON.parse(browser.map.get(FILTER_STORAGE_KEY)), { traffic: true, set: "D01" });
+
+  // reload: the server renders the rows, then the choice is applied to them
+  const reloaded = filterPage();
+  applySnapshot(reloaded, snapshot(list()));
+  setUpFilters(reloaded, browser);
+  assert.equal(controls(reloaded).traffic.checked, true);
+  assert.equal(controls(reloaded).set.value, "D01");
+  assert.deepEqual(shown(reloaded), ["KDEN", "KGXY"]);
+
+  // another controller's browser is unchanged
+  const other = filterPage();
+  setUpFilters(other, storage());
+  applySnapshot(other, snapshot(list()));
+  assert.equal(controls(other).traffic.checked, false);
+  assert.equal(controls(other).set.value, "all");
+  assert.equal(shown(other).length, 6);
+});
+
+test("an unreadable or outdated choice, or no storage, falls back to all airports", () => {
+  for (const saved of ["not JSON", JSON.stringify({ traffic: "yes", set: "D02" }), JSON.stringify(null)]) {
+    const page = filterPage();
+    setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: saved }));
+    applySnapshot(page, snapshot(list()));
+    assert.equal(controls(page).traffic.checked, false, saved);
+    assert.equal(controls(page).set.value, "all", saved);
+    assert.equal(shown(page).length, 6, saved);
+  }
+  // storage blocked: the filter still works, it just isn't kept
+  const blocked = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+  };
+  for (const browser of [null, blocked]) {
+    const page = filterPage();
+    setUpFilters(page, browser);
+    applySnapshot(page, snapshot(list()));
+    controls(page).set.change({ value: "COS" });
+    assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
+  }
+});
+
+test("the filter is applied again after each live refresh", async () => {
+  const page = filterPage();
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: true, set: "D01" }) }));
+  applySnapshot(page, snapshot(list()));
+  assert.deepEqual(shown(page), ["KDEN", "KGXY"]);
+  // LMO is listed with a flight plan, GXY's has gone, BKF has one now
+  const next = snapshot([
+    ...list({ KGXY: { has_traffic: false }, KBKF: { has_traffic: true } }),
+    estimated("KLMO", { has_traffic: true }),
+    estimated("1V6", { has_traffic: true }),
+  ]);
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  assert.deepEqual(shown(page), ["KDEN", "KBKF", "KLMO"]);
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 8);
+  poller.stop();
+  applyFilters(page);
+  assert.deepEqual(shown(page), ["KDEN", "KBKF", "KLMO"]);
 });
 
 // The page of an airport without a procedure.
