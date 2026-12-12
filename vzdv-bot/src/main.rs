@@ -6,7 +6,7 @@ use clap::Parser;
 use log::{debug, error, info, warn};
 use sqlx::{Pool, Sqlite};
 use std::{path::PathBuf, sync::Arc};
-use twilight_gateway::{Event, Intents, Shard, ShardId};
+use twilight_gateway::{Event, Shard, ShardId, error::ReceiveMessageErrorType};
 use twilight_http::Client as HttpClient;
 use twilight_interactions::command::CreateCommand;
 use twilight_model::id::Id;
@@ -14,6 +14,7 @@ use vzdv::{config::Config, general_setup};
 
 mod commands;
 mod events;
+mod ntml;
 mod tasks;
 
 /// vZDV Discord bot.
@@ -55,7 +56,10 @@ async fn main() {
 
     let token = &config.discord.bot_token;
     let bot_id = bot_id_from_token(token);
-    let intents = Intents::GUILD_MEMBERS;
+    let intents = ntml::intents(config.discord.ntml_channel_id());
+    if let Some(channel) = config.discord.ntml_channel_id() {
+        info!("Storing the #ntml posts of channel {channel}");
+    }
     let mut shard = Shard::new(ShardId::ONE, token.clone(), intents);
     let http = Arc::new(HttpClient::new(token.clone()));
     let interaction_client = http.interaction(Id::new(bot_id));
@@ -131,6 +135,12 @@ async fn main() {
             Err(source) => {
                 warn!("Error receiving event: {source:?}");
                 if source.is_fatal() {
+                    if let ReceiveMessageErrorType::FatallyClosed { close_code } = source.kind()
+                        && let Some(hint) =
+                            ntml::close_hint(*close_code, config.discord.ntml_channel_id())
+                    {
+                        error!("{hint}");
+                    }
                     break;
                 }
                 continue;
