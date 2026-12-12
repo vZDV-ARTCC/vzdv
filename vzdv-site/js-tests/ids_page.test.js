@@ -108,8 +108,9 @@ function addSection(page, name, fields, { table = true } = {}) {
   page.querySelector(`#ids-${name}-template`).content = { firstElementChild: prototype };
 }
 
-// A fake IDS page. Airport pages for combined airports have no corridor or gate tables.
-function fixture(mode = "overview", { warning = "", split = true } = {}) {
+// A fake IDS page. Airport pages for combined airports have no corridor or gate tables,
+// and split airports leave out the arrival-gate table until `ids.json` lists arrival gates.
+function fixture(mode = "overview", { warning = "", split = true, arrivals = true } = {}) {
   const page = new Element();
   page.dataset = { mode, url: mode === "overview" ? "/ids/data" : "/ids/KDEN/data", warning };
   const listeners = new Map();
@@ -129,7 +130,7 @@ function fixture(mode = "overview", { warning = "", split = true } = {}) {
     for (const id of SUMMARY_IDS) page.appendChild(new Element({ id }));
     if (split) {
       addSection(page, "dep", SECTION_FIELDS.dep);
-      addSection(page, "arr", SECTION_FIELDS.arr);
+      if (arrivals) addSection(page, "arr", SECTION_FIELDS.arr);
     }
     addSection(page, "atis", SECTION_FIELDS.atis, { table: false });
   }
@@ -373,6 +374,25 @@ test("combined airport pages render without corridor or gate tables", () => {
   assert.equal(page.querySelector("#ids-dep-rwys").textContent, "17L, 17R");
   assert.equal(page.querySelector("#ids-dep-source").getAttribute("title"), "Matched to KDEN's flow");
   assert.equal(page.querySelector("#ids-atis-rows").children.length, 1);
+});
+
+test("split airport pages without the arrival-gate table still fill departures from snapshots with arrival rows", () => {
+  const page = fixture("airport", { arrivals: false });
+  assert.equal(page.querySelector("#ids-arr-rows"), null);
+  assert.equal(page.querySelector("#ids-arr-table"), null);
+  const north = { corridor: "north", direction: "N", rwy: "34L", gates: ["BAYLR"] };
+  const south = { corridor: "south", direction: "S", rwy: "16R", gates: [] };
+  assert.doesNotThrow(() => applySnapshot(page, detailSnapshot({
+    dep_rows: [north, south], arr_rows: [{ rwy: "35L", gates: [] }, { rwy: "35R", gates: [] }],
+  })));
+  const depBody = page.querySelector("#ids-dep-rows");
+  assert.deepEqual(depBody.children.map((row) => row.dataset.key), ["north", "south"]);
+  assert.equal(field(depBody.children[0], "rwy").textContent, "34L");
+  assert.equal(field(depBody.children[0], "gates").textContent, "BAYLR");
+  assert.equal(page.querySelector("#ids-dep-table").hidden, false);
+  assert.equal(page.querySelector("#ids-dep-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "26");
+  assert.equal(page.querySelector("#ids-updated").getAttribute("datetime"), "2026-09-05T12:00:00Z");
 });
 
 test("server strings are literal text, not markup or executable URLs", () => {
