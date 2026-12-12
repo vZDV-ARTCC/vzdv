@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::{
-    aviation::{AirportWeather, WeatherConditions},
+    aviation::{AirportWeather, WeatherConditions, is_variable_wind},
     sql::Atis,
 };
 
@@ -407,10 +407,10 @@ fn matches_wind_rule(
         weather.wind.1
     };
     let is_calm = wind_kts <= 3;
-    // A direction of 0 above calm is a variable wind ("VRB05KT"). It has no
-    // direction, so it matches no direction range, and calm rules take it.
-    // Calm winds, VRB 3 kt or less included, match as before.
-    let is_variable = !is_calm && weather.wind.0 == 0;
+    // A variable wind above calm ("VRB05KT") has no direction, so it matches
+    // no direction range, and it isn't calm, so calm rules don't take it:
+    // only rules without a direction range can. VRB 3 kt or less is calm.
+    let is_variable = !is_calm && is_variable_wind(weather.wind);
 
     let within_directional_bounds = match direction_bounds {
         None => true,
@@ -424,10 +424,9 @@ fn matches_wind_rule(
     let matches_conditions = conds.contains(&weather.conditions);
 
     if calm {
-        // Calm rules: wind must be calm or variable, conditions must match,
-        // and direction bounds (if specified) must also match, which a
-        // variable wind never does
-        (is_calm || is_variable) && matches_conditions && within_directional_bounds
+        // Calm rules: wind must be calm, conditions must match, and direction
+        // bounds (if specified) must also match
+        is_calm && matches_conditions && within_directional_bounds
     } else {
         within_directional_bounds && within_speed_bounds && matches_conditions
     }
