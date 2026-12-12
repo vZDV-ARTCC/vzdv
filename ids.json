@@ -1092,7 +1092,7 @@
       {
         "conds": ["VFR", "MVFR"],
         "directionBounds": {
-          "windFrom": 250,
+          "windFrom": 260,
           "clockDir": "cw",
           "windTo": 79
         },
@@ -1103,14 +1103,14 @@
         "directionBounds": {
           "windFrom": 80,
           "clockDir": "cw",
-          "windTo": 249
+          "windTo": 259
         },
         "useFlow": "SOUTH VMC"
       },
       {
         "conds": ["IFR", "LIFR"],
         "directionBounds": {
-          "windFrom": 250,
+          "windFrom": 260,
           "clockDir": "cw",
           "windTo": 79
         },
@@ -1121,7 +1121,7 @@
         "directionBounds": {
           "windFrom": 80,
           "clockDir": "cw",
-          "windTo": 249
+          "windTo": 259
         },
         "useFlow": "SOUTH IMC"
       }
