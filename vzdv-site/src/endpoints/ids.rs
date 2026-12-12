@@ -1199,6 +1199,75 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&second, &get_snapshot(&state).await.unwrap()));
     }
 
+    /// A variable wind shows as VRB, never as a direction of 000; calm and
+    /// north winds keep their directions.
+    #[test]
+    fn variable_winds_show_as_vrb() {
+        for (wind, expected) in [
+            ("VRB05KT", "VRB@5"),
+            ("VRB05G15KT", "VRB@5G15"),
+            ("VRB02KT", "VRB@2"),
+            ("00000KT", "000@0"),
+            ("36005KT", "360@5"),
+        ] {
+            let metar = format!("KAPA 081853Z {wind} 10SM SCT055 16/02 A3027");
+            let weather = vzdv::aviation::parse_metar(&metar).unwrap();
+            let summary = WeatherSummary::new(Some(&weather));
+            assert_eq!(summary.wind.as_deref(), Some(expected), "{metar}");
+        }
+    }
+
+    /// The overview and detail pages, and the JSON they refresh from, show a
+    /// variable wind as VRB.
+    #[tokio::test]
+    async fn variable_winds_show_as_vrb_on_the_pages_and_in_their_data() {
+        let state = state().await;
+        register_user(&state, true, "ZDV").await;
+        let session = session();
+        session
+            .insert(SESSION_USER_INFO_KEY, user(true, true))
+            .await
+            .unwrap();
+        let weather = [
+            "KDEN 081853Z 36005KT 10SM CLR A2992",
+            "KAPA 081853Z VRB05KT 10SM CLR A2992",
+            "KCOS 081853Z VRB05G15KT 10SM CLR A2992",
+            "KBJC 081853Z VRB02KT 10SM CLR A2992",
+            "KCYS 081853Z 00000KT 10SM CLR A2992",
+        ]
+        .map(|metar| vzdv::aviation::parse_metar(metar).unwrap());
+        state.cache.insert(
+            "METAR_FULL".into(),
+            CacheEntry::new(serde_json::to_string(&weather).unwrap()),
+        );
+        let expected = [
+            ("KDEN", "360@5"),
+            ("KAPA", "VRB@5"),
+            ("KCOS", "VRB@5G15"),
+            ("KBJC", "VRB@2"),
+            ("KCYS", "000@0"),
+        ];
+
+        let overview = response_json(request(&state, &session, "/ids/data").await).await;
+        let rows = overview["rows"].as_array().unwrap();
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        for (icao, wind) in expected {
+            let row = rows.iter().find(|row| row["icao"] == icao).unwrap();
+            assert_eq!(row["wind"], wind, "{icao}");
+            assert!(
+                html.contains(&format!("<span data-field=\"wind\">{wind}</span>")),
+                "{icao} {wind}"
+            );
+
+            let path = format!("/ids/{icao}/data");
+            let detail = response_json(request(&state, &session, &path).await).await;
+            assert_eq!(detail["detail"]["wind"], wind, "{path}");
+            let page = body_text(request(&state, &session, &format!("/ids/{icao}")).await).await;
+            assert!(page.contains(&format!("{wind} · 29.92")), "{icao} {wind}");
+        }
+        assert!(!html.contains("000@5"));
+    }
+
     /// Incomplete METARs show what's known and say why there's no flow.
     #[tokio::test]
     async fn incomplete_metars_leave_the_flow_undetermined() {
