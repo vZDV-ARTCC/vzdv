@@ -51,6 +51,13 @@
   /* Overview: a flow's DEP and ARR share a line when there's room */
   #ids-airports-table [data-field="dep_name"], #ids-airports-table [data-field="arr_name"] { display: inline-block; white-space: nowrap; margin-right: .5rem; }
   #ids-airports-table [data-field="suggestion"], #ids-airports-table [data-field="issue"] { max-width: 24rem; }
+  /* on 1080p-wide screens a split flow's DEP and ARR, and the suggestion under them, keep one line
+     each, so a flow cell with an ATIS and a suggestion stays within 3 lines; narrower, the METAR
+     column can't spare the width */
+  @media (min-width: 1800px) {
+    #ids-airports-table [data-field="split"], #ids-airports-table [data-field="suggestion"] { white-space: nowrap; }
+    #ids-airports-table [data-field="suggestion"] { max-width: none; }
+  }
   /* below 1200px nine columns don't fit: one block per airport, its ICAO on top and each value
      under its column name (sorting by the column headers is for wider screens) */
   @media (max-width: 1199.98px) {
