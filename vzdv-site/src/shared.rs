@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     sync::{LazyLock, OnceLock},
     time::Instant,
@@ -482,7 +482,42 @@ pub async fn remove_controller_from_roster(
     Ok(())
 }
 
-/// METARs for the weather page and IDS airports, cached for 5 minutes.
+/// The airports on the weather page: `[weather] all` and the airports with an
+/// IDS procedure, by FAA identifier.
+pub fn weather_page_airports(state: &AppState) -> HashSet<String> {
+    state
+        .config
+        .weather
+        .all
+        .iter()
+        .cloned()
+        .chain(
+            state
+                .ids_config
+                .0
+                .keys()
+                .map(|icao| icao.strip_prefix('K').unwrap_or(icao).to_string()),
+        )
+        .collect()
+}
+
+/// The one request for [`get_all_weather`]'s METARs.
+pub(crate) fn all_weather_url(state: &AppState) -> String {
+    let config_airports = state.config.airports.all.iter().map(|a| a.code.clone());
+    format!(
+        "https://metar.vatsim.net/{}",
+        weather_page_airports(state)
+            .into_iter()
+            .chain(config_airports)
+            .unique()
+            .map(|s| format!("K{s}"))
+            .sorted()
+            .join(",")
+    )
+}
+
+/// METARs for the weather page and every config airport, which the IDS
+/// shows, in one request cached for 5 minutes.
 pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
     let cache_key = "METAR_FULL".to_string();
 
@@ -494,27 +529,8 @@ pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
         state.cache.invalidate(&cache_key);
     }
 
-    // IDS airports are keyed by ICAO; the weather list uses FAA identifiers
-    let ids_airports = state
-        .ids_config
-        .0
-        .keys()
-        .map(|icao| icao.strip_prefix('K').unwrap_or(icao).to_string());
     let resp = GENERAL_HTTP_CLIENT
-        .get(format!(
-            "https://metar.vatsim.net/{}",
-            state
-                .config
-                .weather
-                .all
-                .iter()
-                .cloned()
-                .chain(ids_airports)
-                .unique()
-                .map(|s| format!("K{s}"))
-                .sorted()
-                .join(",")
-        ))
+        .get(all_weather_url(state))
         .send()
         .await?;
     if !resp.status().is_success() {

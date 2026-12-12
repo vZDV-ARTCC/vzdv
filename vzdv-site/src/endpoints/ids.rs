@@ -904,6 +904,10 @@ pub(crate) mod tests {
         )));
         let mut config = vzdv::config::Config::default();
         config.ids.vatis_jwt = mode;
+        // the example config's airports and weather list
+        let example = example_config();
+        config.airports = example.airports;
+        config.weather = example.weather;
         let state = Arc::new(AppState {
             config,
             sectors_config: serde_json::from_str(include_str!("../../../splits.json")).unwrap(),
@@ -925,6 +929,10 @@ pub(crate) mod tests {
         );
         set_online(&state, &["KAPA_ATIS"]);
         state
+    }
+
+    pub(crate) fn example_config() -> vzdv::config::Config {
+        vzdv::config::Config::load_from_disk(std::path::Path::new("../vzdv.example.toml")).unwrap()
     }
 
     pub(crate) async fn state() -> Arc<AppState> {
@@ -1622,6 +1630,40 @@ pub(crate) mod tests {
             Some("D SOUTH CALM / A SOUTH CALM")
         );
         assert_eq!(den.flow.dep_source, Some(FlowSource::Weather));
+    }
+
+    #[tokio::test]
+    async fn one_weather_request_has_every_config_airport_and_the_weather_page_is_unchanged() {
+        let state = state().await;
+        let url = crate::shared::all_weather_url(&state);
+        let requested: HashSet<&str> = url
+            .strip_prefix("https://metar.vatsim.net/")
+            .unwrap()
+            .split(',')
+            .collect();
+        for airport in &state.config.airports.all {
+            assert!(
+                requested.contains(format!("K{}", airport.code).as_str()),
+                "{}",
+                airport.code
+            );
+        }
+        for code in &state.config.weather.all {
+            assert!(requested.contains(format!("K{code}").as_str()), "{code}");
+        }
+        // the weather page keeps its list: [weather] all, and GUR from ids.json
+        let shown = crate::shared::weather_page_airports(&state);
+        assert!(shown.contains("DEN") && shown.contains("GUR") && shown.contains("LIC"));
+        assert_eq!(shown.len(), state.config.weather.all.len() + 1);
+        let not_shown = state
+            .config
+            .airports
+            .all
+            .iter()
+            .filter(|airport| !shown.contains(&airport.code))
+            .count();
+        // 88 config airports aren't in [weather] all; GUR is shown for ids.json
+        assert_eq!(not_shown, 87);
     }
 
     #[test]
