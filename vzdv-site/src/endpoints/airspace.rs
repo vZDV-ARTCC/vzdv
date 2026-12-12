@@ -5,7 +5,7 @@ use crate::{
     flights::get_relevant_flights,
     shared::{
         AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, get_all_weather,
-        is_user_member_of, record_log, reject_if_not_in,
+        is_user_member_of, record_log, reject_if_not_in, weather_page_airports,
     },
 };
 use axum::{
@@ -114,12 +114,15 @@ async fn page_weather(
         state.cache.invalidate(&cache_key);
     }
 
-    let weather = match get_all_weather(&state).await {
+    let mut weather = match get_all_weather(&state).await {
         Ok(weather) => weather,
         Err(_) => {
             return Err(AppError::HttpResponse("METAR API returned an error", 500));
         }
     };
+    // the request also has every config airport, for the IDS
+    let shown = weather_page_airports(&state);
+    weather.retain(|airport| shown.contains(&airport.name));
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("airspace/weather.jinja")?;

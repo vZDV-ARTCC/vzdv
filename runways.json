@@ -4874,6 +4874,30 @@
         }
       ]
     },
+    "LIC": {
+      "ident": "KLIC",
+      "runways": [
+        {
+          "closed": false,
+          "ends": [
+            {
+              "heading_source": "file",
+              "heading_true": 170.0,
+              "ident": "16"
+            },
+            {
+              "heading_source": "file",
+              "heading_true": 350.0,
+              "ident": "34"
+            }
+          ],
+          "kind": "land",
+          "length_ft": 4700,
+          "surface": "CON",
+          "width_ft": 60
+        }
+      ]
+    },
     "LMO": {
       "ident": "KLMO",
       "runways": [
@@ -6582,9 +6606,7 @@
       ]
     }
   },
-  "missing": [
-    "1"
-  ],
+  "missing": [],
   "source": {
     "airports_csv_sha256": "fc01f53f6bf92a1082836cc6d0c80d4cb35182c8003555f4e56ec60c90765921",
     "license": "Public Domain",

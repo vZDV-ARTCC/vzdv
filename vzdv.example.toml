@@ -167,7 +167,7 @@ all = [
   { code = "LAR", name = "LARAMIE RGNL", location = "LARAMIE, WY", towered = false, class = "" },
   { code = "LBF", name = "NORTH PLATTE RGNL/LEE BIRD FLD", location = "NORTH PLATTE, NE", towered = false, class = "" },
   { code = "LHX", name = "LA JUNTA MUNI", location = "LA JUNTA, CO", towered = false, class = "" },
-  { code = "1", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
+  { code = "LIC", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
   { code = "LMO", name = "VANCE BRAND", location = "LONGMONT, CO", towered = false, class = "" },
   { code = "LSK", name = "LUSK MUNI", location = "LUSK, WY", towered = false, class = "" },
   { code = "LXN", name = "JIM KELLY FLD", location = "LEXINGTON, NE", towered = false, class = "" },
@@ -427,3 +427,7 @@ carto_key = ""
 # How to treat the JWT vATIS attaches to IDS updates: "off", "log" (accept but
 # log failures), or "enforce" (reject updates without a valid token).
 vatis_jwt = "log"
+# Minutes an airport without an IDS procedure stays on the IDS list after the
+# last flight plan or prefile to or from it leaves the VATSIM data feed.
+# Optional; 30 when left out.
+traffic_linger_minutes = 30

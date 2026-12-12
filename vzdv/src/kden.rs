@@ -215,7 +215,7 @@ pub async fn fetch_runway_assignments() -> Result<Vec<Vec<String>>> {
 mod tests {
     use super::{DenverConfig, determine_runway_config};
     use crate::{
-        aviation::{AirportWeather, NO_CEILING, WeatherConditions, parse_metar},
+        aviation::{AirportWeather, NO_CEILING, WeatherConditions, is_variable_wind, parse_metar},
         config::ConfigIDS,
         ids::sorted_rwy_names,
     };
@@ -259,6 +259,11 @@ mod tests {
                 for gust in [0, kts + 10] {
                     for dir in 0..=360 {
                         let wind = (dir, kts, gust);
+                        // 0° with any speed is a variable (VRB) wind, which has no
+                        // direction to compare; north is 360°
+                        if is_variable_wind(wind) {
+                            continue;
+                        }
                         let weather = AirportWeather {
                             name: "DEN".into(),
                             conditions: Some(conditions),
@@ -320,6 +325,11 @@ mod tests {
         ] {
             for kts in 0..=40 {
                 for dir in 0..=360 {
+                    // 0° with any speed is a variable (VRB) wind, which has no
+                    // direction to compare; north is 360°
+                    if is_variable_wind((dir, kts, 0)) {
+                        continue;
+                    }
                     let weather = AirportWeather {
                         name: "DEN".into(),
                         conditions: Some(conditions),

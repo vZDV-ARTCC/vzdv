@@ -8,7 +8,7 @@
 {% block container_class %}container-fluid px-xl-4{% endblock %}
 
 {% macro airport_row(row) %}
-<tr data-key="{{ row.icao or '' }}">
+<tr data-key="{{ row.icao or '' }}" data-traffic="{{ 'true' if row.has_traffic else 'false' }}" data-towered="{{ 'true' if row.towered else 'false' }}">
   <td class="text-nowrap">
     <strong><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
@@ -27,7 +27,7 @@
       <br>
       <span data-field="arr_name" class="text-muted">{% if row.is_split %}ARR: {{ row.arr_name or "—" }}{% endif %}</span>
     </span>
-    <span data-field="flow_name"{% if row.is_split %} hidden{% endif %}>{% if not row.is_split %}{{ row.dep_name or "—" }}{% endif %}</span>
+    <span data-field="flow_name"{% if row.estimate_note %} class="text-muted fst-italic"{% endif %}{% if row.is_split %} hidden{% endif %}>{% if not row.is_split %}{{ row.estimate_note or row.dep_name or "—" }}{% endif %}</span>
     <div data-field="suggestion" class="small fst-italic text-muted"{% if not row.suggestion %} hidden{% endif %}>{% if row.suggestion %}Suggested: {{ row.suggestion }}{% endif %}</div>
     <div data-field="issue" class="small text-warning"{% if not row.issue %} hidden{% endif %}>{{ row.issue or '' }}</div>
   </td>
@@ -45,6 +45,19 @@
   {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
   <div class="row g-4">
     <div class="col-12 col-xl-8 col-xxl-9">
+      <div id="ids-filters" class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2 mb-2" data-presets="{{ presets_json or '{}' }}">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" role="switch" id="ids-filter-traffic">
+          <label class="form-check-label" for="ids-filter-traffic">Show only airports with flight plans</label>
+        </div>
+        <select id="ids-filter-set" class="form-select form-select-sm w-auto" aria-label="Airports to list">
+          <option value="all">All airports</option>
+          <option value="towered">Towered only</option>
+          {% for preset in presets or [] %}
+          <option value="{{ preset }}">{{ preset }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <div class="table-responsive">
         <table id="ids-airports-table" class="table table-striped table-hover sortable"{% if not rows %} hidden{% endif %}>
           <thead>
@@ -68,9 +81,11 @@
         </table>
       </div>
       <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
+      <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
       <template id="ids-airports-template">{{ airport_row({}) }}</template>
       <p class="small text-muted">
         {{ ids.source_badge("atis", none) }} runways are from an online ATIS; the rest are estimated from the wind or matched to another airport's flow.
+        Airports without an IDS procedure are listed while a flight plan or prefile departs from or arrives at them, and for {{ traffic_linger_minutes or 30 }} minutes after; their runways are estimated from the wind, not an ATC assignment.
       </p>
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">

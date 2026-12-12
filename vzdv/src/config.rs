@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::Path};
 
@@ -7,6 +8,8 @@ use crate::ids::AirportProcedure;
 /// Default place to look for the config file.
 pub const DEFAULT_CONFIG_FILE_NAME: &str = "vzdv.toml";
 pub const DEFAULT_IDS_CONFIG_FILE_NAME: &str = "ids.json";
+/// Default place to look for the runway data; see [`crate::runways`].
+pub const DEFAULT_RUNWAYS_FILE_NAME: &str = "runways.json";
 
 /// App configuration.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -203,10 +206,37 @@ pub struct ConfigAirspaceMaps {
 
 /// Site-side IDS options from the main config file. The airport procedures
 /// themselves live in the IDS config file; see [`ConfigIDS`].
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ConfigIdsOptions {
     #[serde(default)]
     pub vatis_jwt: VatisJwtMode,
+    /// How many minutes an airport without an IDS procedure stays on the IDS
+    /// list after the last flight plan or prefile to or from it.
+    #[serde(default = "default_traffic_linger_minutes")]
+    pub traffic_linger_minutes: u32,
+}
+
+/// Default for [`ConfigIdsOptions::traffic_linger_minutes`].
+pub const DEFAULT_TRAFFIC_LINGER_MINUTES: u32 = 30;
+
+fn default_traffic_linger_minutes() -> u32 {
+    DEFAULT_TRAFFIC_LINGER_MINUTES
+}
+
+impl Default for ConfigIdsOptions {
+    fn default() -> Self {
+        Self {
+            vatis_jwt: VatisJwtMode::default(),
+            traffic_linger_minutes: DEFAULT_TRAFFIC_LINGER_MINUTES,
+        }
+    }
+}
+
+impl ConfigIdsOptions {
+    /// [`Self::traffic_linger_minutes`] as a duration.
+    pub fn traffic_linger(&self) -> TimeDelta {
+        TimeDelta::minutes(i64::from(self.traffic_linger_minutes))
+    }
 }
 
 /// How strictly to check the JWT that vATIS attaches to IDS updates.
@@ -364,7 +394,8 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigDatabase, ConfigDiscord, ConfigIDS};
+    use super::{ConfigDatabase, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use chrono::TimeDelta;
 
     fn config(value: serde_json::Value) -> ConfigIDS {
         serde_json::from_value(value).unwrap()
@@ -451,6 +482,31 @@ mod tests {
         assert_eq!(without.ntml_channel_id(), None);
         let with = discord_table(&text.replace("ntml_channel = 0", "ntml_channel = 1234567890"));
         assert_eq!(with.ntml_channel_id(), Some(1234567890));
+    }
+
+    /// The `[ids]` table of a config file.
+    fn ids_table(text: &str) -> ConfigIdsOptions {
+        let table: toml::Table = toml::from_str(text).unwrap();
+        table["ids"].clone().try_into().unwrap()
+    }
+
+    #[test]
+    fn traffic_linger_is_30_minutes_unless_set() {
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("\ntraffic_linger_minutes = 30\n"), "{file}");
+            assert_eq!(ids_table(&text).traffic_linger_minutes, 30, "{file}");
+        }
+        // config files from before the option still load
+        let text = std::fs::read_to_string("../vzdv.empty.toml").unwrap();
+        let without = ids_table(&text.replace("traffic_linger_minutes = 30\n", ""));
+        assert_eq!(without.traffic_linger(), TimeDelta::minutes(30));
+        let without: ConfigIdsOptions = toml::from_str("").unwrap();
+        assert_eq!(without.traffic_linger_minutes, 30);
+        assert_eq!(ConfigIdsOptions::default().traffic_linger_minutes, 30);
+        let with =
+            ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
+        assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
     }
 
     #[test]
