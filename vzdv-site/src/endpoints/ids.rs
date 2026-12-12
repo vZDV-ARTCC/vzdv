@@ -520,7 +520,8 @@ impl<'a> Facility<'a> {
 struct RunwayEstimate {
     /// The end into the wind, like "26", or a whole runway, like "08/26".
     runway: String,
-    /// The wind the choice was made from, like "260° at 15 kt".
+    /// The wind the choice was made from, like "260° at 15 kt" or, for a
+    /// variable wind, "VRB at 5 kt".
     wind: String,
     /// Why this runway, like "Most headwind".
     basis: String,
@@ -538,7 +539,7 @@ impl RunwayEstimate {
     fn new(choice: &RunwayInUse) -> Self {
         let wind = match choice.wind {
             Wind::Calm => "Calm".to_string(),
-            Wind::Variable { speed_kt } => format!("Variable at {speed_kt} kt"),
+            Wind::Variable { speed_kt } => format!("VRB at {speed_kt} kt"),
             Wind::From {
                 direction_true,
                 speed_kt,
@@ -2330,6 +2331,25 @@ pub(crate) mod tests {
         assert!(html.contains("<div id=\"ids-est-end\" hidden>"));
         assert!(html.contains("<span id=\"ids-est-along\"></span>"));
         assert!(!html.contains(">none<"));
+        // variable: the longest runway as a whole, shown as VRB and not as calm
+        set_weather(&state, &["KGXY 122053Z VRB05KT 10SM CLR 05/M05 A3001"]);
+        expire(&state).await;
+        let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
+        assert!(html.contains("<span id=\"ids-est-rwy\">17&#x2f;35</span>"));
+        assert!(
+            html.contains("<span id=\"ids-est-wind\" class=\"fw-semibold\">VRB at 5 kt</span>")
+        );
+        assert!(
+            html.contains("<span id=\"ids-est-basis\">Variable wind: the longest runway</span>")
+        );
+        assert!(html.contains("<div id=\"ids-est-end\" hidden>"));
+        assert!(!html.contains("Calm wind") && !html.contains("Variable at"));
+        let data: serde_json::Value = serde_json::from_str(
+            &body_text(request(&state, &session, "/ids/KGXY/data").await).await,
+        )
+        .unwrap();
+        assert_eq!(data["estimate"]["runway"]["wind"], "VRB at 5 kt");
+        assert_eq!(data["estimate"]["runway"]["runway"], "17/35");
         // unknown airports have no page
         for path in ["/ids/KZZZ", "/ids/KZZZ/data"] {
             assert_eq!(
@@ -2522,7 +2542,7 @@ pub(crate) mod tests {
             Wind::Variable { speed_kt: 5 },
             None,
         );
-        assert_eq!(variable.wind, "Variable at 5 kt");
+        assert_eq!(variable.wind, "VRB at 5 kt");
         assert_eq!(variable.basis, "Variable wind: the longest runway");
         let calm = choice("08/26", ChoiceReason::Calm, Wind::Calm, None);
         assert_eq!(
