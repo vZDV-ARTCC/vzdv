@@ -183,7 +183,12 @@ pub async fn fetch_runway_assignments() -> Result<Vec<Vec<String>>> {
 #[cfg(test)]
 mod tests {
     use super::{DenverConfig, determine_runway_config};
-    use crate::aviation::parse_metar;
+    use crate::{
+        aviation::{AirportWeather, NO_CEILING, WeatherConditions, parse_metar},
+        config::ConfigIDS,
+        ids::sorted_rwy_names,
+    };
+    use std::collections::{BTreeSet, HashMap};
 
     #[test]
     fn test_determine_runway_config() {
@@ -203,6 +208,65 @@ mod tests {
         assert_eq!(
             determine_runway_config((210, 20, 35)),
             DenverConfig::SouthAll
+        );
+    }
+
+    /// `/airspace/KDEN` shows the same runways as the IDS for the same weather.
+    #[test]
+    fn kden_page_and_ids_show_same_runways() {
+        let ids: ConfigIDS =
+            serde_json::from_str(&std::fs::read_to_string("../ids.json").unwrap()).unwrap();
+        let kden = &ids.0["KDEN"];
+        let sorted = |rwys: &str| {
+            let mut rwys: Vec<String> = rwys.split(", ").map(String::from).collect();
+            rwys.sort();
+            rwys
+        };
+        let mut disagreements = BTreeSet::new();
+        for conditions in [WeatherConditions::VFR, WeatherConditions::MVFR] {
+            for kts in 0..=40 {
+                for gust in [0, kts + 10] {
+                    for dir in 0..=360 {
+                        let wind = (dir, kts, gust);
+                        let weather = AirportWeather {
+                            name: "DEN".into(),
+                            conditions: Some(conditions),
+                            visibility: Some(10),
+                            ceiling: Some(NO_CEILING),
+                            wind: Some(wind),
+                            altimeter: None,
+                            raw: String::new(),
+                        };
+                        let flow = kden.resolve("KDEN", Some(&weather), &[], &HashMap::new());
+                        let (Some(dep), Some(arr)) = (flow.dep, flow.arr) else {
+                            panic!(
+                                "the IDS has no KDEN flow for {weather:?}: {:?}",
+                                flow.issues
+                            );
+                        };
+                        let page = determine_runway_config(wind);
+                        let page_rwys = (sorted(page.departing()), sorted(page.landing()));
+                        let ids_rwys = (sorted_rwy_names(&dep.rwys), sorted_rwy_names(&arr.rwys));
+                        if page_rwys != ids_rwys {
+                            disagreements.insert(format!(
+                                "{} / IDS {} + {} ({conditions:?}): page departs {:?} lands {:?}, IDS departs {:?} lands {:?}",
+                                page.name(),
+                                dep.name,
+                                arr.name,
+                                page_rwys.0,
+                                page_rwys.1,
+                                ids_rwys.0,
+                                ids_rwys.1
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            disagreements.is_empty(),
+            "/airspace/KDEN and the IDS show different runways:\n{}",
+            disagreements.into_iter().collect::<Vec<_>>().join("\n")
         );
     }
 }

@@ -736,6 +736,23 @@ mod tests {
         assert_eq!(flow.dep_name(), Some("NORTH VMC"))
     }
 
+    /// METARs report a north wind as 360°, never 000°.
+    #[test]
+    fn kcys_north_winds_give_a_flow() {
+        let config = load_config();
+        for conditions in [WeatherConditions::VFR, WeatherConditions::IFR] {
+            for dir in [360, 10, 350] {
+                let weather = weather("CYS", conditions, (dir, 12, 0));
+                let flow = resolve(&config, "KCYS", Some(&weather), &[]);
+                assert!(
+                    flow.dep.is_some() && flow.arr.is_some(),
+                    "KCYS has no flow for {conditions:?} and wind {dir:03}12KT: {:?}",
+                    flow.issues
+                );
+            }
+        }
+    }
+
     #[test]
     fn dir_bounds_cw_north_wrap() {
         let bounds = WindDirectionBounds {
