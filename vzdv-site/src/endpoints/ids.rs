@@ -2546,10 +2546,14 @@ pub(crate) mod tests {
         );
         assert!(html.contains("<div id=\"ids-est-end\" hidden>"));
         assert!(!html.contains("Calm wind") && !html.contains("Variable at"));
+        // the weather line too, never as a direction of 000
+        assert!(html.contains("VRB@5 · 30.01"));
+        assert!(!html.contains("000@5"));
         let data: serde_json::Value = serde_json::from_str(
             &body_text(request(&state, &session, "/ids/KGXY/data").await).await,
         )
         .unwrap();
+        assert_eq!(data["estimate"]["wind"], "VRB@5");
         assert_eq!(data["estimate"]["runway"]["wind"], "VRB at 5 kt");
         assert_eq!(data["estimate"]["runway"]["runway"], "17/35");
         // unknown airports have no page
