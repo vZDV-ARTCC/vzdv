@@ -66,10 +66,16 @@
     #ids-airports-table .ids-cell-wide { grid-column: 1 / -1; }
   }
 
+  /* Airport page: corridor and gate tables side by side when there's room */
+  .ids-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 1.5rem; }
   /* lookups under the overview: long chart lists use the width */
   .ids-tools-row [data-chart-group] > ul { columns: 13rem; column-gap: 1.5rem; }
   @media (min-width: 1200px) {
     .ids-tools-side { border-left: 1px solid var(--bs-border-color-translucent); padding-left: 1.5rem; }
+    /* a long chart list scrolls beside the page instead of stretching it: about the height left
+       below the navbar, header and lookup forms */
+    .ids-tools-side #ids-charts-result { max-height: max(16rem, calc(100vh - 26rem)); overflow-y: auto; }
+    .ids-tools-side #ids-charts-result:not(:empty) { border-bottom: 1px solid var(--bs-border-color-translucent); }
   }
 </style>
 {% endmacro %}
