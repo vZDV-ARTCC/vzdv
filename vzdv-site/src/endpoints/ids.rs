@@ -1225,6 +1225,16 @@ pub(crate) mod tests {
     }
 
     async fn state_with(mode: VatisJwtMode) -> Arc<AppState> {
+        build_state(mode, |_| {}).await
+    }
+
+    /// [`state`], with `change` made to it (its config or runways, say) before
+    /// it is shared.
+    pub(crate) async fn state_where(change: impl FnOnce(&mut AppState)) -> Arc<AppState> {
+        build_state(VatisJwtMode::Log, change).await
+    }
+
+    async fn build_state(mode: VatisJwtMode, change: impl FnOnce(&mut AppState)) -> Arc<AppState> {
         let db = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -1245,7 +1255,7 @@ pub(crate) mod tests {
         let example = example_config();
         config.airports = example.airports;
         config.weather = example.weather;
-        let state = Arc::new(AppState {
+        let mut state = AppState {
             config,
             sectors_config: serde_json::from_str(include_str!("../../../splits.json")).unwrap(),
             ids_config: serde_json::from_str(include_str!("../../../ids.json")).unwrap(),
@@ -1260,7 +1270,9 @@ pub(crate) mod tests {
             db,
             templates,
             cache: mini_moka::sync::Cache::new(30),
-        });
+        };
+        change(&mut state);
+        let state = Arc::new(state);
         let weather = [
             vzdv::aviation::parse_metar("KDEN 030253Z 18005KT 10SM CLR A2992").unwrap(),
             vzdv::aviation::parse_metar("KAPA 030253Z 18005KT 10SM CLR A2992").unwrap(),
@@ -1853,7 +1865,7 @@ pub(crate) mod tests {
             heading: Some("285° true".into()),
             heading_source: Some("from OurAirports".into()),
         });
-        for detail in [snapshot.estimates["1"].clone(), with_runway] {
+        for detail in [snapshot.estimates["KLIC"].clone(), with_runway] {
             let html = render("ids/estimate.jinja", context! { detail, updated_at => "" });
             has(&html, "id", &common);
             has(&html, "id", &estimate_ids);
@@ -2361,29 +2373,39 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn airport_without_runway_data_shows_weather_and_charts() {
-        let state = state().await;
-        // Limon, config code "1", has no runway data
-        assert!(!state.runways.contains_key("1"));
+        // every example airport has runway data; Limon (KLIC) without its row stands in
+        let state = state_where(|state| {
+            assert!(state.runways.remove("LIC").is_some());
+        })
+        .await;
+        set_weather(&state, &["KLIC 121853Z AUTO 27012KT 10SM CLR 05/M05 A3001"]);
         let read = feed_read(
             &state,
-            json!({ "pilots": [{ "flight_plan": { "departure": "KDEN", "arrival": "1" } }] }),
+            json!({ "pilots": [{ "flight_plan": { "departure": "KDEN", "arrival": "KLIC" } }] }),
             Utc::now(),
         );
         set_feed(&state, &read);
         let snapshot = get_snapshot(&state).await.unwrap();
-        let limon = row(&snapshot, "1");
+        let limon = row(&snapshot, "KLIC");
         assert_eq!(limon.flow.dep_rwys, "");
         assert_eq!(limon.estimate_note.as_deref(), Some("No runway data"));
         let session = roster_session(&state).await;
         let html = body_text(request(&state, &session, "/ids").await).await;
-        assert!(html.contains("<tr data-key=\"1\" data-traffic=\"true\" data-towered=\"false\">"));
-        let response = request(&state, &session, "/ids/1").await;
+        assert!(
+            html.contains("<tr data-key=\"KLIC\" data-traffic=\"true\" data-towered=\"false\">")
+        );
+        let response = request(&state, &session, "/ids/KLIC").await;
         assert_eq!(response.status(), StatusCode::OK);
         let html = body_text(response).await;
+        assert!(html.contains("LIMON MUNI"));
         assert!(html.contains("<p id=\"ids-est-none\" class=\"text-muted\">No runway data</p>"));
         assert!(html.contains("<div id=\"ids-est\" hidden>"));
-        assert!(html.contains("No METAR"));
-        assert!(html.contains("<div data-key=\"1\">"));
+        // its weather and its charts button
+        assert!(html.contains("270@12 · 30.01"));
+        assert!(html.contains("KLIC 121853Z AUTO"));
+        assert!(!html.contains("No METAR"));
+        assert!(html.contains("<div data-key=\"KLIC\">"));
+        assert!(html.contains("data-action=\"charts\""));
         // with runways but no METAR, the page says that instead
         set_weather(&state, &["KGXY 121853Z AUTO 10SM CLR 05/M05 A3001"]);
         expire(&state).await;

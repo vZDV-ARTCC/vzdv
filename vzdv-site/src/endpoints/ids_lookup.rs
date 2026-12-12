@@ -300,7 +300,9 @@ pub fn router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::endpoints::ids::tests::{body_text, register_user, request, session, state, user};
+    use crate::endpoints::ids::tests::{
+        body_text, register_user, request, session, state, state_where, user,
+    };
     use vzdv::charts::{Chart, ChartGroup};
 
     fn time(text: &str) -> DateTime<Utc> {
@@ -455,9 +457,17 @@ mod tests {
 
     #[tokio::test]
     async fn config_airports_are_looked_up_by_their_ids_identifier() {
-        let state = state().await;
+        // a config airport whose code is "1"
+        let state = state_where(|state| {
+            state.config.airports.all.push(vzdv::config::Airport {
+                code: "1".into(),
+                name: "SHORT CODE".into(),
+                ..Default::default()
+            });
+        })
+        .await;
         let session = roster_session(&state).await;
-        // Limon's identifier is "1": too short to type, but its buttons look it up
+        // its identifier, "1", is too short to type, but its buttons look it up
         assert_eq!(identifier(&state, " 1 ").as_deref(), Some("1"));
         assert_eq!(identifier(&state, "kgxy").as_deref(), Some("KGXY"));
         assert_eq!(identifier(&state, "1v6").as_deref(), Some("1V6"));
