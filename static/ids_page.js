@@ -118,6 +118,27 @@
     updateConditions(field(row, "conditions"), data.conditions);
   }
 
+  // The NTML panel's rows.
+  function updateNtmlLeg(row, data) {
+    setAttribute(row, "title", data.raw);
+    const status = field(row, "status");
+    setText(status, data.status_label);
+    setClass(status, data.status === "upcoming" ? "text-muted" : "fw-semibold");
+    for (const key of ["destination", "fixes", "restriction", "window", "pair"]) setText(field(row, key), data[key]);
+  }
+
+  function updateNtmlConfig(row, data) {
+    setAttribute(row, "title", data.raw);
+    for (const key of ["airport", "text", "time"]) setText(field(row, key), data[key]);
+    setHidden(field(row, "stale"), !data.stale);
+  }
+
+  function updateNtmlNote(row, data) {
+    setAttribute(row, "title", data.raw);
+    setText(field(row, "time"), data.time);
+    setText(field(row, "text"), data.text);
+  }
+
   function updateGates(element, gates) {
     setText(element, gates.length ? gates.join(" ") : "No gates assigned");
     setClass(element, gates.length ? "" : "text-muted");
@@ -209,6 +230,10 @@
     dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
     arr: { strings: ["rwy"], arrays: ["gates"] },
     atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
+    ntml: { strings: ["last_message", "read_as_notes"] },
+    ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
+    ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
+    ntmlNote: { strings: ["key", "time", "text", "raw"] },
   };
 
   function matchesShape(value, shape) {
@@ -225,6 +250,10 @@
   const SECTIONS = {
     overview: [
       { name: "airports", rows: (data) => data.rows, key: "icao", shape: SHAPES.airport, update: updateOverviewRow },
+      // the NTML panel, when the feed is on
+      { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
+      { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
+      { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
     ],
     airport: [
       { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
@@ -264,6 +293,9 @@
         (data.estimate.runway === null || matchesShape(data.estimate.runway, SHAPES.runway)))) {
       throw new Error("Invalid IDS estimate");
     }
+    if (mode === "overview" && data.ntml != null && !matchesShape(data.ntml, SHAPES.ntml)) {
+      throw new Error("Invalid NTML panel");
+    }
     for (const section of SECTIONS[mode]) {
       const rows = section.rows(data);
       if (!Array.isArray(rows)) throw new Error("Invalid IDS rows");
@@ -294,7 +326,15 @@
     }
     if (mode === "airport") updateDetailSummary(page, data.detail);
     if (mode === "estimate") updateEstimate(page, data.estimate);
-    if (mode === "overview") applyFilters(page);
+    if (mode === "overview") {
+      applyFilters(page);
+      if (data.ntml) {
+        const last = page.querySelector("#ids-ntml-last");
+        if (last) setText(last, data.ntml.last_message);
+        const notes = page.querySelector("#ids-ntml-read-as-notes");
+        if (notes) setText(notes, data.ntml.read_as_notes);
+      }
+    }
     const timestamp = page.querySelector("#ids-updated");
     setText(timestamp, zulu(data.updated_at));
     setAttribute(timestamp, "datetime", data.updated_at);

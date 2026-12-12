@@ -84,6 +84,44 @@
     .ids-tools-side #ids-charts-result { max-height: max(16rem, calc(100vh - 26rem)); overflow-y: auto; }
     .ids-tools-side #ids-charts-result:not(:empty) { border-bottom: 1px solid var(--bs-border-color-translucent); }
   }
+
+  /* Overview with the NTML feed on: from 1200px the panel fills the space between the title (with the
+     filters under it) and the clock, as tall as they are, so the airport rows start where they did;
+     narrower, it sits under the title. Its lists scroll inside it. */
+  .ids-ntml-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title clock" "ntml ntml" "filters filters"; gap: .5rem 1.5rem; align-items: end; }
+  .ids-ntml-head > .ids-ntml-head-title { grid-area: title; }
+  .ids-ntml-head > .ids-ntml-head-clock { grid-area: clock; }
+  .ids-ntml-head > #ids-ntml { grid-area: ntml; }
+  .ids-ntml-head > #ids-filters { grid-area: filters; }
+  #ids-ntml { display: flex; flex-direction: column; min-width: 0; max-height: 18rem; container-type: inline-size; }
+  #ids-ntml .ids-ntml-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 0 1rem; }
+  #ids-ntml .table { --bs-table-bg: transparent; width: auto; }
+  #ids-ntml .table td { padding: .0625rem .5rem .0625rem 0; line-height: 1.3; }
+  #ids-ntml [data-field="status"] { white-space: nowrap; }
+  @container (min-width: 44rem) {
+    #ids-ntml .ids-ntml-body { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); overflow-y: hidden; }
+    #ids-ntml .ids-ntml-col { min-height: 0; overflow-y: auto; }
+  }
+  /* on a phone, each leg is one wrapped line */
+  @container (max-width: 30rem) {
+    #ids-ntml .table tr { display: flex; flex-wrap: wrap; column-gap: .5rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    #ids-ntml .table td { border-bottom-width: 0; padding: 0; }
+  }
+  @media (min-width: 1200px) {
+    .ids-ntml-head { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title ntml clock" "filters ntml clock"; align-items: start; }
+    .ids-ntml-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
+  }
+
+  /* Full NTML log: below 768px each entry is a block, its line under its time and kind */
+  #ids-ntml-log .ids-ntml-raw { overflow-wrap: anywhere; }
+  @media (max-width: 767.98px) {
+    #ids-ntml-log thead { display: none; }
+    #ids-ntml-log, #ids-ntml-log > tbody { display: block; }
+    #ids-ntml-log > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .75rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    #ids-ntml-log > tbody > tr:nth-of-type(odd) { box-shadow: inset 0 0 0 9999px var(--bs-table-striped-bg); }
+    #ids-ntml-log > tbody > tr > td { border-bottom-width: 0; box-shadow: none; background-color: transparent; padding: 0; }
+    #ids-ntml-log > tbody > tr > td.ids-ntml-raw { flex-basis: 100%; }
+  }
 </style>
 {% endmacro %}
 
@@ -95,11 +133,16 @@
     {{ status(updated_at, updated_z, warning) }}
   </div>
   <div class="text-end">
-    <div id="ids-clock" class="font-monospace fs-3 lh-1" role="timer" aria-label="Zulu time">--:--:--Z</div>
-    <div id="ids-date" class="font-monospace small text-muted"></div>
+    {{ clock() }}
   </div>
 </div>
 {{ warning_alert(warning) }}
+{% endmacro %}
+
+{# The Zulu clock and date; static/ids_tools.js keeps them current. #}
+{% macro clock() %}
+<div id="ids-clock" class="font-monospace fs-3 lh-1" role="timer" aria-label="Zulu time">--:--:--Z</div>
+<div id="ids-date" class="font-monospace small text-muted"></div>
 {% endmacro %}
 
 {# Weather and chart lookups: beside the main content ("side"), or in a row under it ("row").

@@ -38,10 +38,7 @@
 </tr>
 {% endmacro %}
 
-{% block body %}
-
-<div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
-  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
+{% macro filters(presets, presets_json) %}
   <div id="ids-filters" class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2 mb-2" data-presets="{{ presets_json or '{}' }}">
     <div class="form-check form-switch mb-0">
       <input class="form-check-input" type="checkbox" role="switch" id="ids-filter-traffic">
@@ -55,6 +52,88 @@
       {% endfor %}
     </select>
   </div>
+{% endmacro %}
+
+{# The NTML panel's rows; static/ids_page.js fills the same fields. #}
+{% macro ntml_leg(leg) %}
+<tr data-key="{{ leg.key or '' }}" title="{{ leg.raw or '' }}">
+  <td data-field="status" class="{{ 'text-muted' if leg.status == 'upcoming' else 'fw-semibold' }}">{{ leg.status_label or '' }}</td>
+  <td data-field="destination" class="fw-semibold text-nowrap">{{ leg.destination or '' }}</td>
+  <td>via <span data-field="fixes">{{ leg.fixes or '' }}</span></td>
+  <td data-field="restriction">{{ leg.restriction or '' }}</td>
+  <td data-field="window" class="text-nowrap">{{ leg.window or '' }}</td>
+  <td data-field="pair" class="text-nowrap">{{ leg.pair or '' }}</td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_config(config) %}
+<tr data-key="{{ config.key or '' }}" title="{{ config.raw or '' }}">
+  <td data-field="airport" class="fw-semibold">{{ config.airport or '' }}</td>
+  <td data-field="text">{{ config.text or '' }}</td>
+  <td class="text-nowrap"><span data-field="time">{{ config.time or '' }}</span> <span data-field="stale" class="text-warning"{% if not config.stale %} hidden{% endif %}>stale</span></td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_note(note) %}
+<tr data-key="{{ note.key or '' }}" title="{{ note.raw or '' }}">
+  <td data-field="time" class="text-nowrap">{{ note.time or '' }}</td>
+  <td data-field="text">{{ note.text or '' }}</td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_list(name, items, row, empty) %}
+<table id="ids-ntml-{{ name }}-table" class="table table-sm mb-0"{% if not items %} hidden{% endif %}>
+  <tbody id="ids-ntml-{{ name }}-rows">
+    {% for item in items %}{{ row(item) }}{% endfor %}
+  </tbody>
+</table>
+<p id="ids-ntml-{{ name }}-empty" class="text-muted mb-0"{% if items %} hidden{% endif %}>{{ empty }}</p>
+<template id="ids-ntml-{{ name }}-template">{{ row({}) }}</template>
+{% endmacro %}
+
+{# ZDV's restrictions, the IDS airports' configs and recent notes from the NTML feed. #}
+{% macro ntml_panel(ntml) %}
+<section id="ids-ntml" class="border rounded px-2 py-1" aria-labelledby="ids-ntml-title">
+  <div class="d-flex flex-wrap justify-content-between align-items-baseline column-gap-3">
+    <h5 id="ids-ntml-title" class="fs-6 fw-semibold mb-0">NTML · ZDV</h5>
+    <div class="small text-muted">
+      <span id="ids-ntml-last">{{ ntml.last_message }}</span> ·
+      <span id="ids-ntml-read-as-notes">{{ ntml.read_as_notes }}</span> ·
+      <a href="/ids/ntml">Full log</a>
+    </div>
+  </div>
+  <div class="ids-ntml-body small">
+    <div class="ids-ntml-col">
+      {{ ntml_list("legs", ntml.legs, ntml_leg, "No active or upcoming entries for ZDV.") }}
+    </div>
+    <div class="ids-ntml-col">
+      {{ ntml_list("configs", ntml.configs, ntml_config, "No config for an IDS airport.") }}
+      {{ ntml_list("notes", ntml.notes, ntml_note, "No notes in the last 4 h.") }}
+    </div>
+  </div>
+</section>
+{% endmacro %}
+
+{% block body %}
+
+<div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
+  {% if ntml %}
+  <div class="ids-ntml-head">
+    <div class="ids-ntml-head-title">
+      <h2 class="mb-1">vZDV IDS</h2>
+      {{ ids.status(updated_at, updated_z, warning) }}
+    </div>
+    <div class="ids-ntml-head-clock text-end">
+      {{ ids.clock() }}
+    </div>
+    {{ ntml_panel(ntml) }}
+    {{ filters(presets, presets_json) }}
+  </div>
+  {{ ids.warning_alert(warning) }}
+  {% else %}
+  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
+  {{ filters(presets, presets_json) }}
+  {% endif %}
   <div class="table-responsive">
     <table id="ids-airports-table" class="table table-sm table-striped table-hover sortable"{% if not rows %} hidden{% endif %}>
       <thead>

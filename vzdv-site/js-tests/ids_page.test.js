@@ -914,3 +914,89 @@ test("an airport without a procedure shows its runway estimate and weather, and 
     assert.throws(() => applySnapshot(page, estimateSnapshot(bad)), /Invalid IDS estimate/);
   }
 });
+
+// The NTML panel on the overview, when the feed is on.
+const NTML_FIELDS = {
+  "ntml-legs": ["status", "destination", "fixes", "restriction", "window", "pair"],
+  "ntml-configs": ["airport", "text", "time", "stale"],
+  "ntml-notes": ["time", "text"],
+};
+
+function ntmlFixture() {
+  const page = fixture();
+  for (const id of ["ids-ntml", "ids-ntml-last", "ids-ntml-read-as-notes"]) page.appendChild(new Element({ id }));
+  for (const [name, fields] of Object.entries(NTML_FIELDS)) addSection(page, name, fields);
+  return page;
+}
+
+function leg(key, changes = {}) {
+  return {
+    key, status: "active", status_label: "Active", destination: "PHX", fixes: "GUP", restriction: "30 MIT",
+    window: "0030-0400Z", pair: "ZAB:ZDV", raw: "20/2345 PHX via GUP 30 MIT 0030-0400 ZAB:ZDV", ...changes,
+  };
+}
+
+function ntml(changes = {}) {
+  return {
+    legs: [leg("mit:1:0:4:ZDV"), leg("mit:1:0:5:ZDV", { status: "upcoming", status_label: "Upcoming", destination: "ABQ" })],
+    configs: [{ key: "config:DEN", airport: "DEN", text: "VMC · ARR 16L", time: "0040Z", stale: false, raw: "21/0040 DEN VMC" }],
+    notes: [],
+    last_message: "Last message 0040Z (5 min ago)",
+    read_as_notes: "0 entries read as notes in 36 h",
+    ...changes,
+  };
+}
+
+test("the NTML panel's rows and lines follow the overview's data", () => {
+  const page = ntmlFixture();
+  applySnapshot(page, snapshot([airport()], { ntml: ntml() }));
+  const legs = page.querySelector("#ids-ntml-legs-rows");
+  assert.deepEqual(legs.children.map((row) => row.dataset.key), ["mit:1:0:4:ZDV", "mit:1:0:5:ZDV"]);
+  assert.equal(field(legs.children[0], "status").textContent, "Active");
+  assert.equal(field(legs.children[0], "status").className, "fw-semibold");
+  assert.equal(field(legs.children[1], "status").className, "text-muted");
+  assert.equal(field(legs.children[1], "destination").textContent, "ABQ");
+  assert.equal(legs.children[0].getAttribute("title"), "20/2345 PHX via GUP 30 MIT 0030-0400 ZAB:ZDV");
+  assert.equal(field(page.querySelector("#ids-ntml-configs-rows").children[0], "stale").hidden, true);
+  assert.equal(page.querySelector("#ids-ntml-notes-table").hidden, true);
+  assert.equal(page.querySelector("#ids-ntml-notes-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-ntml-last").textContent, "Last message 0040Z (5 min ago)");
+
+  // a refresh: the PHX leg is cancelled, ABQ becomes active, a note and a stale config arrive
+  const kept = legs.children[1];
+  applySnapshot(page, snapshot([airport()], {
+    ntml: ntml({
+      legs: [leg("mit:1:0:5:ZDV", { destination: "ABQ" })],
+      configs: [{ key: "config:DEN", airport: "DEN", text: "VMC · ARR 16L", time: "0040Z", stale: true, raw: "21/0040 DEN VMC" }],
+      notes: [{ key: "note:2:0:0:-", time: "0050Z", text: "DEN SNOW REMOVAL", raw: "21/0050 DEN SNOW REMOVAL" }],
+      last_message: "Last message 0050Z (just now)",
+    }),
+  }));
+  assert.deepEqual(legs.children, [kept]);
+  assert.equal(field(kept, "status").textContent, "Active");
+  assert.equal(field(kept, "status").className, "fw-semibold");
+  assert.equal(field(page.querySelector("#ids-ntml-configs-rows").children[0], "stale").hidden, false);
+  assert.equal(page.querySelector("#ids-ntml-notes-table").hidden, false);
+  assert.equal(field(page.querySelector("#ids-ntml-notes-rows").children[0], "text").textContent, "DEN SNOW REMOVAL");
+  assert.equal(page.querySelector("#ids-ntml-last").textContent, "Last message 0050Z (just now)");
+
+  // nothing for ZDV any more
+  applySnapshot(page, snapshot([airport()], { ntml: ntml({ legs: [] }) }));
+  assert.equal(legs.children.length, 0);
+  assert.equal(page.querySelector("#ids-ntml-legs-table").hidden, true);
+  assert.equal(page.querySelector("#ids-ntml-legs-empty").hidden, false);
+});
+
+test("an overview without the panel ignores NTML data, and bad NTML data is refused", () => {
+  const page = fixture();
+  applySnapshot(page, snapshot([airport()], { ntml: ntml() }));
+  applySnapshot(page, snapshot([airport()], { ntml: null }));
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 1);
+
+  const withPanel = ntmlFixture();
+  assert.throws(() => applySnapshot(withPanel, snapshot([airport()], { ntml: ntml({ last_message: 5 }) })), /NTML/);
+  assert.throws(() => applySnapshot(withPanel, snapshot([airport()], { ntml: ntml({ legs: [leg("a"), leg("a")] }) })), /row/);
+  assert.throws(() => applySnapshot(withPanel, snapshot([airport()], {
+    ntml: ntml({ configs: [{ key: "config:DEN", airport: "DEN", text: "", time: "", stale: "no", raw: "" }] }),
+  })), /row/);
+});

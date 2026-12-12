@@ -866,3 +866,5 @@ pub const MARK_NTML_MESSAGE_DELETED: &str =
     "UPDATE ntml_message SET deleted_at=$2 WHERE message_id=$1 AND deleted_at IS NULL";
 pub const GET_NTML_MESSAGES_SINCE: &str =
     "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";
+/// The newest message posted at or before a moment, deleted or not.
+pub const GET_LATEST_NTML_MESSAGE: &str = "SELECT * FROM ntml_message WHERE posted_at <= $1 ORDER BY posted_at DESC, message_id DESC LIMIT 1";
