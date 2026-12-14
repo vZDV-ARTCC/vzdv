@@ -686,6 +686,14 @@
         "SOUTH EAST": {
           "vmc": "SOUTH VMC",
           "imc": "SOUTH IMC"
+        },
+        "NORTH ALL": {
+          "vmc": "NORTH VMC",
+          "imc": "NORTH IMC"
+        },
+        "SOUTH ALL": {
+          "vmc": "SOUTH VMC",
+          "imc": "SOUTH IMC"
         }
       },
       "matchWhenWindLt": 11
