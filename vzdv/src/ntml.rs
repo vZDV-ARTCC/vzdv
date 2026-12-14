@@ -139,7 +139,8 @@ pub struct AirportConfig {
 /// Miles-in-trail: `ATL via KTRYN,HLRRY 10 MIT AS ONE VOLUME:VOLUME 2359-0400 ZTL:ZID`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Restriction {
-    /// The `CLT` of `CLT DEPS TO MCO via ...`: only departures from there.
+    /// The `CLT` of `CLT DEPS TO MCO via ...`: CLT departures only. A cancel
+    /// without an origin ends it too (the owner, 2026-12-13).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     pub scope: Scope,
@@ -196,6 +197,9 @@ pub struct Resume {
 
 /// Call for release: `DCA via SITTR CFR VOLUME:VOLUME 2359-0300 ZID:CLT`, or
 /// without fixes, `TPA DEPS TO MCO CFR VOLUME:VOLUME 0030-0300 TPA:F11`.
+///
+/// A `CANCEL MIT` does not lift it (the owner, 2026-12-13: "I don't believe
+/// it does"); see the test `cancel_mit_leaves_stops_and_calls_for_release`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Cfr {
     /// As in [`Restriction::origin`].
@@ -1880,7 +1884,10 @@ fn pair_covers(
             .any(|p| p == "ALL" || Some(p.as_str()) == provider)
 }
 
-/// A cancel without an origin covers every origin.
+/// A cancel without an origin covers every origin, so it also ends
+/// `CLT DEPS TO MCO via ...`, which is CLT departures only (the owner,
+/// 2026-12-13); a cancel with an origin covers that origin only. See the
+/// test `a_cancel_with_an_origin`.
 fn origin_covers(cancel: Option<&str>, leg: Option<&str>) -> bool {
     cancel.is_none() || cancel == leg
 }
@@ -4811,6 +4818,8 @@ mod tests {
         );
     }
 
+    /// `CLT DEPS TO MCO via ...` is CLT departures only, and a cancel without
+    /// an origin also ends it (the owner, 2026-12-13: "I would say so yeah").
     #[test]
     fn a_cancel_with_an_origin() {
         let restrictions = "MCO via ZJX66COMBINED 40 MIT 0030-0300 ZJX:CLT\nCLT DEPS TO MCO via ZJX66COMBINED 20 MIT 0030-0300 ZJX:CLT";
@@ -4852,6 +4861,8 @@ mod tests {
         );
     }
 
+    /// A `CANCEL MIT` does not lift a call for release (the owner,
+    /// 2026-12-13: "I don't believe it does").
     #[test]
     fn cancel_mit_leaves_stops_and_calls_for_release() {
         let posts = [
