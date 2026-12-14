@@ -170,6 +170,10 @@ pub struct Stop {
     pub origin: Option<String>,
     pub scope: Scope,
     pub fixes: Fixes,
+    /// What follows `RRTE`, as text. `MCO via MJKAL JAFAR3 STOP RRTE ZJAYX
+    /// GRNCH5`: stop sending aircraft through the JAFAR3 via the MJKAL
+    /// transition, and reroute them via ZJAYX to join the GRNCH5 (the owner,
+    /// 2026-12-13).
     pub reroute: Option<String>,
     pub tags: Vec<Tag>,
     pub window: Option<Window>,
@@ -255,9 +259,11 @@ pub enum Fixes {
     /// Every fix.
     All,
     /// Fixes as listed, separated by commas, slashes (`SNFLD/GTOUT`) or
-    /// spaces. A list separated by spaces alone (`DDANY CUUDA`, or a fix and
-    /// a STAR like `MJKAL JAFAR3`) may be a route segment rather than
-    /// alternatives; it is kept as a list.
+    /// spaces. A fix followed by a STAR with only spaces between them is one
+    /// route and one item, as written with one space: `MJKAL JAFAR3`, the
+    /// JAFAR3 via the MJKAL transition (the owner, 2026-12-13). Other lists
+    /// separated by spaces alone (`DDANY CUUDA`) may be a route segment
+    /// rather than alternatives; they are kept as separate items.
     List(Vec<String>),
 }
 
@@ -982,9 +988,48 @@ fn id_list(tokens: &[&str]) -> Vec<String> {
     split_ids(tokens, &[','])
 }
 
-/// Fixes, which can also be joined by `/`: `SNFLD/GTOUT`.
+/// Fixes, which can also be joined by `/`: `SNFLD/GTOUT`. A fix followed by
+/// a STAR with only spaces between them is one route, kept as one item with
+/// one space: `MJKAL JAFAR3` (the owner, 2026-12-13).
 fn fix_list(tokens: &[&str]) -> Vec<String> {
-    split_ids(tokens, &[',', '/'])
+    let mut fixes: Vec<String> = Vec::new();
+    // Whether the token before ended in a fix, with no separator after it.
+    let mut open = false;
+    for token in tokens {
+        for (n, piece) in token.split([',', '/']).enumerate() {
+            if piece.is_empty() {
+                continue;
+            }
+            let piece = piece.to_ascii_uppercase();
+            match fixes.last_mut() {
+                Some(fix)
+                    if n == 0
+                        && open
+                        && is_procedure(&piece)
+                        && !is_procedure(fix)
+                        && !fix.contains(' ') =>
+                {
+                    fix.push(' ');
+                    fix.push_str(&piece);
+                }
+                _ => fixes.push(piece),
+            }
+        }
+        open = !token.ends_with([',', '/']);
+    }
+    fixes
+}
+
+/// A STAR or other procedure: 3 to 5 letters, then one digit (`JAFAR3`).
+fn is_procedure(id: &str) -> bool {
+    match id.as_bytes() {
+        [letters @ .., digit] => {
+            (3..=5).contains(&letters.len())
+                && letters.iter().all(u8::is_ascii_alphabetic)
+                && digit.is_ascii_digit()
+        }
+        [] => false,
+    }
 }
 
 fn split_ids(tokens: &[&str], separators: &[char]) -> Vec<String> {
@@ -3880,7 +3925,7 @@ mod tests {
             "MCO via MJKAL JAFAR3 STOP RRTE ZJAYX GRNCH5 VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
         );
         let mjkal = stop(&entry);
-        assert_eq!(mjkal.fixes, list(&["MJKAL", "JAFAR3"]));
+        assert_eq!(mjkal.fixes, list(&["MJKAL JAFAR3"]));
         assert_eq!(mjkal.reroute.as_deref(), Some("ZJAYX GRNCH5"));
         assert_eq!(entry.facilities, pair("ZJX", &["ZTL"]));
 
@@ -3897,6 +3942,81 @@ mod tests {
         );
         assert_eq!(entry.facilities, pair("ZJX", &["ZHU"]));
         assert!(entry.warnings == [Warning::NoHeader]);
+    }
+
+    /// The owner, 2026-12-13: `MJKAL JAFAR3` is the JAFAR3 via the MJKAL
+    /// transition, one route.
+    #[test]
+    fn a_transition_and_its_star_are_one_route() {
+        for (raw, route) in [
+            (
+                "MCO via MJKAL JAFAR3 STOP RRTE ZJAYX GRNCH5 VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
+                "MJKAL JAFAR3",
+            ),
+            (
+                "MCO via BITTE JAFAR3 STOP RRTE ZJAYX GRNCH5 VOLUME:VOLUME EXCL:PROPS 0030-0300 ZJX:ZTL",
+                "BITTE JAFAR3",
+            ),
+        ] {
+            let entry = line_1212(raw);
+            let stop = stop(&entry);
+            assert_eq!(stop.fixes, list(&[route]), "{raw}");
+            // the reroute stays text
+            assert_eq!(stop.reroute.as_deref(), Some("ZJAYX GRNCH5"), "{raw}");
+            assert_eq!(entry.warnings, [Warning::NoHeader], "{raw}");
+        }
+        // on the board, both stops stay active with the route as one fix
+        let board_0145 = board(&posts_1212(), at("2026-12-12T01:45:00Z"));
+        let grnch5: Vec<(&Fixes, LegStatus)> = board_0145
+            .stops
+            .iter()
+            .filter(|leg| leg.reroute.as_deref() == Some("ZJAYX GRNCH5"))
+            .map(|leg| (&leg.fixes, leg.status))
+            .collect();
+        assert_eq!(
+            grnch5,
+            [
+                (&list(&["MJKAL JAFAR3"]), LegStatus::Active),
+                (&list(&["BITTE JAFAR3"]), LegStatus::Active),
+            ]
+        );
+
+        // plain fixes separated by spaces alone stay two items
+        let ddany = entries("1571627131614527509")
+            .into_iter()
+            .find(|entry| entry.raw.contains("FLL via DDANY CUUDA"))
+            .unwrap();
+        assert_eq!(restriction(&ddany).fixes, list(&["DDANY", "CUUDA"]));
+
+        // a comma or a slash before the STAR keeps two items; a STAR alone is one
+        for (content, fixes) in [
+            (
+                "21/0000 MCO via HONID, JAFAR3 20 MIT VOLUME:VOLUME 0030-0300 ZJX:ZTL",
+                &["HONID", "JAFAR3"][..],
+            ),
+            (
+                "21/0000 MCO via HONID,JAFAR3 20 MIT VOLUME:VOLUME 0030-0300 ZJX:ZTL",
+                &["HONID", "JAFAR3"],
+            ),
+            (
+                "21/0000 MCO via HONID/JAFAR3 20 MIT VOLUME:VOLUME 0030-0300 ZJX:ZTL",
+                &["HONID", "JAFAR3"],
+            ),
+            (
+                "21/0000 MCO via JAFAR3 20 MIT VOLUME:VOLUME 0030-0300 ZJX:ZTL",
+                &["JAFAR3"],
+            ),
+            (
+                "21/0000 MCO via MJKAL JAFAR3, BITTE JAFAR3 20 MIT VOLUME:VOLUME 0030-0300 ZJX:ZTL",
+                &["MJKAL JAFAR3", "BITTE JAFAR3"],
+            ),
+        ] {
+            let parsed = parse(content);
+            assert_eq!(parsed.entries.len(), 1, "{content}");
+            let entry = &parsed.entries[0];
+            assert_eq!(restriction(entry).fixes, list(fixes), "{content}");
+            assert!(entry.warnings.is_empty(), "{content}: {:?}", entry.warnings);
+        }
     }
 
     #[test]
