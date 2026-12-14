@@ -23,8 +23,9 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::SqliteStore;
 use vzdv::{
     ControllerRating,
-    config::{ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME},
+    config::{ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME, DEFAULT_RUNWAYS_FILE_NAME},
     general_setup,
+    runways::RunwayData,
     splits::SectorsConfig,
 };
 
@@ -52,6 +53,12 @@ struct Cli {
     /// [default: ids.json]
     #[arg(long)]
     ids_config: Option<PathBuf>,
+
+    /// Load the runway data, which the IDS estimates runways in use from
+    ///
+    /// [default: runways.json]
+    #[arg(long)]
+    runways: Option<PathBuf>,
 
     /// Enable debug logging
     #[arg(short, long)]
@@ -297,11 +304,25 @@ async fn main() {
         return;
     }
 
+    // without it the site still runs; the IDS says it has no runway data
+    debug!("Loading runway data");
+    let runways_path = cli
+        .runways
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_RUNWAYS_FILE_NAME));
+    let runways = match RunwayData::load_from_disk(&runways_path) {
+        Ok(data) => data.airports,
+        Err(e) => {
+            error!("Could not load runway data, so the IDS has none: {e}");
+            Default::default()
+        }
+    };
+
     debug!("Setting up app");
     let app_state = Arc::new(AppState {
         config,
         sectors_config,
         ids_config,
+        runways,
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),

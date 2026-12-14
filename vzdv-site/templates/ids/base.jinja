@@ -5,78 +5,165 @@
 
 {% block extra_head %}{{ ids.styles() }}{% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
-{% block container_class %}container-fluid px-xl-4{% endblock %}
+{% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
 {% macro airport_row(row) %}
-<tr data-key="{{ row.icao or '' }}">
-  <td class="text-nowrap">
+<tr data-key="{{ row.icao or '' }}" data-traffic="{{ 'true' if row.has_traffic else 'false' }}" data-towered="{{ 'true' if row.towered else 'false' }}">
+  <td class="text-nowrap ids-cell-wide">
     <strong><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
   </td>
-  <td>
+  <td class="text-nowrap" data-label="Departure Runways">
     <span data-field="dep_rwys"{% if not row.dep_rwys %} class="text-muted"{% endif %}>{{ row.dep_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.dep_source == "atis" else none, none, field="dep_source") }}
   </td>
-  <td>
+  <td class="text-nowrap" data-label="Arrival Runways">
     <span data-field="arr_rwys"{% if not row.arr_rwys %} class="text-muted"{% endif %}>{{ row.arr_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.arr_source == "atis" else none, none, field="arr_source") }}
   </td>
-  <td>
+  <td class="ids-cell-wide" data-label="Flow">
     <span data-field="split"{% if not row.is_split %} hidden{% endif %}>
       <span data-field="dep_name" class="text-muted">{% if row.is_split %}DEP: {{ row.dep_name or "—" }}{% endif %}</span>
-      <br>
       <span data-field="arr_name" class="text-muted">{% if row.is_split %}ARR: {{ row.arr_name or "—" }}{% endif %}</span>
     </span>
-    <span data-field="flow_name"{% if row.is_split %} hidden{% endif %}>{% if not row.is_split %}{{ row.dep_name or "—" }}{% endif %}</span>
+    <span data-field="flow_name"{% if row.estimate_note %} class="text-muted fst-italic"{% endif %}{% if row.is_split %} hidden{% endif %}>{% if not row.is_split %}{{ row.estimate_note or row.dep_name or "—" }}{% endif %}</span>
     <div data-field="suggestion" class="small fst-italic text-muted"{% if not row.suggestion %} hidden{% endif %}>{% if row.suggestion %}Suggested: {{ row.suggestion }}{% endif %}</div>
     <div data-field="issue" class="small text-warning"{% if not row.issue %} hidden{% endif %}>{{ row.issue or '' }}</div>
   </td>
-  <td><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
-  <td>{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
-  <td><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
-  <td><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
-  <td><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
+  <td class="text-nowrap" data-label="ATIS"><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
+  <td class="text-nowrap" data-label="Conditions">{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
+  <td class="text-nowrap" data-label="Wind"><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
+  <td class="text-nowrap" data-label="Altimeter"><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
+  <td class="ids-cell-wide" data-label="METAR"><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
 </tr>
+{% endmacro %}
+
+{% macro filters(presets, presets_json) %}
+  <div id="ids-filters" class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2 mb-2" data-presets="{{ presets_json or '{}' }}">
+    <div class="form-check form-switch mb-0">
+      <input class="form-check-input" type="checkbox" role="switch" id="ids-filter-traffic">
+      <label class="form-check-label" for="ids-filter-traffic">Show only airports with flight plans</label>
+    </div>
+    <select id="ids-filter-set" class="form-select form-select-sm w-auto" aria-label="Airports to list">
+      <option value="all">All airports</option>
+      <option value="towered">Towered only</option>
+      {% for preset in presets or [] %}
+      <option value="{{ preset }}">{{ preset }}</option>
+      {% endfor %}
+    </select>
+  </div>
+{% endmacro %}
+
+{# The NTML panel's rows; static/ids_page.js fills the same fields. #}
+{% macro ntml_leg(leg) %}
+<tr data-key="{{ leg.key or '' }}" title="{{ leg.raw or '' }}">
+  <td data-field="status" class="{{ 'text-muted' if leg.status == 'upcoming' else 'fw-semibold' }}">{{ leg.status_label or '' }}</td>
+  <td data-field="destination" class="fw-semibold text-nowrap">{{ leg.destination or '' }}</td>
+  <td>via <span data-field="fixes">{{ leg.fixes or '' }}</span></td>
+  <td data-field="restriction">{{ leg.restriction or '' }}</td>
+  <td data-field="window" class="text-nowrap">{{ leg.window or '' }}</td>
+  <td data-field="pair" class="text-nowrap">{{ leg.pair or '' }}</td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_config(config) %}
+<tr data-key="{{ config.key or '' }}" title="{{ config.raw or '' }}">
+  <td data-field="airport" class="fw-semibold">{{ config.airport or '' }}</td>
+  <td data-field="text">{{ config.text or '' }}</td>
+  <td class="text-nowrap"><span data-field="time">{{ config.time or '' }}</span> <span data-field="stale" class="text-warning"{% if not config.stale %} hidden{% endif %}>stale</span></td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_note(note) %}
+<tr data-key="{{ note.key or '' }}" title="{{ note.raw or '' }}">
+  <td data-field="time" class="text-nowrap">{{ note.time or '' }}</td>
+  <td data-field="text">{{ note.text or '' }}</td>
+</tr>
+{% endmacro %}
+
+{% macro ntml_list(name, items, row, empty) %}
+<table id="ids-ntml-{{ name }}-table" class="table table-sm mb-0"{% if not items %} hidden{% endif %}>
+  <tbody id="ids-ntml-{{ name }}-rows">
+    {% for item in items %}{{ row(item) }}{% endfor %}
+  </tbody>
+</table>
+<p id="ids-ntml-{{ name }}-empty" class="text-muted mb-0"{% if items %} hidden{% endif %}>{{ empty }}</p>
+<template id="ids-ntml-{{ name }}-template">{{ row({}) }}</template>
+{% endmacro %}
+
+{# ZDV's restrictions, the IDS airports' configs and recent notes from the NTML feed. #}
+{% macro ntml_panel(ntml) %}
+<section id="ids-ntml" class="border rounded px-2 py-1" aria-labelledby="ids-ntml-title">
+  <div class="d-flex flex-wrap justify-content-between align-items-baseline column-gap-3">
+    <h5 id="ids-ntml-title" class="fs-6 fw-semibold mb-0">NTML · ZDV</h5>
+    <div class="small text-muted">
+      <span id="ids-ntml-last">{{ ntml.last_message }}</span> ·
+      <span id="ids-ntml-read-as-notes">{{ ntml.read_as_notes }}</span> ·
+      <a href="/ids/ntml">Full log</a>
+    </div>
+  </div>
+  <div class="ids-ntml-body small">
+    <div class="ids-ntml-col">
+      {{ ntml_list("legs", ntml.legs, ntml_leg, "No active or upcoming entries for ZDV.") }}
+    </div>
+    <div class="ids-ntml-col">
+      {{ ntml_list("configs", ntml.configs, ntml_config, "No config for an IDS airport.") }}
+      {{ ntml_list("notes", ntml.notes, ntml_note, "No notes in the last 4 h.") }}
+    </div>
+  </div>
+</section>
 {% endmacro %}
 
 {% block body %}
 
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
-  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
-  <div class="row g-4">
-    <div class="col-12 col-xl-8 col-xxl-9">
-      <div class="table-responsive">
-        <table id="ids-airports-table" class="table table-striped table-hover sortable"{% if not rows %} hidden{% endif %}>
-          <thead>
-            <tr>
-              <th>Airport</th>
-              <th>Departure Runways</th>
-              <th>Arrival Runways</th>
-              <th>Flow</th>
-              <th>ATIS</th>
-              <th>Conditions</th>
-              <th>Wind</th>
-              <th>Altimeter</th>
-              <th>METAR</th>
-            </tr>
-          </thead>
-          <tbody id="ids-airports-rows">
-            {% for row in rows %}
-              {{ airport_row(row) }}
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
-      <template id="ids-airports-template">{{ airport_row({}) }}</template>
-      <p class="small text-muted">
-        {{ ids.source_badge("atis", none) }} runways are from an online ATIS; the rest are estimated from the wind or matched to another airport's flow.
-      </p>
+  {% if ntml %}
+  <div class="ids-ntml-head">
+    <div class="ids-ntml-head-title">
+      <h2 class="mb-1">vZDV IDS</h2>
+      {{ ids.status(updated_at, updated_z, warning) }}
     </div>
-    <div class="col-12 col-xl-4 col-xxl-3">
-      {{ ids.tools() }}
+    <div class="ids-ntml-head-clock text-end">
+      {{ ids.clock() }}
     </div>
+    {{ ntml_panel(ntml) }}
+    {{ filters(presets, presets_json) }}
   </div>
+  {{ ids.warning_alert(warning) }}
+  {% else %}
+  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
+  {{ filters(presets, presets_json) }}
+  {% endif %}
+  <div class="table-responsive">
+    <table id="ids-airports-table" class="table table-sm table-striped table-hover sortable"{% if not rows %} hidden{% endif %}>
+      <thead>
+        <tr>
+          <th>Airport</th>
+          <th>Departure Runways</th>
+          <th>Arrival Runways</th>
+          <th>Flow</th>
+          <th>ATIS</th>
+          <th>Conditions</th>
+          <th>Wind</th>
+          <th>Altimeter</th>
+          <th>METAR</th>
+        </tr>
+      </thead>
+      <tbody id="ids-airports-rows">
+        {% for row in rows %}
+          {{ airport_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
+  <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
+  <template id="ids-airports-template">{{ airport_row({}) }}</template>
+  <p class="small text-muted">
+    {{ ids.source_badge("atis", none) }} runways are from an online ATIS; the rest are estimated from the wind or matched to another airport's flow.
+    Airports without an IDS procedure are listed while a flight plan or prefile departs from or arrives at them, and for {{ traffic_linger_minutes or 30 }} minutes after; their runways are estimated from the wind, not an ATC assignment.
+  </p>
+  {{ ids.tools(layout="row") }}
 </div>
 
 <script src="/static/sorttable.js"></script>
