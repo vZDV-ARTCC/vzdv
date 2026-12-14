@@ -297,7 +297,9 @@ pub struct Tag {
 /// An `HHMM-HHMM` validity window, resolved to full times (see [`resolve_window`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Window {
-    /// As written, spaces collapsed: `0000-0300`, or `0000 - 0300`.
+    /// `HHMM-HHMM`, as written but without spaces around the dash:
+    /// `0000 - 0300` and `0030- 0300` are a small typo for `0000-0300` and
+    /// `0030-0300` (the owner, 2026-12-13). The entry's `raw` keeps them.
     pub text: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
@@ -1096,8 +1098,8 @@ enum Field {
 }
 
 /// An `HHMM-HHMM` window at `tokens[at]`, also written with spaces around
-/// the dash (`0000 - 0300`, `0030- 0300`): the text as written and the index
-/// after it.
+/// the dash (`0000 - 0300`, `0030- 0300`): the text as written (for
+/// warnings) and the index after it.
 fn window_at(tokens: &[&str], at: usize) -> Option<(String, usize)> {
     let text = |end: usize| {
         let words: Vec<&str> = tokens[at..end].iter().map(|t| core(t)).collect();
@@ -1359,12 +1361,8 @@ fn parse_fields(
                 if fields.window.is_some() {
                     warnings.push(Warning::ExtraWindow { text });
                 } else {
-                    // read without the spaces around the dash, kept as written
-                    fields.window =
-                        resolve_window(&text.replace(' ', ""), anchor).map(|window| Window {
-                            text: text.clone(),
-                            ..window
-                        });
+                    // read and kept without the spaces around the dash
+                    fields.window = resolve_window(&text.replace(' ', ""), anchor);
                     if fields.window.is_none() {
                         warnings.push(Warning::BadTime { text });
                     }
@@ -4180,24 +4178,26 @@ mod tests {
         );
     }
 
+    /// Spaces around the dash are a small typo (the owner, 2026-12-13): the
+    /// window reads and shows as `HHMM-HHMM`.
     #[test]
     fn window_with_spaces_around_the_dash() {
         for (raw, text, start, end) in [
             (
                 "06/0000   MSY via MCB 10 MIT EXCL:PROPS VOLUME:VOLUME 0000 - 0300 ZHU:ZME",
-                "0000 - 0300",
+                "0000-0300",
                 "2026-12-07T00:00:00Z",
                 "2026-12-07T03:00:00Z",
             ),
             (
                 "06/0023   MSY via LSU 15 MIT EXCL:PROPS VOLUME:VOLUME 0030- 0300 ZHU:ZFW",
-                "0030- 0300",
+                "0030-0300",
                 "2026-12-07T00:30:00Z",
                 "2026-12-07T03:00:00Z",
             ),
             (
                 "06/0130   MSY via SJI 15 MIT AS ONE EXCL:PROPS VOLUME:VOLUME 0130 - 0230 ZHU:ZTL",
-                "0130 - 0230",
+                "0130-0230",
                 "2026-12-07T01:30:00Z",
                 "2026-12-07T02:30:00Z",
             ),
@@ -4209,6 +4209,8 @@ mod tests {
                 (text, at(start), at(end)),
                 "{raw}"
             );
+            // the line itself keeps the spaces
+            assert_eq!(entry.raw, raw);
             assert!(entry.warnings.is_empty(), "{raw}");
         }
         // invented: `-` glued to the end, and a bad time as written
@@ -4221,7 +4223,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .text,
-            "0100 -0300"
+            "0100-0300"
         );
         assert_eq!(restriction(&message.entries[1]).window, None);
         assert_eq!(
