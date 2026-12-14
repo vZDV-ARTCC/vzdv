@@ -2,6 +2,7 @@
 
 use crate::{
     endpoints::{
+        ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
         ids_traffic::{AirportMatcher, Feed, FeedRead, TrafficState},
     },
@@ -409,11 +410,11 @@ struct AirportDetail {
     atis: Vec<AtisDetail>,
 }
 
-fn zulu(time: DateTime<Utc>) -> String {
+pub(super) fn zulu(time: DateTime<Utc>) -> String {
     time.format("%H%MZ").to_string()
 }
 
-fn age(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
+pub(super) fn age(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
     match (now - since).num_minutes().max(0) {
         0 => "just now".to_string(),
         minutes @ 1..=59 => format!("{minutes} min ago"),
@@ -842,6 +843,8 @@ struct IdsSnapshot {
     airports: HashMap<String, AirportDetail>,
     /// Every config airport without a procedure, listed or not.
     estimates: HashMap<String, EstimateDetail>,
+    /// The NTML panel and log; `None` when the feed is off.
+    ntml: Option<Arc<NtmlView>>,
 }
 
 fn build_snapshot(
@@ -920,6 +923,32 @@ fn build_snapshot(
         rows,
         airports,
         estimates,
+        ntml: None,
+    }
+}
+
+/// The NTML panel and log when the feed is on. If the stored messages can't
+/// be read, the last ones built are kept.
+async fn ntml_view(state: &AppState, now: DateTime<Utc>) -> Option<Arc<NtmlView>> {
+    state.config.discord.ntml_channel_id()?;
+    match ids_ntml::load(&state.db, now).await {
+        Ok((posts, latest)) => {
+            let facility = Facility::of(state);
+            let idents: Vec<String> = facility
+                .procedures
+                .0
+                .keys()
+                .cloned()
+                .chain(facility.without_procedure().map(|(ident, _)| ident))
+                .collect();
+            let idents: Vec<&str> = idents.iter().map(String::as_str).collect();
+            Some(Arc::new(ids_ntml::view(&posts, latest, &idents, now)))
+        }
+        Err(e) => {
+            error!("Could not read the NTML messages: {e}");
+            let latest = state.ids_cache.latest().await;
+            latest.and_then(|snapshot| snapshot.ntml.clone())
+        }
     }
 }
 
@@ -1001,14 +1030,16 @@ async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
         traffic.clone()
     };
     let atis = live_atis(atis, feed.as_ref().map(|feed| &feed.online_atis), now);
-    let snapshot = Arc::new(build_snapshot(
+    let mut snapshot = build_snapshot(
         &Facility::of(state),
         &weather,
         &atis,
         &traffic,
         warning,
         now,
-    ));
+    );
+    snapshot.ntml = ntml_view(state, now).await;
+    let snapshot = Arc::new(snapshot);
     *cache.current.write().await = Some(CachedSnapshot {
         inserted: Instant::now(),
         snapshot: snapshot.clone(),
@@ -1059,6 +1090,7 @@ async fn data_home(
         "updated_at": snapshot.updated_at,
         "warning": snapshot.warning,
         "rows": snapshot.rows,
+        "ntml": snapshot.ntml.as_ref().map(|view| &view.panel),
     }))
     .into_response())
 }
@@ -1180,6 +1212,31 @@ async fn page_home(
         user_info, flashed_messages, presets, presets_json,
         traffic_linger_minutes => state.config.ids.traffic_linger_minutes,
         rows => snapshot.rows,
+        ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
+        updated_at => snapshot.updated_at.to_rfc3339(),
+        updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
+        warning => snapshot.warning,
+    })?;
+    Ok(Html(rendered).into_response())
+}
+
+/// Show the full NTML log, or that the feed is off.
+async fn page_ntml(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+) -> Result<Response, AppError> {
+    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
+    if roster_access(&user_info).is_err() {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let snapshot = get_snapshot(&state).await?;
+    let template = state.templates.get_template("ids/ntml.jinja")?;
+    let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
+    let rendered = template.render(context! {
+        user_info, flashed_messages,
+        feed_on => snapshot.ntml.is_some(),
+        lines => snapshot.ntml.as_ref().map(|view| &view.log),
+        last_message => snapshot.ntml.as_ref().map(|view| &view.panel.last_message),
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
@@ -1192,6 +1249,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ids", get(page_home))
         .route("/ids/data", get(data_home))
+        .route("/ids/ntml", get(page_ntml))
         .route("/ids/{icao}", get(page_airport))
         .route("/ids/{icao}/data", get(data_airport))
         .route(
@@ -1808,6 +1866,163 @@ pub(crate) mod tests {
         assert!(html.contains("ids-atis-template"));
     }
 
+    /// A panel as `/ids/data` sends it, with one item in each list.
+    fn ntml_panel_json() -> serde_json::Value {
+        json!({
+            "legs": [{"key": "mit:1:0:0:ZDV", "status": "upcoming", "status_label": "Upcoming",
+                "destination": "PHX", "fixes": "GUP", "restriction": "30 MIT", "window": "0030-0400Z",
+                "pair": "ZAB:ZDV", "raw": "20/2345 PHX via GUP 30 MIT 0030-0400 ZAB:ZDV"}],
+            "configs": [{"key": "config:DEN", "airport": "DEN", "text": "VMC · ARR 16L", "time": "0040Z",
+                "stale": true, "raw": "21/0040 DEN VMC ARR:16L"}],
+            "notes": [{"key": "note:2:0:0:-", "time": "0035Z", "text": "<b>SNOW</b>", "raw": "21/0035 <b>SNOW</b>"}],
+            "last_message": "Last message 0040Z (5 min ago)",
+            "read_as_notes": "1 entry read as a note in 36 h",
+        })
+    }
+
+    /// Store one #ntml post, as `vzdv-bot` does.
+    async fn insert_ntml(state: &AppState, id: &str, content: &str, posted_at: DateTime<Utc>) {
+        sqlx::query(sql::INSERT_NTML_MESSAGE)
+            .bind(id)
+            .bind(None::<String>)
+            .bind(content)
+            .bind(posted_at)
+            .bind(None::<DateTime<Utc>>)
+            .execute(&state.db)
+            .await
+            .unwrap();
+    }
+
+    /// The feed off (the example config): no panel on `/ids`, none in its
+    /// data, and `/ids/ntml` says so. On: the panel from the stored posts.
+    #[tokio::test]
+    async fn ntml_panel_and_log_follow_the_feed_setting() {
+        let session = session();
+        session
+            .insert(SESSION_USER_INFO_KEY, user(true, true))
+            .await
+            .unwrap();
+        let state = state().await;
+        register_user(&state, true, "ZDV").await;
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(html.contains("id=\"ids-airports-table\""));
+        assert!(!html.contains("id=\"ids-ntml"));
+        let data = response_json(request(&state, &session, "/ids/data").await).await;
+        assert!(data["ntml"].is_null());
+        let response = request(&state, &session, "/ids/ntml").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = body_text(response).await;
+        assert!(html.contains("The NTML feed is off"));
+        assert!(!html.contains("id=\"ids-ntml-log\""));
+
+        let state =
+            state_where(|state| state.config.discord.ntml_channel = 1570618021616025730).await;
+        register_user(&state, true, "ZDV").await;
+        // nothing stored yet
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(html.contains("id=\"ids-ntml\""));
+        assert!(html.contains("No active or upcoming entries for ZDV."));
+        assert!(html.contains("No message received yet"));
+        let html = body_text(request(&state, &session, "/ids/ntml").await).await;
+        assert!(html.contains("No message in the last 36 hours."));
+        // a restriction without a window is in effect from its post
+        let posted = Utc::now() - TimeDelta::minutes(5);
+        let line = format!("{} DEN via LANDR 20 MIT ZDV:ZKC", posted.format("%d/%H%M"));
+        insert_ntml(&state, "1", &format!("```{line}```"), posted).await;
+        // the template escapes the header's slash
+        let line = line.replace('/', "&#x2f;");
+        insert_ntml(&state, "2", "[Original Message Deleted]", posted).await;
+        sqlx::query(sql::MARK_NTML_MESSAGE_DELETED)
+            .bind("2")
+            .bind(posted)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        expire(&state).await;
+        let data = response_json(request(&state, &session, "/ids/data").await).await;
+        let legs = data["ntml"]["legs"].as_array().unwrap();
+        assert_eq!(legs.len(), 1);
+        assert_eq!(legs[0]["status"], "active");
+        assert_eq!(legs[0]["pair"], "ZDV:ZKC");
+        assert_eq!(legs[0]["window"], "No window");
+        assert_eq!(
+            data["ntml"]["last_message"],
+            format!("Last message {} (5 min ago)", posted.format("%H%MZ"))
+        );
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(html.contains("<td data-field=\"restriction\">20 MIT</td>"));
+        assert!(html.contains("id=\"ids-ntml-legs-empty\" class=\"text-muted mb-0\" hidden"));
+        let html = body_text(request(&state, &session, "/ids/ntml").await).await;
+        assert!(html.contains(&line));
+        assert!(html.contains("Message deleted"));
+        assert!(!html.contains("The NTML feed is off"));
+    }
+
+    /// `/ids/ntml` answers a visitor who may not see `/ids` the way `/ids` does.
+    #[tokio::test]
+    async fn ntml_log_has_the_overviews_access() {
+        let state = state_where(|state| state.config.discord.ntml_channel = 1).await;
+        register_user(&state, false, "ZDV").await;
+        for logged_in in [false, true] {
+            let session = session();
+            if logged_in {
+                // on the roster in the session, but not in the database
+                session
+                    .insert(SESSION_USER_INFO_KEY, user(true, true))
+                    .await
+                    .unwrap();
+            }
+            let overview = request(&state, &session, "/ids").await;
+            let log = request(&state, &session, "/ids/ntml").await;
+            assert_eq!(log.status(), overview.status());
+            assert_eq!(log.status(), StatusCode::SEE_OTHER);
+            assert_eq!(log.headers()["location"], overview.headers()["location"]);
+            assert_eq!(body_text(log).await, body_text(overview).await);
+        }
+    }
+
+    /// The log shows a kind the template doesn't name by its name and raw
+    /// line, a deleted post as one line, and escapes what the channel says.
+    #[tokio::test]
+    async fn ntml_log_template_shows_every_line() {
+        let state = state().await;
+        let template = state.templates.get_template("ids/ntml.jinja").unwrap();
+        let line = |kind: &str, raw: &str, deleted: bool| {
+            json!({"time": "21/0040Z", "deleted": deleted, "kind": kind, "raw": raw,
+                "status": "", "warnings": ["no facility pair"]})
+        };
+        let lines = vec![
+            line("", "", true),
+            line("delay", "21/0040 DEN DELAYS 45 MIN ZDV:ZKC", false),
+            line("note", "21/0035 <script>alert(1)</script>", false),
+            line(
+                "restriction",
+                "21/0030 PHX via GUP 30 MIT 0030-0400 ZAB:ZDV",
+                false,
+            ),
+        ];
+        let html = template
+            .render(context! { feed_on => true, lines, last_message => "Last message 0040Z (5 min ago)", updated_at => "" })
+            .unwrap();
+        assert!(html.contains("Message deleted"));
+        assert!(html.contains("<td>delay</td>"));
+        assert!(html.contains("21&#x2f;0040 DEN DELAYS 45 MIN ZDV:ZKC"));
+        assert!(html.contains("<td>Restriction</td>"));
+        assert!(html.contains("no facility pair"));
+        assert!(!html.contains("<script>alert"));
+        assert!(html.contains("&lt;script&gt;"));
+        // and the panel escapes too
+        let html = state
+            .templates
+            .get_template("ids/base.jinja")
+            .unwrap()
+            .render(context! { rows => Vec::<IdsRow>::new(), updated_at => "", ntml => ntml_panel_json() })
+            .unwrap();
+        assert!(!html.contains("<b>SNOW"));
+        assert!(html.contains("&lt;b&gt;SNOW&lt;&#x2f;b&gt;"));
+        assert!(html.contains("<a href=\"/ids/ntml\">Full log</a>"));
+    }
+
     /// Every element static/ids_page.js and ids_tools.js use exists in the rendered pages.
     #[tokio::test]
     async fn templates_have_every_element_the_script_updates() {
@@ -1919,6 +2134,51 @@ pub(crate) mod tests {
         has(&overview, "id", &common);
         has(&overview, "id", &overview_ids);
         has(&overview, "data-field", &overview_fields);
+        // the NTML panel, when the feed is on
+        let ntml_ids = [
+            "ids-ntml",
+            "ids-ntml-last",
+            "ids-ntml-read-as-notes",
+            "ids-ntml-legs-table",
+            "ids-ntml-legs-rows",
+            "ids-ntml-legs-empty",
+            "ids-ntml-legs-template",
+            "ids-ntml-configs-table",
+            "ids-ntml-configs-rows",
+            "ids-ntml-configs-empty",
+            "ids-ntml-configs-template",
+            "ids-ntml-notes-table",
+            "ids-ntml-notes-rows",
+            "ids-ntml-notes-empty",
+            "ids-ntml-notes-template",
+        ];
+        let ntml_fields = [
+            "status",
+            "destination",
+            "fixes",
+            "restriction",
+            "window",
+            "pair",
+            "airport",
+            "text",
+            "time",
+            "stale",
+        ];
+        for id in ntml_ids {
+            assert!(
+                !overview.contains(&format!("id=\"{id}\"")),
+                "unexpected {id}"
+            );
+        }
+        let panel = ntml_panel_json();
+        let with_panel = render(
+            "ids/base.jinja",
+            context! { rows => snapshot.rows.clone(), updated_at => "", ntml => panel },
+        );
+        has(&with_panel, "id", &common);
+        has(&with_panel, "id", &overview_ids);
+        has(&with_panel, "id", &ntml_ids);
+        has(&with_panel, "data-field", &ntml_fields);
         // KDEN as configured (no arrival gates yet), KDEN with the gate table, and KAPA
         let mut with_arr_gates = snapshot.airports["KDEN"].clone();
         with_arr_gates.show_arr_gates = true;
