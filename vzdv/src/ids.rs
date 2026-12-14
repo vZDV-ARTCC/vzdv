@@ -1314,4 +1314,107 @@ mod tests {
             assert_eq!(sorted_rwy_names(&dep.rwys), rwys, "{metar}");
         }
     }
+
+    /// What KAPA and KCFO do in each KDEN departure flow (decided 2026-12-13).
+    /// `Some((vmc, imc))`: follow KDEN to that flow. `None`: stay on the
+    /// airport's own weather rule, the stated fallback. Both airports have
+    /// the same flow names, so one table serves both.
+    const KDEN_FLOW_TABLE: [(&str, Option<(&str, &str)>); 13] = [
+        ("NORTH CALM", Some(("NORTH VMC", "NORTH IMC"))),
+        ("NORTH EAST", Some(("NORTH VMC", "NORTH IMC"))),
+        ("NORTH WEST", Some(("NORTH VMC", "NORTH IMC"))),
+        ("NORTH ALL", Some(("NORTH VMC", "NORTH IMC"))),
+        ("SOUTH CALM", Some(("SOUTH VMC", "SOUTH IMC"))),
+        ("SOUTH EAST", Some(("SOUTH VMC", "SOUTH IMC"))),
+        ("SOUTH WEST (VMC)", Some(("SOUTH VMC", "SOUTH IMC"))),
+        ("SOUTH WEST (IMC)", Some(("SOUTH VMC", "SOUTH IMC"))),
+        ("SOUTH ALL", Some(("SOUTH VMC", "SOUTH IMC"))),
+        ("EAST ALL", None),
+        ("WEST ALL", None),
+        ("HONEY BADGER (ARR)", None),
+        ("HONEY BADGER (DEP)", None),
+    ];
+
+    /// Every KDEN departure flow in `ids.json` has a row in `KDEN_FLOW_TABLE`,
+    /// and KAPA and KCFO each do what the row says. The wind (300 at 5 kt) is
+    /// light enough to follow KDEN, and their own rules give NORTH, so a
+    /// fallback is told from a followed flow by its source.
+    #[test]
+    fn kapa_and_kcfo_follow_the_table_in_every_kden_flow() {
+        let config = load_config();
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is not a split airport");
+        };
+        let mut in_config: Vec<&str> = kden.dep_flows.keys().map(String::as_str).collect();
+        in_config.sort_unstable();
+        let mut in_table: Vec<&str> = KDEN_FLOW_TABLE.iter().map(|(flow, _)| *flow).collect();
+        in_table.sort_unstable();
+        assert_eq!(
+            in_config, in_table,
+            "a KDEN departure flow is missing from KDEN_FLOW_TABLE"
+        );
+
+        for icao in ["KAPA", "KCFO"] {
+            for (kden_flow, row) in KDEN_FLOW_TABLE {
+                let current = reference_flow("KDEN", kden_flow);
+                for (is_imc, weather) in [
+                    (false, metar_with_wind(icao, "30005KT")),
+                    (true, ifr_metar_with_wind(icao, "30005KT")),
+                ] {
+                    let flow = config.0[icao].resolve(icao, Some(&weather), &[], &current);
+                    let (expected, source) = match row {
+                        Some((vmc, imc)) => (if is_imc { imc } else { vmc }, FlowSource::Matched),
+                        None => (
+                            if is_imc { "NORTH IMC" } else { "NORTH VMC" },
+                            FlowSource::Weather,
+                        ),
+                    };
+                    let at = format!("{icao}, KDEN {kden_flow}, {}", weather.raw);
+                    assert_eq!(flow.dep_name(), Some(expected), "{at}");
+                    assert_eq!(flow.arr_name(), Some(expected), "{at}");
+                    assert_eq!(flow.dep.unwrap().source, source, "{at}");
+                    assert!(flow.issues.is_empty(), "{at}");
+                }
+            }
+        }
+    }
+
+    /// With KDEN on SOUTH ALL, KAPA follows it south in a light north-west
+    /// wind instead of staying on its own rule (NORTH).
+    #[test]
+    fn kapa_follows_kden_south_all() {
+        let config = load_config();
+        let kden = reference_flow("KDEN", "SOUTH ALL");
+        for (weather, expected) in [
+            (metar_with_wind("KAPA", "30005KT"), "SOUTH VMC"),
+            (ifr_metar_with_wind("KAPA", "30005KT"), "SOUTH IMC"),
+        ] {
+            let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
+            assert_eq!(flow.dep_name(), Some(expected), "{}", weather.raw);
+            assert_eq!(
+                flow.dep.unwrap().source,
+                FlowSource::Matched,
+                "{}",
+                weather.raw
+            );
+        }
+    }
+
+    /// APA SOP 4.3.1: KAPA uses DEN's flow unless the wind favors another flow
+    /// and is greater than 10 kt, the gust counting when there is one.
+    #[test]
+    fn kapa_follows_kden_up_to_10_kt_with_gusts() {
+        let config = load_config();
+        let kden = reference_flow("KDEN", "SOUTH ALL");
+        for (wind, expected, source) in [
+            ("30010KT", "SOUTH VMC", FlowSource::Matched),
+            ("30011KT", "NORTH VMC", FlowSource::Weather),
+            ("30008G11KT", "NORTH VMC", FlowSource::Weather),
+        ] {
+            let weather = metar_with_wind("KAPA", wind);
+            let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
+            assert_eq!(flow.dep_name(), Some(expected), "{wind}");
+            assert_eq!(flow.dep.unwrap().source, source, "{wind}");
+        }
+    }
 }
