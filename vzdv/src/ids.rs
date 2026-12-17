@@ -241,11 +241,23 @@ pub struct DepCorridor {
     pub gates: Vec<String>,
 }
 
+/// An arrival gate, named for the direction arrivals come from (`NE`, `SE`, ...).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArrGate {
+    /// The STARs that come in through this gate.
+    pub stars: Vec<String>,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplitProcedure {
     pub dep_corridors: HashMap<String, DepCorridor>,
     pub dep_flows: HashMap<String, SplitFlow>,
+    /// The gates an arrival flow can assign to its runways. Optional: an airport
+    /// whose arrival flows have no gates leaves it out.
+    #[serde(default)]
+    pub arr_gates: HashMap<String, ArrGate>,
     pub arr_flows: HashMap<String, SplitFlow>,
     pub rules: Vec<SplitFlowRule>,
 }

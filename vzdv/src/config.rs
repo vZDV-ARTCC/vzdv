@@ -1,7 +1,11 @@
 use anyhow::{Result, bail};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use crate::ids::AirportProcedure;
 
@@ -345,6 +349,22 @@ impl ConfigIDS {
                             )
                         }
                     }
+                    // Check that every arrival flow only uses defined gates, each on one runway
+                    for (flow_name, flow) in &proc.arr_flows {
+                        let mut seen = HashSet::new();
+                        for gate in flow.rwys.values().flatten() {
+                            if !proc.arr_gates.contains_key(gate) {
+                                bail!(
+                                    "Arr flow '{flow_name}' in {icao} uses gate '{gate}' not present in arrGates"
+                                )
+                            }
+                            if !seen.insert(gate) {
+                                bail!(
+                                    "Arr flow '{flow_name}' in {icao} assigns gate '{gate}' to more than one runway"
+                                )
+                            }
+                        }
+                    }
                     // Check that every rule references valid dep and arr flows
                     for rule in &proc.rules {
                         if !proc.dep_flows.contains_key(&rule.use_dep_flow) {
@@ -421,6 +441,32 @@ mod tests {
         }));
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("corridor 'E'"), "{err}");
+    }
+
+    #[test]
+    fn rejects_unknown_or_repeated_arrival_gate() {
+        let validate = |rwys: serde_json::Value| {
+            config(serde_json::json!({
+                "KDEN": {
+                    "type": "split",
+                    "depCorridors": {},
+                    "depFlows": {},
+                    "arrGates": { "NE": { "stars": ["LAWGR"] }, "SE": { "stars": ["CLASH"] } },
+                    "arrFlows": { "EAST": { "rwys": rwys } },
+                    "rules": []
+                }
+            }))
+            .validate()
+        };
+        assert!(validate(serde_json::json!({ "7": ["SE"], "8": ["NE"] })).is_ok());
+        let err = validate(serde_json::json!({ "7": ["SW"], "8": ["NE"] }))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("gate 'SW'"), "{err}");
+        let err = validate(serde_json::json!({ "7": ["NE"], "8": ["NE"] }))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("gate 'NE' to more than one runway"), "{err}");
     }
 
     #[test]
