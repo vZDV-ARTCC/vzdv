@@ -20,7 +20,7 @@
 {% endmacro %}
 
 {% macro arrival_row(row) %}
-<tr data-key="{{ row.gate or '' }}">
+<tr data-key="{{ row.key or '' }}">
   <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
   <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
   <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>

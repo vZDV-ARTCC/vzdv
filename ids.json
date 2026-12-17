@@ -305,30 +305,30 @@
     "arrFlows": {
       "SOUTH CALM": {
         "rwys": {
-          "16L": [],
-          "16R": [],
-          "17R": []
+          "16L": ["LONGZ", "RAMMS", "TOMSN"],
+          "16R": ["SW"],
+          "17R": ["NE", "SE", "FLATI", "RAMMS", "TOMSN"]
         }
       },
       "NORTH CALM": {
         "rwys": {
-          "34R": [],
-          "35L": [],
-          "35R": []
+          "34R": ["NW"],
+          "35L": ["SSKII", "LARKS", "POWDR"],
+          "35R": ["NE", "SE", "TBARR", "LARKS", "POWDR"]
         }
       },
       "SOUTH IMC": {
         "rwys": {
-          "16R": [],
-          "17L": [],
-          "17R": []
+          "16R": ["SW", "LONGZ", "RAMMS", "TOMSN"],
+          "17L": ["SE", "LAWGR", "LANDR"],
+          "17R": ["AALLE", "LANDR", "FLATI", "RAMMS", "TOMSN"]
         }
       },
       "NORTH IMC": {
         "rwys": {
-          "34R": [],
-          "35L": [],
-          "35R": []
+          "34R": ["NW"],
+          "35L": ["NIIXX", "DANDD", "QUAIL", "TBARR", "LARKS", "POWDR"],
+          "35R": ["NE", "CLASH", "DANDD", "QUAIL", "SSKII", "LARKS", "POWDR"]
         }
       },
       "SOUTH EAST": {
@@ -366,16 +366,16 @@
       },
       "SOUTH ALL (VMC)": {
         "rwys": {
-          "16L": [],
-          "16R": [],
-          "17R": []
+          "16L": ["LONGZ", "RAMMS", "TOMSN"],
+          "16R": ["SW"],
+          "17R": ["NE", "SE", "FLATI", "RAMMS", "TOMSN"]
         }
       },
       "NORTH ALL (VMC)": {
         "rwys": {
-          "34R": [],
-          "35L": [],
-          "35R": []
+          "34R": ["NW"],
+          "35L": ["SSKII", "LARKS", "POWDR"],
+          "35R": ["NE", "SE", "TBARR", "LARKS", "POWDR"]
         }
       },
       "EAST ALL": {

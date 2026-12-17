@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
     aviation::{AirportWeather, WeatherConditions, is_variable_wind},
@@ -71,7 +71,7 @@ pub enum FlowSource {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowSide {
     pub name: String,
-    /// Runway → departure corridors or arrival gates (empty lists for combined airports).
+    /// Runway → departure corridors or arrival gates and STARs (empty lists for combined airports).
     pub rwys: HashMap<String, Vec<String>>,
     pub source: FlowSource,
 }
@@ -249,13 +249,78 @@ pub struct ArrGate {
     pub stars: Vec<String>,
 }
 
+/// What an entry of an arrival flow's runway list names: a gate, which brings all
+/// of its STARs to that runway, or a single STAR of a gate. Returns the gate and the
+/// STARs the entry brings, or `None` when it names neither.
+pub fn arr_entry<'a>(
+    arr_gates: &'a HashMap<String, ArrGate>,
+    entry: &str,
+) -> Option<(&'a str, Vec<&'a str>)> {
+    if let Some((gate, info)) = arr_gates.get_key_value(entry) {
+        return Some((
+            gate.as_str(),
+            info.stars.iter().map(String::as_str).collect(),
+        ));
+    }
+    arr_gates.iter().find_map(|(gate, info)| {
+        let star = info.stars.iter().find(|star| *star == entry)?;
+        Some((gate.as_str(), vec![star.as_str()]))
+    })
+}
+
+/// One row of an arrival flow's gate table: a gate, a runway its arrivals land on,
+/// and those of its STARs that land there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrLanding {
+    pub gate: String,
+    pub rwy: String,
+    /// In the gate's order.
+    pub stars: Vec<String>,
+}
+
+/// The rows of an arrival flow's gate table, sorted by gate, then runway. A gate whose
+/// STARs land on different runways has a row for each of them. Entries that name
+/// neither a gate nor a STAR are skipped; the config check refuses them.
+pub fn arrival_landings(
+    rwys: &HashMap<String, Vec<String>>,
+    arr_gates: &HashMap<String, ArrGate>,
+) -> Vec<ArrLanding> {
+    let mut landings: BTreeMap<(&str, &str), HashSet<&str>> = BTreeMap::new();
+    for (rwy, entries) in rwys {
+        for (gate, stars) in entries
+            .iter()
+            .filter_map(|entry| arr_entry(arr_gates, entry))
+        {
+            landings
+                .entry((gate, rwy.as_str()))
+                .or_default()
+                .extend(stars);
+        }
+    }
+    landings
+        .into_iter()
+        .map(|((gate, rwy), landing)| ArrLanding {
+            gate: gate.to_string(),
+            rwy: rwy.to_string(),
+            stars: arr_gates[gate]
+                .stars
+                .iter()
+                .filter(|star| landing.contains(star.as_str()))
+                .cloned()
+                .collect(),
+        })
+        .collect()
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplitProcedure {
     pub dep_corridors: HashMap<String, DepCorridor>,
     pub dep_flows: HashMap<String, SplitFlow>,
-    /// The gates an arrival flow can assign to its runways. Optional: an airport
-    /// whose arrival flows have no gates leaves it out.
+    /// The gates an arrival flow can assign to its runways, with their STARs. An
+    /// arrival flow's runway lists name gates (all their STARs) or single STARs
+    /// (see [`arrival_landings`]). Optional: an airport whose arrival flows have no
+    /// gates leaves it out.
     #[serde(default)]
     pub arr_gates: HashMap<String, ArrGate>,
     pub arr_flows: HashMap<String, SplitFlow>,
@@ -332,7 +397,7 @@ fn find_atis<'a>(atis: &'a [Atis], icao: &str, atis_type: AtisType) -> Option<&'
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplitFlow {
-    /// Runway → departure corridors (or arrival gates) assigned to it.
+    /// Runway → departure corridors (or arrival gates and STARs) assigned to it.
     pub rwys: HashMap<String, Vec<String>>,
 }
 
@@ -563,6 +628,41 @@ mod tests {
     fn load_config() -> ConfigIDS {
         let file_s = fs::read_to_string("../ids.json").unwrap();
         serde_json::from_str(&file_s).unwrap()
+    }
+
+    /// A runway list names whole gates or single STARs; a gate whose STARs land on
+    /// different runways gets a row for each, its STARs in the gate's order.
+    #[test]
+    fn arrival_landings_split_a_gate_by_the_runways_of_its_stars() {
+        let gates: HashMap<String, ArrGate> = serde_json::from_value(serde_json::json!({
+            "NE": { "stars": ["AALLE", "LAWGR", "LANDR"] },
+            "SW": { "stars": ["SSKII", "TBARR", "LARKS"] },
+        }))
+        .unwrap();
+        let rwys: HashMap<String, Vec<String>> = serde_json::from_value(serde_json::json!({
+            "35L": ["TBARR", "LARKS"],
+            "35R": ["NE", "LARKS", "SSKII", "BOGUS"],
+        }))
+        .unwrap();
+        let row = |gate: &str, rwy: &str, stars: &[&str]| ArrLanding {
+            gate: gate.into(),
+            rwy: rwy.into(),
+            stars: stars.iter().map(|star| star.to_string()).collect(),
+        };
+        assert_eq!(
+            arrival_landings(&rwys, &gates),
+            [
+                row("NE", "35R", &["AALLE", "LAWGR", "LANDR"]),
+                row("SW", "35L", &["TBARR", "LARKS"]),
+                row("SW", "35R", &["SSKII", "LARKS"]),
+            ]
+        );
+        assert_eq!(
+            arr_entry(&gates, "SW").unwrap().1,
+            ["SSKII", "TBARR", "LARKS"]
+        );
+        assert_eq!(arr_entry(&gates, "LAWGR"), Some(("NE", vec!["LAWGR"])));
+        assert_eq!(arr_entry(&gates, "BOGUS"), None);
     }
 
     fn weather(name: &str, conditions: WeatherConditions, wind: (u16, u8, u8)) -> AirportWeather {

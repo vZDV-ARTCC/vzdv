@@ -38,7 +38,10 @@ use vzdv::{
     GENERAL_HTTP_CLIENT,
     aviation::{AirportWeather, MetarPart, highlight_metar, is_variable_wind},
     config::{Airport, ConfigIDS, VatisJwtMode},
-    ids::{AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow},
+    ids::{
+        AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow,
+        arrival_landings,
+    },
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
     sql::{self, Atis},
 };
@@ -363,14 +366,18 @@ struct DepRow {
     gates: Vec<String>,
 }
 
-/// A single row in the arrival-gate table: one gate of the current arrival flow.
+/// A single row in the arrival-gate table: a gate of the current arrival flow and a
+/// runway its arrivals land on. A gate whose STARs land on different runways has a
+/// row for each.
 #[derive(Debug, Clone, Serialize)]
 struct ArrRow {
+    /// Gate and runway, like `SW 35L`: unique in the table.
+    key: String,
     /// The direction arrivals come in from (`NE`, `SE`, ...).
     gate: String,
-    /// Runway this gate's arrivals land on.
+    /// Runway these arrivals land on.
     rwy: String,
-    /// The STARs that come in through this gate.
+    /// The gate's STARs that land on this runway.
     stars: Vec<String>,
 }
 
@@ -404,8 +411,8 @@ struct AirportDetail {
     suggestion_differs: bool,
     issue: Option<String>,
     dep_rows: Vec<DepRow>,
-    /// The gates of the current arrival flow. Empty when `ids.json` gives the
-    /// flow no gates; the page then hides the arrival-gate table.
+    /// The gates of the current arrival flow, a row per gate and runway. Empty
+    /// when `ids.json` gives the flow no gates; the page then hides the table.
     arr_rows: Vec<ArrRow>,
     atis: Vec<AtisDetail>,
 }
@@ -473,21 +480,18 @@ fn build_dep_rows(side: &FlowSide, dep_corridors: &HashMap<String, DepCorridor>)
     rows
 }
 
-/// Build the arrival rows: one for each gate the flow assigns to a runway, with
-/// the gate's STARs from the airport's `arr_gates` (validated when the config
+/// Build the arrival rows: one for each gate and runway the flow lands its STARs on,
+/// with those STARs, from the airport's `arr_gates` (validated when the config
 /// loads). A flow without gates has no rows.
 fn build_arr_rows(side: &FlowSide, arr_gates: &HashMap<String, ArrGate>) -> Vec<ArrRow> {
-    side.rwys
-        .iter()
-        .flat_map(|(rwy, gates)| gates.iter().map(move |gate| (rwy, gate)))
-        .filter_map(|(rwy, gate)| {
-            Some(ArrRow {
-                gate: gate.clone(),
-                rwy: rwy.clone(),
-                stars: arr_gates.get(gate)?.stars.clone(),
-            })
+    arrival_landings(&side.rwys, arr_gates)
+        .into_iter()
+        .map(|landing| ArrRow {
+            key: format!("{} {}", landing.gate, landing.rwy),
+            gate: landing.gate,
+            rwy: landing.rwy,
+            stars: landing.stars,
         })
-        .sorted_by(|a, b| a.gate.cmp(&b.gate).then_with(|| a.rwy.cmp(&b.rwy)))
         .collect()
 }
 
@@ -2229,9 +2233,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// KDEN's arrival-gate table has a row for each gate of the arrival flow in use, with
-    /// the runway it lands on and its STARs. For a flow without gates in `ids.json`, the
-    /// table is hidden with its heading; the arrival runways at the top of the page stay.
+    /// KDEN's arrival-gate table has a row for each gate of the arrival flow in use and
+    /// each runway its STARs land on, with those STARs. For a flow without gates in
+    /// `ids.json`, the table is hidden with its heading; the arrival runways at the top
+    /// of the page stay.
     #[tokio::test]
     async fn kden_arrival_gate_table_shows_the_gates_of_the_arrival_flow_in_use() {
         let state = state().await;
@@ -2255,68 +2260,94 @@ pub(crate) mod tests {
             };
             build_arr_rows(&side, &kden.arr_gates)
         };
+        let arr_body = |html: &str| {
+            let tbody = &html[html.find("<tbody id=\"ids-arr-rows\">").unwrap()..];
+            tbody[..tbody.find("</tbody>").unwrap()].to_string()
+        };
 
         // every configured arrival flow, as if an arrival ATIS selected it
-        let mut with_gates = Vec::new();
+        let mut without_gates = Vec::new();
         for (name, flow) in kden.arr_flows.iter().sorted_by_key(|(name, _)| *name) {
             let rows = flow_rows(name);
-            assert_eq!(rows.len(), flow.rwys.values().flatten().count(), "{name}");
             let mut detail = snapshot.airports["KDEN"].clone();
             detail.arr_rows = rows.clone();
             let html = render(detail);
             if rows.is_empty() {
                 assert!(tag(&html, "ids-arr-section").contains("hidden"), "{name}");
+                without_gates.push(name.as_str());
                 continue;
             }
-            with_gates.push(name.as_str());
             assert!(!tag(&html, "ids-arr-section").contains("hidden"), "{name}");
             assert!(!tag(&html, "ids-arr-table").contains("hidden"), "{name}");
-            let gates: Vec<_> = rows.iter().map(|row| row.gate.as_str()).collect();
+            let gates: Vec<_> = rows.iter().map(|row| row.gate.as_str()).dedup().collect();
             assert_eq!(gates, ["NE", "NW", "SE", "SW"], "{name}");
-            let tbody = &html[html.find("<tbody id=\"ids-arr-rows\">").unwrap()..];
-            let tbody = &tbody[..tbody.find("</tbody>").unwrap()];
+            assert!(rows.iter().map(|row| &row.key).all_unique(), "{name}");
+            let tbody = arr_body(&html);
             assert_eq!(tbody.matches("<tr data-key=").count(), rows.len(), "{name}");
             for row in &rows {
+                assert_eq!(row.key, format!("{} {}", row.gate, row.rwy), "{name}");
+                assert!(flow.rwys.contains_key(&row.rwy), "{name}: {}", row.key);
+                assert!(!row.stars.is_empty(), "{name}: {}", row.key);
+                let gate_stars = &kden.arr_gates[&row.gate].stars;
                 assert!(
-                    flow.rwys[&row.rwy].contains(&row.gate),
+                    row.stars.iter().all(|star| gate_stars.contains(star)),
                     "{name}: {}",
-                    row.gate
+                    row.key
                 );
-                assert_eq!(row.stars, kden.arr_gates[&row.gate].stars, "{name}");
-                let key = format!("<tr data-key=\"{}\">", row.gate);
+                let key = format!("<tr data-key=\"{}\">", row.key);
                 let tr = &tbody[tbody.find(&key).unwrap()..];
                 let tr = &tr[..tr.find("</tr>").unwrap()];
-                assert_eq!(cell(tr, "gate"), row.gate, "{name}");
-                assert_eq!(cell(tr, "rwy"), row.rwy, "{name}: {}", row.gate);
+                assert_eq!(cell(tr, "gate"), row.gate, "{name}: {}", row.key);
+                assert_eq!(cell(tr, "rwy"), row.rwy, "{name}: {}", row.key);
                 assert_eq!(
                     cell(tr, "stars"),
                     row.stars.join(" "),
                     "{name}: {}",
-                    row.gate
+                    row.key
                 );
+            }
+            // every STAR of every gate lands somewhere
+            for (gate, info) in &kden.arr_gates {
+                for star in &info.stars {
+                    assert!(
+                        rows.iter()
+                            .any(|row| row.gate == *gate && row.stars.contains(star)),
+                        "{name}: {star}"
+                    );
+                }
             }
         }
         assert_eq!(
-            with_gates,
-            [
-                "EAST ALL",
-                "HONEY BADGER (ARR)",
-                "HONEY BADGER (DEP)",
-                "WEST ALL"
-            ]
+            without_gates,
+            ["NORTH EAST", "NORTH WEST", "SOUTH EAST", "SOUTH WEST"]
         );
+        let row = |gate: &str, rwy: &str, stars: &[&str]| serde_json::json!({ "key": format!("{gate} {rwy}"), "gate": gate, "rwy": rwy, "stars": stars });
         let east_all = serde_json::json!([
-            { "gate": "NE", "rwy": "8", "stars": ["AALLE", "LAWGR", "LANDR"] },
-            { "gate": "NW", "rwy": "8", "stars": ["FLATI", "LONGZ", "RAMMS", "TOMSN"] },
-            { "gate": "SE", "rwy": "7", "stars": ["CLASH", "NIIXX", "DANDD", "QUAIL"] },
-            { "gate": "SW", "rwy": "7", "stars": ["SSKII", "TBARR", "LARKS", "POWDR"] },
+            row("NE", "8", &["AALLE", "LAWGR", "LANDR"]),
+            row("NW", "8", &["FLATI", "LONGZ", "RAMMS", "TOMSN"]),
+            row("SE", "7", &["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+            row("SW", "7", &["SSKII", "TBARR", "LARKS", "POWDR"]),
         ]);
         assert_eq!(
             serde_json::to_value(flow_rows("EAST ALL")).unwrap(),
             east_all
         );
+        // a gate whose STARs land on different runways has a row for each runway,
+        // its non-RNAV STARs on both
+        let north_imc = serde_json::json!([
+            row("NE", "35R", &["AALLE", "LAWGR", "LANDR"]),
+            row("NW", "34R", &["FLATI", "LONGZ", "RAMMS", "TOMSN"]),
+            row("SE", "35L", &["NIIXX", "DANDD", "QUAIL"]),
+            row("SE", "35R", &["CLASH", "DANDD", "QUAIL"]),
+            row("SW", "35L", &["TBARR", "LARKS", "POWDR"]),
+            row("SW", "35R", &["SSKII", "LARKS", "POWDR"]),
+        ]);
+        assert_eq!(
+            serde_json::to_value(flow_rows("NORTH IMC")).unwrap(),
+            north_imc
+        );
 
-        // the served page: the stubbed 180° wind at 5 kt selects SOUTH CALM, which has no gates
+        // the served page: the stubbed 180° wind at 5 kt selects SOUTH CALM
         register_user(&state, true, "ZDV").await;
         let session = session();
         session
@@ -2325,19 +2356,27 @@ pub(crate) mod tests {
             .unwrap();
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(data["detail"]["arr_name"], "SOUTH CALM");
-        assert_eq!(data["detail"]["arr_rows"], serde_json::json!([]));
+        let south_calm = serde_json::json!([
+            row("NE", "17R", &["AALLE", "LAWGR", "LANDR"]),
+            row("NW", "16L", &["LONGZ", "RAMMS", "TOMSN"]),
+            row("NW", "17R", &["FLATI", "RAMMS", "TOMSN"]),
+            row("SE", "17R", &["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+            row("SW", "16R", &["SSKII", "TBARR", "LARKS", "POWDR"]),
+        ]);
+        assert_eq!(data["detail"]["arr_rows"], south_calm);
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
-        assert!(tag(&html, "ids-arr-section").contains("hidden"));
-        assert!(!html.contains("<tr data-key=\"NE\">"));
-        assert!(html.contains("Departure Corridors"));
-        assert!(html.contains("id=\"ids-arr-rwys\""));
+        assert!(!tag(&html, "ids-arr-section").contains("hidden"));
+        assert!(html.contains("Arrival Gates"));
+        for key in ["NE 17R", "NW 16L", "NW 17R", "SE 17R", "SW 16R"] {
+            assert!(html.contains(&format!("<tr data-key=\"{key}\">")), "{key}");
+        }
 
-        // an arrival ATIS on EAST ALL: the page and its data show EAST ALL's gates
+        // an arrival ATIS on SOUTH EAST, which has no gates: no table, the runways stay
         let state = self::state().await;
         set_online(&state, &["KAPA_ATIS", "KDEN_A_ATIS"]);
         sqlx::query(sql::UPSERT_ATIS_ENTRY)
             .bind("KDEN")
-            .bind("EAST ALL")
+            .bind("SOUTH EAST")
             .bind("C")
             .bind(AtisType::Arrival)
             .bind("")
@@ -2350,17 +2389,14 @@ pub(crate) mod tests {
             .unwrap();
         register_user(&state, true, "ZDV").await;
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
-        assert_eq!(data["detail"]["arr_name"], "EAST ALL");
-        assert_eq!(data["detail"]["arr_rows"], east_all);
+        assert_eq!(data["detail"]["arr_name"], "SOUTH EAST");
+        assert_eq!(data["detail"]["arr_rows"], serde_json::json!([]));
+        assert!(data["detail"]["arr_rwys"].as_str().unwrap().contains("16L"));
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
-        assert!(!tag(&html, "ids-arr-section").contains("hidden"));
-        assert!(html.contains("Arrival Gates"));
-        for gate in ["NE", "NW", "SE", "SW"] {
-            assert!(
-                html.contains(&format!("<tr data-key=\"{gate}\">")),
-                "{gate}"
-            );
-        }
+        assert!(tag(&html, "ids-arr-section").contains("hidden"));
+        assert!(!arr_body(&html).contains("<tr"));
+        assert!(html.contains("Departure Corridors"));
+        assert!(html.contains("id=\"ids-arr-rwys\""));
     }
 
     #[tokio::test]

@@ -164,6 +164,11 @@ function atis(atis_type = "departure", changes = {}) {
   };
 }
 
+// a row of the arrival-gate table: a gate, a runway it lands on, and its STARs that land there
+function arrival(gate, rwy, stars) {
+  return { key: `${gate} ${rwy}`, gate, rwy, stars };
+}
+
 function detailSnapshot(detailChanges = {}, changes = {}) {
   return {
     updated_at: "2026-09-05T12:00:00Z", warning: null,
@@ -321,7 +326,7 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
 
   const north = { corridor: "north", direction: "N", rwy: "34L", gates: ["BAYLR"] };
   const south = { corridor: "south", direction: "S", rwy: "16R", gates: [] };
-  const arrivals = [{ gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR"] }, { gate: "SE", rwy: "7", stars: [] }];
+  const arrivals = [arrival("NE", "8", ["AALLE", "LAWGR"]), arrival("SE", "7", [])];
   applySnapshot(page, detailSnapshot({
     dep_rows: [north, south], arr_rows: arrivals,
     atis: [atis("departure", { airport_conditions: "DEPG RWY 34L." }), atis("arrival", { label: "Arrival ATIS", letter: "N" })],
@@ -338,7 +343,7 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(page.querySelector("#ids-arr-source").textContent, "EST");
   assert.equal(field(depBody.children[1], "gates").textContent, "No gates assigned");
   assert.equal(page.querySelector("#ids-arr-section").hidden, false);
-  assert.deepEqual(arrBody.children.map((row) => row.dataset.key), ["NE", "SE"]);
+  assert.deepEqual(arrBody.children.map((row) => row.dataset.key), ["NE 8", "SE 7"]);
   assert.equal(field(arrBody.children[0], "gate").textContent, "NE");
   assert.equal(field(arrBody.children[0], "rwy").textContent, "8");
   assert.equal(field(arrBody.children[0], "stars").textContent, "AALLE LAWGR");
@@ -358,7 +363,7 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(runway.textContent, "25");
   assert.equal(field(depRow, "gates").textContent, "BAYLR COORZ");
   assert.deepEqual(depBody.children.map((child) => child.dataset.key), ["north", "east"]);
-  assert.deepEqual(arrBody.children.map((child) => child.dataset.key), ["SE"]);
+  assert.deepEqual(arrBody.children.map((child) => child.dataset.key), ["SE 7"]);
   assert.equal(atisBody.children[0], departureAtis);
   assert.equal(atisBody.children.length, 1);
   assert.equal(field(departureAtis, "letter").textContent, "B");
@@ -392,34 +397,68 @@ test("the arrival-gate table is hidden, heading and all, while the arrival flow 
   const arrBody = page.querySelector("#ids-arr-rows");
   const keys = () => arrBody.children.map((row) => row.dataset.key);
   const east = [
-    { gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR", "LANDR"] },
-    { gate: "NW", rwy: "8", stars: ["FLATI", "LONGZ", "RAMMS", "TOMSN"] },
-    { gate: "SE", rwy: "7", stars: ["CLASH", "NIIXX", "DANDD", "QUAIL"] },
-    { gate: "SW", rwy: "7", stars: ["SSKII", "TBARR", "LARKS", "POWDR"] },
+    arrival("NE", "8", ["AALLE", "LAWGR", "LANDR"]),
+    arrival("NW", "8", ["FLATI", "LONGZ", "RAMMS", "TOMSN"]),
+    arrival("SE", "7", ["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+    arrival("SW", "7", ["SSKII", "TBARR", "LARKS", "POWDR"]),
   ];
   applySnapshot(page, detailSnapshot({ arr_name: "EAST ALL", arr_rwys: "7, 8", arr_rows: east }));
   assert.equal(section.hidden, false);
   assert.equal(page.querySelector("#ids-arr-table").hidden, false);
-  assert.deepEqual(keys(), ["NE", "NW", "SE", "SW"]);
+  assert.deepEqual(keys(), ["NE 8", "NW 8", "SE 7", "SW 7"]);
+  assert.equal(field(arrBody.children[3], "gate").textContent, "SW");
   assert.equal(field(arrBody.children[3], "rwy").textContent, "7");
   assert.equal(field(arrBody.children[3], "stars").textContent, "SSKII TBARR LARKS POWDR");
 
   // a flow without gates: no table, and the arrival runways and flow at the top stay
-  applySnapshot(page, detailSnapshot({ arr_name: "SOUTH CALM", arr_rwys: "16L, 16R, 17R", arr_rows: [] }));
+  applySnapshot(page, detailSnapshot({ arr_name: "SOUTH EAST", arr_rwys: "16L, 16R, 17R, 7", arr_rows: [] }));
   assert.equal(section.hidden, true);
   assert.deepEqual(keys(), []);
-  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "16L, 16R, 17R");
-  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH CALM");
+  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "16L, 16R, 17R, 7");
+  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH EAST");
 
   // and back to a flow with gates, where gates share a runway differently
-  const badger = [
-    { gate: "NE", rwy: "26", stars: ["AALLE", "LAWGR"] },
-    { gate: "NW", rwy: "7", stars: ["FLATI", "LONGZ"] },
-  ];
+  const badger = [arrival("NE", "26", ["AALLE", "LAWGR"]), arrival("NW", "7", ["FLATI", "LONGZ"])];
   applySnapshot(page, detailSnapshot({ arr_name: "HONEY BADGER (DEP)", arr_rwys: "7, 26", arr_rows: badger }));
   assert.equal(section.hidden, false);
-  assert.deepEqual(keys(), ["NE", "NW"]);
+  assert.deepEqual(keys(), ["NE 26", "NW 7"]);
   assert.equal(field(arrBody.children[0], "rwy").textContent, "26");
+});
+
+test("a gate whose STARs land on two runways has a row for each, kept in the data's order", () => {
+  const page = fixture("airport");
+  const arrBody = page.querySelector("#ids-arr-rows");
+  const keys = () => arrBody.children.map((row) => row.dataset.key);
+  const ne = arrival("NE", "35R", ["AALLE", "LAWGR", "LANDR"]);
+  const nw = arrival("NW", "34R", ["FLATI", "LONGZ", "RAMMS", "TOMSN"]);
+  applySnapshot(page, detailSnapshot({ arr_name: "NORTH CALM", arr_rows: [
+    ne, nw, arrival("SE", "35R", ["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+    arrival("SW", "35L", ["SSKII", "LARKS", "POWDR"]), arrival("SW", "35R", ["TBARR", "LARKS", "POWDR"]),
+  ] }));
+  const [neRow, nwRow, seRow] = arrBody.children;
+  assert.deepEqual(keys(), ["NE 35R", "NW 34R", "SE 35R", "SW 35L", "SW 35R"]);
+
+  // NORTH IMC splits SE too: the new row goes in its place, the others stay the same rows
+  applySnapshot(page, detailSnapshot({ arr_name: "NORTH IMC", arr_rows: [
+    ne, nw, arrival("SE", "35L", ["NIIXX", "DANDD", "QUAIL"]), arrival("SE", "35R", ["CLASH", "DANDD", "QUAIL"]),
+    arrival("SW", "35L", ["TBARR", "LARKS", "POWDR"]), arrival("SW", "35R", ["SSKII", "LARKS", "POWDR"]),
+  ] }));
+  assert.deepEqual(keys(), ["NE 35R", "NW 34R", "SE 35L", "SE 35R", "SW 35L", "SW 35R"]);
+  assert.equal(arrBody.children[0], neRow);
+  assert.equal(arrBody.children[1], nwRow);
+  assert.equal(arrBody.children[3], seRow);
+  assert.equal(field(seRow, "stars").textContent, "CLASH DANDD QUAIL");
+  assert.equal(field(arrBody.children[2], "gate").textContent, "SE");
+  assert.equal(field(arrBody.children[2], "rwy").textContent, "35L");
+  assert.equal(field(arrBody.children[4], "stars").textContent, "TBARR LARKS POWDR");
+
+  // an unchanged snapshot moves nothing
+  const appends = arrBody.appends;
+  applySnapshot(page, detailSnapshot({ arr_name: "NORTH IMC", arr_rows: [
+    ne, nw, arrival("SE", "35L", ["NIIXX", "DANDD", "QUAIL"]), arrival("SE", "35R", ["CLASH", "DANDD", "QUAIL"]),
+    arrival("SW", "35L", ["TBARR", "LARKS", "POWDR"]), arrival("SW", "35R", ["SSKII", "LARKS", "POWDR"]),
+  ] }));
+  assert.equal(arrBody.appends, appends);
 });
 
 test("server strings are literal text, not markup or executable URLs", () => {
@@ -600,8 +639,10 @@ test("network errors and malformed snapshots leave the last DOM and timestamp in
   for (const bad of [
     detailSnapshot({ atis: null }),
     detailSnapshot({ atis: [atis(), atis()] }),
-    detailSnapshot({ arr_rows: [{ gate: "NE", rwy: "8", stars: "LAWGR" }] }),
+    detailSnapshot({ arr_rows: [{ key: "NE 8", gate: "NE", rwy: "8", stars: "LAWGR" }] }),
     detailSnapshot({ arr_rows: [{ rwy: "8", gates: ["NE"] }] }),
+    detailSnapshot({ arr_rows: [{ gate: "NE", rwy: "8", stars: ["LAWGR"] }] }),
+    detailSnapshot({ arr_rows: [arrival("NE", "8", ["LAWGR"]), arrival("NE", "8", ["LANDR"])] }),
     detailSnapshot({ suggestion_differs: "yes" }),
     detailSnapshot({ metar_parts: null }),
     detailSnapshot({ metar_parts: [{ text: 5, conditions: null }] }),
