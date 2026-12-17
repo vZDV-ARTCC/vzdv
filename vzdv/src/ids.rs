@@ -211,7 +211,9 @@ impl CombinedProcedure {
     }
 
     /// The local flow mapped to the reference airport's current departure
-    /// flow, if the wind is light enough to match.
+    /// flow, if the wind allows it: under `matchWhenWindLt` and, with
+    /// `matchWhenTailwind`, a tailwind on the flow's arrival runways within
+    /// its limit.
     fn matched_flow(
         &self,
         weather: &FlowWeather,
@@ -230,7 +232,13 @@ impl CombinedProcedure {
             .match_flows
             .get(reference)?
             .for_conditions(&weather.conditions);
-        self.flows.get(local)
+        let flow = self.flows.get(local)?;
+        if let Some(limit) = &try_match.match_when_tailwind
+            && !limit.allows(flow, weather.wind)
+        {
+            return None;
+        }
+        Some(flow)
     }
 }
 
@@ -342,7 +350,52 @@ pub struct SplitFlowRule {
 pub struct TryMatchProcedure {
     pub icao: String,
     pub match_flows: HashMap<String, TryMatchFlowByConditions>,
+    /// Match only while the wind, gust included, is under this many knots.
     pub match_when_wind_lt: Option<u32>,
+    /// Match only while the tailwind on the matched flow's arrival runways is
+    /// within a limit.
+    pub match_when_tailwind: Option<TailwindLimit>,
+}
+
+/// The most tailwind a matched flow's arrival runways may have, e.g. CFO SOP
+/// 5-3: land in DEN's direction unless "tailwind components of more than 9
+/// knots exist".
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TailwindLimit {
+    /// The highest tailwind in whole knots that still matches.
+    pub max_kts: u8,
+    /// Runway → its heading in degrees true, the reference of the METAR wind
+    /// (see [`WindDirectionBounds`]). Every arrival runway of a matched flow
+    /// needs one.
+    pub rwy_headings: HashMap<String, u16>,
+}
+
+impl TailwindLimit {
+    /// Whether every arrival runway of `flow` has a tailwind of at most
+    /// `max_kts` in this wind. A runway without a heading does not.
+    fn allows(&self, flow: &Flow, wind: (u16, u8, u8)) -> bool {
+        flow.arr_rwys.iter().all(|rwy| {
+            self.rwy_headings
+                .get(rwy)
+                .is_some_and(|&heading| tailwind_kts(wind, heading) <= self.max_kts)
+        })
+    }
+}
+
+/// The tailwind component of a METAR wind on a runway heading `heading`
+/// degrees true, rounded to whole knots, and 0 for a headwind. The gust counts
+/// when there is one. A variable wind ("VRB05KT") has no direction and may
+/// blow from behind, so all of it counts: it is not taken as calm.
+fn tailwind_kts(wind @ (direction, speed, gust): (u16, u8, u8), heading: u16) -> u8 {
+    let kts = speed.max(gust);
+    if is_variable_wind(wind) {
+        return kts;
+    }
+    let angle = (f64::from(direction) - f64::from(heading)).to_radians();
+    // rounded, so a float error just over a whole knot counts as that knot:
+    // 18 kt from 120° on a heading of 360° is 9.000000000000007
+    (-f64::from(kts) * angle.cos()).round().max(0.0) as u8
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -1415,6 +1468,33 @@ mod tests {
             let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
             assert_eq!(flow.dep_name(), Some(expected), "{wind}");
             assert_eq!(flow.dep.unwrap().source, source, "{wind}");
+        }
+    }
+
+    /// The tailwind component in whole knots: (direction, speed, gust) on a
+    /// runway heading in degrees true.
+    #[test]
+    fn tailwind_component() {
+        for (wind, heading, expected) in [
+            ((360, 10, 0), 180, 10), // straight behind
+            ((180, 10, 0), 180, 0),  // headwind
+            ((90, 25, 0), 180, 0),   // straight across
+            ((270, 25, 0), 180, 0),
+            ((300, 18, 0), 180, 9), // 120° off the nose: half of it
+            ((300, 20, 0), 180, 10),
+            ((330, 10, 0), 180, 9), // 8.66
+            ((180, 9, 0), 360, 9),
+            ((360, 10, 0), 360, 0),
+            ((360, 5, 10), 180, 10), // the gust counts
+            ((0, 5, 0), 180, 5),     // VRB05KT: all of it
+            ((0, 5, 12), 360, 12),   // VRB05G12KT
+            ((0, 0, 0), 180, 0),     // calm
+        ] {
+            assert_eq!(
+                tailwind_kts(wind, heading),
+                expected,
+                "{wind:?} on {heading}"
+            );
         }
     }
 }
