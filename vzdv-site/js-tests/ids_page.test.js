@@ -95,24 +95,26 @@ const OVERVIEW_FIELDS = ["airport-link", "charts", "dep_rwys", "dep_source", "ar
   "arr_name", "flow_name", "suggestion", "issue", "atis_info", "conditions", "wind", "altimeter", "raw_metar"];
 const SECTION_FIELDS = {
   dep: ["direction", "rwy", "gates"],
-  arr: ["rwy", "gates"],
+  arr: ["gate", "rwy", "stars"],
   atis: ["label", "letter", "preset", "received", "airport_conditions", "notams", "text_atis"],
 };
 const SUMMARY_IDS = ["ids-issue", "ids-dep-rwys", "ids-dep-source", "ids-dep-name", "ids-arr-rwys", "ids-arr-source",
   "ids-arr-name", "ids-suggestion", "ids-suggested-flow", "ids-conditions", "ids-weather", "ids-metar"];
 
-function addSection(page, name, fields, { table = true } = {}) {
-  const ids = [`ids-${name}-rows`, `ids-${name}-empty`, `ids-${name}-template`];
+function addSection(page, name, fields, { table = true, empty = true, section = false } = {}) {
+  const ids = [`ids-${name}-rows`, `ids-${name}-template`];
   if (table) ids.push(`ids-${name}-table`);
+  if (empty) ids.push(`ids-${name}-empty`);
+  if (section) ids.push(`ids-${name}-section`);
   for (const id of ids) page.appendChild(new Element({ id }));
   const prototype = new Element();
   for (const name of fields) prototype.appendChild(new Element({ "data-field": name }));
   page.querySelector(`#ids-${name}-template`).content = { firstElementChild: prototype };
 }
 
-// A fake IDS page. Airport pages for combined airports have no corridor or gate tables,
-// and split airports leave out the arrival-gate table until `ids.json` lists arrival gates.
-function fixture(mode = "overview", { warning = "", split = true, arrivals = true } = {}) {
+// A fake IDS page. Airport pages for combined airports have no corridor or gate tables;
+// a split airport's arrival-gate table is in a section that hides while there are no gates.
+function fixture(mode = "overview", { warning = "", split = true } = {}) {
   const page = new Element();
   page.dataset = { mode, url: mode === "overview" ? "/ids/data" : "/ids/KDEN/data", warning };
   const listeners = new Map();
@@ -132,7 +134,7 @@ function fixture(mode = "overview", { warning = "", split = true, arrivals = tru
     for (const id of SUMMARY_IDS) page.appendChild(new Element({ id }));
     if (split) {
       addSection(page, "dep", SECTION_FIELDS.dep);
-      if (arrivals) addSection(page, "arr", SECTION_FIELDS.arr);
+      addSection(page, "arr", SECTION_FIELDS.arr, { empty: false, section: true });
     }
     addSection(page, "atis", SECTION_FIELDS.atis, { table: false });
   }
@@ -314,11 +316,12 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(page.querySelector("#ids-weather").textContent, "No METAR");
   assert.equal(page.querySelector("#ids-metar").hidden, true);
   assert.equal(page.querySelector("#ids-dep-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-arr-section").hidden, true);
   assert.equal(page.querySelector("#ids-atis-empty").hidden, false);
 
   const north = { corridor: "north", direction: "N", rwy: "34L", gates: ["BAYLR"] };
   const south = { corridor: "south", direction: "S", rwy: "16R", gates: [] };
-  const arrivals = [{ rwy: "35L", gates: ["LANDR"] }, { rwy: "35R", gates: [] }];
+  const arrivals = [{ gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR"] }, { gate: "SE", rwy: "7", stars: [] }];
   applySnapshot(page, detailSnapshot({
     dep_rows: [north, south], arr_rows: arrivals,
     atis: [atis("departure", { airport_conditions: "DEPG RWY 34L." }), atis("arrival", { label: "Arrival ATIS", letter: "N" })],
@@ -334,8 +337,12 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(page.querySelector("#ids-dep-source").textContent, "ATIS");
   assert.equal(page.querySelector("#ids-arr-source").textContent, "EST");
   assert.equal(field(depBody.children[1], "gates").textContent, "No gates assigned");
-  assert.deepEqual(arrBody.children.map((row) => row.dataset.key), ["35L", "35R"]);
-  assert.equal(field(arrBody.children[0], "gates").textContent, "LANDR");
+  assert.equal(page.querySelector("#ids-arr-section").hidden, false);
+  assert.deepEqual(arrBody.children.map((row) => row.dataset.key), ["NE", "SE"]);
+  assert.equal(field(arrBody.children[0], "gate").textContent, "NE");
+  assert.equal(field(arrBody.children[0], "rwy").textContent, "8");
+  assert.equal(field(arrBody.children[0], "stars").textContent, "AALLE LAWGR");
+  assert.equal(field(arrBody.children[1], "stars").textContent, "");
   assert.equal(field(departureAtis, "received").textContent, "Received 1453Z (just now)");
   assert.equal(field(departureAtis, "airport_conditions").hidden, false);
   assert.equal(field(departureAtis, "notams").hidden, true);
@@ -351,7 +358,7 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(runway.textContent, "25");
   assert.equal(field(depRow, "gates").textContent, "BAYLR COORZ");
   assert.deepEqual(depBody.children.map((child) => child.dataset.key), ["north", "east"]);
-  assert.deepEqual(arrBody.children.map((child) => child.dataset.key), ["35R"]);
+  assert.deepEqual(arrBody.children.map((child) => child.dataset.key), ["SE"]);
   assert.equal(atisBody.children[0], departureAtis);
   assert.equal(atisBody.children.length, 1);
   assert.equal(field(departureAtis, "letter").textContent, "B");
@@ -379,23 +386,40 @@ test("combined airport pages render without corridor or gate tables", () => {
   assert.equal(page.querySelector("#ids-atis-rows").children.length, 1);
 });
 
-test("split airport pages without the arrival-gate table still fill departures from snapshots with arrival rows", () => {
-  const page = fixture("airport", { arrivals: false });
-  assert.equal(page.querySelector("#ids-arr-rows"), null);
-  assert.equal(page.querySelector("#ids-arr-table"), null);
-  const north = { corridor: "north", direction: "N", rwy: "34L", gates: ["BAYLR"] };
-  const south = { corridor: "south", direction: "S", rwy: "16R", gates: [] };
-  assert.doesNotThrow(() => applySnapshot(page, detailSnapshot({
-    dep_rows: [north, south], arr_rows: [{ rwy: "35L", gates: [] }, { rwy: "35R", gates: [] }],
-  })));
-  const depBody = page.querySelector("#ids-dep-rows");
-  assert.deepEqual(depBody.children.map((row) => row.dataset.key), ["north", "south"]);
-  assert.equal(field(depBody.children[0], "rwy").textContent, "34L");
-  assert.equal(field(depBody.children[0], "gates").textContent, "BAYLR");
-  assert.equal(page.querySelector("#ids-dep-table").hidden, false);
-  assert.equal(page.querySelector("#ids-dep-empty").hidden, true);
-  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "26");
-  assert.equal(page.querySelector("#ids-updated").getAttribute("datetime"), "2026-09-05T12:00:00Z");
+test("the arrival-gate table is hidden, heading and all, while the arrival flow has no gates", () => {
+  const page = fixture("airport");
+  const section = page.querySelector("#ids-arr-section");
+  const arrBody = page.querySelector("#ids-arr-rows");
+  const keys = () => arrBody.children.map((row) => row.dataset.key);
+  const east = [
+    { gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR"] },
+    { gate: "NW", rwy: "8", stars: ["FLATI", "LONGZ"] },
+    { gate: "SE", rwy: "7", stars: ["CLASH", "NIIXX"] },
+    { gate: "SW", rwy: "7", stars: ["SSKII", "TBARR"] },
+  ];
+  applySnapshot(page, detailSnapshot({ arr_name: "EAST ALL", arr_rwys: "7, 8", arr_rows: east }));
+  assert.equal(section.hidden, false);
+  assert.equal(page.querySelector("#ids-arr-table").hidden, false);
+  assert.deepEqual(keys(), ["NE", "NW", "SE", "SW"]);
+  assert.equal(field(arrBody.children[3], "rwy").textContent, "7");
+  assert.equal(field(arrBody.children[3], "stars").textContent, "SSKII TBARR");
+
+  // a flow without gates: no table, and the arrival runways and flow at the top stay
+  applySnapshot(page, detailSnapshot({ arr_name: "SOUTH CALM", arr_rwys: "16L, 16R, 17R", arr_rows: [] }));
+  assert.equal(section.hidden, true);
+  assert.deepEqual(keys(), []);
+  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "16L, 16R, 17R");
+  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH CALM");
+
+  // and back to a flow with gates, where gates share a runway differently
+  const badger = [
+    { gate: "NE", rwy: "26", stars: ["AALLE", "LAWGR"] },
+    { gate: "NW", rwy: "7", stars: ["FLATI", "LONGZ"] },
+  ];
+  applySnapshot(page, detailSnapshot({ arr_name: "HONEY BADGER (DEP)", arr_rwys: "7, 26", arr_rows: badger }));
+  assert.equal(section.hidden, false);
+  assert.deepEqual(keys(), ["NE", "NW"]);
+  assert.equal(field(arrBody.children[0], "rwy").textContent, "26");
 });
 
 test("server strings are literal text, not markup or executable URLs", () => {
@@ -576,7 +600,8 @@ test("network errors and malformed snapshots leave the last DOM and timestamp in
   for (const bad of [
     detailSnapshot({ atis: null }),
     detailSnapshot({ atis: [atis(), atis()] }),
-    detailSnapshot({ arr_rows: [{ rwy: "35L", gates: "LANDR" }] }),
+    detailSnapshot({ arr_rows: [{ gate: "NE", rwy: "8", stars: "LAWGR" }] }),
+    detailSnapshot({ arr_rows: [{ rwy: "8", gates: ["NE"] }] }),
     detailSnapshot({ suggestion_differs: "yes" }),
     detailSnapshot({ metar_parts: null }),
     detailSnapshot({ metar_parts: [{ text: 5, conditions: null }] }),

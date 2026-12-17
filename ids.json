@@ -296,6 +296,12 @@
         }
       }
     },
+    "arrGates": {
+      "NE": { "stars": ["AALLE", "LAWGR"] },
+      "NW": { "stars": ["FLATI", "LONGZ"] },
+      "SE": { "stars": ["CLASH", "NIIXX"] },
+      "SW": { "stars": ["SSKII", "TBARR"] }
+    },
     "arrFlows": {
       "SOUTH CALM": {
         "rwys": {
@@ -374,28 +380,28 @@
       },
       "EAST ALL": {
         "rwys": {
-          "7": [],
-          "8": []
+          "7": ["SE", "SW"],
+          "8": ["NE", "NW"]
         }
       },
       "WEST ALL": {
         "rwys": {
-          "25": [],
-          "26": []
+          "25": ["SE", "SW"],
+          "26": ["NE", "NW"]
         }
       },
       "HONEY BADGER (ARR)": {
         "rwys": {
-          "16L": [],
-          "16R": [],
-          "35L": [],
-          "35R": []
+          "16L": ["NE"],
+          "16R": ["NW"],
+          "35L": ["SW"],
+          "35R": ["SE"]
         }
       },
       "HONEY BADGER (DEP)": {
         "rwys": {
-          "7": [],
-          "26": []
+          "7": ["NW", "SW"],
+          "26": ["NE", "SE"]
         }
       }
     },

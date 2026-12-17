@@ -415,7 +415,9 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::{ConfigDatabase, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use crate::ids::AirportProcedure;
     use chrono::TimeDelta;
+    use std::collections::BTreeMap;
 
     fn config(value: serde_json::Value) -> ConfigIDS {
         serde_json::from_value(value).unwrap()
@@ -467,6 +469,67 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("gate 'NE' to more than one runway"), "{err}");
+    }
+
+    /// KDEN's arrival gates as the owner gave them on 2026-12-16 (vzdv-work#17): the
+    /// runway each gate lands on in four flows, and each gate's STARs (grouped as in
+    /// the ZDV-D01 LOA). The other ten arrival flows have no gates yet.
+    #[test]
+    fn shipped_kden_arrival_gates_are_the_owners() {
+        let text = std::fs::read_to_string("../ids.json").unwrap();
+        let config: ConfigIDS = serde_json::from_str(&text).unwrap();
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        let stars: BTreeMap<_, _> = kden
+            .arr_gates
+            .iter()
+            .map(|(gate, info)| (gate.as_str(), info.stars.join(" ")))
+            .collect();
+        assert_eq!(
+            stars,
+            BTreeMap::from([
+                ("NE", "AALLE LAWGR".to_string()),
+                ("NW", "FLATI LONGZ".to_string()),
+                ("SE", "CLASH NIIXX".to_string()),
+                ("SW", "SSKII TBARR".to_string()),
+            ])
+        );
+        let given = [
+            (
+                "EAST ALL",
+                [("NE", "8"), ("NW", "8"), ("SE", "7"), ("SW", "7")],
+            ),
+            (
+                "WEST ALL",
+                [("NE", "26"), ("NW", "26"), ("SE", "25"), ("SW", "25")],
+            ),
+            (
+                "HONEY BADGER (ARR)",
+                [("NE", "16L"), ("NW", "16R"), ("SE", "35R"), ("SW", "35L")],
+            ),
+            (
+                "HONEY BADGER (DEP)",
+                [("NE", "26"), ("NW", "7"), ("SE", "26"), ("SW", "7")],
+            ),
+        ];
+        assert_eq!(kden.arr_flows.len(), 14);
+        for (name, flow) in &kden.arr_flows {
+            let landing: BTreeMap<_, _> = flow
+                .rwys
+                .iter()
+                .flat_map(|(rwy, gates)| {
+                    gates.iter().map(move |gate| (gate.as_str(), rwy.as_str()))
+                })
+                .collect();
+            match given.iter().find(|(given_name, _)| given_name == name) {
+                Some((_, gates)) => assert_eq!(landing, BTreeMap::from(*gates), "{name}"),
+                None => assert!(
+                    landing.is_empty(),
+                    "{name} has gates the owner has not given"
+                ),
+            }
+        }
     }
 
     #[test]

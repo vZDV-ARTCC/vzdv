@@ -151,8 +151,9 @@
   }
 
   function updateArrivalRow(row, data) {
+    setText(field(row, "gate"), data.gate);
     setText(field(row, "rwy"), data.rwy);
-    updateGates(field(row, "gates"), data.gates);
+    setText(field(row, "stars"), data.stars.join(" "));
   }
 
   function updateAtisRow(row, data) {
@@ -228,7 +229,7 @@
     runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
     detail: { strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"], metar: ["metar_parts"] },
     dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
-    arr: { strings: ["rwy"], arrays: ["gates"] },
+    arr: { strings: ["gate", "rwy"], arrays: ["stars"] },
     atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
     ntml: { strings: ["last_message", "read_as_notes"] },
     ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
@@ -246,7 +247,8 @@
   }
 
   // Keyed, reconciled lists on each page. Elements are found by id:
-  // `#ids-{name}-rows`, `-template`, and optionally `-table` and `-empty`.
+  // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
+  // (the list with its heading, hidden while there are no rows).
   const SECTIONS = {
     overview: [
       { name: "airports", rows: (data) => data.rows, key: "icao", shape: SHAPES.airport, update: updateOverviewRow },
@@ -257,7 +259,7 @@
     ],
     airport: [
       { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
-      { name: "arr", rows: (data) => data.detail.arr_rows, key: "rwy", shape: SHAPES.arr, update: updateArrivalRow },
+      { name: "arr", rows: (data) => data.detail.arr_rows, key: "gate", shape: SHAPES.arr, update: updateArrivalRow },
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
     ],
     estimate: [],
@@ -323,6 +325,8 @@
       if (table) setHidden(table, rows.length === 0);
       const empty = page.querySelector(`#ids-${section.name}-empty`);
       if (empty) setHidden(empty, rows.length !== 0);
+      const wrapper = page.querySelector(`#ids-${section.name}-section`);
+      if (wrapper) setHidden(wrapper, rows.length === 0);
     }
     if (mode === "airport") updateDetailSummary(page, data.detail);
     if (mode === "estimate") updateEstimate(page, data.estimate);
