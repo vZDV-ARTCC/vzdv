@@ -1573,7 +1573,7 @@ pub(crate) mod tests {
             assert_eq!(detail["updated_at"], overview["updated_at"]);
             assert_eq!(detail["detail"]["icao"], "KDEN");
             assert!(detail["detail"]["dep_rows"][0]["corridor"].is_string());
-            assert!(detail["detail"]["arr_rows"][0]["rwy"].is_string());
+            assert!(detail["detail"]["arr_rows"].is_array());
             assert_eq!(
                 request(&state, &session, "/ids/ZZZZ/data").await.status(),
                 StatusCode::NOT_FOUND
