@@ -2306,10 +2306,10 @@ pub(crate) mod tests {
             ]
         );
         let east_all = serde_json::json!([
-            { "gate": "NE", "rwy": "8", "stars": ["AALLE", "LAWGR"] },
-            { "gate": "NW", "rwy": "8", "stars": ["FLATI", "LONGZ"] },
-            { "gate": "SE", "rwy": "7", "stars": ["CLASH", "NIIXX"] },
-            { "gate": "SW", "rwy": "7", "stars": ["SSKII", "TBARR"] },
+            { "gate": "NE", "rwy": "8", "stars": ["AALLE", "LAWGR", "LANDR"] },
+            { "gate": "NW", "rwy": "8", "stars": ["FLATI", "LONGZ", "RAMMS", "TOMSN"] },
+            { "gate": "SE", "rwy": "7", "stars": ["CLASH", "NIIXX", "DANDD", "QUAIL"] },
+            { "gate": "SW", "rwy": "7", "stars": ["SSKII", "TBARR", "LARKS", "POWDR"] },
         ]);
         assert_eq!(
             serde_json::to_value(flow_rows("EAST ALL")).unwrap(),

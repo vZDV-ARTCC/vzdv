@@ -297,10 +297,10 @@
       }
     },
     "arrGates": {
-      "NE": { "stars": ["AALLE", "LAWGR"] },
-      "NW": { "stars": ["FLATI", "LONGZ"] },
-      "SE": { "stars": ["CLASH", "NIIXX"] },
-      "SW": { "stars": ["SSKII", "TBARR"] }
+      "NE": { "stars": ["AALLE", "LAWGR", "LANDR"] },
+      "NW": { "stars": ["FLATI", "LONGZ", "RAMMS", "TOMSN"] },
+      "SE": { "stars": ["CLASH", "NIIXX", "DANDD", "QUAIL"] },
+      "SW": { "stars": ["SSKII", "TBARR", "LARKS", "POWDR"] }
     },
     "arrFlows": {
       "SOUTH CALM": {

@@ -472,8 +472,8 @@ mod tests {
     }
 
     /// KDEN's arrival gates as the owner gave them on 2026-12-16 (vzdv-work#17): the
-    /// runway each gate lands on in four flows, and each gate's STARs (grouped as in
-    /// the ZDV-D01 LOA). The other ten arrival flows have no gates yet.
+    /// runway each gate lands on in four flows, and each gate's RNAV and non-RNAV STARs
+    /// (grouped as in the ZDV-D01 LOA). The other ten arrival flows have no gates yet.
     #[test]
     fn shipped_kden_arrival_gates_are_the_owners() {
         let text = std::fs::read_to_string("../ids.json").unwrap();
@@ -489,10 +489,10 @@ mod tests {
         assert_eq!(
             stars,
             BTreeMap::from([
-                ("NE", "AALLE LAWGR".to_string()),
-                ("NW", "FLATI LONGZ".to_string()),
-                ("SE", "CLASH NIIXX".to_string()),
-                ("SW", "SSKII TBARR".to_string()),
+                ("NE", "AALLE LAWGR LANDR".to_string()),
+                ("NW", "FLATI LONGZ RAMMS TOMSN".to_string()),
+                ("SE", "CLASH NIIXX DANDD QUAIL".to_string()),
+                ("SW", "SSKII TBARR LARKS POWDR".to_string()),
             ])
         );
         let given = [

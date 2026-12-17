@@ -392,17 +392,17 @@ test("the arrival-gate table is hidden, heading and all, while the arrival flow 
   const arrBody = page.querySelector("#ids-arr-rows");
   const keys = () => arrBody.children.map((row) => row.dataset.key);
   const east = [
-    { gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR"] },
-    { gate: "NW", rwy: "8", stars: ["FLATI", "LONGZ"] },
-    { gate: "SE", rwy: "7", stars: ["CLASH", "NIIXX"] },
-    { gate: "SW", rwy: "7", stars: ["SSKII", "TBARR"] },
+    { gate: "NE", rwy: "8", stars: ["AALLE", "LAWGR", "LANDR"] },
+    { gate: "NW", rwy: "8", stars: ["FLATI", "LONGZ", "RAMMS", "TOMSN"] },
+    { gate: "SE", rwy: "7", stars: ["CLASH", "NIIXX", "DANDD", "QUAIL"] },
+    { gate: "SW", rwy: "7", stars: ["SSKII", "TBARR", "LARKS", "POWDR"] },
   ];
   applySnapshot(page, detailSnapshot({ arr_name: "EAST ALL", arr_rwys: "7, 8", arr_rows: east }));
   assert.equal(section.hidden, false);
   assert.equal(page.querySelector("#ids-arr-table").hidden, false);
   assert.deepEqual(keys(), ["NE", "NW", "SE", "SW"]);
   assert.equal(field(arrBody.children[3], "rwy").textContent, "7");
-  assert.equal(field(arrBody.children[3], "stars").textContent, "SSKII TBARR");
+  assert.equal(field(arrBody.children[3], "stars").textContent, "SSKII TBARR LARKS POWDR");
 
   // a flow without gates: no table, and the arrival runways and flow at the top stay
   applySnapshot(page, detailSnapshot({ arr_name: "SOUTH CALM", arr_rwys: "16L, 16R, 17R", arr_rows: [] }));
