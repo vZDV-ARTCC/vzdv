@@ -194,12 +194,6 @@
   <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
   <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
   <template id="ids-airports-template">{{ airport_row({}) }}</template>
-  <p class="small text-muted">
-    {{ ids.source_badge("atis", none) }} runways are from an online ATIS; the rest are estimated from the wind or matched to another airport's flow.
-    Airports without an IDS procedure are listed while a flight plan or prefile departs from or arrives at them, and for {{ traffic_linger_minutes or 30 }} minutes after; their runways are estimated from the wind, not an ATC assignment.
-    Deps, Arrs and Total (on narrower screens, the three figures beside or under each airport: departing · arriving · total) count the flight plans and prefiles in the VATSIM data feed departing from and arriving at each airport (alternates are not counted); ? means the feed can't be read right now.
-    The table is sorted by Total, highest first; click a column heading (or Dep, Arr or Total under Airport) to sort by it, and again to reverse it.
-  </p>
   {{ ids.tools(layout="row") }}
 </div>
 
