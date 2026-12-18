@@ -70,10 +70,23 @@ pub enum FlowSource {
 /// One side (departures or arrivals) of an airport's flow.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowSide {
+    /// The flow as its vATIS preset names it, which is what the IDS shows: the
+    /// `ids.json` flow the ATIS preset or the wind rule chose. For a converging
+    /// arrival flow, that flow, never the variant whose runways it has.
     pub name: String,
+    /// For an arrival flow with variants, the variant shown: the `ids.json` flow
+    /// whose runways and gates `rwys` holds (see [`SplitFlow::variants`]).
+    pub variant: Option<String>,
     /// Runway → departure corridors or arrival gates and STARs (empty lists for combined airports).
     pub rwys: HashMap<String, Vec<String>>,
     pub source: FlowSource,
+}
+
+impl FlowSide {
+    /// The `ids.json` flow whose runways this side has: its variant, or the flow itself.
+    pub fn shown_flow(&self) -> &str {
+        self.variant.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// An airport's current flow. Either side may be missing if it couldn't be determined.
@@ -104,6 +117,7 @@ impl ResolvedFlow {
     fn with_combined(mut self, flow: &Flow, source: FlowSource) -> Self {
         let side = |rwys: &[String]| FlowSide {
             name: flow.name.clone(),
+            variant: None,
             rwys: rwys_to_map(rwys),
             source,
         };
@@ -408,8 +422,9 @@ fn split_side(
     }
 }
 
-/// A side's flow as shown: the flow itself, or for a flow with variants, the
-/// variant that fits the weather (see [`SplitFlow::variants`]).
+/// A side's flow: named as chosen, with the runways of the flow itself or, for a
+/// flow with variants, of the variant that fits the weather (see
+/// [`SplitFlow::variants`]).
 fn flow_side(
     resolved: &mut ResolvedFlow,
     label: &str,
@@ -418,8 +433,8 @@ fn flow_side(
     (name, flow): (&str, &SplitFlow),
     source: FlowSource,
 ) -> FlowSide {
-    let (name, flow) = match flow.variants.as_slice() {
-        [] => (name, flow),
+    let (variant, flow) = match flow.variants.as_slice() {
+        [] => (None, flow),
         variants => {
             let variant = variants
                 .iter()
@@ -430,20 +445,21 @@ fn flow_side(
                         .find(|v| v.fits_conditions(weather))
                         .unwrap_or(&variants[0]);
                     resolved.issue(format!(
-                        "{label} flow {name} has no variant for this wind; showing {}",
+                        "{label} flow {name} has no variant for this wind; using the runways and gates of {}",
                         fallback.flow
                     ));
                     fallback
                 });
             // the config check makes sure a variant is a flow without variants
             match flows.get(&variant.flow) {
-                Some(shown) => (variant.flow.as_str(), shown),
-                None => (name, flow),
+                Some(shown) => (Some(variant.flow.clone()), shown),
+                None => (None, flow),
             }
         }
     };
     FlowSide {
         name: name.to_string(),
+        variant,
         rwys: flow.rwys.clone(),
         source,
     }
@@ -461,11 +477,12 @@ pub struct SplitFlow {
     /// Empty for an arrival flow with variants.
     #[serde(default)]
     pub rwys: HashMap<String, Vec<String>>,
-    /// Arrival flows only: the flows this one is shown as, the first whose flight
-    /// rules and wind direction fit the weather. Its vATIS preset and the wind rules
-    /// both name this flow; the page shows the variant. When none fits (a calm,
-    /// variable or missing wind, or a wind outside all of them), the first variant
-    /// for the flight rules is shown, with an issue.
+    /// Arrival flows only: the flows whose runways and gates this one uses, the
+    /// first whose flight rules and wind direction fit the weather. Its vATIS
+    /// preset and the wind rules both name this flow, and the IDS shows it by this
+    /// name; the runways and the gate table are the variant's. When none fits (a
+    /// calm, variable or missing wind, or a wind outside all of them), the first
+    /// variant for the flight rules is used, with an issue.
     #[serde(default)]
     pub variants: Vec<FlowVariant>,
 }
@@ -479,7 +496,7 @@ pub struct FlowVariant {
     pub conds: Vec<WeatherConditions>,
     /// The wind directions it is for; any when missing.
     pub direction_bounds: Option<WindDirectionBounds>,
-    /// The arrival flow shown, by name.
+    /// The arrival flow whose runways and gates are used, by name.
     pub flow: String,
 }
 
@@ -877,6 +894,7 @@ mod tests {
     fn den_east() -> HashMap<String, ResolvedFlow> {
         let side = FlowSide {
             name: "DEN EAST".into(),
+            variant: None,
             rwys: HashMap::new(),
             source: FlowSource::Atis,
         };
@@ -1068,6 +1086,7 @@ mod tests {
     fn reference_flow(icao: &str, flow: &str) -> HashMap<String, ResolvedFlow> {
         let side = FlowSide {
             name: flow.into(),
+            variant: None,
             rwys: HashMap::new(),
             source: FlowSource::Atis,
         };
@@ -1312,9 +1331,13 @@ mod tests {
         let (dep, arr) = (flow.dep.unwrap(), flow.arr.unwrap());
         assert_eq!(dep.name, "SOUTH EAST");
         assert_eq!(sorted_rwy_names(&dep.rwys), vec!["17L", "8"]);
-        // Arrival should be weather-determined: SOUTH EAST, its VFR variant for a
-        // wind from east of 135°
-        assert_eq!(arr.name, "SOUTH EAST VISUAL (MORE EAST)");
+        // Arrival should be weather-determined: SOUTH EAST, as vATIS names it, with
+        // the runways of its VFR variant for a wind from east of 135°
+        assert_eq!(arr.name, "SOUTH EAST");
+        assert_eq!(
+            arr.variant.as_deref(),
+            Some("SOUTH EAST VISUAL (MORE EAST)")
+        );
         assert_eq!(arr.source, FlowSource::Weather);
         assert_eq!(sorted_rwy_names(&arr.rwys), vec!["16L", "16R", "17R", "7"]);
     }
@@ -1514,18 +1537,25 @@ mod tests {
             assert!(flow.issues.is_empty(), "{metar}: {:?}", flow.issues);
             let (dep_side, arr_side) = (flow.dep.unwrap(), flow.arr.unwrap());
             assert_eq!(
-                (dep_side.name.as_str(), arr_side.name.as_str()),
+                (dep_side.name.as_str(), arr_side.shown_flow()),
                 (dep, arr),
                 "{metar}"
             );
+            // shown by the flow's own name, the one the wind rules and vATIS use
+            let named = match &arr_side.variant {
+                Some(_) => kden_converging_flow_of(&config, arr),
+                None => arr,
+            };
+            assert_eq!(arr_side.name, named, "{metar}");
             assert_eq!(sorted_rwy_names(&arr_side.rwys), arr_rwys, "{metar}");
             assert_eq!(arr_side.source, FlowSource::Weather, "{metar}");
         }
     }
 
-    /// A vATIS preset that names a converging flow shows its variant for the wind,
-    /// whatever the wind rules would pick; without a variant for the wind, the
-    /// first one for the flight rules, with an issue.
+    /// A vATIS preset that names a converging flow is shown by that name, with the
+    /// runways of its variant for the wind, whatever the wind rules would pick;
+    /// without a variant for the wind, those of the first one for the flight
+    /// rules, with an issue.
     #[test]
     fn kden_converging_atis_preset_shows_the_variant_for_the_wind() {
         let config = load_config();
@@ -1573,13 +1603,17 @@ mod tests {
             let flow = resolve(&config, "KDEN", Some(&weather), &[arr_atis]);
             let arr_side = flow.arr.clone().unwrap();
             assert_eq!(
-                (arr_side.name.as_str(), arr_side.source),
-                (arr, FlowSource::Atis),
+                (
+                    arr_side.name.as_str(),
+                    arr_side.variant.as_deref(),
+                    arr_side.source
+                ),
+                (preset, Some(arr), FlowSource::Atis),
                 "{metar}"
             );
             let expected: Vec<String> = if issue {
                 vec![format!(
-                    "Arrival flow {preset} has no variant for this wind; showing {arr}"
+                    "Arrival flow {preset} has no variant for this wind; using the runways and gates of {arr}"
                 )]
             } else {
                 vec![]
@@ -1615,15 +1649,16 @@ mod tests {
                     let flow = resolve(&config, "KDEN", Some(&weather), &[]);
                     let arr = flow.arr.as_ref().unwrap();
                     assert!(
-                        flow.issues.is_empty() && kden.arr_flows[&arr.name].variants.is_empty(),
+                        flow.issues.is_empty()
+                            && kden.arr_flows[arr.shown_flow()].variants.is_empty(),
                         "{conditions:?} {dir:03}{kts:02}KT: {} {:?}",
-                        arr.name,
+                        arr.shown_flow(),
                         flow.issues
                     );
                     assert!(
                         !arrival_landings(&arr.rwys, &kden.arr_gates).is_empty(),
                         "{conditions:?} {dir:03}{kts:02}KT: {} has no gates",
-                        arr.name
+                        arr.shown_flow()
                     );
                 }
             }
@@ -1793,6 +1828,230 @@ mod tests {
         assert_eq!(AtisType::Combined.callsign("KAPA"), "KAPA_ATIS");
         assert_eq!(AtisType::Departure.callsign("KDEN"), "KDEN_D_ATIS");
         assert_eq!(AtisType::Arrival.callsign("KDEN"), "KDEN_A_ATIS");
+    }
+
+    /// Airports in `ids.json` without a station in `static/vatis.json`. The IDS
+    /// shows their flows by their `ids.json` names.
+    const WITHOUT_VATIS: [&str; 1] = ["KRAP"];
+
+    /// The preset names of each station in `static/vatis.json` (the facility's vATIS
+    /// profile), by airport and ATIS type.
+    fn vatis_presets() -> HashMap<(String, AtisType), HashSet<String>> {
+        let file_s = fs::read_to_string("../static/vatis.json").unwrap();
+        let profile: serde_json::Value = serde_json::from_str(&file_s).unwrap();
+        let mut presets: HashMap<(String, AtisType), HashSet<String>> = HashMap::new();
+        for station in profile["stations"].as_array().unwrap() {
+            let atis_type = match station["atisType"].as_str().unwrap() {
+                "Combined" => AtisType::Combined,
+                "Departure" => AtisType::Departure,
+                "Arrival" => AtisType::Arrival,
+                other => panic!("unknown atisType {other}"),
+            };
+            let names = station["presets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|preset| preset["name"].as_str().unwrap().to_string());
+            presets
+                .entry((
+                    station["identifier"].as_str().unwrap().to_string(),
+                    atis_type,
+                ))
+                .or_default()
+                .extend(names);
+        }
+        presets
+    }
+
+    /// The flow of KDEN's arrival flows that has `variant` as a variant, e.g.
+    /// SOUTH EAST for SOUTH EAST VISUAL (MORE SOUTH).
+    fn kden_converging_flow_of<'a>(config: &'a ConfigIDS, variant: &str) -> &'a str {
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        kden.arr_flows
+            .iter()
+            .find(|(_, flow)| flow.variants.iter().any(|v| v.flow == variant))
+            .map(|(name, _)| name.as_str())
+            .unwrap_or_else(|| panic!("{variant} is no flow's variant"))
+    }
+
+    /// Each airport's flows by ATIS type: the flows the IDS can show by name, and
+    /// the variants of converging arrival flows, which it never shows by name.
+    fn named_flows(config: &ConfigIDS) -> Vec<(String, AtisType, Vec<String>, Vec<String>)> {
+        let mut sides = Vec::new();
+        let mut airports: Vec<_> = config.0.iter().collect();
+        airports.sort_by_key(|(icao, _)| icao.as_str());
+        for (icao, procedure) in airports {
+            match procedure {
+                AirportProcedure::Combined(proc) => {
+                    let mut named: Vec<_> = proc.flows.values().map(|f| f.name.clone()).collect();
+                    named.sort();
+                    sides.push((icao.clone(), AtisType::Combined, named, Vec::new()));
+                }
+                AirportProcedure::Split(proc) => {
+                    for (atis_type, flows) in [
+                        (AtisType::Departure, &proc.dep_flows),
+                        (AtisType::Arrival, &proc.arr_flows),
+                    ] {
+                        let variants: HashSet<&str> = flows
+                            .values()
+                            .flat_map(|flow| &flow.variants)
+                            .map(|variant| variant.flow.as_str())
+                            .collect();
+                        let (mut variants, mut named): (Vec<String>, Vec<String>) = flows
+                            .keys()
+                            .cloned()
+                            .partition(|name| variants.contains(name.as_str()));
+                        variants.sort();
+                        named.sort();
+                        sides.push((icao.clone(), atis_type, named, variants));
+                    }
+                }
+            }
+        }
+        sides
+    }
+
+    /// Every flow the IDS can show by name, departures and arrivals, at every
+    /// airport, is a preset of the airport's vATIS station for it in
+    /// `static/vatis.json`, by exactly that name, and the variants of KDEN's
+    /// converging arrival flows are not (vzdv-work#17: the flow is "only references
+    /// to the vatis.json entry"). Airports without a station are listed in
+    /// [`WITHOUT_VATIS`].
+    #[test]
+    fn flow_names_are_vatis_presets() {
+        let config = load_config();
+        let presets = vatis_presets();
+        let (mut named_checked, mut variants_checked) = (0, 0);
+        for (icao, atis_type, named, variants) in named_flows(&config) {
+            let Some(station) = presets.get(&(icao.clone(), atis_type)) else {
+                assert!(
+                    WITHOUT_VATIS.contains(&icao.as_str()),
+                    "{icao} has no {atis_type:?} station in vatis.json and is not in WITHOUT_VATIS"
+                );
+                continue;
+            };
+            for name in &named {
+                assert!(
+                    station.contains(name),
+                    "{icao} {atis_type:?} flow {name} is not a vATIS preset"
+                );
+                named_checked += 1;
+            }
+            for variant in &variants {
+                assert!(
+                    !station.contains(variant),
+                    "{icao} {atis_type:?} variant {variant} is a vATIS preset"
+                );
+                variants_checked += 1;
+            }
+        }
+        // KDEN: 13 departure and 14 arrival flows, 10 variants
+        assert!(named_checked >= 27, "{named_checked}");
+        assert_eq!(variants_checked, 10);
+        for icao in WITHOUT_VATIS {
+            assert!(config.0.contains_key(icao), "{icao} is not in ids.json");
+            assert!(
+                !presets.keys().any(|(station, _)| station == icao),
+                "{icao} has a vATIS station now: take it out of WITHOUT_VATIS"
+            );
+        }
+    }
+
+    /// What the IDS shows as each side's flow, chosen by a vATIS preset or by the
+    /// wind rules in any weather, is a preset of the airport's vATIS station, never a
+    /// variant; a converging flow keeps its name and has its variant's runways.
+    #[test]
+    fn shown_flow_names_are_vatis_presets() {
+        let config = load_config();
+        let presets = vatis_presets();
+        let is_preset = |icao: &str, atis_type: AtisType, name: &str| {
+            presets
+                .get(&(icao.to_string(), atis_type))
+                .map_or(WITHOUT_VATIS.contains(&icao), |names| names.contains(name))
+        };
+        let check = |icao: &str, flow: &ResolvedFlow, what: &str| {
+            let (dep_type, arr_type) = match config.0[icao] {
+                AirportProcedure::Split(_) => (AtisType::Departure, AtisType::Arrival),
+                AirportProcedure::Combined(_) => (AtisType::Combined, AtisType::Combined),
+            };
+            for (side, atis_type) in [(&flow.dep, dep_type), (&flow.arr, arr_type)] {
+                let Some(side) = side else { continue };
+                assert!(
+                    is_preset(icao, atis_type, &side.name),
+                    "{icao} {what}: {atis_type:?} {} is not a vATIS preset",
+                    side.name
+                );
+                if let Some(variant) = &side.variant {
+                    let AirportProcedure::Split(proc) = &config.0[icao] else {
+                        panic!("{icao} {what}: a combined flow has a variant");
+                    };
+                    assert_eq!(proc.arr_flows[variant].rwys, side.rwys, "{icao} {what}");
+                    assert_eq!(
+                        kden_converging_flow_of(&config, variant),
+                        side.name,
+                        "{icao} {what}"
+                    );
+                }
+            }
+        };
+        let mut shown_variants = HashSet::new();
+        let mut airports: Vec<_> = config.0.keys().cloned().collect();
+        airports.sort();
+        for icao in &airports {
+            for conditions in [
+                WeatherConditions::VFR,
+                WeatherConditions::MVFR,
+                WeatherConditions::IFR,
+                WeatherConditions::LIFR,
+            ] {
+                for kts in [0, 5, 10, 15, 20, 25, 30, 40] {
+                    for dir in 1..=360 {
+                        let weather = weather(&icao[1..], conditions, (dir, kts, 0));
+                        let flow = resolve(&config, icao, Some(&weather), &[]);
+                        check(icao, &flow, &format!("{conditions:?} {dir:03}{kts:02}KT"));
+                        if let Some(variant) = flow.arr.as_ref().and_then(|a| a.variant.clone()) {
+                            shown_variants.insert(variant);
+                        }
+                    }
+                }
+            }
+        }
+        // the wind rules reach every variant
+        assert_eq!(shown_variants.len(), 10, "{shown_variants:?}");
+        // a vATIS preset on any airport's station, in a wind inside and outside the
+        // converging bands, is shown by its own name
+        for ((icao, atis_type), names) in &presets {
+            if !config.0.contains_key(icao) {
+                continue;
+            }
+            for name in names {
+                for wind in [(150, 15, 0), (60, 15, 0), (0, 0, 0)] {
+                    let weather = weather(&icao[1..], WeatherConditions::VFR, wind);
+                    let flow = resolve(
+                        &config,
+                        icao,
+                        Some(&weather),
+                        &[atis(icao, *atis_type, name)],
+                    );
+                    let what = format!("ATIS {name} {:03}{:02}KT", wind.0, wind.1);
+                    check(icao, &flow, &what);
+                    let side = match atis_type {
+                        AtisType::Arrival => &flow.arr,
+                        _ => &flow.dep,
+                    };
+                    let side = side
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("{icao} {what}: no flow"));
+                    assert_eq!(
+                        (side.name.as_str(), side.source),
+                        (name.as_str(), FlowSource::Atis),
+                        "{icao} {what}"
+                    );
+                }
+            }
+        }
     }
 
     // COS tests

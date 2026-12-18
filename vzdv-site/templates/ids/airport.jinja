@@ -97,6 +97,8 @@
             {# hidden, heading and all, while the arrival flow has no gates in ids.json #}
             <div id="ids-arr-section"{% if not detail.arr_rows %} hidden{% endif %}>
               <h4>Arrival Gates</h4>
+              {# a converging flow (its vATIS name is at the top) lands on the runways of the half that fits the weather #}
+              <p id="ids-arr-variant" class="text-muted mb-2"{% if not detail.arr_variant %} hidden{% endif %}>{% if detail.arr_variant %}Half for this weather: {{ detail.arr_variant }}{% endif %}</p>
               <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not detail.arr_rows %} hidden{% endif %}>
                 <thead class="table-dark">
                   <tr>

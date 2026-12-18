@@ -311,7 +311,7 @@ mod tests {
                                 "{} / IDS {} + {} ({conditions:?}): page departs {:?} lands {:?}, IDS departs {:?} lands {:?}",
                                 page.name(),
                                 dep.name,
-                                arr.name,
+                                arr.shown_flow(),
                                 page_rwys.0,
                                 page_rwys.1,
                                 ids_rwys.0,
@@ -372,7 +372,7 @@ mod tests {
                         "{} in {conditions:?} with wind {dir:03}{kts:02}KT, IDS {} + {}",
                         config.name(),
                         dep.name,
-                        arr.name
+                        arr.shown_flow()
                     );
                 }
             }
