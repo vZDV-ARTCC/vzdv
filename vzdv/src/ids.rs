@@ -1021,6 +1021,30 @@ mod tests {
         assert!(flow.issues.is_empty());
     }
 
+    /// KBJC's METAR of 2026-12-18 wrote its cloud layer with a stray space
+    /// ("FEW 090"). It is a sky condition, so KBJC has flight rules and the
+    /// flow its rules give for that wind, the same as for "FEW090".
+    #[test]
+    fn kbjc_cloud_layer_split_by_a_space_gives_a_flow() {
+        let config = load_config();
+        let flow_for = |metar: &str| {
+            let weather = crate::aviation::parse_metar(metar).unwrap();
+            let flow = resolve(&config, "KBJC", Some(&weather), &[]);
+            (
+                flow.dep_name().map(str::to_string),
+                flow.arr_name().map(str::to_string),
+                flow.issues,
+            )
+        };
+        let split = flow_for("KBJC 181945Z 28008G16KT 10SM FEW 090 11/M09 A3000");
+        assert!(split.0.is_some() && split.1.is_some(), "{split:?}");
+        assert!(split.2.is_empty(), "{split:?}");
+        assert_eq!(
+            split,
+            flow_for("KBJC 181945Z 28008G16KT 10SM FEW090 11/M09 A3000")
+        );
+    }
+
     #[test]
     fn flow_from_calm_winds() {
         let config = load_config();
