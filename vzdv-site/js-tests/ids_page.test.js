@@ -411,11 +411,11 @@ test("the arrival-gate table is hidden, heading and all, while the arrival flow 
   assert.equal(field(arrBody.children[3], "stars").textContent, "SSKII TBARR LARKS POWDR");
 
   // a flow without gates: no table, and the arrival runways and flow at the top stay
-  applySnapshot(page, detailSnapshot({ arr_name: "SOUTH EAST", arr_rwys: "16L, 16R, 17R, 7", arr_rows: [] }));
+  applySnapshot(page, detailSnapshot({ arr_name: "NO GATES", arr_rwys: "16L, 16R, 17R", arr_rows: [] }));
   assert.equal(section.hidden, true);
   assert.deepEqual(keys(), []);
-  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "16L, 16R, 17R, 7");
-  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH EAST");
+  assert.equal(page.querySelector("#ids-arr-rwys").textContent, "16L, 16R, 17R");
+  assert.equal(page.querySelector("#ids-arr-name").textContent, "NO GATES");
 
   // and back to a flow with gates, where gates share a runway differently
   const badger = [arrival("NE", "26", ["AALLE", "LAWGR"]), arrival("NW", "7", ["FLATI", "LONGZ"])];

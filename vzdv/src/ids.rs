@@ -344,6 +344,7 @@ impl SplitProcedure {
             &mut resolved,
             "Departure",
             &self.dep_flows,
+            weather,
             find_atis(atis, icao, AtisType::Departure),
             rule.map(|r| r.use_dep_flow.as_str()),
         );
@@ -351,6 +352,7 @@ impl SplitProcedure {
             &mut resolved,
             "Arrival",
             &self.arr_flows,
+            weather,
             find_atis(atis, icao, AtisType::Arrival),
             rule.map(|r| r.use_arr_flow.as_str()),
         );
@@ -366,17 +368,21 @@ fn split_side(
     resolved: &mut ResolvedFlow,
     label: &str,
     flows: &HashMap<String, SplitFlow>,
+    weather: Option<&AirportWeather>,
     atis: Option<&Atis>,
     rule_flow: Result<&str, &str>,
 ) -> Option<FlowSide> {
     if let Some(atis) = atis {
         match flows.get(&atis.preset) {
             Some(flow) => {
-                return Some(FlowSide {
-                    name: atis.preset.clone(),
-                    rwys: flow.rwys.clone(),
-                    source: FlowSource::Atis,
-                });
+                return Some(flow_side(
+                    resolved,
+                    label,
+                    flows,
+                    weather,
+                    (&atis.preset, flow),
+                    FlowSource::Atis,
+                ));
             }
             None => resolved.issue(format!(
                 "{label} ATIS preset '{}' is not configured",
@@ -385,15 +391,61 @@ fn split_side(
         }
     }
     match rule_flow {
-        Ok(name) => flows.get(name).map(|flow| FlowSide {
-            name: name.to_string(),
-            rwys: flow.rwys.clone(),
-            source: FlowSource::Weather,
+        Ok(name) => flows.get(name).map(|flow| {
+            flow_side(
+                resolved,
+                label,
+                flows,
+                weather,
+                (name, flow),
+                FlowSource::Weather,
+            )
         }),
         Err(issue) => {
             resolved.issue(issue);
             None
         }
+    }
+}
+
+/// A side's flow as shown: the flow itself, or for a flow with variants, the
+/// variant that fits the weather (see [`SplitFlow::variants`]).
+fn flow_side(
+    resolved: &mut ResolvedFlow,
+    label: &str,
+    flows: &HashMap<String, SplitFlow>,
+    weather: Option<&AirportWeather>,
+    (name, flow): (&str, &SplitFlow),
+    source: FlowSource,
+) -> FlowSide {
+    let (name, flow) = match flow.variants.as_slice() {
+        [] => (name, flow),
+        variants => {
+            let variant = variants
+                .iter()
+                .find(|v| v.fits_conditions(weather) && v.fits_direction(weather))
+                .unwrap_or_else(|| {
+                    let fallback = variants
+                        .iter()
+                        .find(|v| v.fits_conditions(weather))
+                        .unwrap_or(&variants[0]);
+                    resolved.issue(format!(
+                        "{label} flow {name} has no variant for this wind; showing {}",
+                        fallback.flow
+                    ));
+                    fallback
+                });
+            // the config check makes sure a variant is a flow without variants
+            match flows.get(&variant.flow) {
+                Some(shown) => (variant.flow.as_str(), shown),
+                None => (name, flow),
+            }
+        }
+    };
+    FlowSide {
+        name: name.to_string(),
+        rwys: flow.rwys.clone(),
+        source,
     }
 }
 
@@ -406,7 +458,49 @@ fn find_atis<'a>(atis: &'a [Atis], icao: &str, atis_type: AtisType) -> Option<&'
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplitFlow {
     /// Runway → departure corridors (or arrival gates and STARs) assigned to it.
+    /// Empty for an arrival flow with variants.
+    #[serde(default)]
     pub rwys: HashMap<String, Vec<String>>,
+    /// Arrival flows only: the flows this one is shown as, the first whose flight
+    /// rules and wind direction fit the weather. Its vATIS preset and the wind rules
+    /// both name this flow; the page shows the variant. When none fits (a calm,
+    /// variable or missing wind, or a wind outside all of them), the first variant
+    /// for the flight rules is shown, with an issue.
+    #[serde(default)]
+    pub variants: Vec<FlowVariant>,
+}
+
+/// One variant of an arrival flow (see [`SplitFlow::variants`]).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowVariant {
+    /// The flight rules it is for; any when empty.
+    #[serde(default)]
+    pub conds: Vec<WeatherConditions>,
+    /// The wind directions it is for; any when missing.
+    pub direction_bounds: Option<WindDirectionBounds>,
+    /// The arrival flow shown, by name.
+    pub flow: String,
+}
+
+impl FlowVariant {
+    fn fits_conditions(&self, weather: Option<&AirportWeather>) -> bool {
+        self.conds.is_empty()
+            || weather
+                .and_then(|w| w.conditions)
+                .is_some_and(|c| self.conds.contains(&c))
+    }
+
+    /// The wind comes from these directions. A calm or variable wind (direction
+    /// 0) has no direction.
+    fn fits_direction(&self, weather: Option<&AirportWeather>) -> bool {
+        let Some(bounds) = &self.direction_bounds else {
+            return true;
+        };
+        weather
+            .and_then(|w| w.wind)
+            .is_some_and(|(dir, _, _)| dir != 0 && bounds.is_within_bounds(dir))
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -1218,8 +1312,9 @@ mod tests {
         let (dep, arr) = (flow.dep.unwrap(), flow.arr.unwrap());
         assert_eq!(dep.name, "SOUTH EAST");
         assert_eq!(sorted_rwy_names(&dep.rwys), vec!["17L", "8"]);
-        // Arrival should be weather-determined: SOUTH EAST
-        assert_eq!(arr.name, "SOUTH EAST");
+        // Arrival should be weather-determined: SOUTH EAST, its VFR variant for a
+        // wind from east of 135°
+        assert_eq!(arr.name, "SOUTH EAST VISUAL (MORE EAST)");
         assert_eq!(arr.source, FlowSource::Weather);
         assert_eq!(sorted_rwy_names(&arr.rwys), vec!["16L", "16R", "17R", "7"]);
     }
@@ -1278,6 +1373,260 @@ mod tests {
             assert_eq!(sorted_rwy_names(&dep.rwys), dep_rwys);
             assert_eq!(sorted_rwy_names(&arr.rwys), arr_rwys);
             assert_eq!(dep.source, FlowSource::Weather);
+        }
+    }
+
+    /// KDEN's converging arrival flows split their wind band at the diagonal between
+    /// the two directions they are named after: North East at 045°, South East at
+    /// 135°, South West at 225°, North West at 315° (vzdv-work#17). South East lands
+    /// on visual approaches in VFR and on instrument approaches in MVFR; in IFR and
+    /// LIFR, South East and South West land on SOUTH IMC. Departures don't change.
+    #[test]
+    fn kden_converging_flows_split_by_wind_direction() {
+        let config = load_config();
+        let vfr = |wind: &str| format!("KDEN 181653Z {wind} 10SM SCT055 16/02 A3027");
+        let mvfr = |wind: &str| format!("KDEN 181653Z {wind} 10SM OVC015 06/02 A3027");
+        let ifr = |wind: &str| format!("KDEN 181653Z {wind} 2SM BR OVC006 06/05 A3027");
+        for (metar, dep, arr, arr_rwys) in [
+            (
+                vfr("35015KT"),
+                "NORTH EAST",
+                "NORTH EAST (MORE NORTH)",
+                vec!["34R", "35L", "35R"],
+            ),
+            (
+                vfr("04415KT"),
+                "NORTH EAST",
+                "NORTH EAST (MORE NORTH)",
+                vec!["34R", "35L", "35R"],
+            ),
+            (
+                vfr("04515KT"),
+                "NORTH EAST",
+                "NORTH EAST (MORE EAST)",
+                vec!["35L", "35R", "7"],
+            ),
+            (
+                mvfr("07915KT"),
+                "NORTH EAST",
+                "NORTH EAST (MORE EAST)",
+                vec!["35L", "35R", "7"],
+            ),
+            (
+                ifr("04515KT"),
+                "NORTH EAST",
+                "NORTH IMC",
+                vec!["34R", "35L", "35R"],
+            ),
+            (
+                vfr("13415KT"),
+                "SOUTH EAST",
+                "SOUTH EAST VISUAL (MORE EAST)",
+                vec!["16L", "16R", "17R", "7"],
+            ),
+            (
+                vfr("13515KT"),
+                "SOUTH EAST",
+                "SOUTH EAST VISUAL (MORE SOUTH)",
+                vec!["16L", "16R", "17R"],
+            ),
+            (
+                mvfr("13415KT"),
+                "SOUTH EAST",
+                "SOUTH EAST INSTRUMENT (MORE EAST)",
+                vec!["16R", "17R", "7"],
+            ),
+            (
+                mvfr("13515KT"),
+                "SOUTH EAST",
+                "SOUTH EAST INSTRUMENT (MORE SOUTH)",
+                vec!["16R", "17R"],
+            ),
+            (
+                ifr("13415KT"),
+                "SOUTH EAST",
+                "SOUTH IMC",
+                vec!["16R", "17L", "17R"],
+            ),
+            (
+                ifr("13515KT"),
+                "SOUTH EAST",
+                "SOUTH IMC",
+                vec!["16R", "17L", "17R"],
+            ),
+            (
+                vfr("22415KT"),
+                "SOUTH WEST (VMC)",
+                "SOUTH WEST (MORE SOUTH)",
+                vec!["16L", "16R"],
+            ),
+            (
+                vfr("22515KT"),
+                "SOUTH WEST (VMC)",
+                "SOUTH WEST (MORE WEST)",
+                vec!["16L", "16R", "26"],
+            ),
+            (
+                mvfr("22415KT"),
+                "SOUTH WEST (VMC)",
+                "SOUTH WEST (MORE SOUTH)",
+                vec!["16L", "16R"],
+            ),
+            (
+                mvfr("22515KT"),
+                "SOUTH WEST (VMC)",
+                "SOUTH WEST (MORE WEST)",
+                vec!["16L", "16R", "26"],
+            ),
+            (
+                ifr("22415KT"),
+                "SOUTH WEST (IMC)",
+                "SOUTH IMC",
+                vec!["16R", "17L", "17R"],
+            ),
+            (
+                ifr("22515KT"),
+                "SOUTH WEST (IMC)",
+                "SOUTH IMC",
+                vec!["16R", "17L", "17R"],
+            ),
+            (
+                vfr("31415KT"),
+                "NORTH WEST",
+                "NORTH WEST (MORE WEST)",
+                vec!["26", "34R", "35L", "35R"],
+            ),
+            (
+                vfr("31515KT"),
+                "NORTH WEST",
+                "NORTH WEST (MORE NORTH)",
+                vec!["34R", "35L", "35R"],
+            ),
+            (
+                ifr("31515KT"),
+                "NORTH WEST",
+                "NORTH IMC",
+                vec!["34R", "35L", "35R"],
+            ),
+        ] {
+            let weather = crate::aviation::parse_metar(&metar).unwrap();
+            let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+            assert!(flow.issues.is_empty(), "{metar}: {:?}", flow.issues);
+            let (dep_side, arr_side) = (flow.dep.unwrap(), flow.arr.unwrap());
+            assert_eq!(
+                (dep_side.name.as_str(), arr_side.name.as_str()),
+                (dep, arr),
+                "{metar}"
+            );
+            assert_eq!(sorted_rwy_names(&arr_side.rwys), arr_rwys, "{metar}");
+            assert_eq!(arr_side.source, FlowSource::Weather, "{metar}");
+        }
+    }
+
+    /// A vATIS preset that names a converging flow shows its variant for the wind,
+    /// whatever the wind rules would pick; without a variant for the wind, the
+    /// first one for the flight rules, with an issue.
+    #[test]
+    fn kden_converging_atis_preset_shows_the_variant_for_the_wind() {
+        let config = load_config();
+        for (metar, preset, arr, issue) in [
+            // 8 kt: the wind rules would pick NORTH CALM
+            (
+                "KDEN 181653Z 06008KT 10SM SCT055 16/02 A3027",
+                "NORTH EAST",
+                "NORTH EAST (MORE EAST)",
+                false,
+            ),
+            (
+                "KDEN 181653Z 15008KT 10SM OVC015 06/02 A3027",
+                "SOUTH EAST",
+                "SOUTH EAST INSTRUMENT (MORE SOUTH)",
+                false,
+            ),
+            (
+                "KDEN 181653Z 30015KT 10SM SCT055 16/02 A3027",
+                "NORTH WEST",
+                "NORTH WEST (MORE WEST)",
+                false,
+            ),
+            (
+                "KDEN 181653Z 00000KT 10SM SCT055 16/02 A3027",
+                "SOUTH WEST",
+                "SOUTH WEST (MORE SOUTH)",
+                true,
+            ),
+            (
+                "KDEN 181653Z VRB05KT 10SM OVC015 06/02 A3027",
+                "SOUTH EAST",
+                "SOUTH EAST INSTRUMENT (MORE SOUTH)",
+                true,
+            ),
+            (
+                "KDEN 181653Z 18010KT 10SM SCT055 16/02 A3027",
+                "SOUTH EAST",
+                "SOUTH EAST VISUAL (MORE SOUTH)",
+                true,
+            ),
+        ] {
+            let weather = crate::aviation::parse_metar(metar).unwrap();
+            let arr_atis = atis("KDEN", AtisType::Arrival, preset);
+            let flow = resolve(&config, "KDEN", Some(&weather), &[arr_atis]);
+            let arr_side = flow.arr.clone().unwrap();
+            assert_eq!(
+                (arr_side.name.as_str(), arr_side.source),
+                (arr, FlowSource::Atis),
+                "{metar}"
+            );
+            let expected: Vec<String> = if issue {
+                vec![format!(
+                    "Arrival flow {preset} has no variant for this wind; showing {arr}"
+                )]
+            } else {
+                vec![]
+            };
+            // the departure side has no ATIS here: a variable wind has no rule for it
+            let arr_issues: Vec<String> = flow
+                .issues
+                .iter()
+                .filter(|issue| issue.starts_with("Arrival"))
+                .cloned()
+                .collect();
+            assert_eq!(arr_issues, expected, "{metar}");
+        }
+    }
+
+    /// Whatever the wind and flight rules, KDEN's estimated arrival flow is one
+    /// with gates, found without an issue.
+    #[test]
+    fn kden_estimated_arrival_flow_always_has_gates() {
+        let config = load_config();
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        for conditions in [
+            WeatherConditions::VFR,
+            WeatherConditions::MVFR,
+            WeatherConditions::IFR,
+            WeatherConditions::LIFR,
+        ] {
+            for kts in 0..=40 {
+                for dir in 1..=360 {
+                    let weather = weather("DEN", conditions, (dir, kts, 0));
+                    let flow = resolve(&config, "KDEN", Some(&weather), &[]);
+                    let arr = flow.arr.as_ref().unwrap();
+                    assert!(
+                        flow.issues.is_empty() && kden.arr_flows[&arr.name].variants.is_empty(),
+                        "{conditions:?} {dir:03}{kts:02}KT: {} {:?}",
+                        arr.name,
+                        flow.issues
+                    );
+                    assert!(
+                        !arrival_landings(&arr.rwys, &kden.arr_gates).is_empty(),
+                        "{conditions:?} {dir:03}{kts:02}KT: {} has no gates",
+                        arr.name
+                    );
+                }
+            }
         }
     }
 

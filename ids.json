@@ -332,36 +332,100 @@
         }
       },
       "SOUTH EAST": {
+        "variants": [
+          { "conds": ["VFR"], "directionBounds": { "windFrom": 135, "clockDir": "cw", "windTo": 169 }, "flow": "SOUTH EAST VISUAL (MORE SOUTH)" },
+          { "conds": ["VFR"], "directionBounds": { "windFrom": 80, "clockDir": "cw", "windTo": 134 }, "flow": "SOUTH EAST VISUAL (MORE EAST)" },
+          { "directionBounds": { "windFrom": 135, "clockDir": "cw", "windTo": 169 }, "flow": "SOUTH EAST INSTRUMENT (MORE SOUTH)" },
+          { "directionBounds": { "windFrom": 80, "clockDir": "cw", "windTo": 134 }, "flow": "SOUTH EAST INSTRUMENT (MORE EAST)" }
+        ]
+      },
+      "SOUTH EAST VISUAL (MORE SOUTH)": {
         "rwys": {
-          "7": [],
-          "16L": [],
-          "16R": [],
-          "17R": []
+          "16L": ["NE", "NW"],
+          "16R": ["NW", "SW"],
+          "17R": ["NE", "SE"]
+        }
+      },
+      "SOUTH EAST VISUAL (MORE EAST)": {
+        "rwys": {
+          "7": ["NW"],
+          "16L": ["NE", "NW"],
+          "16R": ["NW", "SW"],
+          "17R": ["NE", "SE"]
+        }
+      },
+      "SOUTH EAST INSTRUMENT (MORE SOUTH)": {
+        "rwys": {
+          "16R": ["NW", "SW"],
+          "17R": ["NE", "SE"]
+        }
+      },
+      "SOUTH EAST INSTRUMENT (MORE EAST)": {
+        "rwys": {
+          "7": ["NW"],
+          "16R": ["NW", "SW"],
+          "17R": ["NE", "SE"]
         }
       },
 
       "SOUTH WEST": {
+        "variants": [
+          { "directionBounds": { "windFrom": 170, "clockDir": "cw", "windTo": 224 }, "flow": "SOUTH WEST (MORE SOUTH)" },
+          { "directionBounds": { "windFrom": 225, "clockDir": "cw", "windTo": 259 }, "flow": "SOUTH WEST (MORE WEST)" }
+        ]
+      },
+      "SOUTH WEST (MORE SOUTH)": {
         "rwys": {
-          "16L": [],
-          "16R": [],
-          "17R": [],
-          "26": []
+          "16L": ["NE", "SE"],
+          "16R": ["NW", "SW"]
+        }
+      },
+      "SOUTH WEST (MORE WEST)": {
+        "rwys": {
+          "16L": ["NE", "SE"],
+          "16R": ["NW", "SW"],
+          "26": ["SE"]
         }
       },
       "NORTH EAST": {
+        "variants": [
+          { "directionBounds": { "windFrom": 350, "clockDir": "cw", "windTo": 44 }, "flow": "NORTH EAST (MORE NORTH)" },
+          { "directionBounds": { "windFrom": 45, "clockDir": "cw", "windTo": 79 }, "flow": "NORTH EAST (MORE EAST)" }
+        ]
+      },
+      "NORTH EAST (MORE NORTH)": {
         "rwys": {
-          "7": [],
-          "34R": [],
-          "35L": [],
-          "35R": []
+          "34R": ["NW", "SW"],
+          "35L": ["SE", "SW"],
+          "35R": ["NE", "SE"]
+        }
+      },
+      "NORTH EAST (MORE EAST)": {
+        "rwys": {
+          "7": ["SW"],
+          "35L": ["NW", "SE"],
+          "35R": ["NE", "SE"]
         }
       },
       "NORTH WEST": {
+        "variants": [
+          { "directionBounds": { "windFrom": 315, "clockDir": "cw", "windTo": 349 }, "flow": "NORTH WEST (MORE NORTH)" },
+          { "directionBounds": { "windFrom": 260, "clockDir": "cw", "windTo": 314 }, "flow": "NORTH WEST (MORE WEST)" }
+        ]
+      },
+      "NORTH WEST (MORE NORTH)": {
         "rwys": {
-          "26": [],
-          "34R": [],
-          "35L": [],
-          "35R": []
+          "34R": ["NW", "SW"],
+          "35L": ["SE", "SW"],
+          "35R": ["NE", "SE"]
+        }
+      },
+      "NORTH WEST (MORE WEST)": {
+        "rwys": {
+          "26": ["SE"],
+          "34R": ["NW", "SW"],
+          "35L": ["SE", "SW"],
+          "35R": ["NE", "SE"]
         }
       },
       "SOUTH ALL (VMC)": {
@@ -535,7 +599,7 @@
       {
         "conds": ["IFR", "LIFR"],
         "useDepFlow": "SOUTH WEST (IMC)",
-        "useArrFlow": "SOUTH WEST",
+        "useArrFlow": "SOUTH IMC",
         "directionBounds": {
           "windFrom": 170,
           "clockDir": "cw",

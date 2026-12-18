@@ -2234,9 +2234,9 @@ pub(crate) mod tests {
     }
 
     /// KDEN's arrival-gate table has a row for each gate of the arrival flow in use and
-    /// each runway its STARs land on, with those STARs. For a flow without gates in
-    /// `ids.json`, the table is hidden with its heading; the arrival runways at the top
-    /// of the page stay.
+    /// each runway its STARs land on, with those STARs. Every KDEN flow has gates; for
+    /// a flow without any, the table would be hidden with its heading, while the
+    /// arrival runways at the top of the page stay.
     #[tokio::test]
     async fn kden_arrival_gate_table_shows_the_gates_of_the_arrival_flow_in_use() {
         let state = state().await;
@@ -2265,18 +2265,19 @@ pub(crate) mod tests {
             tbody[..tbody.find("</tbody>").unwrap()].to_string()
         };
 
-        // every configured arrival flow, as if an arrival ATIS selected it
-        let mut without_gates = Vec::new();
+        // every configured arrival flow the page can show (a converging flow is
+        // shown as one of its variants), as if an arrival ATIS selected it
+        let mut shown = 0;
         for (name, flow) in kden.arr_flows.iter().sorted_by_key(|(name, _)| *name) {
+            if !flow.variants.is_empty() {
+                continue;
+            }
+            shown += 1;
             let rows = flow_rows(name);
+            assert!(!rows.is_empty(), "{name} has no gates");
             let mut detail = snapshot.airports["KDEN"].clone();
             detail.arr_rows = rows.clone();
             let html = render(detail);
-            if rows.is_empty() {
-                assert!(tag(&html, "ids-arr-section").contains("hidden"), "{name}");
-                without_gates.push(name.as_str());
-                continue;
-            }
             assert!(!tag(&html, "ids-arr-section").contains("hidden"), "{name}");
             assert!(!tag(&html, "ids-arr-table").contains("hidden"), "{name}");
             let gates: Vec<_> = rows.iter().map(|row| row.gate.as_str()).dedup().collect();
@@ -2317,10 +2318,13 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert_eq!(
-            without_gates,
-            ["NORTH EAST", "NORTH WEST", "SOUTH EAST", "SOUTH WEST"]
-        );
+        assert_eq!(shown, 20);
+        // a flow without gates: the section is hidden, heading and all
+        let mut detail = snapshot.airports["KDEN"].clone();
+        detail.arr_rows = Vec::new();
+        let html = render(detail);
+        assert!(tag(&html, "ids-arr-section").contains("hidden"));
+        assert!(!arr_body(&html).contains("<tr"));
         let row = |gate: &str, rwy: &str, stars: &[&str]| serde_json::json!({ "key": format!("{gate} {rwy}"), "gate": gate, "rwy": rwy, "stars": stars });
         let east_all = serde_json::json!([
             row("NE", "8", &["AALLE", "LAWGR", "LANDR"]),
@@ -2371,7 +2375,8 @@ pub(crate) mod tests {
             assert!(html.contains(&format!("<tr data-key=\"{key}\">")), "{key}");
         }
 
-        // an arrival ATIS on SOUTH EAST, which has no gates: no table, the runways stay
+        // an arrival ATIS on SOUTH EAST, a converging flow, with the 180° wind outside
+        // its band: the first variant for VFR, with an issue that says so
         let state = self::state().await;
         set_online(&state, &["KAPA_ATIS", "KDEN_A_ATIS"]);
         sqlx::query(sql::UPSERT_ATIS_ENTRY)
@@ -2389,12 +2394,26 @@ pub(crate) mod tests {
             .unwrap();
         register_user(&state, true, "ZDV").await;
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
-        assert_eq!(data["detail"]["arr_name"], "SOUTH EAST");
-        assert_eq!(data["detail"]["arr_rows"], serde_json::json!([]));
-        assert!(data["detail"]["arr_rwys"].as_str().unwrap().contains("16L"));
+        assert_eq!(data["detail"]["arr_name"], "SOUTH EAST VISUAL (MORE SOUTH)");
+        assert_eq!(data["detail"]["arr_rwys"], "16L, 16R, 17R");
+        let south_east = serde_json::json!([
+            row("NE", "16L", &["AALLE", "LAWGR", "LANDR"]),
+            row("NE", "17R", &["AALLE", "LAWGR", "LANDR"]),
+            row("NW", "16L", &["FLATI", "LONGZ", "RAMMS", "TOMSN"]),
+            row("NW", "16R", &["FLATI", "LONGZ", "RAMMS", "TOMSN"]),
+            row("SE", "17R", &["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+            row("SW", "16R", &["SSKII", "TBARR", "LARKS", "POWDR"]),
+        ]);
+        assert_eq!(data["detail"]["arr_rows"], south_east);
+        assert!(
+            data["detail"]["issue"]
+                .as_str()
+                .unwrap()
+                .contains("Arrival flow SOUTH EAST has no variant for this wind")
+        );
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
-        assert!(tag(&html, "ids-arr-section").contains("hidden"));
-        assert!(!arr_body(&html).contains("<tr"));
+        assert!(!tag(&html, "ids-arr-section").contains("hidden"));
+        assert!(html.contains("<tr data-key=\"NW 16L\">"));
         assert!(html.contains("Departure Corridors"));
         assert!(html.contains("id=\"ids-arr-rwys\""));
     }
