@@ -85,9 +85,14 @@ async fn page_auth_callback(
 }
 
 /// Clear session and redirect to homepage.
+///
+/// `flush` empties the session as well as deleting its row. `delete` alone leaves the
+/// loaded data in place, so a session that something marked modified earlier in the
+/// request (the roster refresh in `extend_session`) would be saved again afterwards,
+/// and the user would stay logged in.
 async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
     // don't need to check if there's something here
-    session.delete().await?;
+    session.flush().await?;
     Ok(Redirect::to("/"))
 }
 

@@ -228,7 +228,36 @@ mod tests {
                 .unwrap()
         }
 
-        /// The session of a logged-in user, last extended at `last_extended`.
+        /// Put the test user on the roster in the DB. Their session still says they
+        /// aren't, so the roster refresh changes it.
+        async fn put_on_roster(&self) {
+            sqlx::query(
+                "INSERT INTO controller (cid, first_name, last_name, is_on_roster) \
+                 VALUES (1234567, 'Test', 'User', TRUE)",
+            )
+            .execute(&self.db)
+            .await
+            .unwrap();
+        }
+
+        /// The roster status stored in the session's row.
+        async fn stored_on_roster(&self, session: Id) -> bool {
+            let record = self.store.load(&session).await.unwrap().unwrap();
+            let user_info: UserInfo =
+                serde_json::from_value(record.data[SESSION_USER_INFO_KEY].clone()).unwrap();
+            user_info.on_roster
+        }
+
+        /// How many session rows there are.
+        async fn session_rows(&self) -> i64 {
+            sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&self.db)
+                .await
+                .unwrap()
+        }
+
+        /// The session of a logged-in user who isn't on the roster, last extended at
+        /// `last_extended`.
         async fn log_in(&self, last_extended: Option<i64>) -> Id {
             let user_info = UserInfo {
                 cid: 1_234_567,
@@ -401,6 +430,58 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
         assert!(!app.logged_in(session).await);
+    }
+
+    /// Logging out sticks when the roster refresh changed the session before the handler,
+    /// whether the session was extended a minute ago or is due for extension.
+    #[tokio::test]
+    async fn test_log_out_sticks_after_a_roster_refresh() {
+        for last_extended in [Utc::now().timestamp() - 60, over_an_hour_ago()] {
+            let app = App::new().await;
+            app.put_on_roster().await;
+            let session = app.log_in(Some(last_extended)).await;
+            let response = app.get("/auth/logout", Some(session)).await;
+            assert_eq!(response.location.as_deref(), Some("/"));
+            assert_eq!(app.session_rows().await, 0, "{last_extended}");
+            assert!(!app.logged_in(session).await, "{last_extended}");
+        }
+    }
+
+    /// The roster status is refreshed on every request, not only when the session is
+    /// extended, and written only when it changed.
+    #[tokio::test]
+    async fn test_roster_refresh_between_extensions() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(Utc::now().timestamp() - 60)).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let status = app.get("/privacy_policy", Some(session)).await.status;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
+    }
+
+    /// Static files skip the roster refresh as well as the extension: no cookie and no
+    /// write, even for a session both would change. A page then does both in one write.
+    #[tokio::test]
+    async fn test_static_files_skip_the_roster_refresh() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let response = app.get("/static/index.css", Some(session)).await;
+            assert_eq!(response.cookie, None);
+        }
+        assert_eq!(app.writes().await - before, 0);
+        assert!(!app.stored_on_roster(session).await);
+
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.cookie, Some(format!("id={session}")));
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
     }
 }
 
