@@ -150,6 +150,7 @@ impl AppError {
 /// Try to construct the error page.
 fn try_build_error_page(error: AppError) -> Result<String, AppError> {
     let mut env = Environment::new();
+    env.add_function("static_url", crate::static_files::static_url);
     env.add_template("_layout.jinja", include_str!("../templates/_layout.jinja"))?;
     env.add_template("_error.jinja", include_str!("../templates/_error.jinja"))?;
     let template = env.get_template("_error.jinja")?;

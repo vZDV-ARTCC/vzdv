@@ -221,5 +221,5 @@ pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
             app_state.clone(),
             crate::middleware::asset_access,
         ))
-        .nest_service("/static", ServeDir::new("static"))
+        .merge(crate::static_files::router(crate::static_files::STATIC_DIR))
 }

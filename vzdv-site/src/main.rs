@@ -41,6 +41,7 @@ mod flashed_messages;
 mod flights;
 mod middleware;
 mod shared;
+mod static_files;
 mod vatusa;
 
 /// vZDV website.
@@ -168,6 +169,7 @@ fn load_templates() -> Result<Environment<'static>, AppError> {
     env.add_function("active_holiday", || {
         holiday_on(Utc::now().with_timezone(&Denver).date_naive())
     });
+    env.add_function("static_url", static_files::static_url);
 
     Ok(env)
 }
