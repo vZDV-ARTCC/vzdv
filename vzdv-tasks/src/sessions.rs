@@ -62,6 +62,10 @@ mod tests {
     /// (`SESSION_USER_INFO_KEY` in vzdv-site).
     const USER_INFO_KEY: &str = "USER_INFO";
 
+    /// The session key the site keeps the time of its last extension under, in Unix
+    /// seconds (`SESSION_LAST_EXTENDED_KEY` in vzdv-site's middleware).
+    const LAST_EXTENDED_KEY: &str = "LAST_EXTENDED";
+
     /// An empty in-memory database. One connection: each connection to
     /// `sqlite::memory:` is its own database.
     async fn memory_db() -> SqlitePool {
@@ -79,10 +83,16 @@ mod tests {
         store
     }
 
-    /// A session of a signed-in controller that expires at `expiry_date`.
+    /// A session of a signed-in controller that expires at `expiry_date`, shaped as the
+    /// site writes it: its user, and when it was last extended (the 24-hour inactivity
+    /// window before `expiry_date`).
     fn signed_in_session(cid: u32, expiry_date: OffsetDateTime) -> Record {
         let mut data = HashMap::new();
         data.insert(USER_INFO_KEY.to_string(), serde_json::json!({ "cid": cid }));
+        data.insert(
+            LAST_EXTENDED_KEY.to_string(),
+            serde_json::json!((expiry_date - Duration::hours(24)).unix_timestamp()),
+        );
         Record {
             id: Id::default(),
             data,
@@ -117,14 +127,14 @@ mod tests {
         // only the live session's row is left
         assert_eq!(session_ids(&db).await, [live.id.to_string()]);
 
-        // and it still signs its controller in: the store loads it with its user,
+        // and it still signs its controller in: the store loads it whole,
         // as the site's session layer does on every request
         let loaded = store
             .load(&live.id)
             .await
             .unwrap()
             .expect("the live session was deleted");
-        assert_eq!(loaded.data[USER_INFO_KEY], live.data[USER_INFO_KEY]);
+        assert_eq!(loaded.data, live.data);
 
         // the next run finds nothing more to delete
         assert_eq!(delete_expired(&db).await.unwrap(), 0);
