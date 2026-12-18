@@ -40,6 +40,7 @@ mod endpoints;
 mod flashed_messages;
 mod flights;
 mod middleware;
+mod session_purge;
 mod shared;
 mod vatusa;
 
@@ -64,6 +65,10 @@ struct Cli {
     /// Port to run on
     #[arg(long, default_value_t = 3000)]
     port: u16,
+
+    /// Minutes between purges of expired sessions from the database
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+    session_purge_minutes: u64,
 }
 
 /// The seasonal theme to show on a date, if any. Each theme is a
@@ -261,6 +266,10 @@ async fn main() {
         error!("Could not create table for sessions: {e}");
         return;
     }
+    tokio::spawn(session_purge::purge_expired_sessions(
+        db.clone(),
+        Duration::from_secs(cli.session_purge_minutes * 60),
+    ));
 
     // "lax" seems to be needed for the Discord OAuth login, but is there a concern about security?
     let session_layer = SessionManagerLayer::new(sessions)
