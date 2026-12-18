@@ -191,7 +191,7 @@ fn load_templates() -> Result<Environment<'static>, AppError> {
     env.add_function("active_holiday", || {
         holiday_on(Utc::now().with_timezone(&Denver).date_naive())
     });
-    env.add_function("static_url", static_files::static_url);
+    env.add_function("static_url", static_files::static_url_function);
 
     Ok(env)
 }

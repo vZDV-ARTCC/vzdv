@@ -14,6 +14,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use minijinja::Value;
 use std::{path::Path, time::UNIX_EPOCH};
 use tower_http::services::ServeDir;
 
@@ -79,12 +80,19 @@ async fn cache_control(request: Request, next: Next) -> Response {
     response
 }
 
-/// Template function: the URL of a static file, versioned by its modification time.
+/// The URL of a static file, versioned by its modification time.
 ///
 /// One `stat` per link per render, with no cache, so `just deploy-static` takes effect
 /// at once without restarting the site.
 pub fn static_url(path: String) -> String {
     static_url_in(Path::new(STATIC_DIR), &path)
+}
+
+/// Template function `static_url`: [`static_url`] as a safe string, so templates that
+/// escape HTML (the `ids/` ones) keep its slashes instead of writing `&#x2f;`. The paths
+/// are the templates' own literals.
+pub fn static_url_function(path: String) -> Value {
+    Value::from_safe_string(static_url(path))
 }
 
 /// `/static/{path}?v={mtime}`, the modification time in seconds since the epoch, in hex.
@@ -102,7 +110,10 @@ fn static_url_in(dir: &Path, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{UNVERSIONED, VERSIONED_PRIVATE, VERSIONED_PUBLIC, router, static_url_in};
+    use super::{
+        UNVERSIONED, VERSIONED_PRIVATE, VERSIONED_PUBLIC, router, static_url_function,
+        static_url_in,
+    };
     use axum::{
         body::Body,
         http::{
@@ -219,6 +230,21 @@ mod tests {
             static_url_in(dir.path(), "missing.js"),
             "/static/missing.js"
         );
+    }
+
+    /// A template that escapes HTML still gets a plain URL, not `&#x2f;static&#x2f;`.
+    #[test]
+    fn static_url_is_not_escaped_in_html_templates() {
+        let mut env = minijinja::Environment::new();
+        env.set_auto_escape_callback(|_| minijinja::AutoEscape::Html);
+        env.add_function("static_url", static_url_function);
+        let html = env
+            .render_str(
+                r#"<script src="{{ static_url('missing.js') }}"></script>"#,
+                (),
+            )
+            .unwrap();
+        assert_eq!(html, r#"<script src="/static/missing.js"></script>"#);
     }
 
     /// Every template links its static files through `static_url`, so every link is
