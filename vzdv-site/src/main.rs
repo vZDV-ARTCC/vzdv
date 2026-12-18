@@ -1,5 +1,13 @@
 //! vZDV website
 
+// Dev login is an authentication bypass: keep it out of every binary that could be deployed.
+#[cfg(all(feature = "dev-login", not(debug_assertions)))]
+compile_error!(
+    "The dev-login feature lets anyone sign in as any controller without VATSIM. \
+     It must never be built into a release or optimized binary: it is for debug builds only. \
+     Build releases with `--features vzdv-site/bundled`, not `--all-features`."
+);
+
 use axum::{Router, middleware as axum_middleware};
 use chrono::{Datelike, Days, NaiveDate, Utc, Weekday};
 use chrono_tz::America::Denver;
@@ -23,7 +31,7 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::SqliteStore;
 use vzdv::{
     ControllerRating,
-    config::{ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME, DEFAULT_RUNWAYS_FILE_NAME},
+    config::{Config, ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME, DEFAULT_RUNWAYS_FILE_NAME},
     general_setup,
     runways::RunwayData,
     splits::SectorsConfig,
@@ -186,6 +194,27 @@ fn load_templates() -> Result<Environment<'static>, AppError> {
     Ok(env)
 }
 
+/// When the config turns dev login on, say so loudly at start and mark every page.
+#[cfg(feature = "dev-login")]
+fn set_up_dev_login(config: &Config, templates: &mut Environment<'static>) {
+    if config.dev_login.enabled {
+        warn!(
+            "DEV LOGIN IS ON: anyone who can reach this site can sign in as any controller without VATSIM. Never run this in production."
+        );
+        templates.add_global("dev_login_mode", true);
+    }
+}
+
+/// This build has no dev login, so a config that turns it on is ignored.
+#[cfg(not(feature = "dev-login"))]
+fn set_up_dev_login(config: &Config, _templates: &mut Environment<'static>) {
+    if config.dev_login.enabled {
+        warn!(
+            "[dev_login] enabled is set in the config, but this build has no dev-login feature, so it is ignored"
+        );
+    }
+}
+
 /// Create all the endpoints and insert middleware.
 fn load_router(
     sessions_layer: SessionManagerLayer<SqliteStore>,
@@ -196,7 +225,7 @@ fn load_router(
         .merge(endpoints::admin::router())
         .merge(endpoints::api::router())
         .merge(endpoints::airspace::router())
-        .merge(endpoints::auth::router())
+        .merge(endpoints::auth::router(&app_state.config))
         .merge(endpoints::controller::router())
         .merge(endpoints::events::router())
         .merge(endpoints::facility::router())
@@ -264,13 +293,14 @@ async fn main() {
         .with_expiry(Expiry::OnInactivity(time::Duration::hours(
             middleware::SESSION_INACTIVITY_WINDOW,
         )));
-    let templates = match load_templates() {
+    let mut templates = match load_templates() {
         Ok(t) => t,
         Err(e) => {
             error!("Could not load the first templates: {e}");
             return;
         }
     };
+    set_up_dev_login(&config, &mut templates);
     debug!("Loaded");
 
     debug!("Loading sector configuration");

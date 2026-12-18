@@ -211,7 +211,9 @@ impl CombinedProcedure {
     }
 
     /// The local flow mapped to the reference airport's current departure
-    /// flow, if the wind is light enough to match.
+    /// flow, if the wind allows it: under `matchWhenWindLt` and, with
+    /// `matchWhenTailwind`, a tailwind on the flow's arrival runways within
+    /// its limit.
     fn matched_flow(
         &self,
         weather: &FlowWeather,
@@ -230,7 +232,13 @@ impl CombinedProcedure {
             .match_flows
             .get(reference)?
             .for_conditions(&weather.conditions);
-        self.flows.get(local)
+        let flow = self.flows.get(local)?;
+        if let Some(limit) = &try_match.match_when_tailwind
+            && !limit.allows(flow, weather.wind)
+        {
+            return None;
+        }
+        Some(flow)
     }
 }
 
@@ -419,7 +427,52 @@ pub struct SplitFlowRule {
 pub struct TryMatchProcedure {
     pub icao: String,
     pub match_flows: HashMap<String, TryMatchFlowByConditions>,
+    /// Match only while the wind, gust included, is under this many knots.
     pub match_when_wind_lt: Option<u32>,
+    /// Match only while the tailwind on the matched flow's arrival runways is
+    /// within a limit.
+    pub match_when_tailwind: Option<TailwindLimit>,
+}
+
+/// The most tailwind a matched flow's arrival runways may have, e.g. CFO SOP
+/// 5-3: land in DEN's direction unless "tailwind components of more than 9
+/// knots exist".
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TailwindLimit {
+    /// The highest tailwind in whole knots that still matches.
+    pub max_kts: u8,
+    /// Runway → its heading in degrees true, the reference of the METAR wind
+    /// (see [`WindDirectionBounds`]). Every arrival runway of a matched flow
+    /// needs one.
+    pub rwy_headings: HashMap<String, u16>,
+}
+
+impl TailwindLimit {
+    /// Whether every arrival runway of `flow` has a tailwind of at most
+    /// `max_kts` in this wind. A runway without a heading does not.
+    fn allows(&self, flow: &Flow, wind: (u16, u8, u8)) -> bool {
+        flow.arr_rwys.iter().all(|rwy| {
+            self.rwy_headings
+                .get(rwy)
+                .is_some_and(|&heading| tailwind_kts(wind, heading) <= self.max_kts)
+        })
+    }
+}
+
+/// The tailwind component of a METAR wind on a runway heading `heading`
+/// degrees true, rounded to whole knots, and 0 for a headwind. The gust counts
+/// when there is one. A variable wind ("VRB05KT") has no direction and may
+/// blow from behind, so all of it counts: it is not taken as calm.
+fn tailwind_kts(wind @ (direction, speed, gust): (u16, u8, u8), heading: u16) -> u8 {
+    let kts = speed.max(gust);
+    if is_variable_wind(wind) {
+        return kts;
+    }
+    let angle = (f64::from(direction) - f64::from(heading)).to_radians();
+    // rounded, so a float error just over a whole knot counts as that knot:
+    // 18 kt from 120° on a heading of 360° is 9.000000000000007
+    (-f64::from(kts) * angle.cos()).round().max(0.0) as u8
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -1270,8 +1323,9 @@ mod tests {
     /// Every airport, flight category and speed range where a variable wind
     /// above calm ("VRB04KT" to "VRB60KT") gives no flow from the weather,
     /// with no other airport's flow to follow. Only rules without a direction
-    /// range take a variable wind; with a KDEN flow, KAPA and KCFO still
-    /// follow it below their `matchWhenWindLt`. Run with `--nocapture` to see
+    /// range take a variable wind; with a KDEN flow, KAPA still follows it
+    /// below its `matchWhenWindLt`, and KCFO while all of it is within its
+    /// `matchWhenTailwind`. Run with `--nocapture` to see
     /// the table.
     #[test]
     fn variable_winds_without_a_flow() {
@@ -1368,7 +1422,7 @@ mod tests {
         for (icao, _, from) in &mut expected {
             *from = match *icao {
                 "KAPA" => 11, // matchWhenWindLt 11
-                "KCFO" => 10, // matchWhenWindLt 10
+                "KCFO" => 10, // matchWhenTailwind 9: all of a variable wind counts
                 _ => *from,
             };
         }
@@ -1527,6 +1581,189 @@ mod tests {
             let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
             assert_eq!(flow.dep_name(), Some(expected), "{wind}");
             assert_eq!(flow.dep.unwrap().source, source, "{wind}");
+        }
+    }
+
+    /// The tailwind component in whole knots: (direction, speed, gust) on a
+    /// runway heading in degrees true.
+    #[test]
+    fn tailwind_component() {
+        for (wind, heading, expected) in [
+            ((360, 10, 0), 180, 10), // straight behind
+            ((180, 10, 0), 180, 0),  // headwind
+            ((90, 25, 0), 180, 0),   // straight across
+            ((270, 25, 0), 180, 0),
+            ((300, 18, 0), 180, 9), // 120° off the nose: half of it
+            ((300, 20, 0), 180, 10),
+            ((330, 10, 0), 180, 9), // 8.66
+            ((180, 9, 0), 360, 9),
+            ((360, 10, 0), 360, 0),
+            ((360, 5, 10), 180, 10), // the gust counts
+            ((0, 5, 0), 180, 5),     // VRB05KT: all of it
+            ((0, 5, 12), 360, 12),   // VRB05G12KT
+            ((0, 0, 0), 180, 0),     // calm
+        ] {
+            assert_eq!(
+                tailwind_kts(wind, heading),
+                expected,
+                "{wind:?} on {heading}"
+            );
+        }
+    }
+
+    /// CFO SOP 5-3: KCFO lands in DEN's direction unless "tailwind components
+    /// of more than 9 knots exist". KDEN south puts KCFO on runway 17 (180°
+    /// true), KDEN north on 35 (360°); over 9 kt of tailwind KCFO takes its
+    /// own rule, which here faces the wind.
+    #[test]
+    fn kcfo_follows_kden_with_a_tailwind_up_to_9_kt() {
+        let config = load_config();
+        for (kden_flow, wind, expected, source) in [
+            ("SOUTH ALL", "36009KT", "SOUTH VMC", FlowSource::Matched),
+            ("SOUTH ALL", "36010KT", "NORTH VMC", FlowSource::Weather),
+            // more total wind, the same tailwind
+            ("SOUTH ALL", "33010KT", "SOUTH VMC", FlowSource::Matched),
+            ("SOUTH ALL", "30018KT", "SOUTH VMC", FlowSource::Matched),
+            ("SOUTH ALL", "30020KT", "NORTH VMC", FlowSource::Weather),
+            ("SOUTH CALM", "30018KT", "SOUTH VMC", FlowSource::Matched),
+            ("NORTH ALL", "18009KT", "NORTH VMC", FlowSource::Matched),
+            ("NORTH ALL", "18010KT", "SOUTH VMC", FlowSource::Weather),
+            ("NORTH ALL", "12018KT", "NORTH VMC", FlowSource::Matched),
+            ("NORTH ALL", "15012KT", "SOUTH VMC", FlowSource::Weather),
+            ("NORTH EAST", "12018KT", "NORTH VMC", FlowSource::Matched),
+        ] {
+            let kden = reference_flow("KDEN", kden_flow);
+            let weather = metar_with_wind("KCFO", wind);
+            let flow = config.0["KCFO"].resolve("KCFO", Some(&weather), &[], &kden);
+            let at = format!("KDEN {kden_flow}, {wind}");
+            assert_eq!(flow.dep_name(), Some(expected), "{at}");
+            assert_eq!(flow.arr_name(), Some(expected), "{at}");
+            assert_eq!(flow.dep.unwrap().source, source, "{at}");
+            assert!(flow.issues.is_empty(), "{at}");
+        }
+
+        // the same in IFR, with the IMC flows
+        let kden = reference_flow("KDEN", "SOUTH ALL");
+        for (wind, expected, source) in [
+            ("30018KT", "SOUTH IMC", FlowSource::Matched),
+            ("30020KT", "NORTH IMC", FlowSource::Weather),
+        ] {
+            let weather = ifr_metar_with_wind("KCFO", wind);
+            let flow = config.0["KCFO"].resolve("KCFO", Some(&weather), &[], &kden);
+            assert_eq!(flow.dep_name(), Some(expected), "{wind}");
+            assert_eq!(flow.dep.unwrap().source, source, "{wind}");
+        }
+    }
+
+    /// CFO SOP 5-3 does not mention gusts, so the gust counts when there is
+    /// one. A variable wind has no direction and may blow from behind, so all
+    /// of it counts: it is not taken as calm (#15). Over 9 kt it matches no
+    /// rule of KCFO's own, which all have a direction except the calm ones.
+    #[test]
+    fn kcfo_tailwind_counts_gusts_and_variable_winds() {
+        use FlowSource::{Matched, Weather};
+        let config = load_config();
+        for (kden_flow, wind, expected) in [
+            ("SOUTH ALL", "36005G09KT", Some(("SOUTH VMC", Matched))),
+            ("SOUTH ALL", "36005G10KT", Some(("NORTH VMC", Weather))),
+            ("SOUTH ALL", "30010G18KT", Some(("SOUTH VMC", Matched))),
+            ("SOUTH ALL", "30010G20KT", Some(("NORTH VMC", Weather))),
+            // a gusty crosswind has no tailwind
+            ("SOUTH ALL", "27010G30KT", Some(("SOUTH VMC", Matched))),
+            ("SOUTH ALL", "VRB03KT", Some(("SOUTH VMC", Matched))),
+            ("SOUTH ALL", "VRB09KT", Some(("SOUTH VMC", Matched))),
+            ("SOUTH ALL", "VRB10KT", None),
+            ("SOUTH ALL", "VRB05G10KT", None),
+            // calm would take KCFO's calm rule, SOUTH VMC
+            ("NORTH ALL", "VRB09KT", Some(("NORTH VMC", Matched))),
+            ("NORTH ALL", "VRB10KT", None),
+        ] {
+            let kden = reference_flow("KDEN", kden_flow);
+            let weather = metar_with_wind("KCFO", wind);
+            let flow = config.0["KCFO"].resolve("KCFO", Some(&weather), &[], &kden);
+            let at = format!("KDEN {kden_flow}, {wind}");
+            match expected {
+                Some((name, source)) => {
+                    assert_eq!(flow.dep_name(), Some(name), "{at}");
+                    assert_eq!(flow.dep.unwrap().source, source, "{at}");
+                }
+                None => {
+                    assert_eq!((flow.dep_name(), flow.arr_name()), (None, None), "{at}");
+                    assert_eq!(flow.issues, [NO_RULE], "{at}");
+                }
+            }
+        }
+    }
+
+    /// Only KCFO has a tailwind limit: KAPA still goes by its total wind, gust
+    /// included (APA SOP 4.3.1), so a crosswind of 11 kt takes it off DEN's
+    /// flow and a tailwind of 10 kt does not.
+    #[test]
+    fn kapa_still_goes_by_total_wind() {
+        let config = load_config();
+        for (icao, procedure) in &config.0 {
+            if let AirportProcedure::Combined(CombinedProcedure {
+                try_match: Some(try_match),
+                ..
+            }) = procedure
+            {
+                assert_eq!(
+                    try_match.match_when_tailwind.is_some(),
+                    icao == "KCFO",
+                    "{icao}"
+                );
+            }
+        }
+        let kden = reference_flow("KDEN", "SOUTH ALL");
+        for (wind, expected, source) in [
+            ("27011KT", "NORTH VMC", FlowSource::Weather),
+            ("27008G11KT", "NORTH VMC", FlowSource::Weather),
+            ("36010KT", "SOUTH VMC", FlowSource::Matched),
+        ] {
+            let weather = metar_with_wind("KAPA", wind);
+            let flow = config.0["KAPA"].resolve("KAPA", Some(&weather), &[], &kden);
+            assert_eq!(flow.dep_name(), Some(expected), "{wind}");
+            assert_eq!(flow.dep.unwrap().source, source, "{wind}");
+        }
+    }
+
+    /// CFO SOP 5-3 keeps KCFO landing in DEN's direction unless the tailwind
+    /// is over 9 kt, so a crosswind of any speed, gusts included, keeps it on
+    /// DEN's flow. KCFO's runway 17 points 180° true and 35 points 360°, so
+    /// 090 and 270 are straight across them.
+    #[test]
+    fn kcfo_follows_kden_in_a_crosswind() {
+        let config = load_config();
+        for (kden_flow, weather, expected) in [
+            ("SOUTH ALL", metar_with_wind("KCFO", "27015KT"), "SOUTH VMC"),
+            (
+                "SOUTH ALL",
+                metar_with_wind("KCFO", "27025G35KT"),
+                "SOUTH VMC",
+            ),
+            (
+                "SOUTH ALL",
+                ifr_metar_with_wind("KCFO", "27015KT"),
+                "SOUTH IMC",
+            ),
+            ("NORTH ALL", metar_with_wind("KCFO", "09015KT"), "NORTH VMC"),
+            (
+                "NORTH ALL",
+                metar_with_wind("KCFO", "09025G35KT"),
+                "NORTH VMC",
+            ),
+            (
+                "NORTH ALL",
+                ifr_metar_with_wind("KCFO", "09015KT"),
+                "NORTH IMC",
+            ),
+        ] {
+            let kden = reference_flow("KDEN", kden_flow);
+            let flow = config.0["KCFO"].resolve("KCFO", Some(&weather), &[], &kden);
+            let at = format!("KDEN {kden_flow}, {}", weather.raw);
+            assert_eq!(flow.dep_name(), Some(expected), "{at}");
+            assert_eq!(flow.arr_name(), Some(expected), "{at}");
+            assert_eq!(flow.dep.unwrap().source, FlowSource::Matched, "{at}");
         }
     }
 }

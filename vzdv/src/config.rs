@@ -31,6 +31,19 @@ pub struct Config {
     pub airspace_maps: ConfigAirspaceMaps,
     #[serde(default)]
     pub ids: ConfigIdsOptions,
+    #[serde(default)]
+    pub dev_login: ConfigDevLogin,
+}
+
+/// Signing in without VATSIM, for local development.
+///
+/// Only a site built with the `dev-login` feature reads this; other builds warn
+/// at start that it's set and ignore it.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ConfigDevLogin {
+    /// Never in production: anyone who can reach the site can sign in as any controller.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -326,12 +339,32 @@ impl ConfigIDS {
                                 )
                             }
                             for flow in [&flows.vmc, &flows.imc] {
-                                if !proc.flows.contains_key(flow) {
+                                let Some(local) = proc.flows.get(flow) else {
                                     bail!(
                                         "tryMatch in {icao} maps {reference_flow} to local flow '{flow}' that is not configured"
                                     )
+                                };
+                                if let Some(limit) = &try_match.match_when_tailwind
+                                    && let Some(rwy) = local
+                                        .arr_rwys
+                                        .iter()
+                                        .find(|rwy| !limit.rwy_headings.contains_key(*rwy))
+                                {
+                                    bail!(
+                                        "matchWhenTailwind in {icao} has no heading for runway {rwy} of flow '{flow}'"
+                                    )
                                 }
                             }
+                        }
+                        if let Some(limit) = &try_match.match_when_tailwind
+                            && let Some((rwy, heading)) = limit
+                                .rwy_headings
+                                .iter()
+                                .find(|(_, heading)| **heading > 360)
+                        {
+                            bail!(
+                                "matchWhenTailwind in {icao} has a heading over 360 for runway {rwy}: {heading}"
+                            )
                         }
                     }
                 }
@@ -433,7 +466,7 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigDatabase, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use super::{ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
     use crate::ids::{AirportProcedure, arr_entry};
     use chrono::TimeDelta;
     use itertools::Itertools;
@@ -643,6 +676,63 @@ mod tests {
         assert!(err.contains("'SOUTH'"), "{err}");
     }
 
+    /// A `tryMatch` with `matchWhenTailwind`: KDEN's NORTH maps to KCFO's N
+    /// (runway 35, `heading`), and its SOUTH to S (runway 17, `heading_17`).
+    fn tailwind_config(heading: u16, heading_17: Option<u16>) -> ConfigIDS {
+        let mut headings = serde_json::json!({ "35": heading });
+        if let Some(heading_17) = heading_17 {
+            headings["17"] = heading_17.into();
+        }
+        config(serde_json::json!({
+            "KDEN": {
+                "type": "split",
+                "depCorridors": {},
+                "depFlows": { "NORTH": { "rwys": {} }, "SOUTH": { "rwys": {} } },
+                "arrFlows": {},
+                "rules": []
+            },
+            "KCFO": {
+                "type": "combined",
+                "flows": {
+                    "N": { "name": "N", "depRwys": ["35"], "arrRwys": ["35"] },
+                    "S": { "name": "S", "depRwys": ["17"], "arrRwys": ["17"] }
+                },
+                "rules": [],
+                "tryMatch": {
+                    "icao": "KDEN",
+                    "matchFlows": {
+                        "NORTH": { "vmc": "N", "imc": "N" },
+                        "SOUTH": { "vmc": "S", "imc": "S" }
+                    },
+                    "matchWhenTailwind": { "maxKts": 9, "rwyHeadings": headings }
+                }
+            }
+        }))
+    }
+
+    #[test]
+    fn accepts_tailwind_limit_with_every_arrival_runway() {
+        tailwind_config(360, Some(180)).validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_tailwind_limit_without_a_runway_heading() {
+        let err = tailwind_config(360, None)
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("runway 17"), "{err}");
+    }
+
+    #[test]
+    fn rejects_tailwind_limit_heading_over_360() {
+        let err = tailwind_config(361, Some(180))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("over 360"), "{err}");
+    }
+
     #[test]
     fn rejects_inverted_speed_bounds() {
         let config = config(serde_json::json!({
@@ -703,6 +793,17 @@ mod tests {
         let with =
             ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
         assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
+    }
+
+    #[test]
+    fn test_dev_login_is_off_unless_enabled() {
+        // the section is optional, and an empty one is off
+        let config: ConfigDevLogin = toml::from_str("").unwrap();
+        assert!(!config.enabled);
+        assert!(!ConfigDevLogin::default().enabled);
+
+        let config: ConfigDevLogin = toml::from_str("enabled = true").unwrap();
+        assert!(config.enabled);
     }
 
     #[test]

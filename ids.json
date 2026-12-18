@@ -995,7 +995,13 @@
           "imc": "SOUTH IMC"
         }
       },
-      "matchWhenWindLt": 10
+      "matchWhenTailwind": {
+        "maxKts": 9,
+        "rwyHeadings": {
+          "17": 180,
+          "35": 360
+        }
+      }
     },
     "flows": {
       "SOUTH VMC": {
