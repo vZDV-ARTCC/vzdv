@@ -55,3 +55,6 @@ minijinja-embed = "2.6.0"
 
 [features]
 bundled = []
+# Sign in as any controller without VATSIM, for local development. Never in a
+# release: an optimized build with this feature refuses to compile.
+dev-login = []

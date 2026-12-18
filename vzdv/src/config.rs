@@ -27,6 +27,19 @@ pub struct Config {
     pub airspace_maps: ConfigAirspaceMaps,
     #[serde(default)]
     pub ids: ConfigIdsOptions,
+    #[serde(default)]
+    pub dev_login: ConfigDevLogin,
+}
+
+/// Signing in without VATSIM, for local development.
+///
+/// Only a site built with the `dev-login` feature reads this; other builds warn
+/// at start that it's set and ignore it.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ConfigDevLogin {
+    /// Never in production: anyone who can reach the site can sign in as any controller.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -414,7 +427,7 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigDatabase, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use super::{ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
     use chrono::TimeDelta;
 
     fn config(value: serde_json::Value) -> ConfigIDS {
@@ -584,6 +597,17 @@ mod tests {
         let with =
             ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
         assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
+    }
+
+    #[test]
+    fn test_dev_login_is_off_unless_enabled() {
+        // the section is optional, and an empty one is off
+        let config: ConfigDevLogin = toml::from_str("").unwrap();
+        assert!(!config.enabled);
+        assert!(!ConfigDevLogin::default().enabled);
+
+        let config: ConfigDevLogin = toml::from_str("enabled = true").unwrap();
+        assert!(config.enabled);
     }
 
     #[test]

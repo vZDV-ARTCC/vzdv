@@ -27,6 +27,8 @@ pub mod airspace;
 pub mod api;
 pub mod auth;
 pub mod controller;
+#[cfg(feature = "dev-login")]
+pub mod dev_login;
 pub mod events;
 pub mod facility;
 pub mod homepage;
