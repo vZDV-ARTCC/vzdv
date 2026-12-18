@@ -7,6 +7,7 @@ use crate::{
 use axum::{
     Form, Router,
     extract::State,
+    http::StatusCode,
     response::{Html, Redirect},
     routing::{get, post},
 };
@@ -35,13 +36,15 @@ pub mod homepage;
 pub mod ids;
 pub mod user;
 
-/// 404 not found page.
+/// 404 not found page, with a 404 status.
 ///
-/// Redirected to whenever the router cannot find a valid handler for the requested path.
-pub async fn page_404(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
+/// The router's fallback for any path without a handler, and the `/404` route itself.
+pub async fn page_404(
+    State(state): State<Arc<AppState>>,
+) -> Result<(StatusCode, Html<String>), AppError> {
     let template = state.templates.get_template("404.jinja")?;
     let rendered = template.render(context! { no_links => true })?;
-    Ok(Html(rendered))
+    Ok((StatusCode::NOT_FOUND, Html(rendered)))
 }
 
 /// View the feedback form.
