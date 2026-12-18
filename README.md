@@ -59,6 +59,27 @@ Then open `/auth/dev` (the navbar's "Log in" link goes there). Sign out with "Lo
 
 **Never turn this on in production.** Anyone who can reach the site can sign in as any controller. An optimized or release build with the `dev-login` feature refuses to compile, which is why `just build-release` builds with `--features vzdv-site/bundled` rather than `--all-features`. The site listens on `0.0.0.0` by default, so pass `--host 127.0.0.1` to keep a dev login site on your own machine. Use a scratch database with made-up test controllers, not a copy of the live one.
 
+## IDS runway data
+
+`runways.json` at the project root lists the runways of every airport in `vzdv.example.toml`'s `[airports] all`, with a true heading for each runway end; airports without runway data are listed in its `missing`. `vzdv/src/runways.rs` reads it to estimate the runway in use from the METAR wind.
+
+It is made from [OurAirports](https://ourairports.com/data/) data, which is in the public domain, by `scripts/runways/make_runways.py` (Python 3.11 or newer, standard library only). The script's docstring explains how airports are matched and where each heading comes from. To refresh it, from the project root:
+
+```sh
+mkdir -p /tmp/ourairports
+curl -fsSL -o /tmp/ourairports/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
+curl -fsSL -o /tmp/ourairports/runways.csv https://davidmegginson.github.io/ourairports-data/runways.csv
+python3 scripts/runways/make_runways.py --airports-csv /tmp/ourairports/airports.csv --runways-csv /tmp/ourairports/runways.csv
+```
+
+Read the coverage summary it prints and the diff, then commit `runways.json` (not the CSVs). Run it again after changing `[airports] all`: a test checks that every airport there is in the file.
+
+`vzdv-site` reads it once at start-up, from `runways.json` in its working directory, or from the path given with `--runways <path>`; deploy it next to `ids.json`. If it can't be read, the site logs an error and still starts, and the IDS shows "No runway data" for every airport without an IDS procedure.
+
+The IDS lists an airport without an IDS procedure while a flight plan or prefile in the VATSIM data feed departs from or arrives at it (an alternate doesn't count), and for `[ids] traffic_linger_minutes` (30 when left out) after the last one.
+
+The IDS table shows, for every airport it lists, how many of those flight plans and prefiles depart from it and arrive at it, and the total of the two (as three columns on wide screens, and as three figures beside or under the airport on narrower ones); each airport's IDS page shows the same counts. While the feed can't be read they show as unknown ("?"), not 0. The table is sorted by the total, highest first, then by identifier; a column heading sorts by that column and a second click reverses it, until the page is reloaded.
+
 ## Deploying
 
 This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.
@@ -70,7 +91,7 @@ Licensed under either of
 - Apache License, Version 2.0, ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT license ([LICENSE-MIT](LICENSE-MIT))
 
-Loading indicator from [SamHerbert/SVG-Loaders](https://github.com/SamHerbert/SVG-Loaders). Geo boundary data from [vatspy-data-project](https://github.com/vatsimnetwork/vatspy-data-project). HTML table sorting JS from [kryogenix.org](https://www.kryogenix.org/code/browser/sorttable). See 'Cargo.toml' files for a list of used Rust libraries.
+Loading indicator from [SamHerbert/SVG-Loaders](https://github.com/SamHerbert/SVG-Loaders). Geo boundary data from [vatspy-data-project](https://github.com/vatsimnetwork/vatspy-data-project). Runway data from [OurAirports](https://ourairports.com/data/) (public domain). HTML table sorting JS from [kryogenix.org](https://www.kryogenix.org/code/browser/sorttable). See 'Cargo.toml' files for a list of used Rust libraries.
 
 ## Contributing
 

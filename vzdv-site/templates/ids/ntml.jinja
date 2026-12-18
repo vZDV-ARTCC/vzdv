@@ -1,0 +1,71 @@
+{% extends "_layout.jinja" %}
+{% import "ids/_macros.jinja" as ids %}
+
+{% block title %}NTML | IDS | {{ super() }}{% endblock %}
+
+{% block extra_head %}{{ ids.styles() }}{% endblock %}
+{% block nav_container_class %}container-fluid px-xl-4{% endblock %}
+{% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
+
+{% block body %}
+{# the parser's kinds; a kind not named here is shown by its name and its raw line #}
+{% set kinds = {
+  "config": "Config",
+  "restriction": "Restriction",
+  "cancel": "Cancel",
+  "stop": "Stop",
+  "resume": "Resume",
+  "note": "Note",
+} %}
+
+<div id="ids-ntml-page">
+  {{ ids.header("NTML log", updated_at, updated_z, warning) }}
+  <p><a href="/ids">Back to the IDS</a></p>
+  {% if not feed_on %}
+  <p id="ids-ntml-off" class="alert alert-secondary">The NTML feed is off: the site's config sets no channel (<code>[discord] ntml_channel</code>).</p>
+  {% else %}
+  <p class="small text-muted">
+    Every entry of the last 36 hours from the channel that follows vATCSCC's #ntml, newest first. {{ last_message }}.
+    The time is when the post was made; the status is what the IDS makes of the entry now.
+  </p>
+  <table id="ids-ntml-log" class="table table-sm table-striped">
+    <thead>
+      <tr>
+        <th>Time</th>
+        <th>Kind</th>
+        <th>Line</th>
+        <th>Status</th>
+        <th>Warnings</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for line in lines or [] %}
+      {% if line.deleted %}
+      <tr data-kind="deleted">
+        <td class="text-nowrap">{{ line.time }}</td>
+        <td colspan="4" class="text-muted fst-italic">Message deleted</td>
+      </tr>
+      {% else %}
+      <tr data-kind="{{ line.kind }}">
+        <td class="text-nowrap">{{ line.time }}</td>
+        <td>{{ kinds[line.kind] if line.kind in kinds else line.kind }}</td>
+        <td class="ids-ntml-raw font-monospace small">{{ line.raw }}</td>
+        <td>{{ line.status or "—" }}</td>
+        <td>
+          {%- for warning in line.warnings %}<div class="text-warning">{{ warning }}</div>{% else %}<span class="text-muted">—</span>{% endfor -%}
+        </td>
+      </tr>
+      {% endif %}
+      {% else %}
+      <tr>
+        <td colspan="5" class="text-muted">No message in the last 36 hours.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+
+<script src="{{ static_url('ids_tools.js') }}" defer></script>
+
+{% endblock %}

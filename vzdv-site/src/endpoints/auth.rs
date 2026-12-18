@@ -85,9 +85,14 @@ async fn page_auth_callback(
 }
 
 /// Clear session and redirect to homepage.
+///
+/// `flush` empties the session as well as deleting its row. `delete` alone leaves the
+/// loaded data in place, so a session that something marked modified earlier in the
+/// request (the roster refresh in `extend_session`) would be saved again afterwards,
+/// and the user would stay logged in.
 async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
     // don't need to check if there's something here
-    session.delete().await?;
+    session.flush().await?;
     Ok(Redirect::to("/"))
 }
 
@@ -184,6 +189,12 @@ pub(crate) mod tests {
                     frequencies: HashMap::new(),
                     areas: HashMap::new(),
                 },
+                // these tests don't use the IDS
+                ids_config: vzdv::config::ConfigIDS::default(),
+                runways: std::collections::BTreeMap::new(),
+                ids_cache: crate::endpoints::ids::IdsCache::default(),
+                ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
+                vatis_keys: crate::vatis_jwt::VatisKeys::default(),
                 db,
                 templates,
                 cache: Cache::new(30),
