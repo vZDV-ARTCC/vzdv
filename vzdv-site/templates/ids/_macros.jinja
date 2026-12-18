@@ -73,6 +73,9 @@
      most METARs fit one line) or under it (where they wrap anyway), with their sort buttons under "Airport" */
   #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { display: none; }
   #ids-airports-table [data-field="total"], #ids-airports-table [data-field="fp_total"] { font-weight: 600; }
+  /* the airport's name takes the same width in every row (4em holds any 4-letter code, even "KWWW" in a
+     wide bold font), so the charts icon beside it lines up down the table whatever the name */
+  #ids-airports-table .ids-airport-name { display: inline-block; min-width: 4em; }
   @media (min-width: 1200px) and (max-width: 2199.98px) {
     #ids-airports-table .ids-count { display: none; }
     #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { font-size: .75rem; line-height: 1.2; word-spacing: -.2em; }

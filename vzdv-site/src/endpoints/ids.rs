@@ -2994,10 +2994,20 @@ pub(crate) mod tests {
             .collect();
         assert!(positions.is_sorted(), "{idents:?}");
         assert!(html.contains("data-sort-key=\"total\" data-sort-dir=\"desc\""));
-        assert!(html.contains(
-            "<th id=\"ids-sort-total\" class=\"text-end ids-count\" aria-sort=\"descending\">"
-        ));
+        assert!(
+            html.contains(
+                "<th id=\"ids-sort-total\" class=\"ids-count\" aria-sort=\"descending\">"
+            )
+        );
         assert!(html.contains("<th id=\"ids-sort-icao\" aria-sort=\"none\">"));
+        // every column left-aligned, and each airport's name the same width so the charts icons line up
+        let start = html.find("<table id=\"ids-airports-table\"").unwrap();
+        let table = &html[start..start + html[start..].find("</table>").unwrap()];
+        assert!(!table.contains("text-end"));
+        let name = "<strong class=\"ids-airport-name\"><a data-field=\"airport-link\"";
+        assert_eq!(table.matches(name).count(), idents.len());
+        // and in the template the page makes new rows from
+        assert_eq!(html.matches(name).count(), idents.len() + 1);
         // the counts' buttons under "Airport" on narrower screens
         assert!(html.contains(
             "id=\"ids-sort-total-compact\" class=\"ids-sort\" data-sort=\"total\" \

@@ -13,14 +13,14 @@
 {%- endmacro %}
 
 {% macro sort_heading(key, text, title="", count=false) %}
-<th id="ids-sort-{{ key }}"{% if count %} class="text-end ids-count"{% endif %} aria-sort="{{ 'descending' if key == 'total' else 'none' }}">{{ sort_button(key, text, title) }}</th>
+<th id="ids-sort-{{ key }}"{% if count %} class="ids-count"{% endif %} aria-sort="{{ 'descending' if key == 'total' else 'none' }}">{{ sort_button(key, text, title) }}</th>
 {% endmacro %}
 
 {# A row's flight plan counts, in three columns from 2200px. Narrower, they are small figures beside or
    under the airport ("9 · 5 · 14", with their sort buttons under "Airport") so the METAR keeps its
    width, and "Flight plans: 9 dep · 5 arr · 14 total" where the table is a list of blocks. #}
 {% macro count_cell(row, key) %}
-<td class="text-end ids-count"><span data-field="{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span></td>
+<td class="ids-count"><span data-field="{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span></td>
 {% endmacro %}
 
 {% macro count_line(row) -%}
@@ -35,7 +35,7 @@
 {% macro airport_row(row) %}
 <tr data-key="{{ row.icao or '' }}" data-traffic="{{ 'true' if row.has_traffic else 'false' }}" data-towered="{{ 'true' if row.towered else 'false' }}">
   <td class="text-nowrap ids-cell-wide">
-    <strong><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
+    <strong class="ids-airport-name"><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
     {{ count_line(row) }}
   </td>
