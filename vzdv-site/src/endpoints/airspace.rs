@@ -451,7 +451,7 @@ async fn page_denver_data(
         .zip(weather.conditions)
         .map(|(wind, conditions)| {
             let config = determine_runway_config(wind);
-            let (departing, landing) = config.runways(conditions);
+            let (departing, landing) = config.runways(conditions, wind.0);
             (config.name(), departing, landing)
         });
     let real_world = get_real_world_kden_atis().await?;

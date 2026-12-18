@@ -151,8 +151,9 @@
   }
 
   function updateArrivalRow(row, data) {
+    setText(field(row, "gate"), data.gate);
     setText(field(row, "rwy"), data.rwy);
-    updateGates(field(row, "gates"), data.gates);
+    setText(field(row, "stars"), data.stars.join(" "));
   }
 
   function updateAtisRow(row, data) {
@@ -228,7 +229,7 @@
     runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
     detail: { strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"], metar: ["metar_parts"] },
     dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
-    arr: { strings: ["rwy"], arrays: ["gates"] },
+    arr: { strings: ["key", "gate", "rwy"], arrays: ["stars"] },
     atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
     ntml: { strings: ["last_message", "read_as_notes"] },
     ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
@@ -246,7 +247,8 @@
   }
 
   // Keyed, reconciled lists on each page. Elements are found by id:
-  // `#ids-{name}-rows`, `-template`, and optionally `-table` and `-empty`.
+  // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
+  // (the list with its heading, hidden while there are no rows).
   const SECTIONS = {
     overview: [
       { name: "airports", rows: (data) => data.rows, key: "icao", shape: SHAPES.airport, update: updateOverviewRow },
@@ -257,13 +259,17 @@
     ],
     airport: [
       { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
-      { name: "arr", rows: (data) => data.detail.arr_rows, key: "rwy", shape: SHAPES.arr, update: updateArrivalRow },
+      // one row per gate and runway; not sortable, so its rows follow the data's order
+      { name: "arr", rows: (data) => data.detail.arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
     ],
     estimate: [],
   };
 
-  function reconcileRows(body, rows, key, createRow, updateRow) {
+  // Rows are matched by key and updated in place; new rows go last, so a table the
+  // user has sorted keeps its order. With `ordered`, rows are moved to the data's
+  // order when they are out of it.
+  function reconcileRows(body, rows, key, createRow, updateRow, ordered = false) {
     const existing = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
     for (const data of rows) {
       const id = data[key];
@@ -279,6 +285,10 @@
       }
     }
     for (const row of existing.values()) row.remove();
+    if (ordered && rows.some((data, index) => body.children[index]?.dataset.key !== data[key])) {
+      const byKey = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
+      for (const data of rows) body.appendChild(byKey.get(data[key]));
+    }
   }
 
   function validateSnapshot(data, mode) {
@@ -318,11 +328,13 @@
       const rows = section.rows(data);
       const template = page.querySelector(`#ids-${section.name}-template`);
       reconcileRows(body, rows, section.key,
-        () => template.content.firstElementChild.cloneNode(true), section.update);
+        () => template.content.firstElementChild.cloneNode(true), section.update, section.ordered);
       const table = page.querySelector(`#ids-${section.name}-table`);
       if (table) setHidden(table, rows.length === 0);
       const empty = page.querySelector(`#ids-${section.name}-empty`);
       if (empty) setHidden(empty, rows.length !== 0);
+      const wrapper = page.querySelector(`#ids-${section.name}-section`);
+      if (wrapper) setHidden(wrapper, rows.length === 0);
     }
     if (mode === "airport") updateDetailSummary(page, data.detail);
     if (mode === "estimate") updateEstimate(page, data.estimate);
