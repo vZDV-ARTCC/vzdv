@@ -353,16 +353,10 @@ async fn api_roster_stats(
     Ok(Json(data))
 }
 
-/// View the facility's staff.
-async fn page_staff(
-    State(state): State<Arc<AppState>>,
-    session: Session,
-) -> Result<Html<String>, AppError> {
-    let mut staff_map = generate_staff_outline(&state.config);
-    let controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS)
-        .fetch_all(&state.db)
-        .await?;
-    for controller in &controllers {
+/// Put each controller under the staff positions their roles name, positions in page order.
+fn group_staff(config: &Config, controllers: &[Controller]) -> Vec<StaffPosition> {
+    let mut staff_map = generate_staff_outline(config);
+    for controller in controllers {
         let roles = determine_staff_positions(controller);
         for role in roles {
             if let Some(staff_pos) = staff_map.get_mut(role.as_str()) {
@@ -372,11 +366,22 @@ async fn page_staff(
             }
         }
     }
-
-    let staff: Vec<_> = staff_map
-        .values()
+    staff_map
+        .into_values()
         .sorted_by(|a, b| Ord::cmp(&a.order, &b.order))
-        .collect();
+        .collect()
+}
+
+/// View the facility's staff.
+async fn page_staff(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+) -> Result<Html<String>, AppError> {
+    // Only controllers with roles can hold a staff position: skip the rest of the table.
+    let controllers: Vec<Controller> = sqlx::query_as(sql::GET_CONTROLLERS_WITH_ROLES)
+        .fetch_all(&state.db)
+        .await?;
+    let staff = group_staff(&state.config, &controllers);
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("facility/staff.jinja")?;
@@ -897,4 +902,108 @@ pub fn router() -> Router<Arc<AppState>> {
             "/facility/visitor_application/form",
             get(page_visitor_application_form).post(page_visitor_application_form_submit),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+
+    /// Roles for 17 staff, production-like; FACCBT is a role without a staff position.
+    const ROLES: [&str; 17] = [
+        "ATM",
+        "DATM",
+        "TA",
+        "FE",
+        "EC",
+        "WM",
+        "ATA",
+        "AFE",
+        "AEC",
+        "AWM",
+        "INS",
+        "MTR",
+        "INS,FE",
+        "MTR,AEC",
+        "MTR",
+        "INS",
+        "MTR,FACCBT",
+    ];
+
+    /// The staff page is the same whether it reads every controller or only those with roles.
+    #[tokio::test]
+    async fn staff_page_same_from_controllers_with_roles() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(sql::CREATE_TABLES).await.unwrap();
+
+        // 2,010 controllers: 17 with roles (every 120th row), 245 with '' (every 8th), the rest NULL.
+        let mut tx = db.begin().await.unwrap();
+        for i in 0..2010_u32 {
+            let roles = if i % 120 == 7 && i / 120 < 17 {
+                Some(ROLES[(i / 120) as usize])
+            } else if i % 8 == 1 && i / 8 < 245 {
+                Some("")
+            } else {
+                None
+            };
+            let on_roster = i < 101 || roles.is_some_and(|r| !r.is_empty());
+            sqlx::query(
+                "INSERT INTO controller (id, cid, first_name, last_name, email, rating, status, \
+                 home_facility, is_on_roster, roles) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            )
+            .bind(i + 1)
+            .bind(800_000 + i)
+            .bind(format!("First{i}"))
+            .bind(format!("Last{i}"))
+            .bind(format!("user{i}@example.invalid"))
+            .bind((1 + i % 5) as i8)
+            .bind("Active")
+            .bind(if on_roster { "ZDV" } else { "ZZZ" })
+            .bind(on_roster)
+            .bind(roles)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let all: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        let with_roles: Vec<Controller> = sqlx::query_as(sql::GET_CONTROLLERS_WITH_ROLES)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2010);
+        assert_eq!(with_roles.len(), 17);
+
+        let mut env = minijinja::Environment::new();
+        env.set_loader(minijinja::path_loader(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/templates"
+        )));
+        let render = |controllers: &[Controller]| {
+            let staff = group_staff(&Config::default(), controllers);
+            env.get_template("facility/staff.jinja")
+                .unwrap()
+                .render(context! { user_info => None::<UserInfo>, staff })
+                .unwrap()
+        };
+        let page = render(&with_roles);
+        assert_eq!(render(&all), page);
+
+        // Not trivially empty: MTR shows its four controllers, in table order.
+        let staff = group_staff(&Config::default(), &with_roles);
+        let mtr = staff.iter().find(|p| p.short == "MTR").unwrap();
+        let names: Vec<_> = mtr.controllers.iter().map(|c| &c.first_name).collect();
+        assert_eq!(names, ["First1327", "First1567", "First1687", "First1927"]);
+        for i in [1327, 1567, 1687, 1927] {
+            assert!(page.contains(&format!(">First{i} Last{i}<")));
+        }
+    }
 }

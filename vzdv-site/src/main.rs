@@ -216,6 +216,9 @@ fn set_up_dev_login(config: &Config, _templates: &mut Environment<'static>) {
 }
 
 /// Create all the endpoints and insert middleware.
+///
+/// The static files sit outside the session layers, as they need no session,
+/// but inside the timeout and logging layers like every other route.
 fn load_router(
     sessions_layer: SessionManagerLayer<SqliteStore>,
     app_state: &Arc<AppState>,
@@ -234,13 +237,17 @@ fn load_router(
         .merge(endpoints::user::router())
         .layer(
             ServiceBuilder::new()
-                .layer(TimeoutLayer::new(Duration::from_secs(30)))
-                .layer(axum_middleware::from_fn(middleware::logging))
                 .layer(sessions_layer)
                 .layer(axum_middleware::from_fn_with_state(
                     app_state.clone(),
                     middleware::extend_session,
                 )),
+        )
+        .merge(endpoints::static_files())
+        .layer(
+            ServiceBuilder::new()
+                .layer(TimeoutLayer::new(Duration::from_secs(30)))
+                .layer(axum_middleware::from_fn(middleware::logging)),
         )
         .fallback(endpoints::page_404)
 }
