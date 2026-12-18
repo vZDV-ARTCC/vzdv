@@ -43,6 +43,22 @@ You'll need to create a configuration file. An empty layout example is supplied 
 
 Additional CLI parameters can be found by running each binary with the `--help` flag.
 
+### Dev login
+
+For local development, the site can sign you in as any controller in its database, or as a new test controller you create, without the VATSIM OAuth flow. It's an authentication bypass, so it takes two steps to turn on:
+
+1. Build the site with the `dev-login` feature: `cargo run -p vzdv-site --features dev-login -- --host 127.0.0.1`
+2. Add this to the config file:
+
+   ```toml
+   [dev_login]
+   enabled = true
+   ```
+
+Then open `/auth/dev` (the navbar's "Log in" link goes there). Sign out with "Log out" as usual. The site logs a warning at start, and every page shows a red banner, while dev login is on. A build with the feature but without the config key, or a config with the key but a build without the feature, has no dev login.
+
+**Never turn this on in production.** Anyone who can reach the site can sign in as any controller. An optimized or release build with the `dev-login` feature refuses to compile, which is why `just build-release` builds with `--features vzdv-site/bundled` rather than `--all-features`. The site listens on `0.0.0.0` by default, so pass `--host 127.0.0.1` to keep a dev login site on your own machine. Use a scratch database with made-up test controllers, not a copy of the live one.
+
 ## Deploying
 
 This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.
