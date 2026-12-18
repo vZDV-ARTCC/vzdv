@@ -580,7 +580,7 @@ async fn page_splits(
         event_split,
         split_names,
         splits_json,
-        geojson_url => "/static/zdv.geojson",
+        geojson_url => crate::static_files::static_url("zdv.geojson".into()),
         flashed_messages,
         carto_key,
     })?;
