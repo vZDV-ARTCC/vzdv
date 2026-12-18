@@ -1,5 +1,5 @@
 use crate::{
-    GENERAL_HTTP_CLIENT, config::Config, get_controller_cids_and_names,
+    GENERAL_HTTP_CLIENT, HTTP_TIMEOUT, config::Config, get_controller_cids_and_names,
     position_in_facility_airspace,
 };
 use anyhow::{Context, Result, bail};
@@ -8,8 +8,41 @@ use log::error;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
-use vatsim_utils::live_api::Vatsim;
+use std::{collections::HashMap, time::Duration};
+use vatsim_utils::errors::VatsimUtilError;
+
+pub mod feed;
+
+/// A `vatsim_utils` call that failed, or did not finish within its time limit.
+#[derive(Debug, thiserror::Error)]
+pub enum VatsimCallError {
+    #[error(transparent)]
+    Api(#[from] VatsimUtilError),
+    #[error("VATSIM API call did not finish within {0:?}")]
+    TimedOut(Duration),
+}
+
+/// Await a `vatsim_utils` call for at most [`HTTP_TIMEOUT`].
+///
+/// `vatsim_utils` makes its calls with its own HTTP client, which has no
+/// timeout, so they are bounded here instead. The live feed doesn't need
+/// this: [`feed::feed`] reads it with `GENERAL_HTTP_CLIENT`.
+pub async fn vatsim_call<T>(
+    call: impl Future<Output = Result<T, VatsimUtilError>>,
+) -> Result<T, VatsimCallError> {
+    vatsim_call_within(HTTP_TIMEOUT, call).await
+}
+
+/// [`vatsim_call`] with a given time limit.
+pub(crate) async fn vatsim_call_within<T>(
+    limit: Duration,
+    call: impl Future<Output = Result<T, VatsimUtilError>>,
+) -> Result<T, VatsimCallError> {
+    tokio::time::timeout(limit, call)
+        .await
+        .map_err(|_| VatsimCallError::TimedOut(limit))?
+        .map_err(VatsimCallError::from)
+}
 
 /// Parse a VATSIM timestamp into a `chrono::DateTime`.
 pub fn parse_vatsim_timestamp(stamp: &str) -> Result<DateTime<Utc>> {
@@ -46,12 +79,7 @@ pub async fn get_online_facility_controllers(
     };
 
     let now = chrono::Utc::now();
-    let data = Vatsim::new()
-        .await
-        .context("determining VATSIM live endpoint")?
-        .get_v3_data()
-        .await
-        .context("getting v3 live data")?;
+    let data = feed::feed().v3().await.context("getting v3 live data")?;
     let online: Vec<_> = data
         .controllers
         .iter()

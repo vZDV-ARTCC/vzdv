@@ -1,6 +1,6 @@
 //! App middleware functions.
 
-use crate::shared::{AppState, SESSION_USER_INFO_KEY, UserInfo};
+use crate::shared::{AppState, SESSION_USER_INFO_KEY, UserInfo, refresh_roster_status};
 use axum::{
     extract::{Request, State},
     middleware::Next,
@@ -115,7 +115,19 @@ pub async fn asset_access(
 /// This runs after the handler, so a session the handler ended (logging out) is not
 /// written back, and one it started is saved once. A request without a session
 /// (a visitor who isn't logged in) writes nothing.
-pub async fn extend_session(session: Session, request: Request, next: Next) -> Response {
+///
+/// Before the handler, it refreshes the user's roster status in the session, which
+/// writes the session only when that status changed.
+pub async fn extend_session(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    request: Request,
+    next: Next,
+) -> Response {
+    // a failure here shouldn't take down every page
+    if let Err(e) = refresh_roster_status(&state.db, &session).await {
+        error!("Could not refresh roster status: {e}");
+    }
     let response = next.run(request).await;
     let now = Utc::now().timestamp();
     match session.get::<i64>(SESSION_LAST_EXTENDED_KEY).await {
@@ -218,6 +230,7 @@ mod tests {
                 first_name: "Test".to_owned(),
                 last_name: "User".to_owned(),
                 is_home: true,
+                on_roster: false,
                 is_some_staff: false,
                 is_named_staff: false,
                 is_training_staff: false,

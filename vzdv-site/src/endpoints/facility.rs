@@ -645,7 +645,7 @@ async fn post_page_resources_initial(
 
 pub async fn fetch_and_parse_alias_file() -> Result<ParsedAlias, reqwest::Error> {
     let url = "https://data-api.vnas.vatsim.net/Files/Aliases/ZDV.txt";
-    let response = reqwest::get(url).await?.text().await?;
+    let response = GENERAL_HTTP_CLIENT.get(url).send().await?.text().await?;
 
     let mut parsed_data: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
     let mut current_h1 = String::new();

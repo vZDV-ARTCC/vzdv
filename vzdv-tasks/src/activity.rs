@@ -11,7 +11,6 @@ use std::{
 use tokio::{sync::Mutex, time};
 use vatsim_utils::errors::VatsimUtilError;
 use vatsim_utils::{
-    live_api::Vatsim,
     models::{AtcSessionEntry, Controller},
     rest_api,
 };
@@ -20,6 +19,7 @@ use vzdv::{
     config::Config,
     position_in_facility_airspace,
     sql::{self, ControllerActivityManualAdjustment},
+    vatsim::{VatsimCallError, feed::feed, vatsim_call},
 };
 
 /// Everything activity tracking pulls from outside the DB: the VATSIM APIs,
@@ -35,7 +35,7 @@ pub trait ActivitySource {
         &self,
         cid: u64,
         start: &str,
-    ) -> Result<Vec<AtcSessionEntry>, VatsimUtilError>;
+    ) -> Result<Vec<AtcSessionEntry>, VatsimCallError>;
 
     /// The current time.
     fn now(&self) -> DateTime<Utc>;
@@ -49,25 +49,28 @@ pub struct LiveVatsim;
 
 impl ActivitySource for LiveVatsim {
     async fn online_controllers(&self) -> Result<Vec<Controller>> {
-        let vatsim = Vatsim::new().await?;
-        Ok(vatsim.get_v3_data().await?.controllers)
+        Ok(feed().fresh_v3().await?.controllers.clone())
     }
 
     async fn atc_sessions(
         &self,
         cid: u64,
         start: &str,
-    ) -> Result<Vec<AtcSessionEntry>, VatsimUtilError> {
+    ) -> Result<Vec<AtcSessionEntry>, VatsimCallError> {
         /*
          * I'm not (currently) worried about pagination as even the facility's most
          * active controllers don't have enough sessions in the true-up's time range
          * to go over the endpoint's single-page response limit.
          */
-        Ok(
-            rest_api::get_atc_sessions(cid, None, None, Some(start), None)
-                .await?
-                .results,
-        )
+        Ok(vatsim_call(rest_api::get_atc_sessions(
+            cid,
+            None,
+            None,
+            Some(start),
+            None,
+        ))
+        .await?
+        .results)
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -215,12 +218,14 @@ async fn true_up_single_activity(
     // get the last 5 months of the controller's activity
     let sessions = match source.atc_sessions(cid as u64, five_months_ago).await {
         Ok(data) => data,
-        Err(VatsimUtilError::InvalidStatusCode(code)) => {
+        Err(VatsimCallError::Api(VatsimUtilError::InvalidStatusCode(code))) => {
             warn!("Getting rate limited on activity API; waiting 30 seconds before continuing");
             source.sleep(Duration::from_secs(30)).await;
             bail!("getting activity for {cid}; got HTTP response {code}")
         }
-        Err(VatsimUtilError::FailedJsonParse(e)) => bail!("failed parsing activity for {cid}: {e}"),
+        Err(VatsimCallError::Api(VatsimUtilError::FailedJsonParse(e))) => {
+            bail!("failed parsing activity for {cid}: {e}")
+        }
         Err(e) => bail!("getting activity for {cid}: {e}"),
     };
 
@@ -673,6 +678,8 @@ mod tests {
         now: DateTime<Utc>,
         online: Vec<Controller>,
         sessions: HashMap<u64, Vec<AtcSessionEntry>>,
+        /// CIDs whose ATC sessions call times out.
+        timed_out: HashSet<u64>,
     }
 
     impl MockVatsim {
@@ -681,6 +688,7 @@ mod tests {
                 now: utc(now),
                 online: Vec::new(),
                 sessions: HashMap::new(),
+                timed_out: HashSet::new(),
             }
         }
     }
@@ -694,7 +702,10 @@ mod tests {
             &self,
             cid: u64,
             start: &str,
-        ) -> Result<Vec<AtcSessionEntry>, VatsimUtilError> {
+        ) -> Result<Vec<AtcSessionEntry>, VatsimCallError> {
+            if self.timed_out.contains(&cid) {
+                return Err(VatsimCallError::TimedOut(vzdv::HTTP_TIMEOUT));
+            }
             // like the API's `start` param, filter on when the session started
             Ok(self
                 .sessions
@@ -1262,6 +1273,34 @@ mod tests {
             .await
             .unwrap();
         assert!(marker.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_true_up_carries_on_after_timed_out_call() {
+        let db = test_db().await;
+        add_controller(&db, 123, true).await;
+        add_controller(&db, 456, true).await;
+        set_minutes(&db, 123, "2026-09", 60).await;
+        let mut vatsim = MockVatsim::at("2026-10-03T02:00:00Z");
+        vatsim.timed_out.insert(123);
+        vatsim
+            .sessions
+            .insert(456, vec![session("DEN_CTR", "2026-09-20T18:00:00", "90.0")]);
+
+        true_up_all_controllers_activity(&vatsim, &test_config(), &db)
+            .await
+            .unwrap();
+
+        // 123's call timed out, so its activity is left as it was
+        assert_eq!(
+            all_minutes(&db, 123).await,
+            vec![("2026-09".to_string(), 60)]
+        );
+        // and the sweep went on to the next controller
+        assert_eq!(
+            all_minutes(&db, 456).await,
+            vec![("2026-09".to_string(), 90)]
+        );
     }
 
     #[tokio::test]
