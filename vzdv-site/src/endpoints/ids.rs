@@ -2089,6 +2089,9 @@ pub(crate) mod tests {
             "ids-sort-departures",
             "ids-sort-arrivals",
             "ids-sort-total",
+            "ids-sort-departures-compact",
+            "ids-sort-arrivals-compact",
+            "ids-sort-total-compact",
             "ids-sort-dep_rwys",
             "ids-sort-arr_rwys",
             "ids-sort-flow",
@@ -2119,7 +2122,9 @@ pub(crate) mod tests {
             "departures",
             "arrivals",
             "total",
-            "fp_summary",
+            "fp_departures",
+            "fp_arrivals",
+            "fp_total",
         ];
         let flight_plan_ids = [
             "ids-flight-plans",
@@ -2900,10 +2905,17 @@ pub(crate) mod tests {
                 "<span data-field=\"{field}\" class=\"text-muted\" title=\"Unknown: the VATSIM data feed can't be read\">?</span>"
             )
         };
-        for field in ["departures", "arrivals", "total"] {
+        // in the three columns, and in the line beside or under the airport
+        for field in [
+            "departures",
+            "arrivals",
+            "total",
+            "fp_departures",
+            "fp_arrivals",
+            "fp_total",
+        ] {
             assert_eq!(html.matches(&unknown_cell(field)).count(), 19, "{field}");
         }
-        assert_eq!(html.matches(">Flight plans unknown<").count(), 19);
         let data: serde_json::Value =
             serde_json::from_str(&body_text(request(&state, &session, "/ids/data").await).await)
                 .unwrap();
@@ -2982,20 +2994,34 @@ pub(crate) mod tests {
             .collect();
         assert!(positions.is_sorted(), "{idents:?}");
         assert!(html.contains("data-sort-key=\"total\" data-sort-dir=\"desc\""));
-        assert!(
-            html.contains("<th id=\"ids-sort-total\" class=\"text-end\" aria-sort=\"descending\">")
-        );
+        assert!(html.contains(
+            "<th id=\"ids-sort-total\" class=\"text-end ids-count\" aria-sort=\"descending\">"
+        ));
         assert!(html.contains("<th id=\"ids-sort-icao\" aria-sort=\"none\">"));
+        // the counts' buttons under "Airport" on narrower screens
+        assert!(html.contains(
+            "id=\"ids-sort-total-compact\" class=\"ids-sort\" data-sort=\"total\" \
+             title=\"Departures plus arrivals\" data-sorted=\"descending\""
+        ));
+        assert!(html.contains(
+            "id=\"ids-sort-arrivals-compact\" class=\"ids-sort\" data-sort=\"arrivals\" \
+             title=\"Arriving flight plans and prefiles\" data-sorted=\"none\""
+        ));
         assert!(!html.contains("sorttable"));
         let cos = &html[positions[0]..positions[1]];
         assert!(cos.contains("<span data-field=\"departures\">1</span>"));
         assert!(cos.contains("<span data-field=\"arrivals\">2</span>"));
         assert!(cos.contains("<span data-field=\"total\">3</span>"));
-        assert!(cos.contains(">Flight plans: 1 dep · 2 arr · 3 total<"));
+        // the same in the line beside or under the airport
+        assert!(cos.contains(
+            "<span data-field=\"fp_departures\">1</span><span class=\"ids-fp-word\"> dep</span> · \
+             <span data-field=\"fp_arrivals\">2</span><span class=\"ids-fp-word\"> arr</span> · \
+             <span data-field=\"fp_total\">3</span><span class=\"ids-fp-word\"> total</span>"
+        ));
         // no flight plans: 0, not an empty cell
         let ase = &html[positions[4]..positions[5]];
         assert!(ase.contains("<span data-field=\"total\" class=\"text-muted\">0</span>"));
-        assert!(ase.contains(">Flight plans: 0 dep · 0 arr · 0 total<"));
+        assert!(ase.contains("<span data-field=\"fp_total\" class=\"text-muted\">0</span>"));
         assert!(!html.contains(">?<"));
 
         // the same in the data the page refreshes from

@@ -89,11 +89,6 @@
     setAttribute(element, "title", unknown ? "Unknown: the VATSIM data feed can't be read" : "");
   }
 
-  function countSummary(data) {
-    return data.total === null ? "Flight plans unknown"
-      : `Flight plans: ${data.departures} dep · ${data.arrivals} arr · ${data.total} total`;
-  }
-
   function updateOverviewRow(row, data) {
     // for the list's filter
     row.dataset.traffic = String(data.has_traffic);
@@ -117,8 +112,11 @@
     updateSourceBadge(field(row, "dep_source"), data.dep_source === "atis" ? "atis" : null, null);
     updateSourceBadge(field(row, "arr_source"), data.arr_source === "atis" ? "atis" : null, null);
     setText(field(row, "atis_info"), data.atis_info);
-    for (const key of ["departures", "arrivals", "total"]) updateCount(field(row, key), data[key]);
-    setText(field(row, "fp_summary"), countSummary(data));
+    // three columns on wide screens, and one line under the airport on narrower ones
+    for (const key of ["departures", "arrivals", "total"]) {
+      updateCount(field(row, key), data[key]);
+      updateCount(field(row, `fp_${key}`), data[key]);
+    }
 
     setHidden(field(row, "split"), !data.is_split);
     setText(field(row, "dep_name"), data.is_split ? `DEP: ${data.dep_name || "—"}` : "");
@@ -443,8 +441,12 @@
       for (const row of sorted) body.appendChild(row);
     }
     for (const name of Object.keys(SORT_COLUMNS)) {
+      const state = name !== key ? "none" : direction === 1 ? "ascending" : "descending";
       const heading = page.querySelector(`#ids-sort-${name}`);
-      if (heading) setAttribute(heading, "aria-sort", name !== key ? "none" : direction === 1 ? "ascending" : "descending");
+      if (heading) setAttribute(heading, "aria-sort", state);
+      // the counts' buttons under "Airport" on narrower screens
+      const compact = page.querySelector(`#ids-sort-${name}-compact`);
+      if (compact) setAttribute(compact, "data-sorted", state);
     }
   }
 

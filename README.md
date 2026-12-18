@@ -78,7 +78,7 @@ Read the coverage summary it prints and the diff, then commit `runways.json` (no
 
 The IDS lists an airport without an IDS procedure while a flight plan or prefile in the VATSIM data feed departs from or arrives at it (an alternate doesn't count), and for `[ids] traffic_linger_minutes` (30 when left out) after the last one.
 
-The IDS table shows, for every airport it lists, how many of those flight plans and prefiles depart from it and arrive at it, and the total of the two; each airport's IDS page shows the same counts. While the feed can't be read they show as unknown ("?"), not 0. The table is sorted by the total, highest first, then by identifier; a column heading sorts by that column and a second click reverses it, until the page is reloaded.
+The IDS table shows, for every airport it lists, how many of those flight plans and prefiles depart from it and arrive at it, and the total of the two (as three columns on wide screens, and as three figures beside or under the airport on narrower ones); each airport's IDS page shows the same counts. While the feed can't be read they show as unknown ("?"), not 0. The table is sorted by the total, highest first, then by identifier; a column heading sorts by that column and a second click reverses it, until the page is reloaded.
 
 ## Deploying
 

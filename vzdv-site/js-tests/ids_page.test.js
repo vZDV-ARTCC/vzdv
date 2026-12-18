@@ -93,7 +93,7 @@ class Element {
 
 const OVERVIEW_FIELDS = ["airport-link", "charts", "dep_rwys", "dep_source", "arr_rwys", "arr_source", "split", "dep_name",
   "arr_name", "flow_name", "suggestion", "issue", "atis_info", "conditions", "wind", "altimeter", "raw_metar",
-  "departures", "arrivals", "total", "fp_summary"];
+  "departures", "arrivals", "total", "fp_departures", "fp_arrivals", "fp_total"];
 const SECTION_FIELDS = {
   dep: ["direction", "rwy", "gates"],
   arr: ["gate", "rwy", "stars"],
@@ -1082,6 +1082,10 @@ function sortedPage() {
   const table = page.querySelector("#ids-airports-table");
   table.dataset = { sortKey: "total", sortDir: "desc" };
   for (const key of SORT_KEYS) page.appendChild(new Element({ id: `ids-sort-${key}`, "aria-sort": "none" }));
+  // the counts' buttons under "Airport" on narrower screens
+  for (const key of ["departures", "arrivals", "total"]) {
+    page.appendChild(new Element({ id: `ids-sort-${key}-compact`, "data-sorted": "none" }));
+  }
   return page;
 }
 
@@ -1089,34 +1093,40 @@ const order = (page) => page.querySelector("#ids-airports-rows").children.map((r
 const ariaSort = (page) => Object.fromEntries(SORT_KEYS
   .map((key) => [key, page.querySelector(`#ids-sort-${key}`).getAttribute("aria-sort")])
   .filter(([, value]) => value !== "none"));
+const compactSort = (page) => Object.fromEntries(["departures", "arrivals", "total"]
+  .map((key) => [key, page.querySelector(`#ids-sort-${key}-compact`).getAttribute("data-sorted")])
+  .filter(([, value]) => value !== "none"));
 
 test("each row shows its departures, arrivals and total, 0 without flight plans and ? while the feed can't be read", () => {
   const page = fixture();
   applySnapshot(page, snapshot([airport("KDEN", counts(12, 8)), airport("KAPA", counts(0, 0))]));
   const [den, apa] = page.querySelector("#ids-airports-rows").children;
-  const figures = (row) => ["departures", "arrivals", "total"].map((name) => field(row, name).textContent);
-  assert.deepEqual(figures(den), ["12", "8", "20"]);
+  // the three columns, and the same figures in the line under the airport
+  const names = ["departures", "arrivals", "total"];
+  const figures = (row) => [...names, ...names.map((name) => `fp_${name}`)].map((name) => field(row, name).textContent);
+  assert.deepEqual(figures(den), ["12", "8", "20", "12", "8", "20"]);
   assert.equal(field(den, "total").className, "");
-  assert.equal(field(den, "fp_summary").textContent, "Flight plans: 12 dep · 8 arr · 20 total");
-  assert.deepEqual(figures(apa), ["0", "0", "0"]);
+  assert.equal(field(den, "fp_total").className, "");
+  assert.deepEqual(figures(apa), ["0", "0", "0", "0", "0", "0"]);
   assert.equal(field(apa, "total").className, "text-muted");
-  assert.equal(field(apa, "fp_summary").textContent, "Flight plans: 0 dep · 0 arr · 0 total");
+  assert.equal(field(apa, "fp_total").className, "text-muted");
 
   // the feed can't be read: unknown, not 0
   applySnapshot(page, snapshot([airport("KDEN", UNKNOWN), airport("KAPA", UNKNOWN)]));
-  assert.deepEqual(figures(den), ["?", "?", "?"]);
-  assert.equal(field(den, "total").className, "text-muted");
-  assert.equal(field(den, "total").getAttribute("title"), "Unknown: the VATSIM data feed can't be read");
-  assert.equal(field(den, "fp_summary").textContent, "Flight plans unknown");
+  assert.deepEqual(figures(den), ["?", "?", "?", "?", "?", "?"]);
+  for (const name of ["total", "fp_total"]) {
+    assert.equal(field(den, name).className, "text-muted");
+    assert.equal(field(den, name).getAttribute("title"), "Unknown: the VATSIM data feed can't be read");
+  }
   // and back
   applySnapshot(page, snapshot([airport("KDEN", counts(1, 0)), airport("KAPA", counts(0, 0))]));
-  assert.deepEqual(figures(den), ["1", "0", "1"]);
+  assert.deepEqual(figures(den), ["1", "0", "1", "1", "0", "1"]);
   assert.equal(field(den, "total").getAttribute("title"), "");
 
   for (const bad of [{ total: "5" }, { departures: -1 }, { arrivals: 1.5 }, { total: undefined }]) {
     assert.throws(() => applySnapshot(page, snapshot([airport("KDEN", bad)])), /Invalid IDS row/);
   }
-  assert.deepEqual(figures(den), ["1", "0", "1"]);
+  assert.deepEqual(figures(den), ["1", "0", "1", "1", "0", "1"]);
 });
 
 test("the table is sorted by total, highest first, ties by airport code, and a heading sorts by its column", () => {
@@ -1132,6 +1142,7 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
   ]));
   assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KCOS", "KASE", "KGXY"]);
   assert.deepEqual(ariaSort(page), { total: "descending" });
+  assert.deepEqual(compactSort(page), { total: "descending" });
 
   // a second click reverses it; ties still go by code
   chooseSort(page, "total");
@@ -1141,6 +1152,7 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
   chooseSort(page, "arrivals");
   assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA", "1V6", "KASE", "KGXY"]);
   assert.deepEqual(ariaSort(page), { arrivals: "descending" });
+  assert.deepEqual(compactSort(page), { arrivals: "descending" });
   chooseSort(page, "departures");
   assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KASE", "KCOS", "KGXY"]);
   chooseSort(page, "departures");
@@ -1149,6 +1161,7 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
   chooseSort(page, "icao");
   assert.deepEqual(order(page), ["1V6", "KAPA", "KASE", "KCOS", "KDEN", "KGXY"]);
   assert.deepEqual(ariaSort(page), { icao: "ascending" });
+  assert.deepEqual(compactSort(page), {});
   chooseSort(page, "icao");
   assert.deepEqual(order(page), ["KGXY", "KDEN", "KCOS", "KASE", "KAPA", "1V6"]);
   assert.deepEqual(ariaSort(page), { icao: "descending" });
