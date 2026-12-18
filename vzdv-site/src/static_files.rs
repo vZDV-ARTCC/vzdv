@@ -48,9 +48,10 @@ fn is_versioned(query: Option<&str>) -> bool {
 
 /// Set `Cache-Control` on successful (2xx) and 304 responses; anything else is left alone.
 ///
-/// The session layer wraps this router from outside, so its `Set-Cookie` is added after
-/// this runs. It only sets one when the request brought a cookie, so a request `Cookie`
-/// makes the response `private` too: no shared cache could ever store someone's cookie.
+/// Since #70, `/static` sits outside the session layers (`endpoints::static_files` in
+/// `load_router`), so no response here sets a cookie. A request `Cookie` or a response
+/// `Set-Cookie` still makes a versioned response `private`, as a cheap guard: should a
+/// layer outside this one ever add a cookie, no shared cache may store it.
 async fn cache_control(request: Request, next: Next) -> Response {
     let versioned = is_versioned(request.uri().query());
     let has_cookie = request.headers().contains_key(COOKIE);
@@ -161,7 +162,7 @@ mod tests {
             response.headers().contains_key(LAST_MODIFIED) || response.headers().contains_key(ETAG)
         );
 
-        // a request with a cookie may get the session's cookie back: never a shared cache
+        // a request with a cookie stays out of shared caches (the guard in `cache_control`)
         let response = get(dir.path(), &url, Some((COOKIE.as_str(), "id=abc"))).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(header(&response, CACHE_CONTROL), Some(VERSIONED_PRIVATE));
