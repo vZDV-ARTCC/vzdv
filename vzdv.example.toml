@@ -16,6 +16,7 @@ oauth_url_base = "https://auth-dev.vatsim.net/"
 oauth_client_id = "225"
 oauth_client_secret = "D3vUzNSt7HbhdaRYlIcBkBznBoh0JjTHAYHrOrn9"
 oauth_client_callback_url = "http://localhost:3000/auth/callback"
+# status_url = "https://status.vatsim.net/status.json"  # optional: the VATSIM status file that lists the data feed (tests, demos)
 
 [training]
 certifications = [

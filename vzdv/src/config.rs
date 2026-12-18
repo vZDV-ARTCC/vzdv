@@ -85,6 +85,9 @@ pub struct ConfigVatsim {
     pub oauth_client_secret: String,
     pub oauth_client_callback_url: String,
     pub vatusa_api_key: String,
+    /// The VATSIM status file that lists the data feed; only for tests and demos.
+    #[serde(default)]
+    pub status_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
