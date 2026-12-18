@@ -19,6 +19,19 @@ pub struct Config {
     pub discord: ConfigDiscord,
     pub email: ConfigEmail,
     pub airspace_maps: ConfigAirspaceMaps,
+    #[serde(default)]
+    pub dev_login: ConfigDevLogin,
+}
+
+/// Signing in without VATSIM, for local development.
+///
+/// Only a site built with the `dev-login` feature reads this; other builds warn
+/// at start that it's set and ignore it.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ConfigDevLogin {
+    /// Never in production: anyone who can reach the site can sign in as any controller.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -199,7 +212,18 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::ConfigDatabase;
+    use super::{ConfigDatabase, ConfigDevLogin};
+
+    #[test]
+    fn test_dev_login_is_off_unless_enabled() {
+        // the section is optional, and an empty one is off
+        let config: ConfigDevLogin = toml::from_str("").unwrap();
+        assert!(!config.enabled);
+        assert!(!ConfigDevLogin::default().enabled);
+
+        let config: ConfigDevLogin = toml::from_str("enabled = true").unwrap();
+        assert!(config.enabled);
+    }
 
     #[test]
     fn test_category_needs_initials() {

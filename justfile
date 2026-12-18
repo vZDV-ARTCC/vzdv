@@ -6,7 +6,7 @@ build:
   cargo t
 
 build-release:
-  cargo b --release --all-features
+  cargo b --release --features vzdv-site/bundled
 
 deploy-static:
   rsync -avz ./static zdv-droplet-1:/home/zdv/vzdv/

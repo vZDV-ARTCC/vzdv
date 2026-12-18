@@ -12,7 +12,7 @@ use minijinja::context;
 use std::sync::Arc;
 use tower_sessions::Session;
 use vzdv::{
-    controller_can_see,
+    config::Config,
     sql::{self, Controller},
     vatsim::{AuthCallback, code_to_tokens, get_user_info, oauth_redirect_start},
 };
@@ -55,27 +55,12 @@ async fn page_auth_callback(
         .bind(&session_user_info.data.cid)
         .fetch_optional(&state.db)
         .await?;
-    let roles: Vec<_> = match &db_user_info {
-        Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
-        None => Vec::new(),
-    };
-
-    let to_session = UserInfo {
-        cid: session_user_info.data.cid.parse()?,
-        first_name: session_user_info.data.personal.name_first,
-        last_name: session_user_info.data.personal.name_last,
-
-        is_home: db_user_info
-            .as_ref()
-            .map(|c| c.home_facility == "ZDV")
-            .unwrap_or_default(),
-
-        is_some_staff: !roles.is_empty(),
-        is_named_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::NamedPosition),
-        is_training_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::TrainingTeam),
-        is_event_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::EventsTeam),
-        is_admin: controller_can_see(&db_user_info, vzdv::PermissionsGroup::Admin),
-    };
+    let to_session = UserInfo::new(
+        session_user_info.data.cid.parse()?,
+        session_user_info.data.personal.name_first,
+        session_user_info.data.personal.name_last,
+        &db_user_info,
+    );
     session
         .insert(SESSION_USER_INFO_KEY, to_session.clone())
         .await?;
@@ -107,9 +92,232 @@ async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
 }
 
 /// This file's routes and templates.
-pub fn router() -> Router<Arc<AppState>> {
-    Router::new()
+///
+/// Adds the dev login routes only in a build with the `dev-login` feature
+/// whose config turns it on.
+pub fn router(config: &Config) -> Router<Arc<AppState>> {
+    let router = Router::new()
         .route("/auth/log_in", get(page_auth_login))
         .route("/auth/logout", get(page_auth_logout))
-        .route("/auth/callback", get(page_auth_callback))
+        .route("/auth/callback", get(page_auth_callback));
+
+    #[cfg(feature = "dev-login")]
+    let router = if config.dev_login.enabled {
+        router.merge(super::dev_login::router())
+    } else {
+        router
+    };
+    // without the feature, the dev login code isn't in the build at all
+    #[cfg(not(feature = "dev-login"))]
+    let _ = config;
+
+    router
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    //! Requests go through the auth router itself. The site's fallback page answers
+    //! unknown paths with a 200, so these routers have none: a route that doesn't
+    //! exist is a real 404.
+
+    use super::*;
+    use axum::{
+        Json,
+        body::Body,
+        http::{Request, StatusCode, header},
+    };
+    use mini_moka::sync::Cache;
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+    use std::collections::HashMap;
+    use tower::ServiceExt;
+    use tower_sessions::SessionManagerLayer;
+    use tower_sessions_sqlx_store::SqliteStore;
+    use vzdv::splits::SectorsConfig;
+
+    /// Where VATSIM requests go in these tests: nothing listens there, so any would fail.
+    const NO_VATSIM: &str = "http://127.0.0.1:9/";
+
+    /// The auth router on an empty in-memory DB.
+    pub(crate) struct TestApp {
+        pub(crate) state: Arc<AppState>,
+        router: Router,
+    }
+
+    pub(crate) struct TestResponse {
+        pub(crate) status: StatusCode,
+        pub(crate) location: Option<String>,
+        /// The session cookie, if the response set one.
+        pub(crate) cookie: Option<String>,
+        pub(crate) body: String,
+    }
+
+    /// Who the session is signed in as.
+    async fn whoami(session: Session) -> Result<Json<Option<UserInfo>>, AppError> {
+        Ok(Json(session.get(SESSION_USER_INFO_KEY).await?))
+    }
+
+    impl TestApp {
+        /// The app, with the config's `[dev_login] enabled` set as given.
+        pub(crate) async fn new(dev_login_enabled: bool) -> Self {
+            let db = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .unwrap();
+            db.execute(sql::CREATE_TABLES).await.unwrap();
+            let sessions = SqliteStore::new(db.clone());
+            sessions.migrate().await.unwrap();
+
+            let mut config = Config::default();
+            config.vatsim.oauth_url_base = NO_VATSIM.to_string();
+            config.dev_login.enabled = dev_login_enabled;
+            let mut templates = crate::load_templates().unwrap();
+            // tests run in the crate's directory, not the repo's
+            templates.set_loader(minijinja::path_loader(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/templates"
+            )));
+            crate::set_up_dev_login(&config, &mut templates);
+
+            let state = Arc::new(AppState {
+                config,
+                sectors_config: SectorsConfig {
+                    frequencies: HashMap::new(),
+                    areas: HashMap::new(),
+                },
+                db,
+                templates,
+                cache: Cache::new(30),
+            });
+            let router = router(&state.config)
+                .route("/test/whoami", get(whoami))
+                .layer(SessionManagerLayer::new(sessions))
+                .with_state(state.clone());
+            Self { state, router }
+        }
+
+        pub(crate) async fn get(&self, uri: &str, cookie: Option<&str>) -> TestResponse {
+            self.send("GET", uri, cookie, None).await
+        }
+
+        pub(crate) async fn post(
+            &self,
+            uri: &str,
+            cookie: Option<&str>,
+            form: &str,
+        ) -> TestResponse {
+            self.send("POST", uri, cookie, Some(form)).await
+        }
+
+        async fn send(
+            &self,
+            method: &str,
+            uri: &str,
+            cookie: Option<&str>,
+            form: Option<&str>,
+        ) -> TestResponse {
+            let mut request = Request::builder().method(method).uri(uri);
+            if let Some(cookie) = cookie {
+                request = request.header(header::COOKIE, cookie);
+            }
+            let body = match form {
+                Some(form) => {
+                    request =
+                        request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+                    Body::from(form.to_owned())
+                }
+                None => Body::empty(),
+            };
+            let response = self
+                .router
+                .clone()
+                .oneshot(request.body(body).unwrap())
+                .await
+                .unwrap();
+            let header_value = |name| {
+                response
+                    .headers()
+                    .get(name)
+                    .map(|v| v.to_str().unwrap().to_owned())
+            };
+            let location = header_value(header::LOCATION);
+            let cookie = header_value(header::SET_COOKIE)
+                .map(|c| c.split(';').next().unwrap_or_default().to_owned());
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            TestResponse {
+                status,
+                location,
+                cookie,
+                body: String::from_utf8(body.to_vec()).unwrap(),
+            }
+        }
+    }
+
+    /// None of the dev login routes exist, and asking for them changes nothing.
+    async fn assert_no_dev_login(app: &TestApp) {
+        for (method, uri) in [
+            ("GET", "/auth/dev"),
+            ("POST", "/auth/dev/sign_in"),
+            ("POST", "/auth/dev/create"),
+        ] {
+            let response = if method == "GET" {
+                app.get(uri, None).await
+            } else {
+                app.post(
+                    uri,
+                    None,
+                    "cid=9990001&first_name=Test&last_name=Controller&rating=5&home_facility=ZDV&on_roster=on&role_ATM=on",
+                )
+                .await
+            };
+            assert_eq!(response.status, StatusCode::NOT_FOUND, "{method} {uri}");
+            assert!(response.body.is_empty(), "{method} {uri}");
+            assert!(response.cookie.is_none(), "{method} {uri}");
+        }
+        let controllers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM controller")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(controllers, 0);
+    }
+
+    /// The VATSIM login still sends the user to VATSIM.
+    async fn assert_vatsim_login(app: &TestApp) {
+        let response = app.get("/auth/log_in", None).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER);
+        let location = response.location.unwrap();
+        assert!(
+            location.starts_with(&format!("{NO_VATSIM}oauth/authorize?")),
+            "{location}"
+        );
+    }
+
+    /// AC1: without the `dev-login` feature, there's no dev login whatever the config says.
+    #[cfg(not(feature = "dev-login"))]
+    #[tokio::test]
+    async fn test_no_dev_login_without_the_feature() {
+        let app = TestApp::new(true).await;
+        assert_no_dev_login(&app).await;
+        assert_vatsim_login(&app).await;
+    }
+
+    /// AC2: with the feature but without the config key, dev login is off.
+    #[cfg(feature = "dev-login")]
+    #[tokio::test]
+    async fn test_no_dev_login_when_the_config_is_off() {
+        let app = TestApp::new(false).await;
+        assert_no_dev_login(&app).await;
+        assert_vatsim_login(&app).await;
+    }
+
+    /// With the feature and the config key, the VATSIM login is still there too.
+    #[cfg(feature = "dev-login")]
+    #[tokio::test]
+    async fn test_vatsim_login_with_dev_login_on() {
+        let app = TestApp::new(true).await;
+        assert_vatsim_login(&app).await;
+    }
 }
