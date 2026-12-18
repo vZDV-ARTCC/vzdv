@@ -86,8 +86,9 @@ async fn page_auth_callback(
 
 /// Clear session and redirect to homepage.
 async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
-    // don't need to check if there's something here
-    session.delete().await?;
+    // flush, not delete: the roster refresh in `extend_session` has already loaded the
+    // session, and `delete` would leave that copy to be saved back after this handler
+    session.flush().await?;
     Ok(Redirect::to("/"))
 }
 
