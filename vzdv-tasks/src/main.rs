@@ -13,10 +13,14 @@ use vzdv::general_setup;
 mod activity;
 mod atis;
 mod currency;
+mod jobs;
 mod no_show_expiration;
 mod roster;
 mod solo_cert;
 mod traffic_tracking;
+
+/// How often the full activity true-up runs, in hours. It also runs once at start-up.
+const FULL_ACTIVITY_SYNC_HOURS: u32 = 2;
 
 /// vZDV task runner.
 #[derive(Parser)]
@@ -60,7 +64,7 @@ async fn main() {
     {
         let db = Arc::clone(&db);
         let roster_semaphore = Arc::clone(&roster_semaphore);
-        scheduler.every(5.minutes()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             let roster_semaphore = Arc::clone(&roster_semaphore);
             async move {
@@ -73,14 +77,19 @@ async fn main() {
                     error!("Error partial updating roster: {e}")
                 }
             }
-        });
+        };
+        scheduler.every(5.minutes()).run(jobs::guarded(
+            "partial roster update",
+            Duration::from_mins(4),
+            job,
+        ));
     }
 
     // every 2 hours, full roster update
     {
         let db = Arc::clone(&db);
         let roster_semaphore = Arc::clone(&roster_semaphore);
-        scheduler.every(2.hours()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             let roster_semaphore = Arc::clone(&roster_semaphore);
             async move {
@@ -93,7 +102,12 @@ async fn main() {
                     Err(e) => error!("Error updating roster: {e}"),
                 }
             }
-        });
+        };
+        scheduler.every(2.hours()).run(jobs::guarded(
+            "full roster update",
+            Duration::from_mins(30),
+            job,
+        ));
     }
 
     // every 15 minutes, partial activity check
@@ -102,7 +116,7 @@ async fn main() {
         let config = Arc::clone(&config);
         let activity_semaphore = Arc::clone(&activity_semaphore);
         let recent_offline = Arc::clone(&recent_offline);
-        scheduler.every(15.minutes()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             let config = Arc::clone(&config);
             let activity_semaphore = Arc::clone(&activity_semaphore);
@@ -124,10 +138,15 @@ async fn main() {
                     error!("Error updating partial activity: {e}");
                 }
             }
-        });
+        };
+        scheduler.every(15.minutes()).run(jobs::guarded(
+            "partial activity sync",
+            Duration::from_mins(10),
+            job,
+        ));
     }
 
-    // every 6 hours, full activity sync
+    // every 2 hours (FULL_ACTIVITY_SYNC_HOURS), full activity sync; one also runs at start-up
     {
         let db = Arc::clone(&db);
         let config = Arc::clone(&config);
@@ -153,15 +172,22 @@ async fn main() {
                 }
             }
         };
-        // Run one at startup
-        full_sync_task().await;
-        scheduler.every(2.hours()).run(full_sync_task);
+        let mut full_sync = jobs::guarded(
+            "full activity sync",
+            Duration::from_mins(90),
+            full_sync_task,
+        );
+        // Run one at startup, in the background; the scheduled runs share its guard
+        full_sync().await;
+        scheduler
+            .every(FULL_ACTIVITY_SYNC_HOURS.hours())
+            .run(full_sync);
     }
 
     // every 30 minutes, solo cert expiration check
     {
         let db = Arc::clone(&db);
-        scheduler.every(30.minutes()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             async move {
                 debug!("Solo cert expiration tick");
@@ -169,26 +195,36 @@ async fn main() {
                     error!("Error checking for solo cert expiration: {e}");
                 }
             }
-        });
+        };
+        scheduler.every(30.minutes()).run(jobs::guarded(
+            "solo cert expiration",
+            Duration::from_mins(10),
+            job,
+        ));
     }
 
     // every 12 hours, no show expiration check
     {
         let db = Arc::clone(&db);
-        scheduler.every(12.hours()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             async move {
                 if let Err(e) = no_show_expiration::check_expired(&db).await {
                     error!("Error checking for no-show expiration: {e}");
                 }
             }
-        });
+        };
+        scheduler.every(12.hours()).run(jobs::guarded(
+            "no-show expiration",
+            Duration::from_mins(10),
+            job,
+        ));
     }
 
     // every 5 minutes, clean up ATIS data
     {
         let db = Arc::clone(&db);
-        scheduler.every(5.minutes()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             async move {
                 debug!("ATIS cleanup tick");
@@ -196,14 +232,19 @@ async fn main() {
                     error!("Error cleaning up ATIS data: {e}");
                 }
             }
-        });
+        };
+        scheduler.every(5.minutes()).run(jobs::guarded(
+            "ATIS cleanup",
+            Duration::from_mins(4),
+            job,
+        ));
     }
 
     // every 24 hours, check if activity reminders need to be sent out
     {
         let db = Arc::clone(&db);
         let config = Arc::clone(&config);
-        scheduler.every(24.hours()).run(move || {
+        let job = move || {
             let db = Arc::clone(&db);
             let config = Arc::clone(&config);
             async move {
@@ -212,7 +253,12 @@ async fn main() {
                     error!("Error sending currency reminder emails: {e}");
                 }
             }
-        });
+        };
+        scheduler.every(24.hours()).run(jobs::guarded(
+            "currency reminders",
+            Duration::from_mins(30),
+            job,
+        ));
     }
 
     info!("Waiting 5 seconds before kicking off the scheduler");
