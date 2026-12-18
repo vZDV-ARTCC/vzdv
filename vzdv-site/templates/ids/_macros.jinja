@@ -68,20 +68,20 @@
   #ids-airports-table .ids-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   #ids-airports-table th[aria-sort="descending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="descending"]::after { content: " \25BE"; }
   #ids-airports-table th[aria-sort="ascending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="ascending"]::after { content: " \25B4"; }
-  /* the flight plan counts: three columns from 1900px. Narrower, three columns would take the METAR's
-     width and its rows would grow, so the counts are small figures beside the airport (from 1440px) or
-     under it, with their sort buttons under "Airport" */
+  /* the flight plan counts: three columns from 2200px. Narrower, three columns would take the METAR's
+     width and its rows would grow, so the counts are small figures beside the airport (from 1900px, where
+     most METARs fit one line) or under it (where they wrap anyway), with their sort buttons under "Airport" */
   #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { display: none; }
   #ids-airports-table [data-field="total"], #ids-airports-table [data-field="fp_total"] { font-weight: 600; }
-  @media (min-width: 1200px) and (max-width: 1899.98px) {
+  @media (min-width: 1200px) and (max-width: 2199.98px) {
     #ids-airports-table .ids-count { display: none; }
-    #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { font-size: .75rem; line-height: 1.2; }
-    #ids-airports-table .ids-fp-line { display: inline-block; margin-left: .25rem; }
+    #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { font-size: .75rem; line-height: 1.2; word-spacing: -.2em; }
+    #ids-airports-table .ids-fp-line { display: block; }
     #ids-airports-table .ids-fp-sorts { display: block; white-space: nowrap; font-weight: normal; margin-top: .125rem; }
     #ids-airports-table .ids-fp-word { display: none; }
   }
-  @media (min-width: 1200px) and (max-width: 1439.98px) {
-    #ids-airports-table .ids-fp-line { display: block; margin-left: 0; }
+  @media (min-width: 1900px) and (max-width: 2199.98px) {
+    #ids-airports-table .ids-fp-line { display: inline-block; margin-left: .25rem; }
   }
 
   /* Overview: a flow's DEP and ARR share a line when there's room */
@@ -93,6 +93,11 @@
   @media (min-width: 1800px) {
     #ids-airports-table [data-field="split"], #ids-airports-table [data-field="suggestion"] { white-space: nowrap; }
     #ids-airports-table [data-field="suggestion"] { max-width: none; }
+  }
+  /* ...but only up to 25rem: a longer pair (KDEN's since #60, about 500px) stacks, DEP over ARR, instead of
+     taking the METAR's width; each name still keeps one line, and the cell stays within 3 lines */
+  @media (min-width: 1200px) {
+    #ids-airports-table [data-field="split"] { display: inline-block; max-width: 25rem; white-space: normal; }
   }
   /* below 1200px nine columns don't fit: one block per airport, its ICAO on top and each value
      under its column name (sorting by the column headers is for wider screens) */
