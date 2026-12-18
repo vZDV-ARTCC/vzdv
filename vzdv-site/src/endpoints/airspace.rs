@@ -36,7 +36,7 @@ use vzdv::{
     kden::{determine_runway_config, fetch_runway_assignments, wind_components},
     splits::{ConfigSplits, SectorSplit, SectorsConfig},
     sql::EnrouteSectorSplit,
-    vatsim::feed::feed,
+    vatsim::{feed::feed, vatsim_call},
 };
 
 /// How far away from the selected airport to show pilots in the pilot glance page.
@@ -334,7 +334,7 @@ async fn page_pilot_glance_data(
         .collect::<HashSet<u64>>()
         .iter()
         .for_each(|&cid| {
-            futures.spawn(get_ratings_times(cid));
+            futures.spawn(vatsim_call(get_ratings_times(cid)));
         });
     while let Some(res) = futures.join_next().await {
         if let Ok(Ok(data)) = res {

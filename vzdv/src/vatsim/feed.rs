@@ -620,6 +620,31 @@ mod tests {
         assert!(error.contains("timed out"), "{error}");
     }
 
+    /// Reads that arrive while a download hangs wait for it and get its
+    /// timeout: no read waits longer than the fetch timeout, and none retries.
+    #[tokio::test]
+    async fn reads_waiting_on_a_hung_download_get_its_timeout() {
+        let server = FakeVatsim::start().await;
+        server.set(OK, 1, Duration::from_secs(3600));
+        let reader = server.reader(FeedLimits {
+            fetch_timeout: Duration::from_millis(500),
+            ..limits(Duration::from_secs(30))
+        });
+        let started = Instant::now();
+        for read in spawn_reads(&reader, 20) {
+            let error = read.await.unwrap().unwrap_err().to_string();
+            assert!(error.contains("timed out"), "{error}");
+        }
+        let elapsed = started.elapsed();
+        println!("20 reads behind a hung download answered after {elapsed:.2?}");
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert_eq!(
+            server.hits(),
+            (1, 1),
+            "one download; the waiters didn't retry"
+        );
+    }
+
     /// The data is sorted the way `Vatsim::get_v3_data` sorts it.
     #[test]
     fn the_data_is_sorted_by_callsign() {
