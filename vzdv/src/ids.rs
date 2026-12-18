@@ -11,6 +11,9 @@ const NO_WIND: &str = "METAR has no wind";
 const NO_VISIBILITY: &str = "METAR has no visibility";
 const NO_SKY: &str = "METAR has no sky condition or cloud height";
 const NO_RULE: &str = "No rule matches the current weather";
+/// Instead of [`NO_RULE`] at an airport whose SOP gives no flow for a variable
+/// wind (see [`CombinedProcedure::sop_has_no_variable_wind_rule`]).
+const VARIABLE_WIND_NO_SOP_RULE: &str = "Variable wind: SOP gives no rule";
 
 /// What a weather-based flow is chosen from.
 #[derive(Debug, Clone, Copy)]
@@ -186,6 +189,12 @@ pub struct CombinedProcedure {
     pub flows: HashMap<String, Flow>,
     pub rules: Vec<FlowRule>,
     pub try_match: Option<TryMatchProcedure>,
+    /// The airport's SOP chooses the flow by the wind's direction alone and says
+    /// nothing about a variable wind (KPUB: PUB ATCT SOP 7110.71106A, 5-3). When
+    /// a variable wind above calm then matches no rule, the IDS says so
+    /// ([`VARIABLE_WIND_NO_SOP_RULE`]) instead of [`NO_RULE`]. No flow is guessed.
+    #[serde(default)]
+    pub sop_has_no_variable_wind_rule: bool,
 }
 
 impl CombinedProcedure {
@@ -218,7 +227,12 @@ impl CombinedProcedure {
         {
             Some(flow) => resolved.with_combined(flow, FlowSource::Weather),
             None => {
-                resolved.issue(NO_RULE);
+                let variable = is_variable_above_calm(weather.wind);
+                resolved.issue(if variable && self.sop_has_no_variable_wind_rule {
+                    VARIABLE_WIND_NO_SOP_RULE
+                } else {
+                    NO_RULE
+                });
                 resolved
             }
         }
@@ -635,6 +649,18 @@ pub fn sorted_rwy_names(map: &HashMap<String, Vec<String>>) -> Vec<String> {
     names
 }
 
+/// The wind speed the rules go by: the gust when there is one.
+fn rule_wind_kts((_, speed, gust): (u16, u8, u8)) -> u8 {
+    if gust > 0 { gust } else { speed }
+}
+
+/// A variable wind above calm ("VRB05KT") has no direction, so it matches no
+/// direction range, and it isn't calm, so calm rules don't take it: only rules
+/// without a direction range can. VRB 3 kt or less is calm.
+fn is_variable_above_calm(wind: (u16, u8, u8)) -> bool {
+    rule_wind_kts(wind) > 3 && is_variable_wind(wind)
+}
+
 fn matches_wind_rule(
     weather: &FlowWeather,
     calm: bool,
@@ -642,16 +668,9 @@ fn matches_wind_rule(
     direction_bounds: &Option<WindDirectionBounds>,
     speed_bounds: &Option<WindSpeedBounds>,
 ) -> bool {
-    let wind_kts = if weather.wind.2 > 0 {
-        weather.wind.2
-    } else {
-        weather.wind.1
-    };
+    let wind_kts = rule_wind_kts(weather.wind);
     let is_calm = wind_kts <= 3;
-    // A variable wind above calm ("VRB05KT") has no direction, so it matches
-    // no direction range, and it isn't calm, so calm rules don't take it:
-    // only rules without a direction range can. VRB 3 kt or less is calm.
-    let is_variable = !is_calm && is_variable_wind(weather.wind);
+    let is_variable = is_variable_above_calm(weather.wind);
 
     let within_directional_bounds = match direction_bounds {
         None => true,
@@ -1224,6 +1243,90 @@ mod tests {
         }
     }
 
+    /// PUB ATCT SOP 7110.71106A, 5-3 picks East or West by the wind's direction
+    /// "at any velocity" and says nothing about a variable wind, so KPUB gets no
+    /// flow for one and says why (vzdv-work#30, AC1).
+    #[test]
+    fn kpub_variable_wind_says_the_sop_gives_no_rule() {
+        let config = load_config();
+        for weather in [
+            crate::aviation::parse_metar("KPUB 181753Z VRB05KT 10SM CLR 08/M09 A3018").unwrap(),
+            metar_with_wind("KPUB", "VRB12KT"),
+            metar_with_wind("KPUB", "VRB03G15KT"),
+            ifr_metar_with_wind("KPUB", "VRB05KT"),
+        ] {
+            let flow = resolve(&config, "KPUB", Some(&weather), &[]);
+            assert_eq!(
+                (flow.dep_name(), flow.arr_name()),
+                (None, None),
+                "{}",
+                weather.raw
+            );
+            assert_eq!(flow.issues, [VARIABLE_WIND_NO_SOP_RULE], "{}", weather.raw);
+        }
+    }
+
+    /// A wind with a direction still picks KPUB's flow as before (vzdv-work#30,
+    /// AC2): east from 350 to 179, west from 180 to 349, in degrees true as the
+    /// METAR gives them (vzdv-work#31 is about magnetic). Calm, VRB 3 kt or less
+    /// included, is 360 and so east.
+    #[test]
+    fn kpub_direction_winds_choose_the_flow_as_before() {
+        let config = load_config();
+        for (weather, expected) in [
+            (metar_with_wind("KPUB", "09010KT"), "EAST VMC"),
+            (metar_with_wind("KPUB", "27010KT"), "WEST VMC"),
+            (ifr_metar_with_wind("KPUB", "09010KT"), "EAST IMC"),
+            (ifr_metar_with_wind("KPUB", "27010KT"), "WEST IMC"),
+            (metar_with_wind("KPUB", "35008KT"), "EAST VMC"),
+            (metar_with_wind("KPUB", "17008KT"), "EAST VMC"),
+            (metar_with_wind("KPUB", "18008KT"), "WEST VMC"),
+            (metar_with_wind("KPUB", "34008KT"), "WEST VMC"),
+            (metar_with_wind("KPUB", "00000KT"), "EAST VMC"),
+            (metar_with_wind("KPUB", "VRB03KT"), "EAST VMC"),
+        ] {
+            let flow = resolve(&config, "KPUB", Some(&weather), &[]);
+            assert_eq!(
+                (flow.dep_name(), flow.arr_name()),
+                (Some(expected), Some(expected)),
+                "{}",
+                weather.raw
+            );
+            assert!(flow.issues.is_empty(), "{}", weather.raw);
+        }
+    }
+
+    /// `sopHasNoVariableWindRule` changes only what a variable wind above calm
+    /// says when no rule takes it; other weather that no rule takes still says
+    /// that no rule matches.
+    #[test]
+    fn sop_has_no_variable_wind_rule_is_only_for_a_variable_wind() {
+        let procedure: AirportProcedure = serde_json::from_value(serde_json::json!({
+            "type": "combined",
+            "sopHasNoVariableWindRule": true,
+            "flows": { "EAST": { "name": "EAST", "depRwys": ["9"], "arrRwys": ["9"] } },
+            "rules": [{
+                "conds": ["VFR"],
+                "useFlow": "EAST",
+                "directionBounds": { "windFrom": 1, "clockDir": "cw", "windTo": 179 },
+                "speedBounds": null
+            }]
+        }))
+        .unwrap();
+        for (wind, expected) in [
+            ("VRB05KT", VARIABLE_WIND_NO_SOP_RULE),
+            ("27010KT", NO_RULE),
+            // calm is 360, outside the rule's range
+            ("00000KT", NO_RULE),
+            ("VRB02KT", NO_RULE),
+        ] {
+            let weather = metar_with_wind("KXYZ", wind);
+            let flow = procedure.resolve("KXYZ", Some(&weather), &[], &HashMap::new());
+            assert_eq!((flow.dep_name(), flow.arr_name()), (None, None), "{wind}");
+            assert_eq!(flow.issues, [expected], "{wind}");
+        }
+    }
+
     /// The METAR wind is in degrees true, like the bounds, and is compared
     /// unconverted. An 8° magnetic conversion would move 080 to NORTH, so this
     /// fails if anyone adds one.
@@ -1706,17 +1809,19 @@ mod tests {
 
     /// Every airport, flight category and speed range where a variable wind
     /// above calm ("VRB04KT" to "VRB60KT") gives no flow from the weather,
-    /// with no other airport's flow to follow. Only rules without a direction
-    /// range take a variable wind; with a KDEN flow, KAPA still follows it
-    /// below its `matchWhenWindLt`, and KCFO while all of it is within its
-    /// `matchWhenTailwind`. Run with `--nocapture` to see
-    /// the table.
+    /// with no other airport's flow to follow, and what the IDS says instead.
+    /// Only rules without a direction range take a variable wind; with a KDEN
+    /// flow, KAPA still follows it below its `matchWhenWindLt`, and KCFO while
+    /// all of it is within its `matchWhenTailwind`. KPUB, whose SOP gives no
+    /// rule for a variable wind, says so; the others still say that no rule
+    /// matches (vzdv-work#30, AC3). Run with `--nocapture` to see the table.
     #[test]
     fn variable_winds_without_a_flow() {
         use WeatherConditions::{IFR, LIFR, MVFR, VFR};
-        type Gap = (String, WeatherConditions, u8, u8);
+        type Gap = (String, WeatherConditions, u8, u8, String);
 
-        /// (airport, flight category, lowest and highest speed in kt) with no flow.
+        /// (airport, flight category, lowest and highest speed in kt, what it
+        /// says) with no flow.
         fn gaps(config: &ConfigIDS, current: &HashMap<String, ResolvedFlow>) -> Vec<Gap> {
             let mut icaos: Vec<&String> = config.0.keys().collect();
             icaos.sort();
@@ -1732,16 +1837,19 @@ mod tests {
                         if flow.dep.is_some() || flow.arr.is_some() {
                             continue;
                         }
-                        assert_eq!(flow.issues, [NO_RULE], "{metar} {conditions:?}");
+                        let [issue] = flow.issues.as_slice() else {
+                            panic!("{metar} {conditions:?}: {:?}", flow.issues);
+                        };
                         match gaps.last_mut() {
-                            Some((gap_icao, gap_conditions, _, to))
+                            Some((gap_icao, gap_conditions, _, to, gap_issue))
                                 if gap_icao == icao
                                     && *gap_conditions == conditions
-                                    && *to + 1 == kts =>
+                                    && *to + 1 == kts
+                                    && gap_issue == issue =>
                             {
                                 *to = kts;
                             }
-                            _ => gaps.push((icao.clone(), conditions, kts, kts)),
+                            _ => gaps.push((icao.clone(), conditions, kts, kts, issue.clone())),
                         }
                     }
                 }
@@ -1751,19 +1859,23 @@ mod tests {
 
         fn print(title: &str, gaps: &[Gap]) {
             println!("{title}");
-            for (icao, conditions, from, to) in gaps {
-                println!("  {icao} {conditions:?} VRB {from}-{to} kt: no flow");
+            for (icao, conditions, from, to, issue) in gaps {
+                println!("  {icao} {conditions:?} VRB {from}-{to} kt: no flow, \"{issue}\"");
             }
         }
 
-        /// Every gap runs up to 60 kt.
+        /// Every gap runs up to 60 kt. Only KPUB says its SOP gives no rule.
         fn expand(table: &[(&str, &[WeatherConditions], u8)]) -> Vec<Gap> {
             table
                 .iter()
                 .flat_map(|(icao, all_conditions, from)| {
-                    all_conditions
-                        .iter()
-                        .map(|conditions| (icao.to_string(), *conditions, *from, 60))
+                    let issue = match *icao {
+                        "KPUB" => VARIABLE_WIND_NO_SOP_RULE,
+                        _ => NO_RULE,
+                    };
+                    all_conditions.iter().map(move |conditions| {
+                        (icao.to_string(), *conditions, *from, 60, issue.to_string())
+                    })
                 })
                 .collect()
         }

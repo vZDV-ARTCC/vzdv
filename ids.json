@@ -1538,6 +1538,7 @@
   },
   "KPUB": {
     "type": "combined",
+    "sopHasNoVariableWindRule": true,
     "flows": {
       "EAST VMC": {
         "name": "EAST VMC",

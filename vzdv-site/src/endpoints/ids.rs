@@ -1758,6 +1758,42 @@ pub(crate) mod tests {
         assert!(!html.contains("000@5"));
     }
 
+    /// KPUB shows no flow for a variable wind and says why on the table and on
+    /// its page; KAPA, whose SOP wasn't checked for it, still says that no rule
+    /// matches (vzdv-work#30).
+    #[tokio::test]
+    async fn kpub_variable_wind_says_why_there_is_no_flow() {
+        let state = state().await;
+        let session = roster_session(&state).await;
+        set_weather(
+            &state,
+            &[
+                "KPUB 181753Z VRB05KT 10SM CLR 08/M09 A3018",
+                "KAPA 181753Z VRB05KT 10SM CLR 08/M09 A3018",
+            ],
+        );
+        let expected = [
+            ("KPUB", "Variable wind: SOP gives no rule"),
+            ("KAPA", "No rule matches the current weather"),
+        ];
+
+        let overview = response_json(request(&state, &session, "/ids/data").await).await;
+        let rows = overview["rows"].as_array().unwrap();
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        for (icao, issue) in expected {
+            let row = rows.iter().find(|row| row["icao"] == icao).unwrap();
+            assert_eq!(row["issue"], issue, "{icao}");
+            assert_eq!(row["dep_rwys"], "", "{icao}");
+            assert!(html.contains(&format!(">{issue}</div>")), "{icao} {issue}");
+
+            let detail =
+                response_json(request(&state, &session, &format!("/ids/{icao}/data")).await).await;
+            assert_eq!(detail["detail"]["issue"], issue, "{icao}");
+            let page = body_text(request(&state, &session, &format!("/ids/{icao}")).await).await;
+            assert!(page.contains(issue), "{icao}");
+        }
+    }
+
     /// Incomplete METARs show what's known and say why there's no flow.
     #[tokio::test]
     async fn incomplete_metars_leave_the_flow_undetermined() {
