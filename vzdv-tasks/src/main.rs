@@ -66,9 +66,9 @@ async fn main() {
             async move {
                 debug!("Partial roster update tick");
                 // don't try to do a partial update when the full update is processing
-                if roster_semaphore.try_acquire().is_err() {
+                let Ok(_permit) = roster_semaphore.try_acquire() else {
                     return;
-                }
+                };
                 if let Err(e) = roster::partial_update_roster(&db).await {
                     error!("Error partial updating roster: {e}")
                 }
@@ -86,7 +86,7 @@ async fn main() {
             async move {
                 debug!("Full roster update tick");
                 // lock the semaphore while updating the whole roster
-                let _ = roster_semaphore.acquire().await.unwrap();
+                let _permit = roster_semaphore.acquire().await.unwrap();
                 info!("Querying roster");
                 match roster::update_roster(&db).await {
                     Ok(_) => info!("Roster update successful"),
