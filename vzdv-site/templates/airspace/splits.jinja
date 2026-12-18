@@ -231,5 +231,5 @@
   <script type="text/plain" id="geojson-url">{{ geojson_url }}</script>
   <script type="text/plain" id="current-split">{{ current_split | safe }}</script>
 
-  <script src="/static/splits.js" defer></script>
+  <script src="{{ static_url('splits.js') }}" defer></script>
 {% endblock %}

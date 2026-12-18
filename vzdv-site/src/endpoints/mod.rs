@@ -235,5 +235,5 @@ pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
 /// They need no session, so the app adds them outside its session layers:
 /// a request for one neither loads nor writes a session.
 pub fn static_files() -> Router<Arc<AppState>> {
-    Router::new().nest_service("/static", ServeDir::new("static"))
+    crate::static_files::router(crate::static_files::STATIC_DIR)
 }

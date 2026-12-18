@@ -982,7 +982,7 @@ mod tests {
         assert_eq!(all.len(), 2010);
         assert_eq!(with_roles.len(), 17);
 
-        let mut env = minijinja::Environment::new();
+        let mut env = crate::load_templates().unwrap();
         env.set_loader(minijinja::path_loader(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/templates"
