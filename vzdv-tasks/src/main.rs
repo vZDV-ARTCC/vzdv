@@ -13,6 +13,7 @@ mod currency;
 mod jobs;
 mod no_show_expiration;
 mod roster;
+mod sessions;
 mod solo_cert;
 mod traffic_tracking;
 
@@ -56,6 +57,23 @@ async fn main() {
     let roster_semaphore = Arc::new(Semaphore::new(1));
     let activity_semaphore = Arc::new(Semaphore::new(1));
     let recent_offline = Arc::new(Mutex::new(activity::RecentlyOffline::default()));
+
+    // every hour, delete expired website sessions; one also runs at start-up
+    {
+        let db = Arc::clone(&db);
+        let session_purge_task = move || {
+            let db = Arc::clone(&db);
+            async move {
+                debug!("Session purge tick");
+                sessions::purge_expired(&db).await;
+            }
+        };
+        let mut session_purge =
+            jobs::guarded("session purge", Duration::from_mins(5), session_purge_task);
+        // Run one at startup, in the background; the scheduled runs share its guard
+        session_purge().await;
+        scheduler.every(1.hour()).run(session_purge);
+    }
 
     // every 5 minutes, partial roster update
     {

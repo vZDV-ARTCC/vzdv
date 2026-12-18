@@ -4755,6 +4755,8 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+ "tower-sessions",
+ "tower-sessions-sqlx-store",
  "vatsim_utils",
  "vzdv",
 ]
