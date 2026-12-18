@@ -368,7 +368,7 @@ test("detail sections keep row identity across corridor, gate, and ATIS changes"
   assert.equal(atisBody.children.length, 1);
   assert.equal(field(departureAtis, "letter").textContent, "B");
   assert.equal(page.querySelector("#ids-dep-name").textContent, "EAST");
-  assert.equal(page.querySelector("#ids-suggested-flow").className, "badge text-bg-warning");
+  assert.equal(page.querySelector("#ids-suggested-flow").className, "badge text-wrap text-start text-bg-warning");
 
   const writes = textWrites(page);
   applySnapshot(page, detailSnapshot({
