@@ -4433,6 +4433,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "fern",
+ "flate2",
  "humantime",
  "indexmap",
  "itertools 0.14.0",
