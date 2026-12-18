@@ -35,7 +35,6 @@ use std::{
 use tokio::sync::{Mutex, Notify, RwLock};
 use tower_sessions::Session;
 use vzdv::{
-    GENERAL_HTTP_CLIENT,
     aviation::{AirportWeather, MetarPart, highlight_metar, is_variable_wind},
     config::{Airport, ConfigIDS, VatisJwtMode},
     ids::{
@@ -44,6 +43,7 @@ use vzdv::{
     },
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
     sql::{self, Atis},
+    vatsim::feed::{self, FEED_TTL},
 };
 
 /// Longest accepted text field in a vATIS update.
@@ -51,10 +51,6 @@ const MAX_ATIS_TEXT: usize = 8 * 1024;
 /// How long a fresh vATIS update counts as online before the VATSIM feed lists the station.
 const ATIS_GRACE: TimeDelta = TimeDelta::minutes(5);
 const FEED_CACHE_KEY: &str = "VATSIM_FEED_IDS";
-/// How long one read of the VATSIM data feed is used.
-const FEED_TTL: Duration = Duration::from_secs(60);
-/// Lists the data feed's URL.
-const VATSIM_STATUS_URL: &str = "https://status.vatsim.net/status.json";
 
 /// An IDS update POSTed by vATIS. Its client-side timestamp is ignored.
 #[derive(Debug, Deserialize)]
@@ -176,38 +172,19 @@ async fn show_atis_data(
     Ok(JsonR(data).into_response())
 }
 
-/// The VATSIM v3 data feed, from the URL the status file lists. The feed
-/// types of `vatsim_utils` leave out the prefiles, so it is read here.
+/// The VATSIM v3 data feed, from the process's shared reader. The feed
+/// types of `vatsim_utils` leave out the prefiles, so it is parsed here.
 async fn fetch_feed() -> anyhow::Result<Feed> {
-    #[derive(Deserialize)]
-    struct Status {
-        data: StatusData,
+    let read = feed::feed().read().await?;
+    if read.stale {
+        anyhow::bail!("the VATSIM data feed could not be read lately");
     }
-    #[derive(Deserialize)]
-    struct StatusData {
-        v3: Vec<String>,
-    }
-    let status: Status = GENERAL_HTTP_CLIENT
-        .get(VATSIM_STATUS_URL)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    let Some(url) = status.data.v3.first() else {
-        anyhow::bail!("the VATSIM status file lists no v3 data feed");
-    };
-    Ok(GENERAL_HTTP_CLIENT
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+    Ok(serde_json::from_slice(read.snapshot.body())?)
 }
 
 /// The online ATISes and the airports flight plans touch, from the VATSIM
-/// data feed, read at most once a minute. `None` if the feed can't be read.
+/// data feed, read at most once per [`FEED_TTL`]. `None` if the feed can't
+/// be read.
 async fn read_feed(state: &AppState) -> Option<FeedRead> {
     let cache_key = FEED_CACHE_KEY.to_string();
     if let Some(cached) = state.cache.get(&cache_key)
@@ -218,7 +195,7 @@ async fn read_feed(state: &AppState) -> Option<FeedRead> {
     let feed = match tokio::time::timeout(Duration::from_secs(10), fetch_feed()).await {
         Ok(Ok(feed)) => feed,
         Ok(Err(e)) => {
-            warn!("Could not read the VATSIM data feed: {e}");
+            warn!("IDS traffic not updated: {e}");
             return None;
         }
         Err(_) => {
