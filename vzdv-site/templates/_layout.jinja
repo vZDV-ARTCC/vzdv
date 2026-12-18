@@ -20,7 +20,7 @@
     />
     <link rel="icon" type="image/x-icon" href="{{ static_url('favicon.ico') }}" />
     <link rel="stylesheet" href="{{ static_url('index.css') }}">
-    {# the error page renders this layout without the site's functions #}
+    {# the error page renders this layout with only static_url of the site's functions #}
     {% set holiday = active_holiday() if active_holiday is defined %}
     {% if holiday %}
       <link rel="stylesheet" href="{{ static_url('holiday/' ~ holiday ~ '.css') }}">
