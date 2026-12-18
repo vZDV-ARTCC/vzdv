@@ -1,9 +1,13 @@
 use anyhow::{Result, bail};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
-use crate::ids::AirportProcedure;
+use crate::ids::{AirportProcedure, arr_entry};
 
 /// Default place to look for the config file.
 pub const DEFAULT_CONFIG_FILE_NAME: &str = "vzdv.toml";
@@ -365,6 +369,36 @@ impl ConfigIDS {
                     }
                 }
                 AirportProcedure::Split(proc) => {
+                    // Check that only arrival flows have variants, that a flow with
+                    // variants has no runways of its own, and that each variant is an
+                    // arrival flow without variants
+                    if let Some(flow_name) = proc
+                        .dep_flows
+                        .iter()
+                        .find_map(|(name, flow)| (!flow.variants.is_empty()).then_some(name))
+                    {
+                        bail!(
+                            "Dep flow '{flow_name}' in {icao} has variants; only arrival flows can"
+                        )
+                    }
+                    for (flow_name, flow) in &proc.arr_flows {
+                        if !flow.variants.is_empty() && !flow.rwys.is_empty() {
+                            bail!("Arr flow '{flow_name}' in {icao} has both runways and variants")
+                        }
+                        for variant in &flow.variants {
+                            match proc.arr_flows.get(&variant.flow) {
+                                None => bail!(
+                                    "Arr flow '{flow_name}' in {icao} has variant '{}' not present in arrFlows",
+                                    variant.flow
+                                ),
+                                Some(shown) if !shown.variants.is_empty() => bail!(
+                                    "Arr flow '{flow_name}' in {icao} has variant '{}', which has variants itself",
+                                    variant.flow
+                                ),
+                                Some(_) => {}
+                            }
+                        }
+                    }
                     // Check that every departure flow only uses defined corridors
                     for (flow_name, flow) in &proc.dep_flows {
                         if let Some(corridor) = flow
@@ -376,6 +410,41 @@ impl ConfigIDS {
                             bail!(
                                 "Dep flow '{flow_name}' in {icao} uses corridor '{corridor}' not present in depCorridors"
                             )
+                        }
+                    }
+                    // Check that each STAR is in one gate and no STAR has a gate's name
+                    let mut star_gates = HashMap::new();
+                    for (gate, info) in &proc.arr_gates {
+                        for star in &info.stars {
+                            if proc.arr_gates.contains_key(star) {
+                                bail!(
+                                    "STAR '{star}' of gate '{gate}' in {icao} has the name of a gate"
+                                )
+                            }
+                            if let Some(other) = star_gates.insert(star, gate) {
+                                bail!("STAR '{star}' in {icao} is in gates '{other}' and '{gate}'")
+                            }
+                        }
+                    }
+                    // Check that every arrival flow only names defined gates or their STARs,
+                    // and lands no STAR on a runway twice
+                    for (flow_name, flow) in &proc.arr_flows {
+                        for (rwy, entries) in &flow.rwys {
+                            let mut landing = HashSet::new();
+                            for entry in entries {
+                                let Some((_, stars)) = arr_entry(&proc.arr_gates, entry) else {
+                                    bail!(
+                                        "Arr flow '{flow_name}' in {icao} uses '{entry}', which is neither a gate in arrGates nor one of their STARs"
+                                    )
+                                };
+                                if let Some(star) =
+                                    stars.into_iter().find(|star| !landing.insert(*star))
+                                {
+                                    bail!(
+                                        "Arr flow '{flow_name}' in {icao} lands STAR '{star}' on runway {rwy} twice"
+                                    )
+                                }
+                            }
                         }
                     }
                     // Check that every rule references valid dep and arr flows
@@ -428,7 +497,10 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::{ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use crate::ids::{AirportProcedure, arr_entry, arrival_landings};
     use chrono::TimeDelta;
+    use itertools::Itertools;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn config(value: serde_json::Value) -> ConfigIDS {
         serde_json::from_value(value).unwrap()
@@ -454,6 +526,331 @@ mod tests {
         }));
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("corridor 'E'"), "{err}");
+    }
+
+    #[test]
+    fn rejects_unknown_arrival_entries_and_repeated_stars() {
+        let validate = |gates: &serde_json::Value, rwys: serde_json::Value| {
+            config(serde_json::json!({
+                "KDEN": {
+                    "type": "split",
+                    "depCorridors": {},
+                    "depFlows": {},
+                    "arrGates": gates,
+                    "arrFlows": { "EAST": { "rwys": rwys } },
+                    "rules": []
+                }
+            }))
+            .validate()
+        };
+        let err = |gates: &serde_json::Value, rwys: serde_json::Value| {
+            validate(gates, rwys).unwrap_err().to_string()
+        };
+        let gates = serde_json::json!({
+            "NE": { "stars": ["AALLE", "LAWGR"] },
+            "SE": { "stars": ["CLASH", "NIIXX"] }
+        });
+        // whole gates, single STARs, and a gate's STARs split over runways
+        assert!(validate(&gates, serde_json::json!({ "7": ["SE"], "8": ["NE"] })).is_ok());
+        let split = serde_json::json!({ "7": ["CLASH", "NE"], "8": ["NIIXX", "LAWGR"] });
+        assert!(validate(&gates, split).is_ok());
+        let message = err(&gates, serde_json::json!({ "7": ["SW"], "8": ["NE"] }));
+        assert!(message.contains("uses 'SW', which is neither"), "{message}");
+        let message = err(&gates, serde_json::json!({ "7": ["SE", "NIIXX"] }));
+        assert!(
+            message.contains("STAR 'NIIXX' on runway 7 twice"),
+            "{message}"
+        );
+        let message = err(&gates, serde_json::json!({ "7": ["NE", "NE"] }));
+        assert!(
+            message.contains("STAR 'AALLE' on runway 7 twice"),
+            "{message}"
+        );
+        let shared = serde_json::json!({
+            "NE": { "stars": ["AALLE"] },
+            "SE": { "stars": ["AALLE"] }
+        });
+        let message = err(&shared, serde_json::json!({}));
+        assert!(
+            message.contains("STAR 'AALLE' in KDEN is in gates"),
+            "{message}"
+        );
+        let named = serde_json::json!({ "NE": { "stars": ["SE"] }, "SE": { "stars": [] } });
+        let message = err(&named, serde_json::json!({}));
+        assert!(message.contains("has the name of a gate"), "{message}");
+    }
+
+    /// KDEN's arrival gates: each gate's RNAV and non-RNAV STARs (grouped as in the
+    /// ZDV-D01 LOA), and the runway each RNAV STAR lands on in ten arrival flows. The
+    /// owner gave four flows on 2026-12-16 (vzdv-work#17); the other six follow the
+    /// Runway Assignment Chart of the ZDV cheat sheet, as the owner asked. A gate's
+    /// non-RNAV STARs land on every runway of its RNAV STARs. The four converging
+    /// flows are shown as their variants, whose gates land as the owner's gate lines
+    /// of 2026-12-17 and 2026-12-18 say, every STAR of a gate on all of its runways.
+    #[test]
+    fn shipped_kden_arrival_gates_are_the_owners_and_the_cheat_sheets() {
+        let text = std::fs::read_to_string("../ids.json").unwrap();
+        let config: ConfigIDS = serde_json::from_str(&text).unwrap();
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        let stars: BTreeMap<_, _> = kden
+            .arr_gates
+            .iter()
+            .map(|(gate, info)| (gate.as_str(), info.stars.join(" ")))
+            .collect();
+        assert_eq!(
+            stars,
+            BTreeMap::from([
+                ("NE", "AALLE LAWGR LANDR".to_string()),
+                ("NW", "FLATI LONGZ RAMMS TOMSN".to_string()),
+                ("SE", "CLASH NIIXX DANDD QUAIL".to_string()),
+                ("SW", "SSKII TBARR LARKS POWDR".to_string()),
+            ])
+        );
+        // in the chart's order
+        let rnav = [
+            "AALLE", "LAWGR", "CLASH", "NIIXX", "TBARR", "SSKII", "LONGZ", "FLATI",
+        ];
+        let gazelle = ["35R", "35R", "35R", "35R", "35R", "35L", "34R", "34R"];
+        let greyhound = ["17R", "17R", "17R", "17R", "16R", "16R", "16L", "17R"];
+        let given = [
+            ("EAST ALL", ["8", "8", "7", "7", "7", "7", "8", "8"]),
+            ("WEST ALL", ["26", "26", "25", "25", "25", "25", "26", "26"]),
+            (
+                "HONEY BADGER (ARR)",
+                ["16L", "16L", "35R", "35R", "35L", "35L", "16R", "16R"],
+            ),
+            (
+                "HONEY BADGER (DEP)",
+                ["26", "26", "26", "26", "7", "7", "7", "7"],
+            ),
+            // the cheat sheet: Gazelle, Sea Cucumber, Greyhound and Spider Pig
+            ("NORTH CALM", gazelle),
+            ("NORTH ALL (VMC)", gazelle),
+            (
+                "NORTH IMC",
+                ["35R", "35R", "35R", "35L", "35L", "35R", "34R", "34R"],
+            ),
+            ("SOUTH CALM", greyhound),
+            ("SOUTH ALL (VMC)", greyhound),
+            (
+                "SOUTH IMC",
+                ["17R", "17L", "17L", "17L", "16R", "16R", "16R", "17R"],
+            ),
+        ];
+        // gate → its runways; North East's east half keeps the owner's runways in
+        // 7/35L/35R, and its NW gate (34R only) takes 35L (vzdv-work#17, Q1)
+        let gate_lines = [
+            (
+                "NORTH EAST (MORE NORTH)",
+                "NE 35R; NW 34R; SE 35L 35R; SW 34R 35L",
+            ),
+            ("NORTH EAST (MORE EAST)", "NE 35R; NW 35L; SE 35L 35R; SW 7"),
+            (
+                "NORTH WEST (MORE NORTH)",
+                "NE 35R; NW 34R; SE 35L 35R; SW 34R 35L",
+            ),
+            (
+                "NORTH WEST (MORE WEST)",
+                "NE 35R; NW 34R; SE 26 35L 35R; SW 34R 35L",
+            ),
+            (
+                "SOUTH EAST VISUAL (MORE SOUTH)",
+                "NE 16L 17R; NW 16L 16R; SE 17R; SW 16R",
+            ),
+            (
+                "SOUTH EAST VISUAL (MORE EAST)",
+                "NE 16L 17R; NW 16L 16R 7; SE 17R; SW 16R",
+            ),
+            (
+                "SOUTH EAST INSTRUMENT (MORE SOUTH)",
+                "NE 17R; NW 16R; SE 17R; SW 16R",
+            ),
+            (
+                "SOUTH EAST INSTRUMENT (MORE EAST)",
+                "NE 17R; NW 16R 7; SE 17R; SW 16R",
+            ),
+            ("SOUTH WEST (MORE SOUTH)", "NE 16L; NW 16R; SE 16L; SW 16R"),
+            (
+                "SOUTH WEST (MORE WEST)",
+                "NE 16L; NW 16R; SE 16L 26; SW 16R",
+            ),
+        ];
+        assert_eq!(kden.arr_flows.len(), 24);
+        let mut bands = Vec::new();
+        for (name, flow) in kden.arr_flows.iter().sorted_by_key(|(name, _)| *name) {
+            if !flow.variants.is_empty() {
+                let variants = flow.variants.iter().map(|v| v.flow.as_str()).collect_vec();
+                bands.push((name.as_str(), variants));
+                continue;
+            }
+            // STAR → the runways it lands on
+            let mut landing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for (rwy, entries) in &flow.rwys {
+                for entry in entries {
+                    for star in arr_entry(&kden.arr_gates, entry).unwrap().1 {
+                        landing.entry(star).or_default().push(rwy);
+                    }
+                }
+            }
+            landing.values_mut().for_each(|rwys| rwys.sort());
+            if let Some((_, lines)) = gate_lines.iter().find(|(line_name, _)| line_name == name) {
+                for line in lines.split("; ") {
+                    let (gate, rwys) = line.split_once(' ').unwrap();
+                    let rwys = rwys.split(' ').sorted().collect_vec();
+                    for star in &kden.arr_gates[gate].stars {
+                        assert_eq!(landing[star.as_str()], rwys, "{name}: {gate} {star}");
+                    }
+                }
+                continue;
+            }
+            let Some((_, rwys)) = given.iter().find(|(given_name, _)| given_name == name) else {
+                panic!("{name} is neither given, nor from the chart, nor a converging variant");
+            };
+            for (star, rwy) in rnav.iter().zip(rwys) {
+                assert_eq!(landing[star], [*rwy], "{name}: {star}");
+            }
+            for info in kden.arr_gates.values() {
+                let gate_rwys: Vec<_> = info
+                    .stars
+                    .iter()
+                    .filter(|star| rnav.contains(&star.as_str()))
+                    .flat_map(|star| landing[star.as_str()].iter().copied())
+                    .sorted()
+                    .dedup()
+                    .collect();
+                for star in info
+                    .stars
+                    .iter()
+                    .filter(|star| !rnav.contains(&star.as_str()))
+                {
+                    assert_eq!(landing[star.as_str()], gate_rwys, "{name}: {star}");
+                }
+            }
+        }
+        assert_eq!(
+            bands,
+            [
+                (
+                    "NORTH EAST",
+                    vec!["NORTH EAST (MORE NORTH)", "NORTH EAST (MORE EAST)"]
+                ),
+                (
+                    "NORTH WEST",
+                    vec!["NORTH WEST (MORE NORTH)", "NORTH WEST (MORE WEST)"]
+                ),
+                (
+                    "SOUTH EAST",
+                    vec![
+                        "SOUTH EAST VISUAL (MORE SOUTH)",
+                        "SOUTH EAST VISUAL (MORE EAST)",
+                        "SOUTH EAST INSTRUMENT (MORE SOUTH)",
+                        "SOUTH EAST INSTRUMENT (MORE EAST)"
+                    ]
+                ),
+                (
+                    "SOUTH WEST",
+                    vec!["SOUTH WEST (MORE SOUTH)", "SOUTH WEST (MORE WEST)"]
+                ),
+            ]
+        );
+    }
+
+    /// Every KDEN arrival flow the page can show, and every flow a wind rule picks
+    /// (or its variants), has gates on each of its runways and lands them on no
+    /// other runway, so no KDEN flow hides the arrival-gate table.
+    #[test]
+    fn every_kden_arrival_flow_and_rule_has_gates() {
+        let text = std::fs::read_to_string("../ids.json").unwrap();
+        let config: ConfigIDS = serde_json::from_str(&text).unwrap();
+        let AirportProcedure::Split(kden) = &config.0["KDEN"] else {
+            panic!("KDEN is a split airport");
+        };
+        // the flows a name is shown as: itself, or its variants
+        let shown = |name: &str| {
+            let flow = kden
+                .arr_flows
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} is not in arrFlows"));
+            if flow.variants.is_empty() {
+                vec![name.to_string()]
+            } else {
+                flow.variants.iter().map(|v| v.flow.clone()).collect()
+            }
+        };
+        let check = |name: &str| {
+            let flow = &kden.arr_flows[name];
+            let rwys: BTreeSet<String> = flow.rwys.keys().cloned().collect();
+            let landed: BTreeSet<String> = arrival_landings(&flow.rwys, &kden.arr_gates)
+                .into_iter()
+                .map(|landing| landing.rwy)
+                .collect();
+            assert!(!rwys.is_empty(), "{name} has no runways");
+            assert_eq!(landed, rwys, "{name}: the runways its gates land on");
+        };
+        for name in kden.arr_flows.keys() {
+            shown(name).iter().for_each(|name| check(name));
+        }
+        for rule in &kden.rules {
+            shown(&rule.use_arr_flow)
+                .iter()
+                .for_each(|name| check(name));
+        }
+    }
+
+    #[test]
+    fn rejects_variants_outside_arrival_flows_unknown_or_nested() {
+        let validate = |dep_flows: serde_json::Value, arr_flows: serde_json::Value| {
+            config(serde_json::json!({
+                "KDEN": {
+                    "type": "split",
+                    "depCorridors": {},
+                    "depFlows": dep_flows,
+                    "arrFlows": arr_flows,
+                    "rules": []
+                }
+            }))
+            .validate()
+        };
+        let band = |flow: &str| {
+            serde_json::json!({ "variants": [{
+                "directionBounds": { "windFrom": 350, "clockDir": "cw", "windTo": 44 },
+                "flow": flow
+            }] })
+        };
+        let half = serde_json::json!({ "rwys": { "7": [] } });
+        let err = |dep_flows: serde_json::Value, arr_flows: serde_json::Value| {
+            validate(dep_flows, arr_flows).unwrap_err().to_string()
+        };
+        assert!(
+            validate(
+                serde_json::json!({}),
+                serde_json::json!({ "BAND": band("HALF"), "HALF": half })
+            )
+            .is_ok()
+        );
+        let message = err(
+            serde_json::json!({ "BAND": band("HALF") }),
+            serde_json::json!({ "HALF": half }),
+        );
+        assert!(message.contains("only arrival flows can"), "{message}");
+        let both = serde_json::json!({ "rwys": { "7": [] }, "variants": band("HALF")["variants"] });
+        let message = err(
+            serde_json::json!({}),
+            serde_json::json!({ "BAND": both, "HALF": half }),
+        );
+        assert!(message.contains("both runways and variants"), "{message}");
+        let message = err(
+            serde_json::json!({}),
+            serde_json::json!({ "BAND": band("GONE") }),
+        );
+        assert!(message.contains("variant 'GONE' not present"), "{message}");
+        let message = err(
+            serde_json::json!({}),
+            serde_json::json!({ "BAND": band("MID"), "MID": band("HALF"), "HALF": half }),
+        );
+        assert!(message.contains("which has variants itself"), "{message}");
     }
 
     #[test]

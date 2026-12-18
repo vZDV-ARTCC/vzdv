@@ -20,9 +20,10 @@
 {% endmacro %}
 
 {% macro arrival_row(row) %}
-<tr data-key="{{ row.rwy or '' }}">
+<tr data-key="{{ row.key or '' }}">
+  <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
   <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
-  <td>{{ gates(row.gates) }}</td>
+  <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>
 </tr>
 {% endmacro %}
 
@@ -93,14 +94,15 @@
               <p id="ids-dep-empty" class="text-muted"{% if detail.dep_rows %} hidden{% endif %}>No departure runway data.</p>
               <template id="ids-dep-template">{{ departure_row({}) }}</template>
             </div>
-            {% if detail.show_arr_gates %}
-            <div>
+            {# hidden, heading and all, while the arrival flow has no gates in ids.json #}
+            <div id="ids-arr-section"{% if not detail.arr_rows %} hidden{% endif %}>
               <h4>Arrival Gates</h4>
               <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not detail.arr_rows %} hidden{% endif %}>
                 <thead class="table-dark">
                   <tr>
+                    <th style="width: 5rem;">Gate</th>
                     <th style="width: 5rem;">Runway</th>
-                    <th>Gates</th>
+                    <th>STARs</th>
                   </tr>
                 </thead>
                 <tbody id="ids-arr-rows">
@@ -109,10 +111,8 @@
                   {% endfor %}
                 </tbody>
               </table>
-              <p id="ids-arr-empty" class="text-muted"{% if detail.arr_rows %} hidden{% endif %}>No arrival runway data.</p>
               <template id="ids-arr-template">{{ arrival_row({}) }}</template>
             </div>
-            {% endif %}
           </div>
           {% endif %}
         </div>

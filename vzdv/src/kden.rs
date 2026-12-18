@@ -57,6 +57,8 @@ impl DenverConfig {
     }
 
     /// Landing runways in visual conditions, as the IDS (`ids.json`) has them.
+    /// The converging configs land on some of these, by the wind's direction:
+    /// see [`Self::runways`].
     pub fn landing(&self) -> &'static str {
         match self {
             DenverConfig::NorthCalm => "34R, 35L, 35R",
@@ -64,7 +66,7 @@ impl DenverConfig {
             DenverConfig::NorthEast => "7, 34R, 35L, 35R",
             DenverConfig::NorthWest => "26, 34R, 35L, 35R",
             DenverConfig::SouthEast => "7, 16L, 16R, 17R",
-            DenverConfig::SouthWest => "16L, 16R, 17R, 26",
+            DenverConfig::SouthWest => "16L, 16R, 26",
             DenverConfig::NorthAll => "34R, 35L, 35R",
             DenverConfig::SouthAll => "16L, 16R, 17R",
             DenverConfig::EastAll => "7, 8",
@@ -72,27 +74,47 @@ impl DenverConfig {
         }
     }
 
-    /// Departing and landing runways in these flight rules, as the IDS
-    /// (`ids.json`) has them: some change in instrument conditions.
-    pub fn runways(&self, conditions: WeatherConditions) -> (&'static str, &'static str) {
-        if matches!(conditions, WeatherConditions::VFR | WeatherConditions::MVFR) {
-            return (self.departing(), self.landing());
-        }
-        let departing = match self {
-            DenverConfig::SouthWest => "16L, 25",
+    /// Departing and landing runways in these flight rules, with the wind from
+    /// `dir` degrees, as the IDS (`ids.json`) has them. Some change in instrument
+    /// conditions. The converging configs land on other runways in each half of
+    /// their wind band, the halves split at the diagonal between the two directions
+    /// they are named after (the variants of their arrival flows). South East lands
+    /// on visual approaches in VFR and on instrument approaches in MVFR.
+    pub fn runways(&self, conditions: WeatherConditions, dir: u16) -> (&'static str, &'static str) {
+        use WeatherConditions::{IFR, LIFR, MVFR, VFR};
+        let departing = match (self, conditions) {
+            (DenverConfig::SouthWest, IFR | LIFR) => "16L, 25",
             _ => self.departing(),
         };
-        let landing = match self {
-            DenverConfig::SouthCalm | DenverConfig::SouthEast | DenverConfig::SouthAll => {
-                "16R, 17L, 17R"
+        let landing = match (self, conditions) {
+            (DenverConfig::NorthEast, VFR | MVFR) if wind_between(dir, 45, 79) => "7, 35L, 35R",
+            (DenverConfig::NorthEast, VFR | MVFR) => "34R, 35L, 35R",
+            (DenverConfig::NorthWest, VFR | MVFR) if wind_between(dir, 260, 314) => {
+                "26, 34R, 35L, 35R"
             }
-            DenverConfig::NorthCalm
-            | DenverConfig::NorthEast
-            | DenverConfig::NorthWest
-            | DenverConfig::NorthAll => "34R, 35L, 35R",
-            DenverConfig::SouthWest | DenverConfig::EastAll | DenverConfig::WestAll => {
-                self.landing()
-            }
+            (DenverConfig::NorthWest, VFR | MVFR) => "34R, 35L, 35R",
+            (DenverConfig::SouthEast, VFR) if wind_between(dir, 80, 134) => "7, 16L, 16R, 17R",
+            (DenverConfig::SouthEast, VFR) => "16L, 16R, 17R",
+            (DenverConfig::SouthEast, MVFR) if wind_between(dir, 80, 134) => "7, 16R, 17R",
+            (DenverConfig::SouthEast, MVFR) => "16R, 17R",
+            (DenverConfig::SouthWest, VFR | MVFR) if wind_between(dir, 225, 259) => "16L, 16R, 26",
+            (DenverConfig::SouthWest, VFR | MVFR) => "16L, 16R",
+            (_, VFR | MVFR) => self.landing(),
+            (
+                DenverConfig::SouthCalm
+                | DenverConfig::SouthEast
+                | DenverConfig::SouthWest
+                | DenverConfig::SouthAll,
+                IFR | LIFR,
+            ) => "16R, 17L, 17R",
+            (
+                DenverConfig::NorthCalm
+                | DenverConfig::NorthEast
+                | DenverConfig::NorthWest
+                | DenverConfig::NorthAll,
+                IFR | LIFR,
+            ) => "34R, 35L, 35R",
+            (DenverConfig::EastAll | DenverConfig::WestAll, IFR | LIFR) => self.landing(),
         };
         (departing, landing)
     }
@@ -281,7 +303,8 @@ mod tests {
                             );
                         };
                         let page = determine_runway_config(wind);
-                        let page_rwys = (sorted(page.departing()), sorted(page.landing()));
+                        let (departing, landing) = page.runways(conditions, dir);
+                        let page_rwys = (sorted(departing), sorted(landing));
                         let ids_rwys = (sorted_rwy_names(&dep.rwys), sorted_rwy_names(&arr.rwys));
                         if page_rwys != ids_rwys {
                             disagreements.insert(format!(
@@ -342,7 +365,7 @@ mod tests {
                     let flow = ids.0["KDEN"].resolve("KDEN", Some(&weather), &[], &HashMap::new());
                     let (dep, arr) = (flow.dep.unwrap(), flow.arr.unwrap());
                     let config = determine_runway_config((dir, kts, 0));
-                    let (departing, landing) = config.runways(conditions);
+                    let (departing, landing) = config.runways(conditions, dir);
                     assert_eq!(
                         (sorted(departing), sorted(landing)),
                         (sorted_rwy_names(&dep.rwys), sorted_rwy_names(&arr.rwys)),
