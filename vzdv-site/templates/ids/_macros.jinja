@@ -27,6 +27,21 @@
 {%- endfor -%}
 {%- endmacro %}
 
+{# A flight plan count, "?" while the VATSIM data feed can't be read, empty in a template row;
+   static/ids_page.js renders the same. #}
+{% macro count_text(value) -%}
+{%- if value is none %}?{% elif value is defined %}{{ value }}{% endif -%}
+{%- endmacro %}
+
+{% macro count_attributes(value) -%}
+{%- if value is none %} class="text-muted" title="Unknown: the VATSIM data feed can't be read"{% elif value is defined and not value %} class="text-muted"{% endif -%}
+{%- endmacro %}
+
+{# An airport's flight plan counts on its page. #}
+{% macro flight_plans(detail) %}
+<p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span class="ids-fp-dep"><span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing</span> · <span class="ids-fp-arr"><span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving</span> · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
+{% endmacro %}
+
 {% macro status(updated_at, updated_z, warning) %}
 <p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time></p>
 {% endmacro %}
@@ -48,6 +63,38 @@
   /* the IDS pages are as tall as their content, so the overview fits a 1080p screen */
   .ids-container { min-height: 0 !important; }
 
+  /* Overview: column headings sort the table */
+  #ids-airports-table .ids-sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+  #ids-airports-table .ids-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  #ids-airports-table th[aria-sort="descending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="descending"]::after { content: " \25BE"; }
+  #ids-airports-table th[aria-sort="ascending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="ascending"]::after { content: " \25B4"; }
+  /* the flight plan counts: three columns from 2200px. Narrower, three columns would take the METAR's
+     width and its rows would grow, so the counts are small figures beside the airport (from 1900px, where
+     most METARs fit one line) or under it (where they wrap anyway), with their sort buttons under "Airport" */
+  #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { display: none; }
+  #ids-airports-table [data-field="total"], #ids-airports-table [data-field="fp_total"] { font-weight: 600; }
+  /* departures green and arrivals red, in the table and on an airport's page; the total keeps the text
+     colour. Bootstrap's dark-mode text tokens keep at least 4.5:1 contrast on plain, striped and hovered
+     rows (text-success and text-danger have about 3:1). A 0 or ? stays muted: text-muted wins */
+  #ids-airports-table [data-field="departures"], #ids-airports-table [data-field="fp_departures"],
+  #ids-airports-table [data-field="fp_departures"]:not(.text-muted) + .ids-fp-word, .ids-fp-dep { color: var(--bs-success-text-emphasis); }
+  #ids-airports-table [data-field="arrivals"], #ids-airports-table [data-field="fp_arrivals"],
+  #ids-airports-table [data-field="fp_arrivals"]:not(.text-muted) + .ids-fp-word, .ids-fp-arr { color: var(--bs-danger-text-emphasis); }
+  .ids-fp-dep:has(> .text-muted), .ids-fp-arr:has(> .text-muted) { color: var(--bs-secondary-color); }
+  /* the airport's name takes the same width in every row (4em holds any 4-letter code, even "KWWW" in a
+     wide bold font), so the charts icon beside it lines up down the table whatever the name */
+  #ids-airports-table .ids-airport-name { display: inline-block; min-width: 4em; }
+  @media (min-width: 1200px) and (max-width: 2199.98px) {
+    #ids-airports-table .ids-count { display: none; }
+    #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { font-size: .75rem; line-height: 1.2; word-spacing: -.2em; }
+    #ids-airports-table .ids-fp-line { display: block; }
+    #ids-airports-table .ids-fp-sorts { display: block; white-space: nowrap; font-weight: normal; margin-top: .125rem; }
+    #ids-airports-table .ids-fp-word { display: none; }
+  }
+  @media (min-width: 1900px) and (max-width: 2199.98px) {
+    #ids-airports-table .ids-fp-line { display: inline-block; margin-left: .25rem; }
+  }
+
   /* Overview: a flow's DEP and ARR share a line when there's room */
   #ids-airports-table [data-field="dep_name"], #ids-airports-table [data-field="arr_name"] { display: inline-block; white-space: nowrap; margin-right: .5rem; }
   #ids-airports-table [data-field="suggestion"], #ids-airports-table [data-field="issue"] { max-width: 24rem; }
@@ -57,6 +104,11 @@
   @media (min-width: 1800px) {
     #ids-airports-table [data-field="split"], #ids-airports-table [data-field="suggestion"] { white-space: nowrap; }
     #ids-airports-table [data-field="suggestion"] { max-width: none; }
+  }
+  /* ...but only up to 25rem: a longer pair (KDEN's since #60, about 500px) stacks, DEP over ARR, instead of
+     taking the METAR's width; each name still keeps one line, and the cell stays within 3 lines */
+  @media (min-width: 1200px) {
+    #ids-airports-table [data-field="split"] { display: inline-block; max-width: 25rem; white-space: normal; }
   }
   /* below 1200px nine columns don't fit: one block per airport, its ICAO on top and each value
      under its column name (sorting by the column headers is for wider screens) */
@@ -71,6 +123,8 @@
     #ids-airports-table > tbody > tr > td { border-bottom-width: 0; box-shadow: none; background-color: transparent; white-space: normal !important; }
     #ids-airports-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--bs-secondary-color); }
     #ids-airports-table .ids-cell-wide { grid-column: 1 / -1; }
+    #ids-airports-table > tbody > tr > td.ids-count { display: none; }
+    #ids-airports-table .ids-fp-line { display: inline; margin-left: .25rem; font-size: .875em; }
   }
 
   /* Airport page: corridor and gate tables side by side when there's room */

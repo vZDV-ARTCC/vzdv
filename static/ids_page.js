@@ -81,6 +81,14 @@
     }));
   }
 
+  // A flight plan count, "?" while the VATSIM data feed can't be read.
+  function updateCount(element, value) {
+    const unknown = value === null;
+    setText(element, unknown ? "?" : value);
+    setClass(element, value ? "" : "text-muted");
+    setAttribute(element, "title", unknown ? "Unknown: the VATSIM data feed can't be read" : "");
+  }
+
   function updateOverviewRow(row, data) {
     // for the list's filter
     row.dataset.traffic = String(data.has_traffic);
@@ -104,6 +112,11 @@
     updateSourceBadge(field(row, "dep_source"), data.dep_source === "atis" ? "atis" : null, null);
     updateSourceBadge(field(row, "arr_source"), data.arr_source === "atis" ? "atis" : null, null);
     setText(field(row, "atis_info"), data.atis_info);
+    // three columns on wide screens, and one line under the airport on narrower ones
+    for (const key of ["departures", "arrivals", "total"]) {
+      updateCount(field(row, key), data[key]);
+      updateCount(field(row, `fp_${key}`), data[key]);
+    }
 
     setHidden(field(row, "split"), !data.is_split);
     setText(field(row, "dep_name"), data.is_split ? `DEP: ${data.dep_name || "—"}` : "");
@@ -177,7 +190,15 @@
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
     setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
     setOptionalText(element("issue"), detail.issue);
+    updateFlightPlans(page, detail);
     updateWeather(page, detail);
+  }
+
+  // An airport's flight plan counts on its page.
+  function updateFlightPlans(page, detail) {
+    const element = (id) => page.querySelector(`#ids-fp-${id}`);
+    for (const key of ["departures", "arrivals", "total"]) updateCount(element(key), detail[key]);
+    setHidden(element("unknown"), detail.total !== null);
   }
 
   function updateWeather(page, detail) {
@@ -202,6 +223,7 @@
     setText(element("est-heading"), runway?.heading);
     setText(element("est-source"), runway?.heading_source);
     setOptionalText(element("est-none"), runway ? "" : estimate.estimate_note);
+    updateFlightPlans(page, estimate);
     updateWeather(page, estimate);
   }
 
@@ -210,6 +232,8 @@
   const stringArray = (value) => Array.isArray(value) && value.every(isString);
   const metarParts = (value) => Array.isArray(value) &&
     value.every((part) => !!part && isString(part.text) && nullableString(part.conditions));
+  const nullableCount = (value) => value === null || (Number.isInteger(value) && value >= 0);
+  const COUNT_FIELDS = ["departures", "arrivals", "total"];
 
   const FLOW_FIELDS = ["dep_name", "arr_name", "dep_source", "arr_source", "match_icao", "suggestion",
     "conditions", "wind", "altimeter", "raw_metar", "issue"];
@@ -219,15 +243,20 @@
       nullable: [...FLOW_FIELDS, "estimate_note"],
       booleans: ["is_split", "towered", "has_traffic"],
       metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
     },
     estimate: {
       strings: ["icao", "name", "location", "estimate_note"],
       nullable: ["conditions", "wind", "altimeter", "raw_metar"],
       booleans: ["towered", "has_traffic"],
       metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
     },
     runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
-    detail: { strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"], metar: ["metar_parts"] },
+    detail: {
+      strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"],
+      metar: ["metar_parts"], counts: COUNT_FIELDS,
+    },
     dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
     arr: { strings: ["key", "gate", "rwy"], arrays: ["stars"] },
     atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
@@ -243,7 +272,8 @@
       (shape.nullable || []).every((key) => nullableString(value[key])) &&
       (shape.booleans || []).every((key) => typeof value[key] === "boolean") &&
       (shape.arrays || []).every((key) => stringArray(value[key])) &&
-      (shape.metar || []).every((key) => metarParts(value[key]));
+      (shape.metar || []).every((key) => metarParts(value[key])) &&
+      (shape.counts || []).every((key) => nullableCount(value[key]));
   }
 
   // Keyed, reconciled lists on each page. Elements are found by id:
@@ -339,6 +369,7 @@
     if (mode === "airport") updateDetailSummary(page, data.detail);
     if (mode === "estimate") updateEstimate(page, data.estimate);
     if (mode === "overview") {
+      sortAirports(page);
       applyFilters(page);
       if (data.ntml) {
         const last = page.querySelector("#ids-ntml-last");
@@ -350,6 +381,97 @@
     const timestamp = page.querySelector("#ids-updated");
     setText(timestamp, zulu(data.updated_at));
     setAttribute(timestamp, "datetime", data.updated_at);
+  }
+
+  // The overview's sort: a column heading sorts the table by it, and a second
+  // click reverses it. It starts as the template says (Total, highest first)
+  // and is kept through every refresh, not across a reload. Empty cells and
+  // unknown counts go last, and ties go by airport code.
+  const cellText = (row, name) => {
+    const text = (field(row, name)?.textContent ?? "").trim();
+    return text === "" || text === "—" ? null : text;
+  };
+  const cellCount = (row, name) => {
+    const value = Number.parseInt(field(row, name)?.textContent ?? "", 10);
+    return Number.isNaN(value) ? null : value;
+  };
+  const textColumn = (name) => ({ value: (row) => cellText(row, name) });
+  const countColumn = (name) => ({ numeric: true, value: (row) => cellCount(row, name) });
+  const SORT_COLUMNS = {
+    icao: { value: (row) => row.dataset.key || null },
+    departures: countColumn("departures"),
+    arrivals: countColumn("arrivals"),
+    total: countColumn("total"),
+    dep_rwys: textColumn("dep_rwys"),
+    arr_rwys: textColumn("arr_rwys"),
+    // a split flow's DEP and ARR, or a combined flow's name or estimate note
+    flow: { value: (row) => cellText(row, "split") ?? cellText(row, "flow_name") },
+    atis_info: textColumn("atis_info"),
+    conditions: textColumn("conditions"),
+    wind: textColumn("wind"),
+    altimeter: textColumn("altimeter"),
+    raw_metar: textColumn("raw_metar"),
+  };
+
+  function compareSorted(a, b, numeric, direction) {
+    if (a.value === null || b.value === null) {
+      if (a.value !== b.value) return a.value === null ? 1 : -1;
+    } else {
+      const order = numeric ? a.value - b.value : a.value.localeCompare(b.value, "en", { numeric: true });
+      if (order !== 0) return direction * order;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  }
+
+  // Put the rows in the table's chosen order, moving them only if it changed.
+  function sortAirports(page) {
+    const table = page.querySelector("#ids-airports-table");
+    const body = page.querySelector("#ids-airports-rows");
+    const key = table?.dataset.sortKey;
+    // a table without a sort keeps the order it has
+    if (!body || !Object.hasOwn(SORT_COLUMNS, key)) return;
+    const column = SORT_COLUMNS[key];
+    const direction = table.dataset.sortDir === "asc" ? 1 : -1;
+    const rows = Array.from(body.children);
+    const sorted = rows
+      .map((row) => ({ row, key: row.dataset.key ?? "", value: column.value(row) }))
+      .sort((a, b) => compareSorted(a, b, column.numeric, direction))
+      .map((entry) => entry.row);
+    if (sorted.some((row, index) => row !== rows[index])) {
+      for (const row of sorted) body.appendChild(row);
+    }
+    for (const name of Object.keys(SORT_COLUMNS)) {
+      const state = name !== key ? "none" : direction === 1 ? "ascending" : "descending";
+      const heading = page.querySelector(`#ids-sort-${name}`);
+      if (heading) setAttribute(heading, "aria-sort", state);
+      // the counts' buttons under "Airport" on narrower screens
+      const compact = page.querySelector(`#ids-sort-${name}-compact`);
+      if (compact) setAttribute(compact, "data-sorted", state);
+    }
+  }
+
+  // A click on a column heading: sort by it, or reverse the sort it already gives.
+  function chooseSort(page, key) {
+    const table = page.querySelector("#ids-airports-table");
+    if (!table || !Object.hasOwn(SORT_COLUMNS, key)) return;
+    if (table.dataset.sortKey === key) {
+      table.dataset.sortDir = table.dataset.sortDir === "asc" ? "desc" : "asc";
+    } else {
+      table.dataset.sortKey = key;
+      // counts start with the most, text from A
+      table.dataset.sortDir = SORT_COLUMNS[key].numeric ? "desc" : "asc";
+    }
+    sortAirports(page);
+  }
+
+  function setUpSort(page) {
+    const head = page.querySelector("#ids-airports-head");
+    if (!head) return;
+    head.addEventListener("click", (event) => {
+      const button = event.target.closest?.("[data-sort]");
+      if (button) chooseSort(page, button.dataset.sort);
+    });
+    sortAirports(page);
   }
 
   // The list's filter: a switch for airports with flight plans and a set of
@@ -516,7 +638,7 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
-      applyFilters, setUpFilters, FILTER_STORAGE_KEY,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY, sortAirports, chooseSort, setUpSort,
     };
   } else {
     const page = document.querySelector("#ids-page");
@@ -529,6 +651,7 @@
           // storage blocked: the filter still works, it just isn't kept
         }
         setUpFilters(page, storage);
+        setUpSort(page);
       }
       startPolling(page);
     }
