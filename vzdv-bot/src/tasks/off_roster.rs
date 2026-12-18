@@ -7,12 +7,12 @@ use tokio::time::sleep;
 use twilight_http::Client;
 use twilight_model::id::Id;
 use twilight_util::builder::embed::{EmbedBuilder, EmbedFieldBuilder};
-use vatsim_utils::live_api::Vatsim;
 use vzdv::{
     GENERAL_HTTP_CLIENT,
     config::Config,
     position_in_facility_airspace,
     sql::{self, Controller},
+    vatsim::feed::feed,
 };
 
 #[derive(Deserialize)]
@@ -38,7 +38,7 @@ async fn get_ace_controllers() -> Result<Vec<u64>> {
 
 /// Single loop execution.
 async fn tick(config: &Arc<Config>, db: &Pool<Sqlite>, http: &Arc<Client>) -> Result<()> {
-    let data = Vatsim::new().await?.get_v3_data().await?;
+    let data = feed().fresh_v3().await?;
     let on_roster: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
         .fetch_all(db)
         .await?;
@@ -50,7 +50,7 @@ async fn tick(config: &Arc<Config>, db: &Pool<Sqlite>, http: &Arc<Client>) -> Re
     };
 
     let mut violations = String::new();
-    for online in data.controllers {
+    for online in &data.controllers {
         if position_in_facility_airspace(config, &online.callsign)
             && !on_roster_cids.contains(&online.cid)
         {
