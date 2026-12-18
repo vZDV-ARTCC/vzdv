@@ -20,9 +20,9 @@ lettre = "0.11.11"
 log = "0.4.22"
 minijinja = { version = "2.6.0", features = ["loader"] }
 reqwest = { version = "0.12.20", features = ["json", "gzip"] }
-# vatsim_utils builds its own reqwest 0.11 client and cannot be configured. This turns on reqwest
-# 0.11's gzip feature for it (Cargo unifies features), so its VATSIM feed calls ask for gzip too.
-# Remove when the feed no longer goes through vatsim_utils.
+# vatsim_utils' own reqwest 0.11 client still makes the ATC-session and rating-times calls to
+# api.vatsim.net. This turns on reqwest 0.11's gzip feature for it (Cargo unifies features).
+# Remove it when nothing goes through vatsim_utils' HTTP client.
 reqwest_0_11 = { package = "reqwest", version = "0.11.27", default-features = false, features = ["gzip"] }
 serde = { version = "1.0.217", features = ["derive"] }
 serde_json = "1.0.135"
