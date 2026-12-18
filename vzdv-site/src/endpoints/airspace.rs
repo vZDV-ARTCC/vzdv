@@ -29,13 +29,14 @@ use std::{
 };
 use tokio::task::JoinSet;
 use tower_sessions::Session;
-use vatsim_utils::{live_api::Vatsim, rest_api::get_ratings_times};
+use vatsim_utils::rest_api::get_ratings_times;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     aviation::parse_metar,
     kden::{determine_runway_config, fetch_runway_assignments, wind_components},
     splits::{ConfigSplits, SectorSplit, SectorsConfig},
     sql::EnrouteSectorSplit,
+    vatsim::feed::feed,
 };
 
 /// How far away from the selected airport to show pilots in the pilot glance page.
@@ -74,7 +75,7 @@ async fn page_flights(
         state.cache.invalidate(&cache_key);
     }
 
-    let vatsim_data = Vatsim::new().await?.get_v3_data().await?;
+    let vatsim_data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let flights = {
         let all = get_relevant_flights(&state.config, &vatsim_data.pilots);
         let mut flights = HashSet::with_capacity(all.plan_within.len()); // won't be all of them, but might save one allocation
@@ -311,7 +312,7 @@ async fn page_pilot_glance_data(
             return Ok(StatusCode::NOT_FOUND.into_response());
         }
     };
-    let data = Vatsim::new().await?.get_v3_data().await?;
+    let data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let pilots: Vec<_> = data
         .pilots
         .iter()

@@ -11,7 +11,6 @@ use std::{
 use tokio::{sync::Mutex, time};
 use vatsim_utils::errors::VatsimUtilError;
 use vatsim_utils::{
-    live_api::Vatsim,
     models::{AtcSessionEntry, Controller},
     rest_api,
 };
@@ -20,6 +19,7 @@ use vzdv::{
     config::Config,
     position_in_facility_airspace,
     sql::{self, ControllerActivityManualAdjustment},
+    vatsim::feed::feed,
 };
 
 /// Everything activity tracking pulls from outside the DB: the VATSIM APIs,
@@ -49,8 +49,7 @@ pub struct LiveVatsim;
 
 impl ActivitySource for LiveVatsim {
     async fn online_controllers(&self) -> Result<Vec<Controller>> {
-        let vatsim = Vatsim::new().await?;
-        Ok(vatsim.get_v3_data().await?.controllers)
+        Ok(feed().fresh_v3().await?.controllers.clone())
     }
 
     async fn atc_sessions(

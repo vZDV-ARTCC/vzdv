@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
-use vatsim_utils::live_api::Vatsim;
+
+pub mod feed;
 
 /// Parse a VATSIM timestamp into a `chrono::DateTime`.
 pub fn parse_vatsim_timestamp(stamp: &str) -> Result<DateTime<Utc>> {
@@ -46,12 +47,7 @@ pub async fn get_online_facility_controllers(
     };
 
     let now = chrono::Utc::now();
-    let data = Vatsim::new()
-        .await
-        .context("determining VATSIM live endpoint")?
-        .get_v3_data()
-        .await
-        .context("getting v3 live data")?;
+    let data = feed::feed().v3().await.context("getting v3 live data")?;
     let online: Vec<_> = data
         .controllers
         .iter()

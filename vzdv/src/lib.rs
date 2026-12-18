@@ -446,6 +446,7 @@ pub async fn general_setup(
             std::process::exit(1);
         }
     };
+    vatsim::feed::configure(&config);
     debug!("Creating DB connection");
     let db = match load_db(&config).await {
         Ok(db) => db,

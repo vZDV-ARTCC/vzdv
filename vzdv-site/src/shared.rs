@@ -98,6 +98,8 @@ pub enum AppError {
     HttpResponse(&'static str, u16),
     #[error(transparent)]
     VatsimApi(#[from] vatsim_utils::errors::VatsimUtilError),
+    #[error("error reading the VATSIM feed: {0}")]
+    VatsimFeed(anyhow::Error),
     #[error("error accessing VATUSA API: {0}")]
     VatusaApi(VatusaError),
     #[error(transparent)]
@@ -134,7 +136,7 @@ impl AppError {
             Self::Database(_) => "Issue accessing database",
             Self::HttpCall(_) => "Issue sending HTTP call",
             Self::HttpResponse(_, _) => "Issue processing HTTP response",
-            Self::VatsimApi(_) => "Issue accessing VATSIM API",
+            Self::VatsimApi(_) | Self::VatsimFeed(_) => "Issue accessing VATSIM API",
             Self::VatusaApi(_) => "Issue accessing VATUSA API",
             Self::ChronoParse(_) => "Issue processing time data",
             Self::ChronoTimezone(_) => "Issue processing timezone data",
