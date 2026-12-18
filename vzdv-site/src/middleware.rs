@@ -176,6 +176,7 @@ mod tests {
         location: Option<String>,
         /// The session cookie, if the response set one.
         cookie: Option<String>,
+        cache_control: Option<String>,
     }
 
     impl App {
@@ -261,6 +262,7 @@ mod tests {
                 location: header_value(header::LOCATION),
                 cookie: header_value(header::SET_COOKIE)
                     .map(|c| c.split(';').next().unwrap_or_default().to_owned()),
+                cache_control: header_value(header::CACHE_CONTROL),
             }
         }
 
@@ -349,13 +351,48 @@ mod tests {
         let app = App::new().await;
         let session = app.log_in(Some(over_an_hour_ago())).await;
         let before = app.writes().await;
-        // tests run in the crate's directory, which has no `static`, so this is the
-        // static file service's 404: enough to see that the session isn't touched
+        // in tests the static files are the repo's own (`static_files::STATIC_DIR`)
         let response = app.get("/static/index.css", Some(session)).await;
+        assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.cookie, None);
         assert_eq!(app.writes().await - before, 0);
         // a page is extended
         app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(app.writes().await - before, 1);
+    }
+
+    /// A signed-in user's static file, linked as the pages link it: cached for a year,
+    /// no cookie set and no session row written, even for a session due for extension
+    /// (#37's cache headers on #36's static files outside the session layers).
+    #[tokio::test]
+    async fn test_static_file_cached_without_touching_the_session() {
+        let app = App::new().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        let url = crate::static_files::static_url("index.css".to_owned());
+        assert!(url.starts_with("/static/index.css?v="), "{url}");
+
+        let response = app.get(&url, Some(session)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.cache_control.as_deref(),
+            Some("private, max-age=31536000, immutable")
+        );
+        assert_eq!(response.cookie, None);
+        assert_eq!(app.writes().await - before, 0);
+
+        // a visitor without a cookie gets the same file, for any cache
+        let response = app.get(&url, None).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.cache_control.as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(response.cookie, None);
+
+        // a page in the same session still extends it: the session layers still work
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.cookie, Some(format!("id={session}")));
         assert_eq!(app.writes().await - before, 1);
     }
 

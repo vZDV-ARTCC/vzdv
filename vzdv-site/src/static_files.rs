@@ -18,7 +18,13 @@ use std::{path::Path, time::UNIX_EPOCH};
 use tower_http::services::ServeDir;
 
 /// Directory the static files are served from, relative to the working directory.
+#[cfg(not(test))]
 pub const STATIC_DIR: &str = "static";
+
+/// Tests run in `vzdv-site/`, which has no `static/`, so tests through the real router
+/// serve the repo's own files.
+#[cfg(test)]
+pub const STATIC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../static");
 
 /// A versioned URL never changes its content, so any cache may keep it for a year.
 const VERSIONED_PUBLIC: &str = "public, max-age=31536000, immutable";
