@@ -20,6 +20,12 @@ static IGNORE_PATHS: LazyLock<HashSet<&str>> = LazyLock::new(|| HashSet::from(["
 /// Cookie expiration duration (hours).
 pub const SESSION_INACTIVITY_WINDOW: i64 = 24;
 
+/// How long a session goes without being extended again (seconds).
+const SESSION_EXTEND_INTERVAL: i64 = 60 * 60;
+
+/// Key for when the session was last extended (Unix seconds).
+const SESSION_LAST_EXTENDED_KEY: &str = "LAST_EXTENDED";
+
 /// Simple logging middleware.
 ///
 /// Logs the method, path, and response code to debug
@@ -106,14 +112,283 @@ pub async fn asset_access(
 ///
 /// The cookie's initial duration covers how long the cookie will last between
 /// site visits, as this middleware extends the duration of the cookie by the
-/// same amount each time the user visits any page on the site.
+/// same amount when the user visits any page on the site.
 ///
-/// This does touch the DB, which I don't love.
+/// Extending it writes the session row to the DB, so it happens at most once every
+/// `SESSION_EXTEND_INTERVAL`: the session records when it was last extended. A session
+/// therefore ends between 23 and 24 hours after the user's last request.
+///
+/// This runs after the handler, so a session the handler ended (logging out) is not
+/// written back, and one it started is saved once. A request without a session
+/// (a visitor who isn't logged in) writes nothing.
 pub async fn extend_session(session: Session, request: Request, next: Next) -> Response {
-    session.set_expiry(Some(Expiry::OnInactivity(time::Duration::hours(
-        SESSION_INACTIVITY_WINDOW,
-    ))));
-    next.run(request).await
+    let response = next.run(request).await;
+    let now = Utc::now().timestamp();
+    match session.get::<i64>(SESSION_LAST_EXTENDED_KEY).await {
+        Ok(last_extended) => {
+            if needs_extension(last_extended, now) && !session.is_empty().await {
+                session.set_expiry(Some(Expiry::OnInactivity(time::Duration::hours(
+                    SESSION_INACTIVITY_WINDOW,
+                ))));
+                if let Err(e) = session.insert(SESSION_LAST_EXTENDED_KEY, now).await {
+                    warn!("Could not record the session's extension time: {e}");
+                }
+            }
+        }
+        Err(e) => warn!("Could not read the session's extension time: {e}"),
+    }
+    response
+}
+
+/// Whether a session last extended at `last_extended` (Unix seconds) is extended at `now`.
+fn needs_extension(last_extended: Option<i64>, now: i64) -> bool {
+    match last_extended {
+        Some(last) => !(0..SESSION_EXTEND_INTERVAL).contains(&(now - last)),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Requests go through the site's own router and session layers, on the in-memory DB
+    //! of the auth tests. SQLite triggers count every write of a session row.
+
+    use super::*;
+    use crate::endpoints::auth::tests::TestApp;
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode, header},
+    };
+    use sqlx::SqlitePool;
+    use std::collections::HashMap;
+    use time::OffsetDateTime;
+    use tower::ServiceExt;
+    use tower_sessions::{
+        SessionManagerLayer, SessionStore,
+        session::{Id, Record},
+    };
+    use tower_sessions_sqlx_store::SqliteStore;
+
+    /// The site's router, its session store and its DB.
+    struct App {
+        router: Router,
+        store: SqliteStore,
+        db: SqlitePool,
+    }
+
+    struct TestResponse {
+        status: StatusCode,
+        location: Option<String>,
+        /// The session cookie, if the response set one.
+        cookie: Option<String>,
+    }
+
+    impl App {
+        async fn new() -> Self {
+            let state = TestApp::new(false).await.state;
+            let db = state.db.clone();
+            let store = SqliteStore::new(db.clone());
+            store.migrate().await.unwrap();
+            for statement in [
+                "CREATE TABLE session_writes (n INTEGER NOT NULL)",
+                "INSERT INTO session_writes VALUES (0)",
+                "CREATE TRIGGER session_inserted AFTER INSERT ON tower_sessions \
+                 BEGIN UPDATE session_writes SET n = n + 1; END",
+                "CREATE TRIGGER session_updated AFTER UPDATE ON tower_sessions \
+                 BEGIN UPDATE session_writes SET n = n + 1; END",
+            ] {
+                sqlx::query(statement).execute(&db).await.unwrap();
+            }
+            // as in `main`
+            let sessions_layer = SessionManagerLayer::new(store.clone()).with_expiry(
+                Expiry::OnInactivity(time::Duration::hours(SESSION_INACTIVITY_WINDOW)),
+            );
+            let router = crate::load_router(sessions_layer, &state).with_state(state);
+            Self { router, store, db }
+        }
+
+        /// How many times a session row has been written.
+        async fn writes(&self) -> i64 {
+            sqlx::query_scalar("SELECT n FROM session_writes")
+                .fetch_one(&self.db)
+                .await
+                .unwrap()
+        }
+
+        /// The session of a logged-in user, last extended at `last_extended`.
+        async fn log_in(&self, last_extended: Option<i64>) -> Id {
+            let user_info = UserInfo {
+                cid: 1_234_567,
+                first_name: "Test".to_owned(),
+                last_name: "User".to_owned(),
+                is_home: true,
+                is_some_staff: false,
+                is_named_staff: false,
+                is_training_staff: false,
+                is_event_staff: false,
+                is_admin: false,
+            };
+            let mut data = HashMap::from([(
+                SESSION_USER_INFO_KEY.to_owned(),
+                serde_json::to_value(user_info).unwrap(),
+            )]);
+            if let Some(last_extended) = last_extended {
+                data.insert(SESSION_LAST_EXTENDED_KEY.to_owned(), last_extended.into());
+            }
+            let mut record = Record {
+                id: Id::default(),
+                data,
+                expiry_date: OffsetDateTime::now_utc() + time::Duration::hours(23),
+            };
+            self.store.create(&mut record).await.unwrap();
+            record.id
+        }
+
+        async fn get(&self, uri: &str, session: Option<Id>) -> TestResponse {
+            let mut request = Request::builder().uri(uri);
+            if let Some(id) = session {
+                request = request.header(header::COOKIE, format!("id={id}"));
+            }
+            let response = self
+                .router
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let header_value = |name| {
+                response
+                    .headers()
+                    .get(name)
+                    .map(|v| v.to_str().unwrap().to_owned())
+            };
+            TestResponse {
+                status: response.status(),
+                location: header_value(header::LOCATION),
+                cookie: header_value(header::SET_COOKIE)
+                    .map(|c| c.split(';').next().unwrap_or_default().to_owned()),
+            }
+        }
+
+        /// Whether the session is logged in: the login page then sends the user home
+        /// instead of to VATSIM.
+        async fn logged_in(&self, session: Id) -> bool {
+            self.get("/auth/log_in", Some(session))
+                .await
+                .location
+                .as_deref()
+                == Some("/")
+        }
+    }
+
+    /// An hour before now, and a bit more.
+    fn over_an_hour_ago() -> i64 {
+        Utc::now().timestamp() - SESSION_EXTEND_INTERVAL - 60
+    }
+
+    #[test]
+    fn test_needs_extension() {
+        let now = 1_766_000_000;
+        assert!(needs_extension(None, now));
+        assert!(!needs_extension(Some(now), now));
+        assert!(!needs_extension(
+            Some(now - SESSION_EXTEND_INTERVAL + 1),
+            now
+        ));
+        assert!(needs_extension(Some(now - SESSION_EXTEND_INTERVAL), now));
+        assert!(needs_extension(
+            Some(now - 10 * SESSION_EXTEND_INTERVAL),
+            now
+        ));
+        // a time ahead of now (the clock went back) is replaced
+        assert!(needs_extension(Some(now + 60), now));
+    }
+
+    /// Many requests inside an hour write the session once, and the user stays logged in.
+    #[tokio::test]
+    async fn test_session_written_at_most_once_an_hour() {
+        let app = App::new().await;
+        let session = app.log_in(None).await;
+        let before = app.writes().await;
+        for _ in 0..10 {
+            for uri in ["/privacy_policy", "/auth/log_in", "/static/index.css"] {
+                let status = app.get(uri, Some(session)).await.status;
+                assert!(!status.is_server_error(), "{uri}: {status}");
+            }
+        }
+        assert!(app.logged_in(session).await);
+        assert_eq!(app.writes().await - before, 1);
+    }
+
+    /// A session last extended over an hour ago is extended once, cookie and row.
+    #[tokio::test]
+    async fn test_old_session_extended_once() {
+        let app = App::new().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        let started = Utc::now().timestamp();
+
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.cookie, Some(format!("id={session}")));
+        for _ in 0..5 {
+            let response = app.get("/privacy_policy", Some(session)).await;
+            assert_eq!(response.cookie, None);
+        }
+        assert_eq!(app.writes().await - before, 1);
+
+        let record = app.store.load(&session).await.unwrap().unwrap();
+        let last_extended: i64 =
+            serde_json::from_value(record.data[SESSION_LAST_EXTENDED_KEY].clone()).unwrap();
+        assert!(last_extended >= started);
+        let full_window = time::Duration::hours(SESSION_INACTIVITY_WINDOW);
+        assert!(
+            record.expiry_date
+                > OffsetDateTime::now_utc() + full_window - time::Duration::minutes(1)
+        );
+        assert!(app.logged_in(session).await);
+    }
+
+    /// Static files skip the session layers: even a session due for extension isn't written.
+    #[tokio::test]
+    async fn test_static_files_skip_the_session() {
+        let app = App::new().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        // tests run in the crate's directory, which has no `static`, so this is the
+        // static file service's 404: enough to see that the session isn't touched
+        let response = app.get("/static/index.css", Some(session)).await;
+        assert_eq!(response.cookie, None);
+        assert_eq!(app.writes().await - before, 0);
+        // a page is extended
+        app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(app.writes().await - before, 1);
+    }
+
+    /// A visitor who isn't logged in gets no session row and no cookie.
+    #[tokio::test]
+    async fn test_no_session_for_visitors() {
+        let app = App::new().await;
+        for uri in ["/privacy_policy", "/auth/log_in", "/static/index.css"] {
+            assert_eq!(app.get(uri, None).await.cookie, None, "{uri}");
+        }
+        assert_eq!(app.writes().await, 0);
+    }
+
+    /// Logging out isn't undone when the session was due for extension.
+    #[tokio::test]
+    async fn test_log_out_not_written_back() {
+        let app = App::new().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let response = app.get("/auth/logout", Some(session)).await;
+        assert_eq!(response.location.as_deref(), Some("/"));
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+        assert!(!app.logged_in(session).await);
+    }
 }
 
 #[cfg(test)]

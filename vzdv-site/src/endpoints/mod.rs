@@ -224,5 +224,12 @@ pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
             app_state.clone(),
             crate::middleware::asset_access,
         ))
-        .nest_service("/static", ServeDir::new("static"))
+}
+
+/// The site's static files: scripts, styles and images.
+///
+/// They need no session, so the app adds them outside its session layers:
+/// a request for one neither loads nor writes a session.
+pub fn static_files() -> Router<Arc<AppState>> {
+    Router::new().nest_service("/static", ServeDir::new("static"))
 }
