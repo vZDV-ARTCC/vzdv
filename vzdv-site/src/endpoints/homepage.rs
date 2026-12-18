@@ -18,7 +18,7 @@ use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     aviation::parse_metar,
     sql::{self, Activity},
-    vatsim::{OnlineController, get_online_facility_controllers, get_v3_data},
+    vatsim::{OnlineController, feed::feed, get_online_facility_controllers},
 };
 
 /// Homepage.
@@ -173,7 +173,7 @@ async fn snippet_flights(State(state): State<Arc<AppState>>) -> Result<Html<Stri
         state.cache.invalidate(&cache_key);
     }
 
-    let data = get_v3_data().await?;
+    let data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let flights = get_relevant_flights(&state.config, &data.pilots);
     let flights = OnlineFlightSummary {
         plan_within: flights.plan_within.len(),

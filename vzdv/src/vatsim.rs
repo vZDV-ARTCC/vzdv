@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
 use std::{collections::HashMap, time::Duration};
-use vatsim_utils::{errors::VatsimUtilError, live_api::Vatsim, models::V3ResponseData};
+use vatsim_utils::errors::VatsimUtilError;
+
+pub mod feed;
 
 /// A `vatsim_utils` call that failed, or did not finish within its time limit.
 #[derive(Debug, thiserror::Error)]
@@ -23,7 +25,8 @@ pub enum VatsimCallError {
 /// Await a `vatsim_utils` call for at most [`HTTP_TIMEOUT`].
 ///
 /// `vatsim_utils` makes its calls with its own HTTP client, which has no
-/// timeout, so they are bounded here instead.
+/// timeout, so they are bounded here instead. The live feed doesn't need
+/// this: [`feed::feed`] reads it with `GENERAL_HTTP_CLIENT`.
 pub async fn vatsim_call<T>(
     call: impl Future<Output = Result<T, VatsimUtilError>>,
 ) -> Result<T, VatsimCallError> {
@@ -39,12 +42,6 @@ pub(crate) async fn vatsim_call_within<T>(
         .await
         .map_err(|_| VatsimCallError::TimedOut(limit))?
         .map_err(VatsimCallError::from)
-}
-
-/// Get the V3 live data feed, its endpoint lookup and download together
-/// within [`HTTP_TIMEOUT`].
-pub async fn get_v3_data() -> Result<V3ResponseData, VatsimCallError> {
-    vatsim_call(async { Vatsim::new().await?.get_v3_data().await }).await
 }
 
 /// Parse a VATSIM timestamp into a `chrono::DateTime`.
@@ -82,7 +79,7 @@ pub async fn get_online_facility_controllers(
     };
 
     let now = chrono::Utc::now();
-    let data = get_v3_data().await.context("getting v3 live data")?;
+    let data = feed::feed().v3().await.context("getting v3 live data")?;
     let online: Vec<_> = data
         .controllers
         .iter()

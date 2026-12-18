@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{Json, Router, extract::State, routing::get};
 use std::{sync::Arc, time::Instant};
-use vzdv::vatsim::get_v3_data;
+use vzdv::vatsim::feed::feed;
 
 /// API endpoint to get the flights JSON data.
 async fn api_page_flights(
@@ -22,7 +22,7 @@ async fn api_page_flights(
         state.cache.invalidate(&cache_key);
     }
 
-    let data = get_v3_data().await?;
+    let data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let flights = get_relevant_flights(&state.config, &data.pilots);
     let as_str = serde_json::to_string(&flights)?;
     state.cache.insert(cache_key, CacheEntry::new(as_str));

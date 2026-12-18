@@ -19,7 +19,7 @@ use vzdv::{
     config::Config,
     position_in_facility_airspace,
     sql::{self, ControllerActivityManualAdjustment},
-    vatsim::{VatsimCallError, get_v3_data, vatsim_call},
+    vatsim::{VatsimCallError, feed::feed, vatsim_call},
 };
 
 /// Everything activity tracking pulls from outside the DB: the VATSIM APIs,
@@ -49,7 +49,7 @@ pub struct LiveVatsim;
 
 impl ActivitySource for LiveVatsim {
     async fn online_controllers(&self) -> Result<Vec<Controller>> {
-        Ok(get_v3_data().await?.controllers)
+        Ok(feed().fresh_v3().await?.controllers.clone())
     }
 
     async fn atc_sessions(

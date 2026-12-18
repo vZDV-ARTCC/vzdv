@@ -185,6 +185,12 @@ pub(crate) mod tests {
                     frequencies: HashMap::new(),
                     areas: HashMap::new(),
                 },
+                // these tests don't use the IDS
+                ids_config: vzdv::config::ConfigIDS::default(),
+                runways: std::collections::BTreeMap::new(),
+                ids_cache: crate::endpoints::ids::IdsCache::default(),
+                ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
+                vatis_keys: crate::vatis_jwt::VatisKeys::default(),
                 db,
                 templates,
                 cache: Cache::new(30),

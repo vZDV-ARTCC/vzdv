@@ -1,0 +1,662 @@
+(() => {
+  const POLL_INTERVAL = 30000;
+  const REQUEST_TIMEOUT = 15000;
+
+  const SOURCE_BADGES = {
+    atis: { text: "ATIS", className: "badge text-bg-success ms-1", title: "From the online ATIS" },
+    matched: { text: "MATCH", className: "badge text-bg-info ms-1", title: "" },
+    weather: { text: "EST", className: "badge text-bg-secondary ms-1", title: "Estimated from the current wind and SOP rules" },
+  };
+
+  const CONDITION_BADGES = {
+    VFR: "badge rounded-pill text-bg-success",
+    MVFR: "badge rounded-pill text-bg-info",
+    IFR: "badge rounded-pill text-bg-danger",
+    LIFR: "badge rounded-pill",
+  };
+
+  function setText(element, value) {
+    const text = String(value ?? "");
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  function setHidden(element, hidden) {
+    if (element.hidden !== hidden) element.hidden = hidden;
+  }
+
+  function setClass(element, className) {
+    if (element.className !== className) element.className = className;
+  }
+
+  function setAttribute(element, name, value) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
+
+  function field(row, name) {
+    return row.querySelector(`[data-field="${name}"]`);
+  }
+
+  // Show text in an element, hiding it when there's nothing to show.
+  function setOptionalText(element, text) {
+    setText(element, text || "");
+    setHidden(element, !text);
+  }
+
+  function zulu(timestamp) {
+    const date = new Date(timestamp);
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}Z`;
+  }
+
+  function updateSourceBadge(element, source, matchIcao) {
+    const known = Object.hasOwn(SOURCE_BADGES, source);
+    const badge = known ? SOURCE_BADGES[source] : null;
+    setText(element, known ? badge.text : "");
+    setClass(element, known ? badge.className : "badge ms-1");
+    setAttribute(element, "title", !known ? "" : source === "matched" ? `Matched to ${matchIcao}'s flow` : badge.title);
+    setHidden(element, !known);
+  }
+
+  function updateConditions(element, conditions) {
+    const known = Object.hasOwn(CONDITION_BADGES, conditions);
+    setText(element, known ? conditions : "—");
+    setClass(element, known ? CONDITION_BADGES[conditions] : "text-muted");
+    const background = conditions === "LIFR" ? "purple" : "";
+    if (element.style.backgroundColor !== background) element.style.backgroundColor = background;
+  }
+
+  // Render a METAR, highlighting its below-VFR ceilings and visibilities.
+  function updateMetar(element, parts, placeholder) {
+    const text = parts.map((part) => part.text).join("");
+    if (!text) return setText(element, placeholder);
+    if (element.textContent === text) return;
+    const document = element.ownerDocument;
+    element.replaceChildren(...parts.map((part) => {
+      if (!Object.hasOwn(CONDITION_BADGES, part.conditions)) return document.createTextNode(part.text);
+      const span = document.createElement("span");
+      span.className = `metar-${part.conditions.toLowerCase()}`;
+      span.title = part.conditions;
+      span.textContent = part.text;
+      return span;
+    }));
+  }
+
+  // A flight plan count, "?" while the VATSIM data feed can't be read.
+  function updateCount(element, value) {
+    const unknown = value === null;
+    setText(element, unknown ? "?" : value);
+    setClass(element, value ? "" : "text-muted");
+    setAttribute(element, "title", unknown ? "Unknown: the VATSIM data feed can't be read" : "");
+  }
+
+  function updateOverviewRow(row, data) {
+    // for the list's filter
+    row.dataset.traffic = String(data.has_traffic);
+    row.dataset.towered = String(data.towered);
+    const link = field(row, "airport-link");
+    setText(link, data.icao);
+    setAttribute(link, "href", `/ids/${encodeURIComponent(data.icao)}`);
+    const charts = field(row, "charts");
+    setAttribute(charts, "title", `Show ${data.icao} charts`);
+    setAttribute(charts, "aria-label", `Show ${data.icao} charts`);
+
+    for (const key of ["dep_rwys", "arr_rwys", "wind", "altimeter"]) {
+      const element = field(row, key);
+      setText(element, data[key] || "—");
+      setClass(element, data[key] ? "" : "text-muted");
+    }
+    const metar = field(row, "raw_metar");
+    updateMetar(metar, data.metar_parts, "—");
+    setClass(metar, data.metar_parts.length ? "font-monospace small" : "text-muted");
+    // the table only marks runways from an online ATIS
+    updateSourceBadge(field(row, "dep_source"), data.dep_source === "atis" ? "atis" : null, null);
+    updateSourceBadge(field(row, "arr_source"), data.arr_source === "atis" ? "atis" : null, null);
+    setText(field(row, "atis_info"), data.atis_info);
+    // three columns on wide screens, and one line under the airport on narrower ones
+    for (const key of ["departures", "arrivals", "total"]) {
+      updateCount(field(row, key), data[key]);
+      updateCount(field(row, `fp_${key}`), data[key]);
+    }
+
+    setHidden(field(row, "split"), !data.is_split);
+    setText(field(row, "dep_name"), data.is_split ? `DEP: ${data.dep_name || "—"}` : "");
+    setText(field(row, "arr_name"), data.is_split ? `ARR: ${data.arr_name || "—"}` : "");
+    setHidden(field(row, "flow_name"), data.is_split);
+    // airports without a procedure say their runways are estimated from the wind
+    setText(field(row, "flow_name"), data.is_split ? "" : data.estimate_note || data.dep_name || "—");
+    setClass(field(row, "flow_name"), data.estimate_note ? "text-muted fst-italic" : "");
+    setOptionalText(field(row, "suggestion"), data.suggestion && `Suggested: ${data.suggestion}`);
+    setOptionalText(field(row, "issue"), data.issue);
+
+    updateConditions(field(row, "conditions"), data.conditions);
+  }
+
+  // The NTML panel's rows.
+  function updateNtmlLeg(row, data) {
+    setAttribute(row, "title", data.raw);
+    const status = field(row, "status");
+    setText(status, data.status_label);
+    setClass(status, data.status === "upcoming" ? "text-muted" : "fw-semibold");
+    for (const key of ["destination", "fixes", "restriction", "window", "pair"]) setText(field(row, key), data[key]);
+  }
+
+  function updateNtmlConfig(row, data) {
+    setAttribute(row, "title", data.raw);
+    for (const key of ["airport", "text", "time"]) setText(field(row, key), data[key]);
+    setHidden(field(row, "stale"), !data.stale);
+  }
+
+  function updateNtmlNote(row, data) {
+    setAttribute(row, "title", data.raw);
+    setText(field(row, "time"), data.time);
+    setText(field(row, "text"), data.text);
+  }
+
+  function updateGates(element, gates) {
+    setText(element, gates.length ? gates.join(" ") : "No gates assigned");
+    setClass(element, gates.length ? "" : "text-muted");
+  }
+
+  function updateDepartureRow(row, data) {
+    setText(field(row, "direction"), data.direction);
+    setText(field(row, "rwy"), data.rwy);
+    updateGates(field(row, "gates"), data.gates);
+  }
+
+  function updateArrivalRow(row, data) {
+    setText(field(row, "gate"), data.gate);
+    setText(field(row, "rwy"), data.rwy);
+    setText(field(row, "stars"), data.stars.join(" "));
+  }
+
+  function updateAtisRow(row, data) {
+    setText(field(row, "label"), data.label);
+    setText(field(row, "letter"), data.letter);
+    setText(field(row, "preset"), data.preset);
+    setText(field(row, "received"), `Received ${data.received} (${data.age})`);
+    setOptionalText(field(row, "airport_conditions"), data.airport_conditions);
+    setOptionalText(field(row, "notams"), data.notams);
+    setOptionalText(field(row, "text_atis"), data.text_atis);
+  }
+
+  function updateDetailSummary(page, detail) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    for (const side of ["dep", "arr"]) {
+      setText(element(`${side}-name`), detail[`${side}_name`] || "—");
+      setText(element(`${side}-rwys`), detail[`${side}_rwys`] || "—");
+      updateSourceBadge(element(`${side}-source`), detail[`${side}_source`], detail.match_icao);
+    }
+    setHidden(element("suggestion"), !detail.suggestion);
+    setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
+    setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
+    // the half of a converging arrival flow whose gates the table shows; split airports only
+    const variant = element("arr-variant");
+    if (variant) setOptionalText(variant, detail.arr_variant && `Half for this weather: ${detail.arr_variant}`);
+    setOptionalText(element("issue"), detail.issue);
+    updateFlightPlans(page, detail);
+    updateWeather(page, detail);
+  }
+
+  // An airport's flight plan counts on its page.
+  function updateFlightPlans(page, detail) {
+    const element = (id) => page.querySelector(`#ids-fp-${id}`);
+    for (const key of ["departures", "arrivals", "total"]) updateCount(element(key), detail[key]);
+    setHidden(element("unknown"), detail.total !== null);
+  }
+
+  function updateWeather(page, detail) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    updateConditions(element("conditions"), detail.conditions);
+    setText(element("weather"), [detail.wind, detail.altimeter].filter(Boolean).join(" · ") || "No METAR");
+    updateMetar(element("metar"), detail.metar_parts, "");
+    setHidden(element("metar"), !detail.metar_parts.length);
+  }
+
+  // The page of an airport without a procedure: the runway the wind favors, and the weather.
+  function updateEstimate(page, estimate) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    const runway = estimate.runway;
+    setHidden(element("est"), !runway);
+    setText(element("est-rwy"), runway?.runway);
+    setText(element("est-wind"), runway?.wind);
+    setText(element("est-basis"), runway?.basis);
+    setHidden(element("est-end"), !runway?.along);
+    setText(element("est-along"), runway?.along);
+    setText(element("est-crosswind"), runway?.crosswind);
+    setText(element("est-heading"), runway?.heading);
+    setText(element("est-source"), runway?.heading_source);
+    setOptionalText(element("est-none"), runway ? "" : estimate.estimate_note);
+    updateFlightPlans(page, estimate);
+    updateWeather(page, estimate);
+  }
+
+  const isString = (value) => typeof value === "string";
+  const nullableString = (value) => value === null || isString(value);
+  const stringArray = (value) => Array.isArray(value) && value.every(isString);
+  const metarParts = (value) => Array.isArray(value) &&
+    value.every((part) => !!part && isString(part.text) && nullableString(part.conditions));
+  const nullableCount = (value) => value === null || (Number.isInteger(value) && value >= 0);
+  const COUNT_FIELDS = ["departures", "arrivals", "total"];
+
+  const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
+    "conditions", "wind", "altimeter", "raw_metar", "issue"];
+  const SHAPES = {
+    airport: {
+      strings: ["icao", "dep_rwys", "arr_rwys", "atis_info"],
+      nullable: [...FLOW_FIELDS, "estimate_note"],
+      booleans: ["is_split", "towered", "has_traffic"],
+      metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
+    },
+    estimate: {
+      strings: ["icao", "name", "location", "estimate_note"],
+      nullable: ["conditions", "wind", "altimeter", "raw_metar"],
+      booleans: ["towered", "has_traffic"],
+      metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
+    },
+    runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
+    detail: {
+      strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"],
+      metar: ["metar_parts"], counts: COUNT_FIELDS,
+    },
+    dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
+    arr: { strings: ["key", "gate", "rwy"], arrays: ["stars"] },
+    atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
+    ntml: { strings: ["last_message", "read_as_notes"] },
+    ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
+    ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
+    ntmlNote: { strings: ["key", "time", "text", "raw"] },
+  };
+
+  function matchesShape(value, shape) {
+    return !!value && typeof value === "object" &&
+      (shape.strings || []).every((key) => isString(value[key])) &&
+      (shape.nullable || []).every((key) => nullableString(value[key])) &&
+      (shape.booleans || []).every((key) => typeof value[key] === "boolean") &&
+      (shape.arrays || []).every((key) => stringArray(value[key])) &&
+      (shape.metar || []).every((key) => metarParts(value[key])) &&
+      (shape.counts || []).every((key) => nullableCount(value[key]));
+  }
+
+  // Keyed, reconciled lists on each page. Elements are found by id:
+  // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
+  // (the list with its heading, hidden while there are no rows).
+  const SECTIONS = {
+    overview: [
+      { name: "airports", rows: (data) => data.rows, key: "icao", shape: SHAPES.airport, update: updateOverviewRow },
+      // the NTML panel, when the feed is on
+      { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
+      { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
+      { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
+    ],
+    airport: [
+      { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
+      // one row per gate and runway; not sortable, so its rows follow the data's order
+      { name: "arr", rows: (data) => data.detail.arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+      { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
+    ],
+    estimate: [],
+  };
+
+  // Rows are matched by key and updated in place; new rows go last, so a table the
+  // user has sorted keeps its order. With `ordered`, rows are moved to the data's
+  // order when they are out of it.
+  function reconcileRows(body, rows, key, createRow, updateRow, ordered = false) {
+    const existing = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
+    for (const data of rows) {
+      const id = data[key];
+      let row = existing.get(id);
+      if (row) {
+        existing.delete(id);
+        updateRow(row, data);
+      } else {
+        row = createRow();
+        row.dataset.key = id;
+        updateRow(row, data);
+        body.appendChild(row);
+      }
+    }
+    for (const row of existing.values()) row.remove();
+    if (ordered && rows.some((data, index) => body.children[index]?.dataset.key !== data[key])) {
+      const byKey = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
+      for (const data of rows) body.appendChild(byKey.get(data[key]));
+    }
+  }
+
+  function validateSnapshot(data, mode) {
+    if (!data || !isString(data.updated_at) || !Number.isFinite(Date.parse(data.updated_at)) ||
+        !nullableString(data.warning) || !Object.hasOwn(SECTIONS, mode)) {
+      throw new Error("Invalid IDS snapshot");
+    }
+    if (mode === "airport" && !matchesShape(data.detail, SHAPES.detail)) {
+      throw new Error("Invalid IDS detail");
+    }
+    if (mode === "estimate" && !(matchesShape(data.estimate, SHAPES.estimate) &&
+        (data.estimate.runway === null || matchesShape(data.estimate.runway, SHAPES.runway)))) {
+      throw new Error("Invalid IDS estimate");
+    }
+    if (mode === "overview" && data.ntml != null && !matchesShape(data.ntml, SHAPES.ntml)) {
+      throw new Error("Invalid NTML panel");
+    }
+    for (const section of SECTIONS[mode]) {
+      const rows = section.rows(data);
+      if (!Array.isArray(rows)) throw new Error("Invalid IDS rows");
+      const keys = new Set();
+      for (const row of rows) {
+        if (!matchesShape(row, section.shape) || !row[section.key] || keys.has(row[section.key])) {
+          throw new Error("Invalid IDS row");
+        }
+        keys.add(row[section.key]);
+      }
+    }
+  }
+
+  function applySnapshot(page, data) {
+    const mode = page.dataset.mode;
+    validateSnapshot(data, mode);
+    for (const section of SECTIONS[mode]) {
+      const body = page.querySelector(`#ids-${section.name}-rows`);
+      if (!body) continue;
+      const rows = section.rows(data);
+      const template = page.querySelector(`#ids-${section.name}-template`);
+      reconcileRows(body, rows, section.key,
+        () => template.content.firstElementChild.cloneNode(true), section.update, section.ordered);
+      const table = page.querySelector(`#ids-${section.name}-table`);
+      if (table) setHidden(table, rows.length === 0);
+      const empty = page.querySelector(`#ids-${section.name}-empty`);
+      if (empty) setHidden(empty, rows.length !== 0);
+      const wrapper = page.querySelector(`#ids-${section.name}-section`);
+      if (wrapper) setHidden(wrapper, rows.length === 0);
+    }
+    if (mode === "airport") updateDetailSummary(page, data.detail);
+    if (mode === "estimate") updateEstimate(page, data.estimate);
+    if (mode === "overview") {
+      sortAirports(page);
+      applyFilters(page);
+      if (data.ntml) {
+        const last = page.querySelector("#ids-ntml-last");
+        if (last) setText(last, data.ntml.last_message);
+        const notes = page.querySelector("#ids-ntml-read-as-notes");
+        if (notes) setText(notes, data.ntml.read_as_notes);
+      }
+    }
+    const timestamp = page.querySelector("#ids-updated");
+    setText(timestamp, zulu(data.updated_at));
+    setAttribute(timestamp, "datetime", data.updated_at);
+  }
+
+  // The overview's sort: a column heading sorts the table by it, and a second
+  // click reverses it. It starts as the template says (Total, highest first)
+  // and is kept through every refresh, not across a reload. Empty cells and
+  // unknown counts go last, and ties go by airport code.
+  const cellText = (row, name) => {
+    const text = (field(row, name)?.textContent ?? "").trim();
+    return text === "" || text === "—" ? null : text;
+  };
+  const cellCount = (row, name) => {
+    const value = Number.parseInt(field(row, name)?.textContent ?? "", 10);
+    return Number.isNaN(value) ? null : value;
+  };
+  const textColumn = (name) => ({ value: (row) => cellText(row, name) });
+  const countColumn = (name) => ({ numeric: true, value: (row) => cellCount(row, name) });
+  const SORT_COLUMNS = {
+    icao: { value: (row) => row.dataset.key || null },
+    departures: countColumn("departures"),
+    arrivals: countColumn("arrivals"),
+    total: countColumn("total"),
+    dep_rwys: textColumn("dep_rwys"),
+    arr_rwys: textColumn("arr_rwys"),
+    // a split flow's DEP and ARR, or a combined flow's name or estimate note
+    flow: { value: (row) => cellText(row, "split") ?? cellText(row, "flow_name") },
+    atis_info: textColumn("atis_info"),
+    conditions: textColumn("conditions"),
+    wind: textColumn("wind"),
+    altimeter: textColumn("altimeter"),
+    raw_metar: textColumn("raw_metar"),
+  };
+
+  function compareSorted(a, b, numeric, direction) {
+    if (a.value === null || b.value === null) {
+      if (a.value !== b.value) return a.value === null ? 1 : -1;
+    } else {
+      const order = numeric ? a.value - b.value : a.value.localeCompare(b.value, "en", { numeric: true });
+      if (order !== 0) return direction * order;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  }
+
+  // Put the rows in the table's chosen order, moving them only if it changed.
+  function sortAirports(page) {
+    const table = page.querySelector("#ids-airports-table");
+    const body = page.querySelector("#ids-airports-rows");
+    const key = table?.dataset.sortKey;
+    // a table without a sort keeps the order it has
+    if (!body || !Object.hasOwn(SORT_COLUMNS, key)) return;
+    const column = SORT_COLUMNS[key];
+    const direction = table.dataset.sortDir === "asc" ? 1 : -1;
+    const rows = Array.from(body.children);
+    const sorted = rows
+      .map((row) => ({ row, key: row.dataset.key ?? "", value: column.value(row) }))
+      .sort((a, b) => compareSorted(a, b, column.numeric, direction))
+      .map((entry) => entry.row);
+    if (sorted.some((row, index) => row !== rows[index])) {
+      for (const row of sorted) body.appendChild(row);
+    }
+    for (const name of Object.keys(SORT_COLUMNS)) {
+      const state = name !== key ? "none" : direction === 1 ? "ascending" : "descending";
+      const heading = page.querySelector(`#ids-sort-${name}`);
+      if (heading) setAttribute(heading, "aria-sort", state);
+      // the counts' buttons under "Airport" on narrower screens
+      const compact = page.querySelector(`#ids-sort-${name}-compact`);
+      if (compact) setAttribute(compact, "data-sorted", state);
+    }
+  }
+
+  // A click on a column heading: sort by it, or reverse the sort it already gives.
+  function chooseSort(page, key) {
+    const table = page.querySelector("#ids-airports-table");
+    if (!table || !Object.hasOwn(SORT_COLUMNS, key)) return;
+    if (table.dataset.sortKey === key) {
+      table.dataset.sortDir = table.dataset.sortDir === "asc" ? "desc" : "asc";
+    } else {
+      table.dataset.sortKey = key;
+      // counts start with the most, text from A
+      table.dataset.sortDir = SORT_COLUMNS[key].numeric ? "desc" : "asc";
+    }
+    sortAirports(page);
+  }
+
+  function setUpSort(page) {
+    const head = page.querySelector("#ids-airports-head");
+    if (!head) return;
+    head.addEventListener("click", (event) => {
+      const button = event.target.closest?.("[data-sort]");
+      if (button) chooseSort(page, button.dataset.sort);
+    });
+    sortAirports(page);
+  }
+
+  // The list's filter: a switch for airports with flight plans and a set of
+  // airports, combined. The choice is kept in this browser only.
+  const FILTER_STORAGE_KEY = "vzdv.ids.filter";
+
+  function filterControls(page) {
+    const filters = page.querySelector("#ids-filters");
+    const traffic = page.querySelector("#ids-filter-traffic");
+    const set = page.querySelector("#ids-filter-set");
+    if (!filters || !traffic || !set) return null;
+    let presets = {};
+    try {
+      presets = JSON.parse(filters.dataset.presets || "{}") || {};
+    } catch {
+      presets = {};
+    }
+    return { traffic, set, presets };
+  }
+
+  function rowShown(row, filter, presets) {
+    if (filter.traffic && row.dataset.traffic !== "true") return false;
+    if (filter.set === "towered") return row.dataset.towered === "true";
+    if (Object.hasOwn(presets, filter.set)) return presets[filter.set].includes(row.dataset.key);
+    return true;
+  }
+
+  // Hide the rows the filter leaves out, or say that it leaves out every one.
+  function applyFilters(page) {
+    const controls = filterControls(page);
+    const body = page.querySelector("#ids-airports-rows");
+    if (!controls || !body) return;
+    const filter = { traffic: controls.traffic.checked, set: controls.set.value };
+    let shown = 0;
+    for (const row of body.children) {
+      const show = rowShown(row, filter, controls.presets);
+      setHidden(row, !show);
+      if (show) shown++;
+    }
+    setHidden(page.querySelector("#ids-airports-table"), shown === 0);
+    setHidden(page.querySelector("#ids-filter-empty"), body.children.length === 0 || shown > 0);
+  }
+
+  function savedFilter(storage) {
+    try {
+      const saved = JSON.parse(storage.getItem(FILTER_STORAGE_KEY));
+      return { traffic: saved?.traffic === true, set: typeof saved?.set === "string" ? saved.set : "all" };
+    } catch {
+      return { traffic: false, set: "all" };
+    }
+  }
+
+  // Restore this browser's choice, apply it, and keep each change.
+  function setUpFilters(page, storage) {
+    const controls = filterControls(page);
+    if (!controls) return;
+    const saved = savedFilter(storage);
+    controls.traffic.checked = saved.traffic;
+    controls.set.value = saved.set;
+    // a choice no longer offered leaves nothing selected
+    if (controls.set.value !== saved.set) controls.set.value = "all";
+    const changed = () => {
+      try {
+        storage.setItem(FILTER_STORAGE_KEY, JSON.stringify({ traffic: controls.traffic.checked, set: controls.set.value }));
+      } catch {
+        // not kept, but still applied
+      }
+      applyFilters(page);
+    };
+    controls.traffic.addEventListener("change", changed);
+    controls.set.addEventListener("change", changed);
+    applyFilters(page);
+  }
+
+  function startPolling(page, environment = globalThis) {
+    const document = page.ownerDocument;
+    let timer = null;
+    let controller = null;
+    let running = false;
+    let stopped = false;
+    let serverWarning = page.dataset.warning || "";
+
+    function showWarning(failure = "") {
+      const message = [serverWarning, failure].filter(Boolean).join(" ");
+      setText(page.querySelector("#ids-warning"), message ? `${message} Displaying last available data; it may be stale.` : "");
+      setHidden(page.querySelector("#ids-warning"), !message);
+      setClass(page.querySelector("#ids-status"), message ? "text-warning" : "text-muted");
+    }
+
+    function clearTimer() {
+      if (timer !== null) environment.clearTimeout(timer);
+      timer = null;
+    }
+
+    function schedule() {
+      clearTimer();
+      if (!stopped && !document.hidden) timer = environment.setTimeout(refresh, POLL_INTERVAL);
+    }
+
+    async function refresh() {
+      if (stopped || running || document.hidden) return;
+      clearTimer();
+      running = true;
+      controller = new environment.AbortController();
+      try {
+        const deadline = new Promise((resolve, reject) => {
+          timer = environment.setTimeout(() => {
+            reject(new Error("IDS request timed out"));
+            controller.abort();
+          }, REQUEST_TIMEOUT);
+        });
+        const request = async () => {
+          const response = await environment.fetch(page.dataset.url, {
+            headers: { Accept: "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (response.status === 401 || response.status === 403) return { accessDenied: true };
+          if (!response.ok) throw new Error(`IDS request failed: ${response.status}`);
+          return { data: await response.json() };
+        };
+        const result = await Promise.race([request(), deadline]);
+        if (stopped) return;
+        if (result.accessDenied) {
+          stopped = true;
+          document.removeEventListener("visibilitychange", visibilityChanged);
+          showWarning("IDS access or session expired. Sign in or confirm roster access, then reload. Automatic updates stopped.");
+        } else {
+          applySnapshot(page, result.data);
+          serverWarning = result.data.warning || "";
+          showWarning();
+        }
+      } catch (error) {
+        if (!stopped) showWarning("IDS refresh failed. Retrying automatically.");
+      } finally {
+        clearTimer();
+        controller = null;
+        running = false;
+        schedule();
+      }
+    }
+
+    function visibilityChanged() {
+      if (document.hidden) {
+        if (!running) clearTimer();
+      } else {
+        refresh();
+      }
+    }
+
+    function stop() {
+      stopped = true;
+      clearTimer();
+      if (controller) controller.abort();
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    }
+
+    document.addEventListener("visibilitychange", visibilityChanged);
+    schedule();
+    return { refresh, stop };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY, sortAirports, chooseSort, setUpSort,
+    };
+  } else {
+    const page = document.querySelector("#ids-page");
+    if (page) {
+      if (page.dataset.mode === "overview") {
+        let storage = null;
+        try {
+          storage = window.localStorage;
+        } catch {
+          // storage blocked: the filter still works, it just isn't kept
+        }
+        setUpFilters(page, storage);
+        setUpSort(page);
+      }
+      startPolling(page);
+    }
+  }
+})();
