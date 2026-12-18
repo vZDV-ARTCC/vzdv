@@ -1238,7 +1238,6 @@ async fn page_home(
     let (presets, presets_json) = filter_presets();
     let rendered = template.render(context! {
         user_info, flashed_messages, presets, presets_json,
-        traffic_linger_minutes => state.config.ids.traffic_linger_minutes,
         rows => snapshot.rows,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
         updated_at => snapshot.updated_at.to_rfc3339(),
@@ -3311,7 +3310,8 @@ pub(crate) mod tests {
         assert!(html.contains(
             "id=\"ids-filter-empty\" class=\"text-muted\" hidden>No airports match this filter"
         ));
-        assert!(html.contains("and for 30 minutes after"));
+        // the legend under the table was removed at the owner's request
+        assert!(!html.contains("runways are from an online ATIS"));
         // the presets, by the identifiers the rows have
         let (_, json) = filter_presets();
         let presets: BTreeMap<String, Vec<String>> = serde_json::from_str(&json).unwrap();
