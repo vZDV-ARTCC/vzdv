@@ -39,7 +39,7 @@
 
 {# An airport's flight plan counts on its page. #}
 {% macro flight_plans(detail) %}
-<p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing · <span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
+<p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span class="ids-fp-dep"><span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing</span> · <span class="ids-fp-arr"><span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving</span> · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
 {% endmacro %}
 
 {% macro status(updated_at, updated_z, warning) %}
@@ -73,6 +73,14 @@
      most METARs fit one line) or under it (where they wrap anyway), with their sort buttons under "Airport" */
   #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { display: none; }
   #ids-airports-table [data-field="total"], #ids-airports-table [data-field="fp_total"] { font-weight: 600; }
+  /* departures green and arrivals red, in the table and on an airport's page; the total keeps the text
+     colour. Bootstrap's dark-mode text tokens keep at least 4.5:1 contrast on plain, striped and hovered
+     rows (text-success and text-danger have about 3:1). A 0 or ? stays muted: text-muted wins */
+  #ids-airports-table [data-field="departures"], #ids-airports-table [data-field="fp_departures"],
+  #ids-airports-table [data-field="fp_departures"]:not(.text-muted) + .ids-fp-word, .ids-fp-dep { color: var(--bs-success-text-emphasis); }
+  #ids-airports-table [data-field="arrivals"], #ids-airports-table [data-field="fp_arrivals"],
+  #ids-airports-table [data-field="fp_arrivals"]:not(.text-muted) + .ids-fp-word, .ids-fp-arr { color: var(--bs-danger-text-emphasis); }
+  .ids-fp-dep:has(> .text-muted), .ids-fp-arr:has(> .text-muted) { color: var(--bs-secondary-color); }
   /* the airport's name takes the same width in every row (4em holds any 4-letter code, even "KWWW" in a
      wide bold font), so the charts icon beside it lines up down the table whatever the name */
   #ids-airports-table .ids-airport-name { display: inline-block; min-width: 4em; }

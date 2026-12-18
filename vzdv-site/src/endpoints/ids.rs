@@ -3008,6 +3008,9 @@ pub(crate) mod tests {
         assert_eq!(table.matches(name).count(), idents.len());
         // and in the template the page makes new rows from
         assert_eq!(html.matches(name).count(), idents.len() + 1);
+        // departures green and arrivals red, in Bootstrap's dark-mode text tokens
+        assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
+        assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
         // the counts' buttons under "Airport" on narrower screens
         assert!(html.contains(
             "id=\"ids-sort-total-compact\" class=\"ids-sort\" data-sort=\"total\" \
@@ -3068,6 +3071,22 @@ pub(crate) mod tests {
             };
             assert!(html.contains(&count("departures", departures)), "{icao}");
             assert!(html.contains(&count("arrivals", arrivals)), "{icao}");
+            // departing in green and arriving in red, number and word
+            assert!(
+                html.contains(&format!(
+                    "<span class=\"ids-fp-dep\">{} departing</span>",
+                    count("departures", departures)
+                )),
+                "{icao}"
+            );
+            assert!(
+                html.contains(&format!(
+                    "<span class=\"ids-fp-arr\">{} arriving</span>",
+                    count("arrivals", arrivals)
+                )),
+                "{icao}"
+            );
+            assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
             assert!(html.contains(&count("total", total)), "{icao}");
             assert!(
                 html.contains("<span id=\"ids-fp-unknown\" class=\"text-muted\" hidden>"),
