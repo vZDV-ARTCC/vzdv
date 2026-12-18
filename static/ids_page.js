@@ -188,7 +188,7 @@
     }
     setHidden(element("suggestion"), !detail.suggestion);
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
-    setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-bg-warning" : "badge text-bg-info");
+    setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
     setOptionalText(element("issue"), detail.issue);
     updateFlightPlans(page, detail);
     updateWeather(page, detail);
