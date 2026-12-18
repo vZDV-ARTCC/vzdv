@@ -1,0 +1,137 @@
+{% extends "_layout.jinja" %}
+
+{% block title %}Dev login | {{ super() }}{% endblock %}
+
+{% block body %}
+
+<h2>Dev login</h2>
+<p class="text-body-secondary">
+  Sign in as any controller in this site's database, without VATSIM. Nothing here talks to VATSIM, VATUSA or Discord.
+  {% if user_info %}
+    <br>Signed in as {{ user_info.first_name }} {{ user_info.last_name }} ({{ user_info.cid }}). <a href="/auth/logout">Log out</a>
+  {% endif %}
+</p>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-body">
+        <h5 class="card-title">Sign in by CID</h5>
+        <form method="POST" action="/auth/dev/sign_in">
+          <label for="sign-in-cid" class="form-label">CID</label>
+          <div class="input-group">
+            <input type="text" inputmode="numeric" class="form-control" id="sign-in-cid" name="cid" required>
+            <button type="submit" class="btn btn-primary">Sign in</button>
+          </div>
+          <div class="form-text">A CID that isn't in the database leads to the form for a test controller.</div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7" id="create">
+    <div class="card h-100">
+      <div class="card-body">
+        <h5 class="card-title">Create a test controller</h5>
+        <form method="POST" action="/auth/dev/create" class="row g-2">
+          <div class="col-sm-4">
+            <label for="create-cid" class="form-label">CID</label>
+            <input type="text" inputmode="numeric" class="form-control" id="create-cid" name="cid"{% if prefill_cid %} value="{{ prefill_cid }}"{% endif %} required>
+          </div>
+          <div class="col-6 col-sm-4">
+            <label for="create-first-name" class="form-label">First name</label>
+            <input type="text" class="form-control" id="create-first-name" name="first_name" required>
+          </div>
+          <div class="col-6 col-sm-4">
+            <label for="create-last-name" class="form-label">Last name</label>
+            <input type="text" class="form-control" id="create-last-name" name="last_name" required>
+          </div>
+          <div class="col-6 col-sm-4">
+            <label for="create-rating" class="form-label">Rating</label>
+            <select class="form-select" id="create-rating" name="rating">
+              {% for id, name in ratings %}
+                <option value="{{ id }}"{% if name == "S1" %} selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-sm-4">
+            <label for="create-home-facility" class="form-label">Home facility</label>
+            <input type="text" class="form-control" id="create-home-facility" name="home_facility" value="ZDV" required>
+          </div>
+          <div class="col-sm-4 d-flex align-items-end">
+            <div class="form-check mb-2">
+              <input type="checkbox" class="form-check-input" id="create-on-roster" name="on_roster" checked>
+              <label for="create-on-roster" class="form-check-label">On the roster</label>
+            </div>
+          </div>
+          <div class="col-12">
+            <span class="form-label d-block">Staff roles</span>
+            {% for role in staff_roles %}
+              <div class="form-check form-check-inline">
+                <input type="checkbox" class="form-check-input" id="create-role-{{ role }}" name="role_{{ role }}">
+                <label for="create-role-{{ role }}" class="form-check-label">{{ role }}</label>
+              </div>
+            {% endfor %}
+          </div>
+          <div class="col-12">
+            <div class="form-text mb-2">For a visitor, give another home facility. Use made-up names and CIDs; a CID that's already in the database is refused.</div>
+            <button type="submit" class="btn btn-primary">Create and sign in</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h4>Controllers in the database <span class="text-body-secondary fs-6">{{ controllers|length }}</span></h4>
+{% if controllers %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th>Controller</th>
+          <th>Rating</th>
+          <th>Roster</th>
+          <th>Roles</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for controller in controllers %}
+          <tr>
+            <td>
+              {{ controller.name }}
+              <div class="text-body-secondary small">{{ controller.cid }}</div>
+            </td>
+            <td>{{ controller.rating }}</td>
+            <td>
+              {% if controller.is_on_roster %}
+                <span class="badge text-bg-success">On</span>
+              {% else %}
+                <span class="badge text-bg-secondary">Off</span>
+              {% endif %}
+              <div class="text-body-secondary small">{{ controller.home_facility or "No facility" }}</div>
+            </td>
+            <td>
+              {% for role in controller.roles %}
+                <span class="badge text-bg-info">{{ role }}</span>
+              {% else %}
+                <span class="text-body-secondary">None</span>
+              {% endfor %}
+            </td>
+            <td class="text-end">
+              <form method="POST" action="/auth/dev/sign_in">
+                <input type="hidden" name="cid" value="{{ controller.cid }}">
+                <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">Sign in as</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="text-body-secondary">There are no controllers in the database yet. Create a test controller above.</p>
+{% endif %}
+
+{% endblock %}
