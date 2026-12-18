@@ -220,4 +220,34 @@ mod tests {
             "/static/missing.js"
         );
     }
+
+    /// Every template links its static files through `static_url`, so every link is
+    /// versioned: no line of a template may hold `/static/` itself.
+    #[test]
+    fn every_template_links_static_files_through_static_url() {
+        fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, found);
+                    continue;
+                }
+                let text = fs::read_to_string(&path).unwrap();
+                for (i, line) in text.lines().enumerate() {
+                    if line.contains("/static/") {
+                        let file = path.strip_prefix(root).unwrap().display();
+                        found.push(format!("{file}:{}: {}", i + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
+        let mut found = Vec::new();
+        walk(root, root, &mut found);
+        assert!(
+            found.is_empty(),
+            "link these through static_url:\n{}",
+            found.join("\n")
+        );
+    }
 }
