@@ -43,10 +43,20 @@ pub async fn logging(request: Request, next: Next) -> Response {
     }
 }
 
+/// The file name an `/assets/` request asks for, as sent (still percent-encoded): exactly
+/// what the old `path[8..]` slice gave for an asset path. `None` for any other path.
+fn asset_file_name(path: &str) -> Option<&str> {
+    path.strip_prefix("/assets/")
+        .filter(|name| !name.is_empty())
+}
+
 /// Middleware to record a logged-in user accessing an asset static endpoint.
 ///
 /// This middleware updates the database (in a Tokio task) with the date of the user
 /// opening the resource's file.
+///
+/// Only paths under `/assets/` are tracked. The route layer also wraps the other routes
+/// of `endpoints::router`, which pass straight through; the path is never sliced by position.
 ///
 /// Nothing currently requires these records: initialing a resource doesn't check them.
 /// Note that the live Caddy config serves `/assets` itself, so in production these
@@ -57,12 +67,8 @@ pub async fn asset_access(
     request: Request,
     next: Next,
 ) -> Response {
-    let path = {
-        // just Rust doing Rust things ...
-        let uri = request.uri().clone();
-        let path = uri.path();
-        let path = &path[8..path.len()];
-        path.to_string()
+    let Some(path) = asset_file_name(request.uri().path()).map(str::to_owned) else {
+        return next.run(request).await;
     };
     if let Ok(Some(user_info)) = session.get::<UserInfo>(SESSION_USER_INFO_KEY).await {
         tokio::spawn(async move {
