@@ -90,9 +90,8 @@
       <thead>
         <tr>
           <th>Controller</th>
-          <th>Rating</th>
           <th>Roster</th>
-          <th>Roles</th>
+          <th class="d-none d-md-table-cell">Roles</th>
           <th></th>
         </tr>
       </thead>
@@ -101,9 +100,13 @@
           <tr>
             <td>
               {{ controller.name }}
-              <div class="text-body-secondary small">{{ controller.cid }}</div>
+              <div class="text-body-secondary small">{{ controller.cid }} &middot; {{ controller.rating }}</div>
+              {% if controller.roles %}
+                <div class="d-md-none">
+                  {% for role in controller.roles %}<span class="badge text-bg-info me-1">{{ role }}</span>{% endfor %}
+                </div>
+              {% endif %}
             </td>
-            <td>{{ controller.rating }}</td>
             <td>
               {% if controller.is_on_roster %}
                 <span class="badge text-bg-success">On</span>
@@ -112,7 +115,7 @@
               {% endif %}
               <div class="text-body-secondary small">{{ controller.home_facility or "No facility" }}</div>
             </td>
-            <td>
+            <td class="d-none d-md-table-cell">
               {% for role in controller.roles %}
                 <span class="badge text-bg-info">{{ role }}</span>
               {% else %}
