@@ -260,8 +260,12 @@ fn live_atis(atis: Vec<Atis>, online: Option<&HashSet<String>>, now: DateTime<Ut
 struct FlowSummary {
     dep_rwys: String,
     arr_rwys: String,
+    /// The flows as their vATIS presets name them (see [`FlowSide::name`]).
     dep_name: Option<String>,
     arr_name: Option<String>,
+    /// For a converging arrival flow, the variant whose runways and gates are shown,
+    /// like `SOUTH EAST VISUAL (MORE SOUTH)`. Only the gate table names it.
+    arr_variant: Option<String>,
     dep_source: Option<FlowSource>,
     arr_source: Option<FlowSource>,
     /// Airport this one's flow was matched to (`tryMatch`).
@@ -284,6 +288,7 @@ impl FlowSummary {
             arr_rwys: rwys(&flow.arr),
             dep_name: flow.dep_name().map(String::from),
             arr_name: flow.arr_name().map(String::from),
+            arr_variant: flow.arr.as_ref().and_then(|side| side.variant.clone()),
             dep_source: flow.dep.as_ref().map(|side| side.source),
             arr_source: flow.arr.as_ref().map(|side| side.source),
             match_icao: procedure
@@ -665,6 +670,7 @@ impl EstimateDetail {
                 arr_rwys: runway,
                 dep_name: None,
                 arr_name: None,
+                arr_variant: None,
                 dep_source: None,
                 arr_source: None,
                 match_icao: None,
@@ -2108,6 +2114,7 @@ pub(crate) mod tests {
         ];
         let arr_ids = [
             "ids-arr-section",
+            "ids-arr-variant",
             "ids-arr-table",
             "ids-arr-rows",
             "ids-arr-template",
@@ -2255,6 +2262,7 @@ pub(crate) mod tests {
         let flow_rows = |name: &str| {
             let side = FlowSide {
                 name: name.to_string(),
+                variant: None,
                 rwys: kden.arr_flows[name].rwys.clone(),
                 source: FlowSource::Atis,
             };
@@ -2360,6 +2368,7 @@ pub(crate) mod tests {
             .unwrap();
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(data["detail"]["arr_name"], "SOUTH CALM");
+        assert_eq!(data["detail"]["arr_variant"], serde_json::Value::Null);
         let south_calm = serde_json::json!([
             row("NE", "17R", &["AALLE", "LAWGR", "LANDR"]),
             row("NW", "16L", &["LONGZ", "RAMMS", "TOMSN"]),
@@ -2371,6 +2380,8 @@ pub(crate) mod tests {
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
         assert!(!tag(&html, "ids-arr-section").contains("hidden"));
         assert!(html.contains("Arrival Gates"));
+        // not a converging flow: no half to name
+        assert!(tag(&html, "ids-arr-variant").contains("hidden"));
         for key in ["NE 17R", "NW 16L", "NW 17R", "SE 17R", "SW 16R"] {
             assert!(html.contains(&format!("<tr data-key=\"{key}\">")), "{key}");
         }
@@ -2394,7 +2405,13 @@ pub(crate) mod tests {
             .unwrap();
         register_user(&state, true, "ZDV").await;
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
-        assert_eq!(data["detail"]["arr_name"], "SOUTH EAST VISUAL (MORE SOUTH)");
+        // named as the vATIS preset names it (vzdv-work#17), with the half's runways
+        // and gates
+        assert_eq!(data["detail"]["arr_name"], "SOUTH EAST");
+        assert_eq!(
+            data["detail"]["arr_variant"],
+            "SOUTH EAST VISUAL (MORE SOUTH)"
+        );
         assert_eq!(data["detail"]["arr_rwys"], "16L, 16R, 17R");
         let south_east = serde_json::json!([
             row("NE", "16L", &["AALLE", "LAWGR", "LANDR"]),
@@ -2416,6 +2433,27 @@ pub(crate) mod tests {
         assert!(html.contains("<tr data-key=\"NW 16L\">"));
         assert!(html.contains("Departure Corridors"));
         assert!(html.contains("id=\"ids-arr-rwys\""));
+        assert!(html.contains("<div id=\"ids-arr-name\" class=\"text-muted\">SOUTH EAST</div>"));
+        // the gate table says which half it shows
+        assert!(!tag(&html, "ids-arr-variant").contains("hidden"));
+        assert!(html.contains(">Half for this weather: SOUTH EAST VISUAL (MORE SOUTH)</p>"));
+        // the overview's Flow column names it the same way
+        let overview = response_json(request(&state, &session, "/ids/data").await).await;
+        let kden_row = overview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["icao"] == "KDEN")
+            .unwrap();
+        assert_eq!(kden_row["arr_name"], "SOUTH EAST");
+        assert_eq!(kden_row["arr_rwys"], "16L, 16R, 17R");
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(
+            html.contains(
+                "<span data-field=\"arr_name\" class=\"text-muted\">ARR: SOUTH EAST</span>"
+            )
+        );
+        assert!(!html.contains("ARR: SOUTH EAST VISUAL"));
     }
 
     #[tokio::test]
@@ -2426,6 +2464,7 @@ pub(crate) mod tests {
                 for (name, flow) in &procedure.dep_flows {
                     let side = FlowSide {
                         name: name.clone(),
+                        variant: None,
                         rwys: flow.rwys.clone(),
                         source: FlowSource::Atis,
                     };
@@ -3183,6 +3222,7 @@ pub(crate) mod tests {
         let flow_rows = |name: &str| {
             let side = FlowSide {
                 name: name.to_string(),
+                variant: None,
                 rwys: kden.dep_flows[name].rwys.clone(),
                 source: FlowSource::Atis,
             };

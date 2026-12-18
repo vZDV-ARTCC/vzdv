@@ -135,6 +135,7 @@ function fixture(mode = "overview", { warning = "", split = true } = {}) {
     if (split) {
       addSection(page, "dep", SECTION_FIELDS.dep);
       addSection(page, "arr", SECTION_FIELDS.arr, { empty: false, section: true });
+      page.appendChild(new Element({ id: "ids-arr-variant" }));
     }
     addSection(page, "atis", SECTION_FIELDS.atis, { table: false });
   }
@@ -144,7 +145,7 @@ function fixture(mode = "overview", { warning = "", split = true } = {}) {
 
 function airport(icao = "KDEN", changes = {}) {
   return {
-    icao, dep_rwys: "25", arr_rwys: "26", dep_name: "WEST", arr_name: "WEST", dep_source: "atis",
+    icao, dep_rwys: "25", arr_rwys: "26", dep_name: "WEST", arr_name: "WEST", arr_variant: null, dep_source: "atis",
     arr_source: "weather", match_icao: null, suggestion: null, is_split: true, atis_info: "DEP A 1453Z",
     conditions: "VFR", wind: "270@10", altimeter: "30.01", raw_metar: "KDEN 27010KT",
     metar_parts: [{ text: "KDEN 27010KT", conditions: null }], issue: null, towered: true, has_traffic: false,
@@ -423,6 +424,44 @@ test("the arrival-gate table is hidden, heading and all, while the arrival flow 
   assert.equal(section.hidden, false);
   assert.deepEqual(keys(), ["NE 26", "NW 7"]);
   assert.equal(field(arrBody.children[0], "rwy").textContent, "26");
+});
+
+test("a converging arrival flow is named as its vATIS preset; the gate table names the half it shows", () => {
+  const page = fixture("airport");
+  const half = page.querySelector("#ids-arr-variant");
+  const rows = [
+    arrival("NE", "16L", ["AALLE", "LAWGR", "LANDR"]),
+    arrival("SE", "17R", ["CLASH", "NIIXX", "DANDD", "QUAIL"]),
+  ];
+  applySnapshot(page, detailSnapshot({
+    arr_name: "SOUTH EAST", arr_variant: "SOUTH EAST VISUAL (MORE SOUTH)", arr_rwys: "16L, 16R, 17R", arr_rows: rows,
+  }));
+  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH EAST");
+  assert.equal(half.hidden, false);
+  assert.equal(half.textContent, "Half for this weather: SOUTH EAST VISUAL (MORE SOUTH)");
+  assert.deepEqual(page.querySelector("#ids-arr-rows").children.map((row) => row.dataset.key), ["NE 16L", "SE 17R"]);
+
+  // a flow without halves: the line hides
+  applySnapshot(page, detailSnapshot({ arr_name: "SOUTH CALM", arr_variant: null, arr_rows: rows }));
+  assert.equal(page.querySelector("#ids-arr-name").textContent, "SOUTH CALM");
+  assert.equal(half.hidden, true);
+  assert.equal(half.textContent, "");
+
+  // the overview's Flow column shows the vATIS name only
+  const overview = fixture("overview");
+  applySnapshot(overview, snapshot([airport("KDEN", {
+    arr_name: "SOUTH EAST", arr_variant: "SOUTH EAST VISUAL (MORE SOUTH)", arr_rwys: "16L, 16R, 17R",
+  })]));
+  const den = overview.querySelector("#ids-airports-rows").children[0];
+  assert.equal(field(den, "arr_name").textContent, "ARR: SOUTH EAST");
+  assert.equal(field(den, "arr_rwys").textContent, "16L, 16R, 17R");
+});
+
+test("a detail without the half's field is refused", () => {
+  const page = fixture("airport");
+  const detail = detailSnapshot();
+  delete detail.detail.arr_variant;
+  assert.throws(() => applySnapshot(page, detail), /Invalid IDS detail/);
 });
 
 test("a gate whose STARs land on two runways has a row for each, kept in the data's order", () => {

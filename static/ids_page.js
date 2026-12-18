@@ -176,6 +176,9 @@
     setHidden(element("suggestion"), !detail.suggestion);
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
     setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
+    // the half of a converging arrival flow whose gates the table shows; split airports only
+    const variant = element("arr-variant");
+    if (variant) setOptionalText(variant, detail.arr_variant && `Half for this weather: ${detail.arr_variant}`);
     setOptionalText(element("issue"), detail.issue);
     updateWeather(page, detail);
   }
@@ -211,7 +214,7 @@
   const metarParts = (value) => Array.isArray(value) &&
     value.every((part) => !!part && isString(part.text) && nullableString(part.conditions));
 
-  const FLOW_FIELDS = ["dep_name", "arr_name", "dep_source", "arr_source", "match_icao", "suggestion",
+  const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
     "conditions", "wind", "altimeter", "raw_metar", "issue"];
   const SHAPES = {
     airport: {
