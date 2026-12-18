@@ -1,20 +1,26 @@
-//! The HTTP clients that fetch the VATSIM feed ask for gzip and decode it, and still work
-//! against a server that never compresses.
+//! The HTTP clients that reach VATSIM ask for gzip and decode it, and still work against a
+//! server that never compresses.
 //!
-//! Two clients are covered: `vzdv::GENERAL_HTTP_CLIENT` (reqwest 0.12), and a reqwest 0.11
-//! client built the way vatsim_utils 0.5.5 builds its own (src/live_api.rs, src/rest_api.rs),
-//! which is the one every v3 feed call goes through.
+//! Two clients are covered:
+//! - the shared feed reader, `vzdv::vatsim::feed::FeedReader` with `vzdv::GENERAL_HTTP_CLIENT`
+//!   (reqwest 0.12), which reads the status file and the v3 data feed for every caller;
+//! - a reqwest 0.11 client built exactly as vatsim_utils 0.5.5 builds its REST client
+//!   (src/rest_api.rs), which still makes the ATC-session and rating-times calls.
 //!
-//! A local HTTP/1.1 server stands in for the feed. It answers one request, records the
-//! `Accept-Encoding` it saw and whether it answered with gzip.
+//! A local HTTP/1.1 server stands in for VATSIM. It answers each request on its own connection,
+//! and records the path, the `Accept-Encoding` it saw and whether it answered with gzip.
 
 use flate2::{Compression, write::GzEncoder};
-use std::io::Write;
+use std::{io::Write, net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     task::JoinHandle,
 };
+use vzdv::vatsim::feed::{FeedLimits, FeedReader};
+
+const STATUS_PATH: &str = "/status.json";
+const FEED_PATH: &str = "/v3/vatsim-data.json";
 
 /// Made-up data shaped like a few fields of the VATSIM v3 feed.
 const FEED_FIXTURE: &str = r#"{
@@ -67,10 +73,20 @@ enum Mode {
     NeverCompress,
 }
 
-/// What the server saw and did.
+/// One request, as the server saw and answered it.
+#[derive(Debug)]
 struct Seen {
+    path: String,
     accept_encoding: Option<String>,
     answered_gzip: bool,
+}
+
+impl Seen {
+    fn asked_for_gzip(&self) -> bool {
+        self.accept_encoding
+            .as_deref()
+            .is_some_and(|v| v.contains("gzip"))
+    }
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {
@@ -79,81 +95,101 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Start a server that answers one request, and return its URL and a handle to what it saw.
-async fn serve_once(mode: Mode) -> (String, JoinHandle<Seen>) {
+/// Start a server that answers `requests` requests, each on its own connection, and return
+/// its address and a handle to what it saw, in order.
+async fn serve(mode: Mode, requests: usize) -> (SocketAddr, JoinHandle<Vec<Seen>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!(
-        "http://{}/v3/vatsim-data.json",
-        listener.local_addr().unwrap()
-    );
+    let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-
-        let mut request = Vec::new();
-        let mut buf = [0u8; 1024];
-        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = stream.read(&mut buf).await.unwrap();
-            assert!(n > 0, "client closed before sending its request headers");
-            request.extend_from_slice(&buf[..n]);
+        let mut seen = Vec::new();
+        for _ in 0..requests {
+            let (stream, _) = listener.accept().await.unwrap();
+            seen.push(answer(stream, addr, mode).await);
         }
-        let head = String::from_utf8(request).unwrap();
-        let accept_encoding = head.lines().skip(1).find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.trim()
-                .eq_ignore_ascii_case("accept-encoding")
-                .then(|| value.trim().to_owned())
-        });
-
-        let answered_gzip = matches!(mode, Mode::GzipWhenAccepted)
-            && accept_encoding
-                .as_deref()
-                .is_some_and(|v| v.contains("gzip"));
-        let body = if answered_gzip {
-            gzip(FEED_FIXTURE.as_bytes())
-        } else {
-            FEED_FIXTURE.as_bytes().to_vec()
-        };
-        let mut response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-            body.len()
-        );
-        if answered_gzip {
-            response.push_str("Content-Encoding: gzip\r\n");
-        }
-        response.push_str("\r\n");
-        stream.write_all(response.as_bytes()).await.unwrap();
-        stream.write_all(&body).await.unwrap();
-        // The client may already have closed its side once it read Content-Length bytes.
-        let _ = stream.shutdown().await;
-
-        Seen {
-            accept_encoding,
-            answered_gzip,
-        }
+        seen
     });
-    (url, server)
+    (addr, server)
 }
 
-/// A reqwest 0.11 client built exactly as vatsim_utils 0.5.5 builds its own.
+/// Answer one request: the status file (pointing at this server's feed) or the feed.
+async fn answer(mut stream: TcpStream, addr: SocketAddr, mode: Mode) -> Seen {
+    let mut request = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buf).await.unwrap();
+        assert!(n > 0, "client closed before sending its request headers");
+        request.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8(request).unwrap();
+    let path = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let accept_encoding = head.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("accept-encoding")
+            .then(|| value.trim().to_owned())
+    });
+
+    let plain = match path.as_str() {
+        STATUS_PATH => format!(r#"{{"data":{{"v3":["http://{addr}{FEED_PATH}"]}}}}"#).into_bytes(),
+        FEED_PATH => FEED_FIXTURE.as_bytes().to_vec(),
+        other => panic!("unexpected request for {other}"),
+    };
+    let answered_gzip = matches!(mode, Mode::GzipWhenAccepted)
+        && accept_encoding
+            .as_deref()
+            .is_some_and(|v| v.contains("gzip"));
+    let body = if answered_gzip { gzip(&plain) } else { plain };
+    let mut response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    if answered_gzip {
+        response.push_str("Content-Encoding: gzip\r\n");
+    }
+    response.push_str("\r\n");
+    stream.write_all(response.as_bytes()).await.unwrap();
+    stream.write_all(&body).await.unwrap();
+    // The client may already have closed its side once it read Content-Length bytes.
+    let _ = stream.shutdown().await;
+
+    Seen {
+        path,
+        accept_encoding,
+        answered_gzip,
+    }
+}
+
+/// What the server saw, once it has answered every request it expected.
+async fn finished(server: JoinHandle<Vec<Seen>>) -> Vec<Seen> {
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the server did not get every request it expected")
+        .unwrap()
+}
+
+fn paths(seen: &[Seen]) -> Vec<&str> {
+    seen.iter().map(|s| s.path.as_str()).collect()
+}
+
+/// The shared feed reader, as `vzdv::vatsim::feed` sets it up, reading this server's status file.
+fn feed_reader(addr: SocketAddr) -> FeedReader {
+    FeedReader::new(
+        vzdv::GENERAL_HTTP_CLIENT.clone(),
+        format!("http://{addr}{STATUS_PATH}"),
+        FeedLimits::default(),
+    )
+}
+
+/// A reqwest 0.11 client built exactly as vatsim_utils 0.5.5 builds its REST client.
 fn vatsim_utils_client() -> reqwest_0_11::Client {
     reqwest_0_11::ClientBuilder::new()
         .user_agent("github.com/celeo/vatsim_utils")
         .build()
         .expect("Invalid HTTP Agent")
-}
-
-async fn fetch_with_general_client(url: &str) -> Vec<u8> {
-    vzdv::GENERAL_HTTP_CLIENT
-        .get(url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .bytes()
-        .await
-        .unwrap()
-        .to_vec()
 }
 
 async fn fetch_with_vatsim_utils_client(url: &str) -> Vec<u8> {
@@ -170,14 +206,15 @@ async fn fetch_with_vatsim_utils_client(url: &str) -> Vec<u8> {
         .to_vec()
 }
 
-fn assert_asked_for_gzip(seen: &Seen) {
-    assert!(
-        seen.accept_encoding
-            .as_deref()
-            .is_some_and(|v| v.contains("gzip")),
-        "Accept-Encoding was {:?}",
-        seen.accept_encoding
-    );
+fn assert_asked_for_gzip(seen: &[Seen]) {
+    for request in seen {
+        assert!(
+            request.asked_for_gzip(),
+            "{} was asked for with Accept-Encoding {:?}",
+            request.path,
+            request.accept_encoding
+        );
+    }
 }
 
 fn assert_is_fixture(body: &[u8]) {
@@ -188,43 +225,50 @@ fn assert_is_fixture(body: &[u8]) {
 }
 
 #[tokio::test]
-async fn general_client_asks_for_gzip_and_decodes_it() {
-    let (url, server) = serve_once(Mode::GzipWhenAccepted).await;
-    let body = fetch_with_general_client(&url).await;
-    let seen = server.await.unwrap();
+async fn feed_reader_asks_for_gzip_and_decodes_it() {
+    let (addr, server) = serve(Mode::GzipWhenAccepted, 2).await;
+    let read = feed_reader(addr).read().await.unwrap();
+    let seen = finished(server).await;
 
+    assert_eq!(paths(&seen), [STATUS_PATH, FEED_PATH]);
     assert_asked_for_gzip(&seen);
-    assert!(seen.answered_gzip, "the server did not answer with gzip");
-    assert_is_fixture(&body);
+    for request in &seen {
+        assert!(request.answered_gzip, "{} was answered plain", request.path);
+    }
+    assert!(!read.stale);
+    assert_is_fixture(read.snapshot.body());
 }
 
 #[tokio::test]
 async fn vatsim_utils_client_asks_for_gzip_and_decodes_it() {
-    let (url, server) = serve_once(Mode::GzipWhenAccepted).await;
-    let body = fetch_with_vatsim_utils_client(&url).await;
-    let seen = server.await.unwrap();
+    let (addr, server) = serve(Mode::GzipWhenAccepted, 1).await;
+    let body = fetch_with_vatsim_utils_client(&format!("http://{addr}{FEED_PATH}")).await;
+    let seen = finished(server).await;
 
+    assert_eq!(paths(&seen), [FEED_PATH]);
     assert_asked_for_gzip(&seen);
-    assert!(seen.answered_gzip, "the server did not answer with gzip");
+    assert!(seen[0].answered_gzip, "the server answered plain");
     assert_is_fixture(&body);
 }
 
 #[tokio::test]
-async fn general_client_reads_an_uncompressed_answer() {
-    let (url, server) = serve_once(Mode::NeverCompress).await;
-    let body = fetch_with_general_client(&url).await;
-    let seen = server.await.unwrap();
+async fn feed_reader_reads_uncompressed_answers() {
+    let (addr, server) = serve(Mode::NeverCompress, 2).await;
+    let read = feed_reader(addr).read().await.unwrap();
+    let seen = finished(server).await;
 
-    assert!(!seen.answered_gzip);
-    assert_is_fixture(&body);
+    assert_eq!(paths(&seen), [STATUS_PATH, FEED_PATH]);
+    assert!(seen.iter().all(|request| !request.answered_gzip));
+    assert!(!read.stale);
+    assert_is_fixture(read.snapshot.body());
 }
 
 #[tokio::test]
 async fn vatsim_utils_client_reads_an_uncompressed_answer() {
-    let (url, server) = serve_once(Mode::NeverCompress).await;
-    let body = fetch_with_vatsim_utils_client(&url).await;
-    let seen = server.await.unwrap();
+    let (addr, server) = serve(Mode::NeverCompress, 1).await;
+    let body = fetch_with_vatsim_utils_client(&format!("http://{addr}{FEED_PATH}")).await;
+    let seen = finished(server).await;
 
-    assert!(!seen.answered_gzip);
+    assert!(!seen[0].answered_gzip);
     assert_is_fixture(&body);
 }
