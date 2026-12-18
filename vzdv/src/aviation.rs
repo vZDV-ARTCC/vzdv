@@ -68,16 +68,14 @@ struct Group {
     value: String,
 }
 
-/// Split a METAR into groups, rejoining units split off by a stray space
-/// ("35005 KT", "2 SM") so each group can be read on its own.
+/// Split a METAR into groups, rejoining what a stray space split off (see
+/// [`is_split_off`]) so each group can be read on its own. A rejoined group's
+/// text keeps the space, as received.
 fn metar_groups(metar: &str) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for word in metar.split_whitespace() {
         match groups.last_mut() {
-            Some(last)
-                if matches!(word, "KT" | "SM")
-                    && last.value.ends_with(|c: char| c.is_ascii_digit()) =>
-            {
+            Some(last) if is_split_off(&last.value, word) => {
                 last.text.push(' ');
                 last.text.push_str(word);
                 last.value.push_str(word);
@@ -89,6 +87,21 @@ fn metar_groups(metar: &str) -> Vec<Group> {
         }
     }
     groups
+}
+
+/// Whether `word` belongs to the group before it, split off by a stray space:
+/// a unit after a number ("35005 KT", "2 SM"), or a 3-digit height after a
+/// cloud layer's type ("FEW 090", "VV 002"). Nothing else is joined: not a
+/// lone layer type's next group, like a temperature or an altimeter.
+fn is_split_off(previous: &str, word: &str) -> bool {
+    match word {
+        "KT" | "SM" => previous.ends_with(|c: char| c.is_ascii_digit()),
+        _ => {
+            matches!(previous, "FEW" | "SCT" | "BKN" | "OVC" | "VV")
+                && word.len() == 3
+                && word.bytes().all(|b| b.is_ascii_digit())
+        }
+    }
 }
 
 /// Index of the remarks, which can repeat cloud and visibility groups in other formats.
@@ -317,7 +330,8 @@ pub fn wind_between(val: u16, min: u16, max: u16) -> bool {
 #[cfg(test)]
 pub mod tests {
     use super::{
-        MetarPart, NO_CEILING, WeatherConditions, highlight_metar, parse_metar, wind_between,
+        MetarPart, NO_CEILING, WeatherConditions, highlight_metar, metar_groups, parse_metar,
+        wind_between,
     };
     use WeatherConditions::{IFR, LIFR, MVFR, VFR};
 
@@ -439,6 +453,12 @@ pub mod tests {
         (
             "KDEN 151453Z 35005 KT 10SM BKN037 BKN080 14/01 A3032 RMK AO2 SLP203 T01390006 51020",
             expect(10, 3_700, (350, 5, 0), Some(30.32), VFR),
+        ),
+        // KBJC's 1945Z report on 2026-12-18 split its cloud layer, which used to
+        // leave KBJC with no sky condition, so no flight rules and no flow
+        (
+            "KBJC 181945Z 28008G16KT 10SM FEW 090 11/M09 A3000",
+            expect(10, CLEAR, (280, 8, 16), Some(30.00), VFR),
         ),
         // missing groups make whatever depends on them unknown
         (
@@ -628,6 +648,11 @@ pub mod tests {
             highlights("KXYZ 041856Z 18010KT 2 SM BR OVC006 15/14 A3001"),
             marked(&[("2 SM", IFR), ("OVC006", IFR)])
         );
+        // a cloud layer split by a stray space is one group, shown as written
+        assert_eq!(
+            highlights("KXYZ 041856Z 18010KT 10SM BKN 004 OVC 008 15/14 A3001"),
+            marked(&[("BKN 004", LIFR), ("OVC 008", IFR)])
+        );
         // the station identifier, VFR groups and remarks stay plain
         assert!(highlights("K5SM 070435Z AUTO 10SM CLR M12/M13 A3015 RMK AO2").is_empty());
         assert!(
@@ -752,6 +777,105 @@ pub mod tests {
         assert_eq!(ret.ceiling, Some(4_500));
         assert_eq!(ret.visibility, Some(10));
         assert!(parse_metar("KDEN 041853Z  10SM  CLR").is_ok());
+    }
+
+    /// A cloud layer with a stray space between its type and its height reads
+    /// as the same layer written without the space.
+    #[test]
+    fn test_parse_metar_cloud_layer_split_by_a_space() {
+        for (split, joined, ceiling, conditions) in [
+            ("FEW 090", "FEW090", NO_CEILING, VFR),
+            ("SCT 050", "SCT050", NO_CEILING, VFR),
+            ("BKN 040", "BKN040", 4_000, VFR),
+            ("OVC 008", "OVC008", 800, IFR),
+            ("VV 002", "VV002", 200, LIFR),
+            (
+                "FEW 020 BKN 025 OVC 080",
+                "FEW020 BKN025 OVC080",
+                2_500,
+                MVFR,
+            ),
+        ] {
+            let metar = format!("KXYZ 181945Z 28008KT 10SM {split} 11/M09 A3000");
+            let ret = parse_metar(&metar).unwrap();
+            let expected =
+                parse_metar(&format!("KXYZ 181945Z 28008KT 10SM {joined} 11/M09 A3000")).unwrap();
+            assert_eq!(ret.ceiling, Some(ceiling), "{metar}");
+            assert_eq!(ret.conditions, Some(conditions), "{metar}");
+            assert_eq!(ret.ceiling, expected.ceiling, "{metar}");
+            assert_eq!(ret.conditions, expected.conditions, "{metar}");
+            assert_eq!(ret.visibility, Some(10), "{metar}");
+            assert_eq!(ret.wind, Some((280, 8, 0)), "{metar}");
+            assert_eq!(ret.altimeter, Some(30.00), "{metar}");
+            // the METAR itself is kept as received
+            assert_eq!(ret.raw, metar);
+            let text: String = highlight_metar(&metar)
+                .iter()
+                .map(|part| part.text.as_str())
+                .collect();
+            assert_eq!(text, metar);
+        }
+    }
+
+    /// Only a 3-digit height is joined to a cloud layer's type before it: a lone
+    /// type keeps its next group apart, and the METAR reads as before.
+    #[test]
+    fn test_parse_metar_joins_only_a_height_to_a_cloud_layer() {
+        let values = |metar: &str| -> Vec<String> {
+            metar_groups(metar)
+                .into_iter()
+                .map(|group| group.value)
+                .collect()
+        };
+        // a temperature, an altimeter, a missing height, the end of the METAR,
+        // and numbers that aren't 3-digit heights
+        let cases: [(&str, &[&str]); 7] = [
+            (
+                "KBJC 181945Z 28008G16KT 10SM FEW 11/M09 A3000",
+                &["FEW", "11/M09", "A3000"],
+            ),
+            (
+                "KBJC 181945Z 28008G16KT 10SM BKN 11/M09 A3000",
+                &["BKN", "11/M09", "A3000"],
+            ),
+            ("KBJC 181945Z 28008G16KT 10SM BKN A3000", &["BKN", "A3000"]),
+            ("KBJC 181945Z 28008G16KT 10SM BKN", &["BKN"]),
+            (
+                "KBJC 181945Z 28008G16KT 10SM BKN /// 11/M09 A3000",
+                &["BKN", "///", "11/M09", "A3000"],
+            ),
+            (
+                "KBJC 181945Z 28008G16KT 10SM FEW 90 11/M09 A3000",
+                &["FEW", "90", "11/M09", "A3000"],
+            ),
+            (
+                "KBJC 181945Z 28008G16KT 10SM OVC 0080 11/M09 A3000",
+                &["OVC", "0080", "11/M09", "A3000"],
+            ),
+        ];
+        for (metar, groups) in cases {
+            let mut expected = vec!["KBJC", "181945Z", "28008G16KT", "10SM"];
+            expected.extend_from_slice(groups);
+            assert_eq!(values(metar), expected, "{metar}");
+            // a lone type isn't a sky condition, so the flight rules stay unknown
+            let ret = parse_metar(metar).unwrap();
+            assert_eq!(ret.ceiling, None, "{metar}");
+            assert_eq!(ret.conditions, None, "{metar}");
+            assert_eq!(ret.visibility, Some(10), "{metar}");
+            assert_eq!(ret.wind, Some((280, 8, 16)), "{metar}");
+            assert_eq!(ret.raw, metar);
+        }
+        // the altimeter after a lone type is still read
+        let ret = parse_metar("KBJC 181945Z 28008G16KT 10SM FEW A3000").unwrap();
+        assert_eq!(ret.altimeter, Some(30.00));
+        // a lone type before a complete layer doesn't take that layer's height
+        let ret = parse_metar("KBJC 181945Z 28008G16KT 10SM BKN OVC045 11/M09 A3000").unwrap();
+        assert_eq!(ret.ceiling, Some(4_500));
+        assert_eq!(ret.conditions, Some(VFR));
+        assert_eq!(
+            values("KBJC 181945Z 28008G16KT 10SM FEW BKN 040 11/M09 A3000")[4..],
+            ["FEW", "BKN040", "11/M09", "A3000"]
+        );
     }
 
     #[test]
