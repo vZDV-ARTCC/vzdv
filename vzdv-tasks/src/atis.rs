@@ -6,8 +6,10 @@ use log::{debug, error};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{collections::HashSet, time::Duration};
-use vatsim_utils::live_api::Vatsim;
-use vzdv::sql::{self, Atis};
+use vzdv::{
+    sql::{self, Atis},
+    vatsim::feed::feed,
+};
 
 /// `kvs` key of the latest check of which ATISes are online on VATSIM.
 const ONLINE_ATIS_KEY: &str = "online_atis";
@@ -18,11 +20,10 @@ const MAX_CHECK_AGE: TimeDelta = TimeDelta::minutes(15);
 
 /// Record which ATISes are online on VATSIM, for [`cleanup`].
 pub async fn check_online(db: &Pool<Sqlite>) -> Result<()> {
-    let fetch = async { anyhow::Ok(Vatsim::new().await?.get_v3_data().await?) };
-    let Ok(data) = tokio::time::timeout(Duration::from_secs(30), fetch).await else {
+    let Ok(data) = tokio::time::timeout(Duration::from_secs(30), feed().fresh_v3()).await else {
         bail!("timed out getting the VATSIM feed");
     };
-    let callsigns: HashSet<String> = data?.atis.into_iter().map(|a| a.callsign).collect();
+    let callsigns: HashSet<String> = data?.atis.iter().map(|a| a.callsign.clone()).collect();
     let online = json!({ "checked": Utc::now(), "callsigns": callsigns });
     sqlx::query(sql::UPSERT_KVS_ENTRY)
         .bind(ONLINE_ATIS_KEY)
