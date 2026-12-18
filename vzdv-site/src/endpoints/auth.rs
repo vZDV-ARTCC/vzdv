@@ -12,7 +12,6 @@ use minijinja::context;
 use std::sync::Arc;
 use tower_sessions::Session;
 use vzdv::{
-    controller_can_see,
     sql::{self, Controller},
     vatsim::{AuthCallback, code_to_tokens, get_user_info, oauth_redirect_start},
 };
@@ -55,27 +54,12 @@ async fn page_auth_callback(
         .bind(&session_user_info.data.cid)
         .fetch_optional(&state.db)
         .await?;
-    let roles: Vec<_> = match &db_user_info {
-        Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
-        None => Vec::new(),
-    };
-
-    let to_session = UserInfo {
-        cid: session_user_info.data.cid.parse()?,
-        first_name: session_user_info.data.personal.name_first,
-        last_name: session_user_info.data.personal.name_last,
-
-        is_home: db_user_info
-            .as_ref()
-            .map(|c| c.home_facility == "ZDV")
-            .unwrap_or_default(),
-
-        is_some_staff: !roles.is_empty(),
-        is_named_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::NamedPosition),
-        is_training_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::TrainingTeam),
-        is_event_staff: controller_can_see(&db_user_info, vzdv::PermissionsGroup::EventsTeam),
-        is_admin: controller_can_see(&db_user_info, vzdv::PermissionsGroup::Admin),
-    };
+    let to_session = UserInfo::new(
+        session_user_info.data.cid.parse()?,
+        session_user_info.data.personal.name_first,
+        session_user_info.data.personal.name_last,
+        &db_user_info,
+    );
     session
         .insert(SESSION_USER_INFO_KEY, to_session.clone())
         .await?;

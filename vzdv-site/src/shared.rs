@@ -253,6 +253,38 @@ pub struct UserInfo {
     pub is_admin: bool,
 }
 
+impl UserInfo {
+    /// Session data for a user signing in, with their access from their DB row
+    /// if they have one.
+    pub fn new(
+        cid: u32,
+        first_name: String,
+        last_name: String,
+        controller: &Option<Controller>,
+    ) -> Self {
+        let roles: Vec<_> = match controller {
+            Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        Self {
+            cid,
+            first_name,
+            last_name,
+
+            is_home: controller
+                .as_ref()
+                .map(|c| c.home_facility == "ZDV")
+                .unwrap_or_default(),
+
+            is_some_staff: !roles.is_empty(),
+            is_named_staff: controller_can_see(controller, PermissionsGroup::NamedPosition),
+            is_training_staff: controller_can_see(controller, PermissionsGroup::TrainingTeam),
+            is_event_staff: controller_can_see(controller, PermissionsGroup::EventsTeam),
+            is_admin: controller_can_see(controller, PermissionsGroup::Admin),
+        }
+    }
+}
+
 /// Returns a response to redirect to the homepage for non-staff users.
 ///
 /// This function checks the database to ensure that the staff member is
