@@ -71,10 +71,11 @@ async fn main() {
                 sessions::purge_expired(&db).await;
             }
         };
-        // Run one at startup, before the full activity sync below, whose own
-        // start-up run takes minutes
-        session_purge_task().await;
-        scheduler.every(1.hour()).run(session_purge_task);
+        let mut session_purge =
+            jobs::guarded("session purge", Duration::from_mins(5), session_purge_task);
+        // Run one at startup, in the background; the scheduled runs share its guard
+        session_purge().await;
+        scheduler.every(1.hour()).run(session_purge);
     }
 
     // every 5 minutes, partial roster update
