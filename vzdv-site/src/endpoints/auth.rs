@@ -116,9 +116,8 @@ pub fn router(config: &Config) -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Requests go through the auth router itself. The site's fallback page answers
-    //! unknown paths with a 200, so these routers have none: a route that doesn't
-    //! exist is a real 404.
+    //! Requests go through the auth router itself. These routers have no fallback
+    //! page, so a route that doesn't exist is a bare 404.
 
     use super::*;
     use axum::{
