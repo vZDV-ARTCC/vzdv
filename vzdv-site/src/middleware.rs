@@ -49,10 +49,20 @@ pub async fn logging(request: Request, next: Next) -> Response {
     }
 }
 
+/// The file name an `/assets/` request asks for, as sent (still percent-encoded): exactly
+/// what the old `path[8..]` slice gave for an asset path. `None` for any other path.
+fn asset_file_name(path: &str) -> Option<&str> {
+    path.strip_prefix("/assets/")
+        .filter(|name| !name.is_empty())
+}
+
 /// Middleware to record a logged-in user accessing an asset static endpoint.
 ///
 /// This middleware updates the database (in a Tokio task) with the date of the user
 /// opening the resource's file.
+///
+/// Only paths under `/assets/` are tracked. The route layer also wraps the other routes
+/// of `endpoints::router`, which pass straight through; the path is never sliced by position.
 ///
 /// Nothing currently requires these records: initialing a resource doesn't check them.
 /// Note that the live Caddy config serves `/assets` itself, so in production these
@@ -63,12 +73,8 @@ pub async fn asset_access(
     request: Request,
     next: Next,
 ) -> Response {
-    let path = {
-        // just Rust doing Rust things ...
-        let uri = request.uri().clone();
-        let path = uri.path();
-        let path = &path[8..path.len()];
-        path.to_string()
+    let Some(path) = asset_file_name(request.uri().path()).map(str::to_owned) else {
+        return next.run(request).await;
     };
     if let Ok(Some(user_info)) = session.get::<UserInfo>(SESSION_USER_INFO_KEY).await {
         tokio::spawn(async move {
@@ -112,12 +118,12 @@ pub async fn asset_access(
 /// `SESSION_EXTEND_INTERVAL`: the session records when it was last extended. A session
 /// therefore ends between 23 and 24 hours after the user's last request.
 ///
-/// This runs after the handler, so a session the handler ended (logging out) is not
-/// written back, and one it started is saved once. A request without a session
-/// (a visitor who isn't logged in) writes nothing.
+/// The user's roster status is refreshed first, before the handler, so the page (and the
+/// IDS roster gate) sees it: one read per request, and a write only when it changed.
 ///
-/// Before the handler, it refreshes the user's roster status in the session, which
-/// writes the session only when that status changed.
+/// The extension runs after the handler, so a session the handler ended (logging out) is
+/// not written back, and one it started is saved once. A request without a session
+/// (a visitor who isn't logged in) writes nothing.
 pub async fn extend_session(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -223,7 +229,36 @@ mod tests {
                 .unwrap()
         }
 
-        /// The session of a logged-in user, last extended at `last_extended`.
+        /// Put the test user on the roster in the DB. Their session still says they
+        /// aren't, so the roster refresh changes it.
+        async fn put_on_roster(&self) {
+            sqlx::query(
+                "INSERT INTO controller (cid, first_name, last_name, is_on_roster) \
+                 VALUES (1234567, 'Test', 'User', TRUE)",
+            )
+            .execute(&self.db)
+            .await
+            .unwrap();
+        }
+
+        /// The roster status stored in the session's row.
+        async fn stored_on_roster(&self, session: Id) -> bool {
+            let record = self.store.load(&session).await.unwrap().unwrap();
+            let user_info: UserInfo =
+                serde_json::from_value(record.data[SESSION_USER_INFO_KEY].clone()).unwrap();
+            user_info.on_roster
+        }
+
+        /// How many session rows there are.
+        async fn session_rows(&self) -> i64 {
+            sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&self.db)
+                .await
+                .unwrap()
+        }
+
+        /// The session of a logged-in user who isn't on the roster, last extended at
+        /// `last_extended`.
         async fn log_in(&self, last_extended: Option<i64>) -> Id {
             let user_info = UserInfo {
                 cid: 1_234_567,
@@ -432,5 +467,232 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
         assert!(!app.logged_in(session).await);
+    }
+
+    /// Logging out sticks when the roster refresh changed the session before the handler,
+    /// whether the session was extended a minute ago or is due for extension.
+    #[tokio::test]
+    async fn test_log_out_sticks_after_a_roster_refresh() {
+        for last_extended in [Utc::now().timestamp() - 60, over_an_hour_ago()] {
+            let app = App::new().await;
+            app.put_on_roster().await;
+            let session = app.log_in(Some(last_extended)).await;
+            let response = app.get("/auth/logout", Some(session)).await;
+            assert_eq!(response.location.as_deref(), Some("/"));
+            assert_eq!(app.session_rows().await, 0, "{last_extended}");
+            assert!(!app.logged_in(session).await, "{last_extended}");
+        }
+    }
+
+    /// The roster status is refreshed on every request, not only when the session is
+    /// extended, and written only when it changed.
+    #[tokio::test]
+    async fn test_roster_refresh_between_extensions() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(Utc::now().timestamp() - 60)).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let status = app.get("/privacy_policy", Some(session)).await.status;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
+    }
+
+    /// Static files skip the roster refresh as well as the extension: no cookie and no
+    /// write, even for a session both would change. A page then does both in one write.
+    #[tokio::test]
+    async fn test_static_files_skip_the_roster_refresh() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let response = app.get("/static/index.css", Some(session)).await;
+            assert_eq!(response.cookie, None);
+        }
+        assert_eq!(app.writes().await - before, 0);
+        assert!(!app.stored_on_roster(session).await);
+
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.cookie, Some(format!("id={session}")));
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
+    }
+}
+
+#[cfg(test)]
+mod asset_access_tests {
+    //! `asset_access` only tracks `/assets/` paths, and no path makes it panic.
+
+    use super::*;
+    use crate::endpoints::auth::tests::TestApp;
+    use axum::{
+        Router,
+        body::Body,
+        http::{self, StatusCode, header},
+    };
+    use std::time::Duration;
+    use tower::ServiceExt;
+    use tower_sessions::SessionManagerLayer;
+    use tower_sessions_sqlx_store::SqliteStore;
+
+    /// A CID for the signed-in test controller.
+    const CID: u32 = 9_990_043;
+
+    /// Text from the 404 page's body.
+    const NOT_FOUND_TEXT: &str = "That page couldn";
+
+    /// Only a name under `/assets/` is an asset; nothing panics, whatever the path.
+    #[test]
+    fn test_asset_file_name() {
+        for path in [
+            "/404",
+            "/a",
+            "/assets",
+            "/assets/",
+            "/static",
+            "/%ff",
+            "/%E2%82%AC",
+            "",
+            "/",
+            "//",
+            "/€uro",
+            "/ünï",
+        ] {
+            assert_eq!(asset_file_name(path), None, "{path:?}");
+        }
+        assert_eq!(asset_file_name("/assets/x"), Some("x"));
+        assert_eq!(
+            asset_file_name("/assets/%C3%A9t%C3%A9.pdf"),
+            Some("%C3%A9t%C3%A9.pdf")
+        );
+        assert_eq!(asset_file_name("/assets/€.pdf"), Some("€.pdf"));
+    }
+
+    /// The site's own router on an empty in-memory DB, and its session store.
+    async fn site() -> (Arc<AppState>, SqliteStore, Router) {
+        let state = TestApp::new(true).await.state;
+        let store = SqliteStore::new(state.db.clone());
+        store.migrate().await.unwrap();
+        let router = crate::load_router(SessionManagerLayer::new(store.clone()), &state)
+            .with_state(state.clone());
+        (state, store, router)
+    }
+
+    /// A session cookie signed in as the test controller.
+    async fn sign_in(store: &SqliteStore) -> String {
+        let session = Session::new(None, Arc::new(store.clone()), None);
+        let user_info = UserInfo::new(CID, "Test".into(), "Controller".into(), &None);
+        session
+            .insert(SESSION_USER_INFO_KEY, user_info)
+            .await
+            .unwrap();
+        session.save().await.unwrap();
+        format!("id={}", session.id().unwrap())
+    }
+
+    /// GET the path; a panic in the app fails the test.
+    async fn get(router: &Router, path: &str, cookie: Option<&str>) -> (StatusCode, String) {
+        let mut request = http::Request::builder().uri(path);
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// AC1, AC3: short, odd and multi-byte paths don't panic, unknown paths get the 404
+    /// page, and the same router serves a normal page afterwards.
+    #[tokio::test]
+    async fn test_short_paths_do_not_crash_the_site() {
+        let (_state, store, router) = site().await;
+        let signed_in = sign_in(&store).await;
+        for cookie in [None, Some(signed_in.as_str())] {
+            for path in ["/404", "/a", "/%ff", "/%E2%82%AC", "//"] {
+                let (status, body) = get(&router, path, cookie).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{path} {cookie:?}");
+                assert!(body.contains(NOT_FOUND_TEXT), "{path} {cookie:?}");
+            }
+            // not 5xx; observed, anonymous and signed in: the `/assets` paths 404 (ServeDir
+            // finds no `assets` directory in the crate's directory) and `/static` is 200
+            // (in tests it serves the repo's `static/`, whose `index.html` it returns)
+            for path in [
+                "/assets",
+                "/assets/",
+                "/assets/x",
+                "/assets/%C3%A9t%C3%A9.pdf",
+                "/assets//",
+                "/static",
+            ] {
+                let (status, _) = get(&router, path, cookie).await;
+                assert!(!status.is_server_error(), "{path} {cookie:?}: {status}");
+            }
+            let (status, _) = get(&router, "/privacy_policy", cookie).await;
+            assert_eq!(status, StatusCode::OK, "{cookie:?}");
+        }
+    }
+
+    /// The SOP access rows, as (cid, resource id).
+    async fn sop_access(db: &sqlx::SqlitePool) -> Vec<(u32, u32)> {
+        sqlx::query_as("SELECT cid, resource_id FROM sop_access ORDER BY id")
+            .fetch_all(db)
+            .await
+            .unwrap()
+    }
+
+    /// A resource with this file name; its id.
+    async fn add_resource(db: &sqlx::SqlitePool, file_name: &str) -> u32 {
+        sqlx::query_scalar(
+            "INSERT INTO resource (category, name, file_name, updated) VALUES ('SOPs', 'Test', $1, $2) RETURNING id",
+        )
+        .bind(file_name)
+        .bind(Utc::now())
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    /// AC2: a signed-in controller opening an asset is tracked; other paths aren't.
+    #[tokio::test]
+    async fn test_asset_access_is_tracked() {
+        let (state, store, router) = site().await;
+        sqlx::query(
+            "INSERT INTO controller (cid, first_name, last_name) VALUES ($1, 'Test', 'Controller')",
+        )
+        .bind(CID)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let sop = add_resource(&state.db, "sop.pdf").await;
+        // what the old `path[8..]` made of `/feedback` and `/assets/`
+        add_resource(&state.db, "k").await;
+        add_resource(&state.db, "").await;
+        let cookie = sign_in(&store).await;
+
+        for path in ["/404", "/feedback", "/assets/"] {
+            get(&router, path, Some(&cookie)).await;
+        }
+        get(&router, "/assets/sop.pdf", Some(&cookie)).await;
+
+        // the middleware writes from a spawned task: wait up to 2 s for it
+        for _ in 0..40 {
+            if !sop_access(&state.db).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // and a little longer, for anything the earlier requests spawned
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(sop_access(&state.db).await, vec![(CID, sop)]);
     }
 }

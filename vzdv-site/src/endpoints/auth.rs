@@ -85,9 +85,13 @@ async fn page_auth_callback(
 }
 
 /// Clear session and redirect to homepage.
+///
+/// `flush` empties the session as well as deleting its row. `delete` alone leaves the
+/// loaded data in place, so a session that something marked modified earlier in the
+/// request (the roster refresh in `extend_session`) would be saved again afterwards,
+/// and the user would stay logged in.
 async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
-    // flush, not delete: the roster refresh in `extend_session` has already loaded the
-    // session, and `delete` would leave that copy to be saved back after this handler
+    // don't need to check if there's something here
     session.flush().await?;
     Ok(Redirect::to("/"))
 }
@@ -117,9 +121,8 @@ pub fn router(config: &Config) -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Requests go through the auth router itself. The site's fallback page answers
-    //! unknown paths with a 200, so these routers have none: a route that doesn't
-    //! exist is a real 404.
+    //! Requests go through the auth router itself. These routers have no fallback
+    //! page, so a route that doesn't exist is a bare 404.
 
     use super::*;
     use axum::{
