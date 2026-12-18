@@ -68,6 +68,33 @@ pub(crate) struct Traffic {
     pub prefiles: u32,
 }
 
+/// An airport's flight plans and prefiles in the latest feed read, for the
+/// IDS table and the airport's page. Each is `None` while the feed can't be
+/// read, so an unreadable feed never shows as no traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct FlightPlanCounts {
+    pub departures: Option<u32>,
+    pub arrivals: Option<u32>,
+    /// Departures plus arrivals.
+    pub total: Option<u32>,
+}
+
+impl FlightPlanCounts {
+    pub const UNKNOWN: Self = Self {
+        departures: None,
+        arrivals: None,
+        total: None,
+    };
+
+    fn of(traffic: Traffic) -> Self {
+        Self {
+            departures: Some(traffic.departing),
+            arrivals: Some(traffic.arriving),
+            total: Some(traffic.departing + traffic.arriving),
+        }
+    }
+}
+
 /// What one read of the feed gives the IDS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FeedRead {
@@ -200,6 +227,8 @@ pub(crate) struct TrafficState {
     /// From the latest feed read taken.
     current: BTreeMap<String, Traffic>,
     read_at: Option<DateTime<Utc>>,
+    /// Whether the latest refresh could read the feed, so the counts are known.
+    readable: bool,
 }
 
 impl TrafficState {
@@ -208,6 +237,7 @@ impl TrafficState {
     /// than the last one taken changes nothing. Without a new read, nothing
     /// changes, so the list stays as it is while the feed can't be read.
     pub fn update(&mut self, read: &FeedRead, linger: TimeDelta) {
+        self.readable = true;
         if self.read_at.is_some_and(|last| read.read_at <= last) {
             return;
         }
@@ -228,6 +258,22 @@ impl TrafficState {
     /// Whether a flight plan touches an airport in the latest feed read taken.
     pub fn has_traffic(&self, code: &str) -> bool {
         self.current.contains_key(code)
+    }
+
+    /// The feed couldn't be read: the list stays as it is, but the counts are
+    /// unknown until it can be read again.
+    pub fn feed_unreadable(&mut self) {
+        self.readable = false;
+    }
+
+    /// An airport's flight plans and prefiles in the latest feed read, by its
+    /// config code (0 for one no flight plan names), or unknown while the feed
+    /// can't be read, as before the first read.
+    pub fn counts(&self, code: &str) -> FlightPlanCounts {
+        if !self.readable {
+            return FlightPlanCounts::UNKNOWN;
+        }
+        FlightPlanCounts::of(self.current.get(code).copied().unwrap_or_default())
     }
 }
 
@@ -389,6 +435,59 @@ pub(crate) mod tests {
              COS 0 dep 1 arr (0 prefiles), FLY 0 dep 1 arr (1 prefile), \
              GXY 0 dep 1 arr (0 prefiles), LMO 1 dep 0 arr (1 prefile)"
         );
+    }
+
+    #[test]
+    fn counts_are_departures_arrivals_and_their_sum_without_alternates() {
+        let mut state = TrafficState::default();
+        state.update(&read(sample_feed(), time(0)), TimeDelta::minutes(30));
+        let counts = |departures, arrivals| FlightPlanCounts {
+            departures: Some(departures),
+            arrivals: Some(arrivals),
+            total: Some(departures + arrivals),
+        };
+        for (code, expected) in [
+            ("1V6", counts(1, 0)),
+            ("CFO", counts(0, 1)),
+            ("COS", counts(0, 1)),
+            // a prefile counts like a flight plan
+            ("FLY", counts(0, 1)),
+            ("GXY", counts(0, 1)),
+            ("LMO", counts(1, 0)),
+            // only ever alternates: 0, not unknown
+            ("DEN", counts(0, 0)),
+            ("BDU", counts(0, 0)),
+            ("EIK", counts(0, 0)),
+        ] {
+            assert_eq!(state.counts(code), expected, "{code}");
+        }
+        // there and back: one each way, two in all
+        state.update(
+            &read(json!({ "prefiles": [plan("KGXY", "KGXY", "")] }), time(1)),
+            TimeDelta::minutes(30),
+        );
+        assert_eq!(state.counts("GXY"), counts(1, 1));
+        assert_eq!(state.counts("1V6"), counts(0, 0));
+    }
+
+    #[test]
+    fn counts_are_unknown_until_the_feed_is_read_and_while_it_cannot_be() {
+        let linger = TimeDelta::minutes(30);
+        let mut state = TrafficState::default();
+        assert_eq!(state.counts("GXY"), FlightPlanCounts::UNKNOWN);
+        state.update(&read(sample_feed(), time(0)), linger);
+        assert_eq!(state.counts("GXY").total, Some(1));
+        // the feed can't be read: unknown, while the list stays as it is
+        state.feed_unreadable();
+        assert_eq!(state.counts("GXY"), FlightPlanCounts::UNKNOWN);
+        assert_eq!(state.counts("DEN"), FlightPlanCounts::UNKNOWN);
+        assert!(state.listed("GXY") && state.has_traffic("GXY"));
+        // the cached read again, or a new one: known again
+        state.update(&read(sample_feed(), time(0)), linger);
+        assert_eq!(state.counts("GXY").total, Some(1));
+        state.feed_unreadable();
+        state.update(&read(json!({}), time(1)), linger);
+        assert_eq!(state.counts("GXY").total, Some(0));
     }
 
     #[test]

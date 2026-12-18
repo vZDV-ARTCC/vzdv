@@ -27,6 +27,26 @@
 {%- endfor -%}
 {%- endmacro %}
 
+{# A flight plan count, "?" while the VATSIM data feed can't be read, empty in a template row;
+   static/ids_page.js renders the same. #}
+{% macro count_text(value) -%}
+{%- if value is none %}?{% elif value is defined %}{{ value }}{% endif -%}
+{%- endmacro %}
+
+{% macro count_attributes(value) -%}
+{%- if value is none %} class="text-muted" title="Unknown: the VATSIM data feed can't be read"{% elif value is defined and not value %} class="text-muted"{% endif -%}
+{%- endmacro %}
+
+{# A row's counts on one line, where the overview is a list of blocks. #}
+{% macro count_summary(row) -%}
+{%- if row.total is none %}Flight plans unknown{% elif row.total is defined %}Flight plans: {{ row.departures }} dep · {{ row.arrivals }} arr · {{ row.total }} total{% endif -%}
+{%- endmacro %}
+
+{# An airport's flight plan counts on its page. #}
+{% macro flight_plans(detail) %}
+<p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing · <span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
+{% endmacro %}
+
 {% macro status(updated_at, updated_z, warning) %}
 <p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time></p>
 {% endmacro %}
@@ -47,6 +67,14 @@
   .metar-lifr { color: #e599f7; }
   /* the IDS pages are as tall as their content, so the overview fits a 1080p screen */
   .ids-container { min-height: 0 !important; }
+
+  /* Overview: column headings sort the table */
+  #ids-airports-table .ids-sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+  #ids-airports-table .ids-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  #ids-airports-table th[aria-sort="descending"] .ids-sort::after { content: " \25BE"; }
+  #ids-airports-table th[aria-sort="ascending"] .ids-sort::after { content: " \25B4"; }
+  /* the flight plan counts: three columns, or one line under the airport where the table is a list of blocks */
+  #ids-airports-table .ids-fp-summary { display: none; }
 
   /* Overview: a flow's DEP and ARR share a line when there's room */
   #ids-airports-table [data-field="dep_name"], #ids-airports-table [data-field="arr_name"] { display: inline-block; white-space: nowrap; margin-right: .5rem; }
@@ -71,6 +99,8 @@
     #ids-airports-table > tbody > tr > td { border-bottom-width: 0; box-shadow: none; background-color: transparent; white-space: normal !important; }
     #ids-airports-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--bs-secondary-color); }
     #ids-airports-table .ids-cell-wide { grid-column: 1 / -1; }
+    #ids-airports-table > tbody > tr > td.ids-count { display: none; }
+    #ids-airports-table .ids-fp-summary { display: inline; margin-left: .25rem; }
   }
 
   /* Airport page: corridor and gate tables side by side when there's room */

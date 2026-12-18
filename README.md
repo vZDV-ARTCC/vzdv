@@ -78,6 +78,8 @@ Read the coverage summary it prints and the diff, then commit `runways.json` (no
 
 The IDS lists an airport without an IDS procedure while a flight plan or prefile in the VATSIM data feed departs from or arrives at it (an alternate doesn't count), and for `[ids] traffic_linger_minutes` (30 when left out) after the last one.
 
+The IDS table shows, for every airport it lists, how many of those flight plans and prefiles depart from it and arrive at it, and the total of the two; each airport's IDS page shows the same counts. While the feed can't be read they show as unknown ("?"), not 0. The table is sorted by the total, highest first, then by identifier; a column heading sorts by that column and a second click reverses it, until the page is reloaded.
+
 ## Deploying
 
 This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.

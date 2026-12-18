@@ -48,6 +48,7 @@
   {{ ids.header(detail.icao ~ " — IDS Detail", updated_at, updated_z, warning) }}
   <div class="row g-4">
     <div class="col-12 col-xl-8 col-xxl-9">
+      {{ ids.flight_plans(detail) }}
       <div id="ids-issue" class="alert alert-warning"{% if not detail.issue %} hidden{% endif %}>{{ detail.issue or '' }}</div>
 
       <div class="row g-4">

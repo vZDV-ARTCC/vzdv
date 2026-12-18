@@ -7,12 +7,26 @@
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
+{# A column heading that sorts the table; static/ids_page.js does the sorting. #}
+{% macro sort_heading(key, text, title="", numeric=false) %}
+<th id="ids-sort-{{ key }}"{% if numeric %} class="text-end"{% endif %} aria-sort="{{ 'descending' if key == 'total' else 'none' }}"><button type="button" class="ids-sort" data-sort="{{ key }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</button></th>
+{% endmacro %}
+
+{# A row's flight plan counts: three columns, and one line under the airport where the table is a list of blocks. #}
+{% macro count_cell(row, key) %}
+<td class="text-end ids-count"><span data-field="{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span></td>
+{% endmacro %}
+
 {% macro airport_row(row) %}
 <tr data-key="{{ row.icao or '' }}" data-traffic="{{ 'true' if row.has_traffic else 'false' }}" data-towered="{{ 'true' if row.towered else 'false' }}">
   <td class="text-nowrap ids-cell-wide">
     <strong><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
+    <span data-field="fp_summary" class="ids-fp-summary small text-muted">{{ ids.count_summary(row) }}</span>
   </td>
+  {{ count_cell(row, "departures") }}
+  {{ count_cell(row, "arrivals") }}
+  {{ count_cell(row, "total") }}
   <td class="text-nowrap" data-label="Departure Runways">
     <span data-field="dep_rwys"{% if not row.dep_rwys %} class="text-muted"{% endif %}>{{ row.dep_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.dep_source == "atis" else none, none, field="dep_source") }}
@@ -135,18 +149,21 @@
   {{ filters(presets, presets_json) }}
   {% endif %}
   <div class="table-responsive">
-    <table id="ids-airports-table" class="table table-sm table-striped table-hover sortable"{% if not rows %} hidden{% endif %}>
-      <thead>
+    <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
+      <thead id="ids-airports-head">
         <tr>
-          <th>Airport</th>
-          <th>Departure Runways</th>
-          <th>Arrival Runways</th>
-          <th>Flow</th>
-          <th>ATIS</th>
-          <th>Conditions</th>
-          <th>Wind</th>
-          <th>Altimeter</th>
-          <th>METAR</th>
+          {{ sort_heading("icao", "Airport") }}
+          {{ sort_heading("departures", "Deps", "Departing flight plans and prefiles", numeric=true) }}
+          {{ sort_heading("arrivals", "Arrs", "Arriving flight plans and prefiles", numeric=true) }}
+          {{ sort_heading("total", "Total", "Departures plus arrivals", numeric=true) }}
+          {{ sort_heading("dep_rwys", "Departure Runways") }}
+          {{ sort_heading("arr_rwys", "Arrival Runways") }}
+          {{ sort_heading("flow", "Flow") }}
+          {{ sort_heading("atis_info", "ATIS") }}
+          {{ sort_heading("conditions", "Conditions") }}
+          {{ sort_heading("wind", "Wind") }}
+          {{ sort_heading("altimeter", "Altimeter") }}
+          {{ sort_heading("raw_metar", "METAR") }}
         </tr>
       </thead>
       <tbody id="ids-airports-rows">
@@ -162,11 +179,12 @@
   <p class="small text-muted">
     {{ ids.source_badge("atis", none) }} runways are from an online ATIS; the rest are estimated from the wind or matched to another airport's flow.
     Airports without an IDS procedure are listed while a flight plan or prefile departs from or arrives at them, and for {{ traffic_linger_minutes or 30 }} minutes after; their runways are estimated from the wind, not an ATC assignment.
+    Deps, Arrs and Total count the flight plans and prefiles in the VATSIM data feed departing from and arriving at each airport (alternates are not counted); ? means the feed can't be read right now.
+    The table is sorted by Total, highest first; click a column heading to sort by it, and again to reverse it.
   </p>
   {{ ids.tools(layout="row") }}
 </div>
 
-<script src="/static/sorttable.js"></script>
 <script src="/static/ids_page.js" defer></script>
 <script src="/static/ids_tools.js" defer></script>
 

@@ -4,7 +4,7 @@ use crate::{
     endpoints::{
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
-        ids_traffic::{AirportMatcher, Feed, FeedRead, TrafficState},
+        ids_traffic::{AirportMatcher, Feed, FeedRead, FlightPlanCounts, TrafficState},
     },
     flashed_messages,
     shared::{AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo},
@@ -348,6 +348,8 @@ struct IdsRow {
     towered: bool,
     /// Whether a flight plan or prefile touches it in the latest feed read.
     has_traffic: bool,
+    #[serde(flatten)]
+    flight_plans: FlightPlanCounts,
     /// For an airport without a procedure, where its runways come from:
     /// "Estimated from the wind", or why there's no estimate.
     estimate_note: Option<String>,
@@ -402,6 +404,8 @@ struct AirportDetail {
     /// Whether the suggestion differs from an ATIS-selected flow.
     suggestion_differs: bool,
     issue: Option<String>,
+    #[serde(flatten)]
+    flight_plans: FlightPlanCounts,
     dep_rows: Vec<DepRow>,
     arr_rows: Vec<ArrRow>,
     /// Whether the page shows the arrival-gate table: only when `ids.json`
@@ -613,6 +617,8 @@ struct EstimateDetail {
     towered: bool,
     has_traffic: bool,
     #[serde(flatten)]
+    flight_plans: FlightPlanCounts,
+    #[serde(flatten)]
     weather: WeatherSummary,
     runway: Option<RunwayEstimate>,
     /// "Estimated from the wind", or why there's no estimate.
@@ -625,7 +631,7 @@ fn estimate(
     airport: &Airport,
     runways: Option<&AirportRunways>,
     weather: Option<&AirportWeather>,
-    has_traffic: bool,
+    traffic: &TrafficState,
 ) -> EstimateDetail {
     let choice = runways.and_then(|r| r.runway_in_use_from_metar(weather?.wind));
     let estimate_note = match (runways, weather, &choice) {
@@ -640,7 +646,8 @@ fn estimate(
         name: airport.name.clone(),
         location: airport.location.clone(),
         towered: airport.towered,
-        has_traffic,
+        has_traffic: traffic.has_traffic(&airport.code),
+        flight_plans: traffic.counts(&airport.code),
         weather: WeatherSummary::new(weather),
         runway: choice.as_ref().map(RunwayEstimate::new),
         estimate_note: estimate_note.to_string(),
@@ -672,6 +679,7 @@ impl EstimateDetail {
             issue: None,
             towered: self.towered,
             has_traffic: self.has_traffic,
+            flight_plans: self.flight_plans,
             estimate_note: Some(self.estimate_note.clone()),
         }
     }
@@ -682,6 +690,7 @@ struct AirportState<'a> {
     icao: &'a str,
     towered: bool,
     has_traffic: bool,
+    flight_plans: FlightPlanCounts,
     procedure: &'a AirportProcedure,
     weather: Option<&'a AirportWeather>,
     flow: &'a ResolvedFlow,
@@ -727,6 +736,7 @@ impl AirportState<'_> {
             issue: self.issue(),
             towered: self.towered,
             has_traffic: self.has_traffic,
+            flight_plans: self.flight_plans,
             estimate_note: None,
         }
     }
@@ -776,6 +786,7 @@ impl AirportState<'_> {
             suggestion: describe(&self.suggested, self.is_split()),
             suggestion_differs: atis_disagrees(self.flow, &self.suggested),
             issue: self.issue(),
+            flight_plans: self.flight_plans,
             dep_rows,
             arr_rows,
             show_arr_gates,
@@ -837,7 +848,8 @@ struct CachedSnapshot {
 struct IdsSnapshot {
     updated_at: DateTime<Utc>,
     warning: Option<String>,
-    /// Airports with a procedure, then the listed ones without.
+    /// Airports with a procedure and the listed ones without, in the table's
+    /// default order: most flight plans first, then by identifier.
     rows: Vec<IdsRow>,
     /// Airports with a procedure.
     airports: HashMap<String, AirportDetail>,
@@ -877,10 +889,13 @@ fn build_snapshot(
     for (icao, procedure) in &config.0 {
         let weather = weather_map.get(icao).copied();
         let config_airport = facility.airport(icao);
+        // flight plans name config airports; this one has none if it isn't one
+        let code = config_airport.map_or("", |a| a.code.as_str());
         let airport = AirportState {
             icao,
             towered: config_airport.is_some_and(|a| a.towered),
-            has_traffic: config_airport.is_some_and(|a| traffic.has_traffic(&a.code)),
+            has_traffic: traffic.has_traffic(code),
+            flight_plans: traffic.counts(code),
             procedure,
             weather,
             flow: &flows[icao],
@@ -894,7 +909,6 @@ fn build_snapshot(
         rows.push(airport.row());
         airports.insert(icao.clone(), airport.detail(now));
     }
-    rows.sort_by(|a, b| a.icao.cmp(&b.icao));
 
     // METARs are keyed "K" and the station without its first letter
     let estimates: HashMap<String, EstimateDetail> = facility
@@ -905,18 +919,24 @@ fn build_snapshot(
                 airport,
                 facility.runways.get(&airport.code),
                 weather_map.get(&format!("K{}", airport.code)).copied(),
-                traffic.has_traffic(&airport.code),
+                traffic,
             );
             (ident, detail)
         })
         .collect();
-    let mut listed: Vec<IdsRow> = facility
-        .without_procedure()
-        .filter(|(_, airport)| traffic.listed(&airport.code))
-        .filter_map(|(ident, _)| estimates.get(&ident).map(EstimateDetail::row))
-        .collect();
-    listed.sort_by(|a, b| a.icao.cmp(&b.icao));
-    rows.extend(listed);
+    rows.extend(
+        facility
+            .without_procedure()
+            .filter(|(_, airport)| traffic.listed(&airport.code))
+            .filter_map(|(ident, _)| estimates.get(&ident).map(EstimateDetail::row)),
+    );
+    // the table's default order: total, highest first (unknown last), then by identifier
+    rows.sort_by(|a, b| {
+        b.flight_plans
+            .total
+            .cmp(&a.flight_plans.total)
+            .then_with(|| a.icao.cmp(&b.icao))
+    });
     IdsSnapshot {
         updated_at: now,
         warning,
@@ -1023,9 +1043,10 @@ async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
     let feed = read_feed(state).await;
     let traffic = {
         let mut traffic = cache.traffic.lock().unwrap_or_else(PoisonError::into_inner);
-        // without a new read the list stays as it is
-        if let Some(feed) = &feed {
-            traffic.update(feed, state.config.ids.traffic_linger());
+        // without a new read the list stays as it is, and the counts are unknown
+        match &feed {
+            Some(feed) => traffic.update(feed, state.config.ids.traffic_linger()),
+            None => traffic.feed_unreadable(),
         }
         traffic.clone()
     };
@@ -2062,6 +2083,19 @@ pub(crate) mod tests {
             "ids-filter-traffic",
             "ids-filter-set",
             "ids-filter-empty",
+            "ids-airports-head",
+            "ids-sort-icao",
+            "ids-sort-departures",
+            "ids-sort-arrivals",
+            "ids-sort-total",
+            "ids-sort-dep_rwys",
+            "ids-sort-arr_rwys",
+            "ids-sort-flow",
+            "ids-sort-atis_info",
+            "ids-sort-conditions",
+            "ids-sort-wind",
+            "ids-sort-altimeter",
+            "ids-sort-raw_metar",
         ];
         let overview_fields = [
             "airport-link",
@@ -2081,6 +2115,17 @@ pub(crate) mod tests {
             "wind",
             "altimeter",
             "raw_metar",
+            "departures",
+            "arrivals",
+            "total",
+            "fp_summary",
+        ];
+        let flight_plan_ids = [
+            "ids-flight-plans",
+            "ids-fp-departures",
+            "ids-fp-arrivals",
+            "ids-fp-total",
+            "ids-fp-unknown",
         ];
         let airport_ids = [
             "ids-issue",
@@ -2194,6 +2239,7 @@ pub(crate) mod tests {
             );
             has(&html, "id", &common);
             has(&html, "id", &airport_ids);
+            has(&html, "id", &flight_plan_ids);
             if detail.is_split {
                 has(&html, "id", &dep_ids);
                 has(&html, "data-field", &airport_fields);
@@ -2236,6 +2282,7 @@ pub(crate) mod tests {
             let html = render("ids/estimate.jinja", context! { detail, updated_at => "" });
             has(&html, "id", &common);
             has(&html, "id", &estimate_ids);
+            has(&html, "id", &flight_plan_ids);
             assert!(html.contains("data-action=\"charts\""));
         }
     }
@@ -2600,9 +2647,14 @@ pub(crate) mod tests {
         set_feed(&state, &read);
         let snapshot = get_snapshot(&state).await.unwrap();
         let idents = idents(&snapshot);
-        // the airports with a procedure as before, then the listed ones
-        assert_eq!(idents[..15], PROCEDURE_AIRPORTS);
-        assert_eq!(idents[15..], ["1V6", "KFLY", "KGXY", "KLMO"]);
+        // the airports with a procedure and the listed ones: those with a
+        // flight plan first, then the rest, each by identifier
+        assert_eq!(idents[..6], ["1V6", "KCFO", "KCOS", "KFLY", "KGXY", "KLMO"]);
+        let others: Vec<&str> = PROCEDURE_AIRPORTS
+            .into_iter()
+            .filter(|icao| !["KCFO", "KCOS"].contains(icao))
+            .collect();
+        assert_eq!(idents[6..], others);
         // only ever alternates: not listed
         assert!(!idents.contains(&"KBDU") && !idents.contains(&"KEIK"));
         // airports with a procedure are marked
@@ -2724,7 +2776,10 @@ pub(crate) mod tests {
         expire(&state).await;
         let second = get_snapshot(&state).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
-        assert_eq!(idents(&second), idents(&first));
+        // the same airports; with their counts unknown, by identifier
+        let mut before = idents(&first);
+        before.sort_unstable();
+        assert_eq!(idents(&second), before);
         assert!(row(&second, "KGXY").has_traffic);
         // without the feed, the stored ATIS is trusted, as before
         assert!(row(&second, "KAPA").atis_info.starts_with("ATIS B "));
@@ -2736,6 +2791,173 @@ pub(crate) mod tests {
                 "{path}"
             );
         }
+        // the flight plan counts are unknown, not 0, in the table and on the pages
+        let unknown = FlightPlanCounts::UNKNOWN;
+        assert_eq!(first.rows[0].flight_plans.total, Some(1));
+        for row in &second.rows {
+            assert_eq!(row.flight_plans, unknown, "{}", row.icao);
+        }
+        assert_eq!(second.airports["KDEN"].flight_plans, unknown);
+        assert_eq!(second.estimates["KGXY"].flight_plans, unknown);
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        let unknown_cell = |field: &str| {
+            format!(
+                "<span data-field=\"{field}\" class=\"text-muted\" title=\"Unknown: the VATSIM data feed can't be read\">?</span>"
+            )
+        };
+        for field in ["departures", "arrivals", "total"] {
+            assert_eq!(html.matches(&unknown_cell(field)).count(), 19, "{field}");
+        }
+        assert_eq!(html.matches(">Flight plans unknown<").count(), 19);
+        let data: serde_json::Value =
+            serde_json::from_str(&body_text(request(&state, &session, "/ids/data").await).await)
+                .unwrap();
+        for row in data["rows"].as_array().unwrap() {
+            for field in ["departures", "arrivals", "total"] {
+                assert!(row[field].is_null(), "{} {field}", row["icao"]);
+            }
+        }
+        for (path, data_path, key) in [
+            ("/ids/KDEN", "/ids/KDEN/data", "detail"),
+            ("/ids/KGXY", "/ids/KGXY/data", "estimate"),
+        ] {
+            let html = body_text(request(&state, &session, path).await).await;
+            assert!(html.contains("<span id=\"ids-fp-total\" class=\"text-muted\" title=\"Unknown: the VATSIM data feed can't be read\">?</span>"), "{path}");
+            assert!(
+                html.contains("<span id=\"ids-fp-unknown\" class=\"text-muted\">"),
+                "{path}"
+            );
+            let data: serde_json::Value =
+                serde_json::from_str(&body_text(request(&state, &session, data_path).await).await)
+                    .unwrap();
+            assert!(data[key]["total"].is_null(), "{data_path}");
+        }
+    }
+
+    /// Departures, arrivals and their total for each airport in the table, the
+    /// table's default order, and the same counts on the airports' pages.
+    #[tokio::test]
+    async fn flight_plan_counts_in_the_table_and_on_the_pages() {
+        let state = state().await;
+        let plan = |departure: &str, arrival: &str, alternate: &str| json!({ "flight_plan": { "departure": departure, "arrival": arrival, "alternate": alternate } });
+        let feed = json!({
+            "pilots": [
+                plan("KDEN", "KCOS", "KPUB"),
+                plan("KDEN", "KCOS", ""),
+                plan("KAPA", "KDEN", "KCOS"),
+                plan("KGXY", "KGXY", ""),
+                // only an alternate here: not counted
+                plan("KLAX", "KPHX", "KASE"),
+            ],
+            "prefiles": [plan("KCOS", "KAPA", "KRAP")],
+        });
+        set_feed(&state, &feed_read(&state, feed, Utc::now()));
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let counts = |departures, arrivals| FlightPlanCounts {
+            departures: Some(departures),
+            arrivals: Some(arrivals),
+            total: Some(departures + arrivals),
+        };
+        for (icao, expected) in [
+            ("KDEN", counts(2, 1)),
+            ("KCOS", counts(1, 2)),
+            ("KAPA", counts(1, 1)),
+            ("KGXY", counts(1, 1)),
+            ("KASE", counts(0, 0)),
+            ("KPUB", counts(0, 0)),
+            ("KRAP", counts(0, 0)),
+        ] {
+            assert_eq!(row(&snapshot, icao).flight_plans, expected, "{icao}");
+        }
+        // total, highest first, ties by identifier
+        let idents = idents(&snapshot);
+        assert_eq!(idents[..4], ["KCOS", "KDEN", "KAPA", "KGXY"]);
+        let others: Vec<&str> = PROCEDURE_AIRPORTS
+            .into_iter()
+            .filter(|icao| !["KCOS", "KDEN", "KAPA"].contains(icao))
+            .collect();
+        assert_eq!(idents[4..], others);
+
+        // the page, in that order, with the sort it starts with
+        let session = roster_session(&state).await;
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        let positions: Vec<usize> = idents
+            .iter()
+            .map(|icao| html.find(&format!("<tr data-key=\"{icao}\"")).unwrap())
+            .collect();
+        assert!(positions.is_sorted(), "{idents:?}");
+        assert!(html.contains("data-sort-key=\"total\" data-sort-dir=\"desc\""));
+        assert!(
+            html.contains("<th id=\"ids-sort-total\" class=\"text-end\" aria-sort=\"descending\">")
+        );
+        assert!(html.contains("<th id=\"ids-sort-icao\" aria-sort=\"none\">"));
+        assert!(!html.contains("sorttable"));
+        let cos = &html[positions[0]..positions[1]];
+        assert!(cos.contains("<span data-field=\"departures\">1</span>"));
+        assert!(cos.contains("<span data-field=\"arrivals\">2</span>"));
+        assert!(cos.contains("<span data-field=\"total\">3</span>"));
+        assert!(cos.contains(">Flight plans: 1 dep · 2 arr · 3 total<"));
+        // no flight plans: 0, not an empty cell
+        let ase = &html[positions[4]..positions[5]];
+        assert!(ase.contains("<span data-field=\"total\" class=\"text-muted\">0</span>"));
+        assert!(ase.contains(">Flight plans: 0 dep · 0 arr · 0 total<"));
+        assert!(!html.contains(">?<"));
+
+        // the same in the data the page refreshes from
+        let data: serde_json::Value =
+            serde_json::from_str(&body_text(request(&state, &session, "/ids/data").await).await)
+                .unwrap();
+        let rows = data["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["icao"], "KCOS");
+        assert_eq!(
+            (
+                &rows[0]["departures"],
+                &rows[0]["arrivals"],
+                &rows[0]["total"]
+            ),
+            (&json!(1), &json!(2), &json!(3))
+        );
+        assert_eq!(rows[4]["total"], 0);
+
+        // and on the airports' pages: with a procedure, and untowered ones
+        // without, listed or not
+        for (icao, key, (departures, arrivals, total)) in [
+            ("KDEN", "detail", (2, 1, 3)),
+            ("KGXY", "estimate", (1, 1, 2)),
+            ("KLMO", "estimate", (0, 0, 0)),
+        ] {
+            let html = body_text(request(&state, &session, &format!("/ids/{icao}")).await).await;
+            let count = |id: &str, value: u32| {
+                let class = if value == 0 {
+                    " class=\"text-muted\""
+                } else {
+                    ""
+                };
+                format!("<span id=\"ids-fp-{id}\"{class}>{value}</span>")
+            };
+            assert!(html.contains(&count("departures", departures)), "{icao}");
+            assert!(html.contains(&count("arrivals", arrivals)), "{icao}");
+            assert!(html.contains(&count("total", total)), "{icao}");
+            assert!(
+                html.contains("<span id=\"ids-fp-unknown\" class=\"text-muted\" hidden>"),
+                "{icao}"
+            );
+            let data: serde_json::Value = serde_json::from_str(
+                &body_text(request(&state, &session, &format!("/ids/{icao}/data")).await).await,
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    &data[key]["departures"],
+                    &data[key]["arrivals"],
+                    &data[key]["total"]
+                ),
+                (&json!(departures), &json!(arrivals), &json!(total)),
+                "{icao}"
+            );
+        }
+        assert!(!snapshot.estimates["KGXY"].towered);
+        assert!(!snapshot.estimates["KLMO"].towered);
     }
 
     #[tokio::test]

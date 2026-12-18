@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY,
+  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, chooseSort, setUpSort,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -92,14 +92,16 @@ class Element {
 }
 
 const OVERVIEW_FIELDS = ["airport-link", "charts", "dep_rwys", "dep_source", "arr_rwys", "arr_source", "split", "dep_name",
-  "arr_name", "flow_name", "suggestion", "issue", "atis_info", "conditions", "wind", "altimeter", "raw_metar"];
+  "arr_name", "flow_name", "suggestion", "issue", "atis_info", "conditions", "wind", "altimeter", "raw_metar",
+  "departures", "arrivals", "total", "fp_summary"];
 const SECTION_FIELDS = {
   dep: ["direction", "rwy", "gates"],
   arr: ["rwy", "gates"],
   atis: ["label", "letter", "preset", "received", "airport_conditions", "notams", "text_atis"],
 };
 const SUMMARY_IDS = ["ids-issue", "ids-dep-rwys", "ids-dep-source", "ids-dep-name", "ids-arr-rwys", "ids-arr-source",
-  "ids-arr-name", "ids-suggestion", "ids-suggested-flow", "ids-conditions", "ids-weather", "ids-metar"];
+  "ids-arr-name", "ids-suggestion", "ids-suggested-flow", "ids-conditions", "ids-weather", "ids-metar",
+  "ids-fp-departures", "ids-fp-arrivals", "ids-fp-total", "ids-fp-unknown"];
 
 function addSection(page, name, fields, { table = true } = {}) {
   const ids = [`ids-${name}-rows`, `ids-${name}-empty`, `ids-${name}-template`];
@@ -146,7 +148,7 @@ function airport(icao = "KDEN", changes = {}) {
     arr_source: "weather", match_icao: null, suggestion: null, is_split: true, atis_info: "DEP A 1453Z",
     conditions: "VFR", wind: "270@10", altimeter: "30.01", raw_metar: "KDEN 27010KT",
     metar_parts: [{ text: "KDEN 27010KT", conditions: null }], issue: null, towered: true, has_traffic: false,
-    estimate_note: null,
+    estimate_note: null, departures: 0, arrivals: 0, total: 0,
     ...changes,
   };
 }
@@ -851,7 +853,8 @@ function estimatePage() {
   page.dataset = { mode: "estimate", url: "/ids/KGXY/data", warning: "" };
   for (const id of ["ids-status", "ids-warning", "ids-updated", "ids-est", "ids-est-rwy", "ids-est-wind",
     "ids-est-basis", "ids-est-end", "ids-est-along", "ids-est-crosswind", "ids-est-heading", "ids-est-source",
-    "ids-est-none", "ids-conditions", "ids-weather", "ids-metar"]) {
+    "ids-est-none", "ids-conditions", "ids-weather", "ids-metar", "ids-fp-departures", "ids-fp-arrivals", "ids-fp-total",
+    "ids-fp-unknown"]) {
     page.appendChild(new Element({ id }));
   }
   return page;
@@ -864,7 +867,7 @@ function estimateSnapshot(changes = {}) {
       icao: "KGXY", name: "GREELEY-WELD COUNTY", location: "GREELEY, CO", towered: false, has_traffic: true,
       conditions: "VFR", wind: "280@15G22", altimeter: "30.01", raw_metar: "KGXY 121853Z 28015G22KT",
       metar_parts: [{ text: "KGXY 121853Z 28015G22KT", conditions: null }],
-      estimate_note: "Estimated from the wind",
+      estimate_note: "Estimated from the wind", departures: 1, arrivals: 0, total: 1,
       runway: {
         runway: "28", wind: "280° at 15 kt", basis: "Most headwind", along: "Headwind 15 kt",
         crosswind: "Crosswind 1 kt", heading: "285° true", heading_source: "from OurAirports",
@@ -999,4 +1002,218 @@ test("an overview without the panel ignores NTML data, and bad NTML data is refu
   assert.throws(() => applySnapshot(withPanel, snapshot([airport()], {
     ntml: ntml({ configs: [{ key: "config:DEN", airport: "DEN", text: "", time: "", stale: "no", raw: "" }] }),
   })), /row/);
+});
+
+// Flight plans per airport: departures, arrivals and total, and the sort.
+const counts = (departures, arrivals) => ({ departures, arrivals, total: departures + arrivals, has_traffic: departures + arrivals > 0 });
+const UNKNOWN = { departures: null, arrivals: null, total: null };
+const SORT_KEYS = ["icao", "departures", "arrivals", "total", "dep_rwys", "arr_rwys", "flow", "atis_info", "conditions",
+  "wind", "altimeter", "raw_metar"];
+
+// The overview as the template renders it: sorted by Total, highest first, with sorting headings.
+function sortedPage() {
+  const page = filterPage();
+  const table = page.querySelector("#ids-airports-table");
+  table.dataset = { sortKey: "total", sortDir: "desc" };
+  for (const key of SORT_KEYS) page.appendChild(new Element({ id: `ids-sort-${key}`, "aria-sort": "none" }));
+  return page;
+}
+
+const order = (page) => page.querySelector("#ids-airports-rows").children.map((row) => row.dataset.key);
+const ariaSort = (page) => Object.fromEntries(SORT_KEYS
+  .map((key) => [key, page.querySelector(`#ids-sort-${key}`).getAttribute("aria-sort")])
+  .filter(([, value]) => value !== "none"));
+
+test("each row shows its departures, arrivals and total, 0 without flight plans and ? while the feed can't be read", () => {
+  const page = fixture();
+  applySnapshot(page, snapshot([airport("KDEN", counts(12, 8)), airport("KAPA", counts(0, 0))]));
+  const [den, apa] = page.querySelector("#ids-airports-rows").children;
+  const figures = (row) => ["departures", "arrivals", "total"].map((name) => field(row, name).textContent);
+  assert.deepEqual(figures(den), ["12", "8", "20"]);
+  assert.equal(field(den, "total").className, "");
+  assert.equal(field(den, "fp_summary").textContent, "Flight plans: 12 dep · 8 arr · 20 total");
+  assert.deepEqual(figures(apa), ["0", "0", "0"]);
+  assert.equal(field(apa, "total").className, "text-muted");
+  assert.equal(field(apa, "fp_summary").textContent, "Flight plans: 0 dep · 0 arr · 0 total");
+
+  // the feed can't be read: unknown, not 0
+  applySnapshot(page, snapshot([airport("KDEN", UNKNOWN), airport("KAPA", UNKNOWN)]));
+  assert.deepEqual(figures(den), ["?", "?", "?"]);
+  assert.equal(field(den, "total").className, "text-muted");
+  assert.equal(field(den, "total").getAttribute("title"), "Unknown: the VATSIM data feed can't be read");
+  assert.equal(field(den, "fp_summary").textContent, "Flight plans unknown");
+  // and back
+  applySnapshot(page, snapshot([airport("KDEN", counts(1, 0)), airport("KAPA", counts(0, 0))]));
+  assert.deepEqual(figures(den), ["1", "0", "1"]);
+  assert.equal(field(den, "total").getAttribute("title"), "");
+
+  for (const bad of [{ total: "5" }, { departures: -1 }, { arrivals: 1.5 }, { total: undefined }]) {
+    assert.throws(() => applySnapshot(page, snapshot([airport("KDEN", bad)])), /Invalid IDS row/);
+  }
+  assert.deepEqual(figures(den), ["1", "0", "1"]);
+});
+
+test("the table is sorted by total, highest first, ties by airport code, and a heading sorts by its column", () => {
+  const page = sortedPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot([
+    airport("KAPA", counts(1, 1)),
+    airport("KDEN", counts(12, 8)),
+    airport("KCOS", counts(0, 2)),
+    estimated("KGXY", counts(0, 0)),
+    estimated("1V6", counts(2, 0)),
+    airport("KASE", counts(0, 0)),
+  ]));
+  assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KCOS", "KASE", "KGXY"]);
+  assert.deepEqual(ariaSort(page), { total: "descending" });
+
+  // a second click reverses it; ties still go by code
+  chooseSort(page, "total");
+  assert.deepEqual(order(page), ["KASE", "KGXY", "1V6", "KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(ariaSort(page), { total: "ascending" });
+  // another count starts with the most
+  chooseSort(page, "arrivals");
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA", "1V6", "KASE", "KGXY"]);
+  assert.deepEqual(ariaSort(page), { arrivals: "descending" });
+  chooseSort(page, "departures");
+  assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KASE", "KCOS", "KGXY"]);
+  chooseSort(page, "departures");
+  assert.deepEqual(order(page), ["KASE", "KCOS", "KGXY", "KAPA", "1V6", "KDEN"]);
+  // text starts from A, and a second click reverses it
+  chooseSort(page, "icao");
+  assert.deepEqual(order(page), ["1V6", "KAPA", "KASE", "KCOS", "KDEN", "KGXY"]);
+  assert.deepEqual(ariaSort(page), { icao: "ascending" });
+  chooseSort(page, "icao");
+  assert.deepEqual(order(page), ["KGXY", "KDEN", "KCOS", "KASE", "KAPA", "1V6"]);
+  assert.deepEqual(ariaSort(page), { icao: "descending" });
+  // every other heading sorts its column; empty cells go last
+  applySnapshot(page, snapshot([
+    airport("KAPA", { wind: "180@05", altimeter: "29.92", atis_info: "No ATIS" }),
+    airport("KDEN", { wind: null, altimeter: "30.01", atis_info: "DEP A 1453Z" }),
+    airport("KCOS", { wind: "090@12", altimeter: null, atis_info: "ATIS C 1453Z" }),
+  ]));
+  chooseSort(page, "wind");
+  assert.deepEqual(order(page), ["KCOS", "KAPA", "KDEN"]);
+  chooseSort(page, "wind");
+  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  chooseSort(page, "altimeter");
+  assert.deepEqual(order(page), ["KAPA", "KDEN", "KCOS"]);
+  chooseSort(page, "atis_info");
+  assert.deepEqual(order(page), ["KCOS", "KDEN", "KAPA"]);
+  chooseSort(page, "flow");
+  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  // an unknown column changes nothing
+  chooseSort(page, "nonsense");
+  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(ariaSort(page), { flow: "ascending" });
+});
+
+test("unknown counts sort last, then by airport code", () => {
+  const page = sortedPage();
+  applySnapshot(page, snapshot([airport("KDEN", UNKNOWN), airport("KAPA", counts(0, 0)), airport("KCOS", UNKNOWN)]));
+  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  chooseSort(page, "total");
+  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+});
+
+test("a refresh updates the figures and the order, and keeps a chosen sort and the filter", async () => {
+  const page = sortedPage();
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: true, set: "all" }) }));
+  const first = snapshot([
+    airport("KDEN", counts(3, 1)),
+    airport("KAPA", counts(1, 0)),
+    airport("KCOS", counts(0, 2)),
+    airport("KASE", counts(0, 0)),
+  ]);
+  applySnapshot(page, first);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA", "KASE"]);
+  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KAPA"]);
+
+  // the default sort follows the new counts
+  const second = snapshot([
+    airport("KDEN", counts(0, 1)),
+    airport("KAPA", counts(4, 1)),
+    airport("KCOS", counts(0, 2)),
+    airport("KASE", counts(0, 0)),
+    estimated("KGXY", counts(1, 2)),
+  ]);
+  let next = second;
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  assert.deepEqual(order(page), ["KAPA", "KGXY", "KCOS", "KDEN", "KASE"]);
+  const apa = page.querySelector("#ids-airports-rows").children[0];
+  assert.equal(field(apa, "total").textContent, "5");
+
+  // a chosen sort survives the next refreshes
+  chooseSort(page, "arrivals");
+  assert.deepEqual(order(page), ["KCOS", "KGXY", "KAPA", "KDEN", "KASE"]);
+  next = snapshot([
+    airport("KDEN", counts(0, 6)),
+    airport("KAPA", counts(4, 1)),
+    airport("KCOS", counts(0, 2)),
+    airport("KASE", counts(0, 3)),
+    estimated("KGXY", counts(1, 2)),
+  ]);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  assert.deepEqual(order(page), ["KDEN", "KASE", "KCOS", "KGXY", "KAPA"]);
+  assert.equal(page.querySelector("#ids-airports-table").dataset.sortKey, "arrivals");
+  assert.deepEqual(ariaSort(page), { arrivals: "descending" });
+  assert.deepEqual(shown(page), ["KDEN", "KASE", "KCOS", "KGXY", "KAPA"]);
+  assert.equal(field(apa, "arrivals").textContent, "1");
+
+  // an unchanged refresh moves no row and writes no text
+  const body = page.querySelector("#ids-airports-rows");
+  const appends = body.appends;
+  const writes = textWrites(page);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  assert.equal(body.appends, appends);
+  assert.equal(textWrites(page), writes);
+  poller.stop();
+});
+
+test("a click on a heading's button sorts the table, and the page starts in the template's order", () => {
+  const page = sortedPage();
+  const head = new Element({ id: "ids-airports-head" });
+  const listeners = {};
+  head.addEventListener = (name, callback) => { listeners[name] = callback; };
+  page.appendChild(head);
+  applySnapshot(page, snapshot([airport("KDEN", counts(1, 0)), airport("KAPA", counts(2, 0))]));
+  setUpSort(page);
+  assert.deepEqual(order(page), ["KAPA", "KDEN"]);
+  const click = (target) => listeners.click({ target });
+  const button = (sort) => ({ closest: (selector) => (selector === "[data-sort]" ? { dataset: { sort } } : null) });
+  click(button("icao"));
+  assert.deepEqual(order(page), ["KAPA", "KDEN"]);
+  click(button("icao"));
+  assert.deepEqual(order(page), ["KDEN", "KAPA"]);
+  // a click beside the buttons does nothing
+  click({ closest: () => null });
+  assert.deepEqual(order(page), ["KDEN", "KAPA"]);
+});
+
+test("an airport's page shows its departures, arrivals and total, or that they are unknown", () => {
+  const text = (page, id) => page.querySelector(`#ids-fp-${id}`).textContent;
+  const hidden = (page, id) => page.querySelector(`#ids-fp-${id}`).hidden;
+  const page = fixture("airport");
+  applySnapshot(page, detailSnapshot(counts(5, 3)));
+  assert.deepEqual(["departures", "arrivals", "total"].map((id) => text(page, id)), ["5", "3", "8"]);
+  assert.equal(hidden(page, "unknown"), true);
+  applySnapshot(page, detailSnapshot(UNKNOWN));
+  assert.deepEqual(["departures", "arrivals", "total"].map((id) => text(page, id)), ["?", "?", "?"]);
+  assert.equal(hidden(page, "unknown"), false);
+  assert.throws(() => applySnapshot(page, detailSnapshot({ total: "8" })), /Invalid IDS detail/);
+
+  // an airport without a procedure, untowered
+  const estimate = estimatePage();
+  applySnapshot(estimate, estimateSnapshot());
+  assert.deepEqual(["departures", "arrivals", "total"].map((id) => text(estimate, id)), ["1", "0", "1"]);
+  assert.equal(hidden(estimate, "unknown"), true);
+  applySnapshot(estimate, estimateSnapshot(UNKNOWN));
+  assert.deepEqual(["departures", "arrivals", "total"].map((id) => text(estimate, id)), ["?", "?", "?"]);
+  assert.equal(hidden(estimate, "unknown"), false);
+  assert.throws(() => applySnapshot(estimate, estimateSnapshot({ departures: -2 })), /Invalid IDS estimate/);
 });
