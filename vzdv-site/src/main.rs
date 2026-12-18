@@ -237,14 +237,9 @@ fn load_router(
         .merge(endpoints::homepage::router())
         .merge(endpoints::ids::router())
         .merge(endpoints::user::router())
-        .layer(
-            ServiceBuilder::new()
-                .layer(sessions_layer)
-                .layer(axum_middleware::from_fn_with_state(
-                    app_state.clone(),
-                    middleware::extend_session,
-                )),
-        )
+        .layer(ServiceBuilder::new().layer(sessions_layer).layer(
+            axum_middleware::from_fn_with_state(app_state.clone(), middleware::extend_session),
+        ))
         .merge(endpoints::static_files())
         .layer(
             ServiceBuilder::new()
