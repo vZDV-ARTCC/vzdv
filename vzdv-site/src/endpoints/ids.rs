@@ -1434,6 +1434,7 @@ pub(crate) mod tests {
         vzdv::config::Config::load_from_disk(std::path::Path::new("../vzdv.example.toml")).unwrap()
     }
 
+    /// A state in `log` mode, so test updates need no token.
     pub(crate) async fn state() -> Arc<AppState> {
         state_with(VatisJwtMode::Log).await
     }
@@ -1514,6 +1515,16 @@ pub(crate) mod tests {
         changes: serde_json::Value,
         signed: bool,
     ) -> StatusCode {
+        let bearer = signed.then(|| token(json!({})));
+        post_vatis_token(state, changes, bearer.as_deref()).await
+    }
+
+    /// POST a vATIS update with this bearer token, or with none.
+    async fn post_vatis_token(
+        state: &Arc<AppState>,
+        changes: serde_json::Value,
+        bearer: Option<&str>,
+    ) -> StatusCode {
         let mut body = json!({
             "facility": "KAPA", "preset": "NORTH VMC", "atisLetter": "B", "atisType": "combined",
             "airportConditions": "VISUAL APCHS IN USE.", "notams": "TWY A CLSD.",
@@ -1525,8 +1536,8 @@ pub(crate) mod tests {
         }
         let mut builder =
             Request::post("/ids/vatis/submit").header("content-type", "application/json");
-        if signed {
-            builder = builder.header("authorization", format!("Bearer {}", token(json!({}))));
+        if let Some(bearer) = bearer {
+            builder = builder.header("authorization", format!("Bearer {bearer}"));
         }
         let request = builder.body(Body::from(body.to_string())).unwrap();
         send(state, &session(), request).await.status()
@@ -2795,6 +2806,58 @@ pub(crate) mod tests {
             assert_eq!(post_vatis(&state, json!({}), false).await, StatusCode::OK);
             assert_eq!(stored_atis(&state).await.len(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn default_mode_needs_a_valid_token_to_change_or_clear_the_atis() {
+        // the mode of a config file that doesn't set it, and of the example config
+        let mode = vzdv::config::Config::default().ids.vatis_jwt;
+        assert_eq!(mode, VatisJwtMode::Enforce);
+        assert_eq!(example_config().ids.vatis_jwt, VatisJwtMode::Enforce);
+        let state = state_with(mode).await;
+        let now = Utc::now().timestamp();
+        let refused = [
+            None,
+            Some(token(json!({ "exp": now - 600 }))),
+            Some(token(json!({ "aud": "someone-else" }))),
+            Some("not.a.token".to_string()),
+        ];
+        for bearer in &refused {
+            assert_eq!(
+                post_vatis_token(&state, json!({}), bearer.as_deref()).await,
+                StatusCode::UNAUTHORIZED,
+                "{bearer:?}"
+            );
+        }
+        assert!(stored_atis(&state).await.is_empty());
+
+        assert_eq!(post_vatis(&state, json!({}), true).await, StatusCode::OK);
+        let shown = get_snapshot(&state).await.unwrap();
+        assert!(row(&shown, "KAPA").atis_info.starts_with("ATIS B "));
+
+        // neither a new letter nor an update without letter and preset (which
+        // clears the ATIS) gets through without a valid token, and neither
+        // marks the IDS for a rebuild
+        let disconnect = json!({
+            "preset": "", "atisLetter": "", "airportConditions": "", "notams": "", "textAtis": ""
+        });
+        for changes in [json!({ "atisLetter": "Q" }), disconnect.clone()] {
+            for bearer in &refused {
+                assert_eq!(
+                    post_vatis_token(&state, changes.clone(), bearer.as_deref()).await,
+                    StatusCode::UNAUTHORIZED,
+                    "{changes} {bearer:?}"
+                );
+            }
+        }
+        let stored = stored_atis(&state).await;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].atis_letter, "B");
+        assert!(!state.ids_cache.dirty.load(Ordering::Acquire));
+
+        // with a valid token the same update clears it
+        assert_eq!(post_vatis(&state, disconnect, true).await, StatusCode::OK);
+        assert!(stored_atis(&state).await.is_empty());
     }
 
     #[tokio::test]
