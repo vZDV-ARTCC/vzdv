@@ -91,8 +91,35 @@ impl VatisUpdate {
     }
 }
 
+/// Most characters of an unconfigured facility that [`facility_for_log`] keeps.
+const FACILITY_LOG_CHARS: usize = 16;
+
+/// How the log names a vATIS update's facility that isn't in `ids.json`: at
+/// most [`FACILITY_LOG_CHARS`] characters of what was sent, each one that
+/// isn't an ASCII letter, digit, `_` or `-` shown as `?`, plus the length
+/// in bytes of what was sent if it was cut.
+fn facility_for_log(raw: &str) -> String {
+    let shown: String = raw
+        .chars()
+        .take(FACILITY_LOG_CHARS)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    if raw.chars().count() > FACILITY_LOG_CHARS {
+        format!("{shown:?} (cut from {} bytes)", raw.len())
+    } else {
+        format!("{shown:?}")
+    }
+}
+
 /// Check vATIS's token according to the configured mode, returning the status
-/// to respond with if the update is rejected.
+/// to respond with if the update is rejected. `facility` names the facility
+/// in the log: its key in `ids.json`, or [`facility_for_log`].
 async fn check_vatis_token(
     state: &AppState,
     headers: &HeaderMap,
@@ -122,17 +149,24 @@ async fn receive_vatis_post(
     headers: HeaderMap,
     JsonE(update): JsonE<VatisUpdate>,
 ) -> Result<StatusCode, AppError> {
-    if let Some(status) = check_vatis_token(&state, &headers, &update.facility).await {
+    // Only the facility's key in ids.json is logged and stored; an unconfigured
+    // facility is logged in its sanitized form.
+    let facility = state
+        .ids_config
+        .0
+        .get_key_value(&update.facility.to_uppercase())
+        .map(|(key, _)| key.as_str());
+    let label = facility.map_or_else(|| facility_for_log(&update.facility), str::to_string);
+    if let Some(status) = check_vatis_token(&state, &headers, &label).await {
         return Ok(status);
     }
-    let facility = update.facility.to_uppercase();
-    if !state.ids_config.0.contains_key(&facility) {
-        debug!("Ignoring vATIS update for unconfigured facility {facility}");
+    let Some(facility) = facility else {
+        debug!("Ignoring vATIS update for unconfigured facility {label}");
         return Ok(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    };
     if update.is_disconnect() {
         sqlx::query(sql::DELETE_ATIS_FOR)
-            .bind(&facility)
+            .bind(facility)
             .bind(update.atis_type)
             .execute(&state.db)
             .await?;
@@ -143,7 +177,7 @@ async fn receive_vatis_post(
             return Ok(StatusCode::UNPROCESSABLE_ENTITY);
         }
         sqlx::query(sql::UPSERT_ATIS_ENTRY)
-            .bind(&facility)
+            .bind(facility)
             .bind(&update.preset)
             .bind(&update.atis_letter)
             .bind(update.atis_type)
