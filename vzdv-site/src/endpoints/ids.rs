@@ -40,8 +40,8 @@ use vzdv::{
     aviation::{AirportWeather, MetarPart, highlight_metar, is_variable_wind},
     config::{Airport, ConfigIDS, VatisJwtMode},
     ids::{
-        AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, ResolvedFlow,
-        arrival_landings,
+        AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, NO_RULE,
+        ResolvedFlow, arrival_landings,
     },
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
     sql::{self, Atis},
@@ -732,8 +732,22 @@ impl AirportState<'_> {
         matches!(self.procedure, AirportProcedure::Split(_))
     }
 
+    /// Every problem hit while resolving the flow, for the airport's own page.
     fn issue(&self) -> Option<String> {
         (!self.flow.issues.is_empty()).then(|| self.flow.issues.join("; "))
+    }
+
+    /// The problems the overview's row shows: all but [`NO_RULE`], which the Flow
+    /// cell's dash already says (vzdv-work#67). The airport's own page keeps it.
+    fn row_issue(&self) -> Option<String> {
+        let issues: Vec<&str> = self
+            .flow
+            .issues
+            .iter()
+            .map(String::as_str)
+            .filter(|issue| *issue != NO_RULE)
+            .collect();
+        (!issues.is_empty()).then(|| issues.join("; "))
     }
 
     fn row(&self) -> IdsRow {
@@ -761,7 +775,7 @@ impl AirportState<'_> {
                 .then(|| describe(&self.suggested, self.is_split()))
                 .flatten(),
             atis_info,
-            issue: self.issue(),
+            issue: self.row_issue(),
             towered: self.towered,
             has_traffic: self.has_traffic,
             flight_plans: self.flight_plans,
@@ -1834,6 +1848,92 @@ pub(crate) mod tests {
         assert_eq!(den.flow.arr_rwys, "");
         assert_eq!(den.issue.as_deref(), Some("METAR has no visibility"));
         assert_eq!(snapshot.airports["KDEN"].suggestion, None);
+    }
+
+    /// A weather none of the airport's rules takes: the overview's row shows the
+    /// Flow cell's dash and nothing under it, in the page and in the data it polls,
+    /// while the airport's own page still says why. Other problems still show in
+    /// the row (vzdv-work#67).
+    #[tokio::test]
+    async fn overview_rows_leave_out_no_flow_matches() {
+        let state = state().await;
+        // a variable wind above calm: no rule of KCOS, KAPA or KDEN takes it, and
+        // KAPA has no KDEN flow to follow
+        set_weather(
+            &state,
+            &[
+                "KCOS 191853Z VRB05KT 10SM SCT055 16/02 A3027",
+                "KAPA 191853Z VRB05KT 10SM SCT055 16/02 A3027",
+                "KDEN 191853Z VRB05KT 10SM FEW085 24/07 A3034",
+            ],
+        );
+        // and KAPA's ATIS names a preset the IDS doesn't know, a real problem
+        insert_atis(&state, "BOGUS", Utc::now()).await;
+        let bogus = "ATIS preset 'BOGUS' is not configured";
+        let session = roster_session(&state).await;
+
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let cos = row(&snapshot, "KCOS");
+        assert_eq!(cos.flow.dep_rwys, "");
+        assert_eq!(cos.flow.arr_rwys, "");
+        assert_eq!(cos.flow.dep_name, None);
+        assert_eq!(cos.weather.wind.as_deref(), Some("VRB@5"));
+        assert_eq!(cos.weather.altimeter.as_deref(), Some("30.27"));
+        assert_eq!(cos.issue, None);
+        assert_eq!(row(&snapshot, "KDEN").issue, None);
+        assert_eq!(row(&snapshot, "KAPA").issue.as_deref(), Some(bogus));
+        // the airport pages keep every problem
+        assert_eq!(snapshot.airports["KCOS"].issue.as_deref(), Some(NO_RULE));
+        assert_eq!(snapshot.airports["KDEN"].issue.as_deref(), Some(NO_RULE));
+        assert_eq!(
+            snapshot.airports["KAPA"].issue,
+            Some(format!("{bogus}; {NO_RULE}"))
+        );
+
+        // the data the overview polls
+        let overview = response_json(request(&state, &session, "/ids/data").await).await;
+        let polled = |icao: &str| {
+            overview["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["icao"] == icao)
+                .unwrap()["issue"]
+                .clone()
+        };
+        assert!(polled("KCOS").is_null());
+        assert!(polled("KDEN").is_null());
+        assert_eq!(polled("KAPA"), bogus);
+
+        // the overview: the dash, and an empty, hidden line under it
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(!html.contains(NO_RULE));
+        let tr = |icao: &str| {
+            let start = html.find(&format!("<tr data-key=\"{icao}\"")).unwrap();
+            &html[start..start + html[start..].find("</tr>").unwrap()]
+        };
+        for icao in ["KCOS", "KDEN"] {
+            assert!(
+                tr(icao).contains(
+                    "<div data-field=\"issue\" class=\"small text-warning\" hidden></div>"
+                ),
+                "{icao}"
+            );
+        }
+        assert!(tr("KCOS").contains("<span data-field=\"flow_name\">—</span>"));
+        // the page escapes the quotes
+        assert!(
+            tr("KAPA")
+                .contains("<div data-field=\"issue\" class=\"small text-warning\">ATIS preset ")
+        );
+
+        // the airport's own page and its data still say it
+        let page = body_text(request(&state, &session, "/ids/KCOS").await).await;
+        assert!(page.contains(&format!(
+            "<div id=\"ids-issue\" class=\"alert alert-warning\">{NO_RULE}</div>"
+        )));
+        let detail = response_json(request(&state, &session, "/ids/KCOS/data").await).await;
+        assert_eq!(detail["detail"]["issue"], NO_RULE);
     }
 
     #[tokio::test]
