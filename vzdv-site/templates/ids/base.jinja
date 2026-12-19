@@ -143,26 +143,76 @@
 </section>
 {% endmacro %}
 
+{# KDEN's departure and arrival gates, grouped by runway: the rows of /ids/KDEN's corridor and
+   gate tables. static/ids_page.js fills the same fields; the macros render one runway or gate
+   each, without spaces between them, as the script adds them. #}
+{% macro kden_corridor(row) -%}
+<span class="ids-kden-item" data-key="{{ row.corridor or '' }}" title="{{ row.direction or '' }}"><span data-field="first">{{ row.gates[0] if row.gates else row.corridor or '' }}</span> <span data-field="rest" class="text-muted">{{ row.gates[1:]|join(' ') if row.gates else ('no gates assigned' if row.corridor else '') }}</span></span>
+{%- endmacro %}
+
+{% macro kden_gate(row) -%}
+<span class="ids-kden-item" data-key="{{ row.key or '' }}" title="{{ ('STARs: ' ~ row.stars|join(' ')) if row.stars else '' }}"><span data-field="gate">{{ row.gate or '' }}</span></span>
+{%- endmacro %}
+
+{% macro kden_dep_runway(group) -%}
+<div class="ids-kden-runway" data-key="{{ group.rwy or '' }}"><span data-field="rwy" class="ids-kden-label ids-kden-dep">{{ group.rwy or '' }}</span><span data-field="items">
+{%- for row in group.rows or [] %}{{ kden_corridor(row) }}{% endfor -%}
+</span></div>
+{%- endmacro %}
+
+{% macro kden_arr_runway(group) -%}
+<span class="ids-kden-arr-runway" data-key="{{ group.rwy or '' }}"><span data-field="rwy" class="fw-semibold">{{ group.rwy or '' }}</span> <span data-field="items">
+{%- for row in group.rows or [] %}{{ kden_gate(row) }}{% endfor -%}
+</span></span>
+{%- endmacro %}
+
+{% macro gate_panel(gates) %}
+{%- set no_flow = not gates.dep_name and not gates.arr_name %}
+<section id="ids-kden" class="border rounded px-2 py-1" aria-labelledby="ids-kden-title">
+  <div class="ids-kden-title">
+    <h5 id="ids-kden-title" class="fw-semibold mb-0"><a href="/ids/{{ gates.icao }}" class="link-body-emphasis">{{ gates.icao }} gates</a></h5>
+    <span><span class="ids-kden-dep">DEP</span> <span id="ids-kden-dep-name">{{ gates.dep_name or "—" }}</span></span>
+    <span><span class="ids-kden-arr">ARR</span> <span id="ids-kden-arr-name">{{ gates.arr_name or "—" }}</span></span>
+  </div>
+  <p id="ids-kden-none" class="text-muted mb-0"{% if not no_flow %} hidden{% endif %}>No {{ gates.icao }} flow.</p>
+  <div id="ids-kden-body" class="ids-kden-body"{% if no_flow %} hidden{% endif %}>
+    <div id="ids-kden-dep-table" class="ids-kden-list"{% if not gates.dep %} hidden{% endif %}>
+      <div id="ids-kden-dep-rows">
+        {%- for group in gates.dep %}{{ kden_dep_runway(group) }}{% endfor -%}
+      </div>
+    </div>
+    <p id="ids-kden-dep-empty" class="text-muted mb-0"{% if gates.dep %} hidden{% endif %}>No departure runway data.</p>
+    <div id="ids-kden-arr-table" class="ids-kden-runway"{% if not gates.arr %} hidden{% endif %}>
+      <span class="ids-kden-label ids-kden-arr">ARR</span>
+      <span><span id="ids-kden-arr-rows">
+        {%- for group in gates.arr %}{{ kden_arr_runway(group) }}{% endfor -%}
+      </span><span id="ids-kden-arr-variant" class="text-muted" title="The half of {{ gates.arr_name or '' }} for this weather, whose gates these are"{% if not gates.arr_variant %} hidden{% endif %}>{% if gates.arr_variant %}half: {{ gates.arr_variant }}{% endif %}</span></span>
+    </div>
+    <p id="ids-kden-arr-empty" class="text-muted mb-0"{% if gates.arr %} hidden{% endif %}>No arrival gates for this flow.</p>
+  </div>
+  <template id="ids-kden-dep-template">{{ kden_dep_runway({}) }}</template>
+  <template id="ids-kden-dep-item-template">{{ kden_corridor({}) }}</template>
+  <template id="ids-kden-arr-template">{{ kden_arr_runway({}) }}</template>
+  <template id="ids-kden-arr-item-template">{{ kden_gate({}) }}</template>
+</section>
+{% endmacro %}
+
 {% block body %}
 
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
-  {% if ntml %}
-  <div class="ids-ntml-head">
-    <div class="ids-ntml-head-title">
+  <div class="ids-head{% if ntml %} ids-head-ntml{% endif %}{% if kden_gates %} ids-head-gates{% endif %}">
+    <div class="ids-head-title">
       <h2 class="mb-1">vZDV IDS</h2>
       {{ ids.status(updated_at, updated_z, warning) }}
     </div>
-    <div class="ids-ntml-head-clock text-end">
+    <div class="ids-head-clock text-end">
       {{ ids.clock() }}
     </div>
-    {{ ntml_panel(ntml) }}
+    {% if ntml %}{{ ntml_panel(ntml) }}{% endif %}
+    {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
     {{ filters(presets, presets_json) }}
   </div>
   {{ ids.warning_alert(warning) }}
-  {% else %}
-  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
-  {{ filters(presets, presets_json) }}
-  {% endif %}
   <div class="table-responsive">
     <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
       <thead id="ids-airports-head">
