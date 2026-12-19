@@ -48,6 +48,13 @@ pub(crate) struct FeedEntry {
     pub callsign: Lenient<String>,
     #[serde(default)]
     pub flight_plan: Lenient<FeedFlightPlan>,
+    /// A pilot's: when it connected.
+    #[serde(default)]
+    pub logon_time: Lenient<String>,
+    /// A prefile's: when it was filed or last changed. (A pilot's is when its
+    /// position was last updated, which the IDS doesn't read.)
+    #[serde(default)]
+    pub last_updated: Lenient<String>,
 }
 
 /// The departure and arrival, which list airports (an alternate never does),
@@ -78,6 +85,12 @@ pub(crate) struct FlightPlan {
     /// As filed, in capitals.
     pub arrival: String,
     pub prefile: bool,
+    /// When it was filed, as near as the feed tells. The feed has no filing
+    /// time for a flight plan, so a prefile's `last_updated` (when it was
+    /// filed or last changed) and a connected pilot's `logon_time`. `None`
+    /// when that is missing or unreadable.
+    #[serde(default)]
+    pub filed: Option<DateTime<Utc>>,
     /// The config airport it departs, by code.
     pub departs: Option<String>,
     /// The config airport it arrives at, by code.
@@ -284,6 +297,16 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
             if departs.is_none() && arrives.is_none() {
                 return None;
             }
+            let filed = if prefile {
+                &entry.last_updated
+            } else {
+                &entry.logon_time
+            };
+            let filed = filed
+                .0
+                .as_deref()
+                .and_then(|time| DateTime::parse_from_rfc3339(time.trim()).ok())
+                .map(|time| time.to_utc());
             Some(FlightPlan {
                 key: String::new(),
                 callsign: text(&entry.callsign),
@@ -294,13 +317,22 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
                     .join(" "),
                 arrival,
                 prefile,
+                filed,
                 departs,
                 arrives,
             })
         })
         .collect();
-    // by callsign; under the same one, a pilot's before a prefile
-    plans.sort_by(|a, b| a.callsign.as_str().cmp(b.callsign.as_str()));
+    // in the order they were filed, ties by callsign, and those without a time
+    // last, by callsign; under the same callsign and time, a pilot's before a
+    // prefile (the sort is stable)
+    plans.sort_by(|a, b| {
+        (a.filed.is_none(), a.filed, a.callsign.as_str()).cmp(&(
+            b.filed.is_none(),
+            b.filed,
+            b.callsign.as_str(),
+        ))
+    });
     let mut keys = HashSet::new();
     for plan in &mut plans {
         let callsign = if plan.callsign.is_empty() {
@@ -684,8 +716,87 @@ pub(crate) mod tests {
         })
     }
 
+    /// Flight plans to KDEN with times out of callsign order: when the feed
+    /// says each was filed, and some without one.
+    fn filed_feed() -> serde_json::Value {
+        let entry = |callsign: &str, times: serde_json::Value| {
+            let mut entry = json!({
+                "cid": 1, "callsign": callsign,
+                "flight_plan": { "departure": "KORD", "arrival": "KDEN", "route": "DCT" }
+            });
+            for (field, time) in times.as_object().unwrap() {
+                entry[field] = time.clone();
+            }
+            entry
+        };
+        json!({
+            "pilots": [
+                // a pilot's last_updated is its last position, not when it filed
+                entry("AAL1", json!({ "logon_time": "2026-12-19T03:10:05.1Z", "last_updated": "2026-12-19T00:00:00Z" })),
+                // no fraction of a second: earlier than .1, not later
+                entry("UAL9", json!({ "logon_time": "2026-12-19T03:10:05Z", "last_updated": "2026-12-19T04:00:00Z" })),
+                // the same time as AAL1, written with more digits: by callsign
+                entry("DAL2", json!({ "logon_time": "2026-12-19T03:10:05.1000000Z" })),
+                entry("SKW4", json!({ "logon_time": "not a time" })),
+                entry("FFT5", json!({})),
+            ],
+            "prefiles": [
+                entry("N123", json!({ "last_updated": "2026-12-19T01:00:00.1234567Z" })),
+                // a prefile has no logon time; were one there, it wouldn't count
+                entry("JBU6", json!({ "logon_time": "2026-12-19T00:00:00Z" })),
+            ]
+        })
+    }
+
+    /// In the order they were filed, as near as the feed tells: a prefile by
+    /// its `last_updated`, a connected pilot by its `logon_time` (the feed has
+    /// no filing time for a flight plan); ties by callsign, and those without
+    /// a time last, by callsign.
     #[test]
-    fn flight_plans_are_listed_by_callsign_with_departure_route_and_destination() {
+    fn flight_plans_are_listed_in_the_order_they_were_filed() {
+        let read = read(filed_feed(), time(0));
+        let keys: Vec<&str> = read.flight_plans.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["N123", "UAL9", "AAL1", "DAL2", "FFT5", "JBU6", "SKW4"]
+        );
+        let filed = |key: &str| {
+            read.flight_plans
+                .iter()
+                .find(|p| p.key == key)
+                .unwrap()
+                .filed
+        };
+        let at = |stamp: &str| Some(DateTime::parse_from_rfc3339(stamp).unwrap().to_utc());
+        assert_eq!(filed("N123"), at("2026-12-19T01:00:00.1234567Z"));
+        assert_eq!(filed("UAL9"), at("2026-12-19T03:10:05Z"));
+        assert_eq!(filed("AAL1"), at("2026-12-19T03:10:05.1Z"));
+        assert_eq!(filed("DAL2"), filed("AAL1"));
+        for key in ["FFT5", "JBU6", "SKW4"] {
+            assert_eq!(filed(key), None, "{key}");
+        }
+        // the same order on the airport's page
+        let mut state = TrafficState::default();
+        state.update(&read, TimeDelta::minutes(30));
+        let den: Vec<String> = state
+            .plans_at("DEN")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(den, keys);
+        // a read cached before this change has no times, and still reads
+        let mut cached = serde_json::to_value(&read).unwrap();
+        for plan in cached["flight_plans"].as_array_mut().unwrap() {
+            plan.as_object_mut().unwrap().remove("filed");
+        }
+        let cached: FeedRead = serde_json::from_value(cached).unwrap();
+        assert!(cached.flight_plans.iter().all(|p| p.filed.is_none()));
+    }
+
+    /// Without filing times (none in this feed), by callsign.
+    #[test]
+    fn flight_plans_are_listed_with_callsign_departure_route_and_destination() {
         let read = read(named_feed(), time(0));
         let plan = |key: &str,
                     callsign: &str,
@@ -699,6 +810,7 @@ pub(crate) mod tests {
             route: route.to_string(),
             arrival: arrival.to_string(),
             prefile,
+            filed: None,
             departs: departs.map(str::to_string),
             arrives: arrives.map(str::to_string),
         };
@@ -767,7 +879,7 @@ pub(crate) mod tests {
     /// departures and arrivals, no more and no fewer.
     #[test]
     fn the_lists_hold_what_the_counts_count() {
-        for feed in [sample_feed(), named_feed()] {
+        for feed in [sample_feed(), named_feed(), filed_feed()] {
             let read = read(feed, time(0));
             let mut state = TrafficState::default();
             state.update(&read, TimeDelta::minutes(30));
@@ -780,13 +892,19 @@ pub(crate) mod tests {
                 let arriving = plans.iter().filter(|p| p.arrives).count() as u32;
                 assert_eq!(Some(departing), counts.departures, "{code}");
                 assert_eq!(Some(arriving), counts.arrivals, "{code}");
-                // each once, by callsign
+                // each once, in the order of the overview's list
                 let keys: Vec<&str> = plans.iter().map(|p| p.key.as_str()).collect();
                 assert!(keys.iter().all_unique(), "{code}");
-                assert!(
-                    plans.is_sorted_by(|a, b| a.callsign <= b.callsign),
-                    "{code}"
-                );
+                let order: Vec<usize> = keys
+                    .iter()
+                    .map(|key| {
+                        read.flight_plans
+                            .iter()
+                            .position(|p| p.key == *key)
+                            .unwrap()
+                    })
+                    .collect();
+                assert!(order.is_sorted(), "{code}");
             }
             // the overview's list holds each flight plan once
             let keys: HashSet<&str> = read.flight_plans.iter().map(|p| p.key.as_str()).collect();

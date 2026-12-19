@@ -57,7 +57,7 @@
 <p id="ids-plans-unknown" class="text-muted small mb-0"{% if known %} hidden{% endif %}>Unknown: the VATSIM data feed can't be read right now.</p>
 {% endmacro %}
 
-{# An airport's page: every flight plan its counts count, by callsign. #}
+{# An airport's page: every flight plan its counts count, in the order they were filed. #}
 {% macro section(detail) %}
 {%- set known = detail.plans is defined and detail.plans is not none %}
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title">

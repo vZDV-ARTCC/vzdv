@@ -1501,7 +1501,7 @@ const PLANS = [
 const shownPlans = (page) => page.querySelector("#ids-plans-rows").children
   .filter((row) => !row.hidden).map((row) => row.dataset.key);
 
-test("the overview's flight plans follow the table's filters, each once, by callsign", () => {
+test("the overview's flight plans follow the table's filters, each once, in the data's order", () => {
   const page = plansPage();
   // every airport listed, switch off (it is on by default)
   setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
@@ -1543,7 +1543,7 @@ test("the overview's flight plans follow the table's filters, each once, by call
   assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
 });
 
-test("the list of flight plans stays open through a poll and updates in place", async () => {
+test("the list of flight plans stays open through a poll, keeps its rows, and puts new ones in their filing place", async () => {
   const page = plansPage();
   setUpFilters(page, storage());
   applySnapshot(page, snapshot(list(), { plans: PLANS }));
@@ -1551,9 +1551,13 @@ test("the list of flight plans stays open through a poll and updates in place", 
   details.open = true;
   const body = page.querySelector("#ids-plans-rows");
   const [aal, , ual] = body.children;
-  // SWA2 has gone, DAL9 is new; UAL3's route changed
+  // the data comes in the order the plans were filed, not by callsign: N999 was
+  // filed before the others, DAL9 after them; SWA2 has gone; UAL3's route changed
   const next = snapshot(list(), {
-    plans: [PLANS[0], listed("DAL9", "KATL", "KDEN", ["KDEN"]), listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO J10")],
+    plans: [
+      listed("N999", "KDEN", "KASE", ["KDEN"]), PLANS[0],
+      listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO J10"), listed("DAL9", "KATL", "KDEN", ["KDEN"]),
+    ],
   });
   const env = environment(async () => response(next));
   const poller = startPolling(page, env);
@@ -1561,11 +1565,12 @@ test("the list of flight plans stays open through a poll and updates in place", 
   await settle();
   poller.stop();
   assert.equal(details.open, true);
-  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "DAL9", "UAL3"]);
-  assert.equal(body.children[0], aal);
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["N999", "AAL1", "UAL3", "DAL9"]);
+  // the rows that stayed are the same elements, in the same order
+  assert.equal(body.children[1], aal);
   assert.equal(body.children[2], ual);
   assert.equal(field(ual, "route").textContent, "PSO J10");
-  assert.equal(page.querySelector("#ids-plans-count").textContent, "3");
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "4");
 
   // the feed can't be read: unknown, not none
   applySnapshot(page, snapshot(list(), { plans: null }));
@@ -1582,32 +1587,38 @@ test("the list of flight plans stays open through a poll and updates in place", 
   assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], airports: "KDEN" }] })), /Invalid IDS row/);
 });
 
-test("an airport's page lists its flight plans by callsign, with the side, none, or unknown", () => {
+test("an airport's page lists its flight plans in the data's order, with the side, none, or unknown", () => {
   const page = fixture("airport");
   addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   const body = page.querySelector("#ids-plans-rows");
   const hidden = (id) => page.querySelector(`#ids-plans-${id}`).hidden;
   const sides = (row) => [field(row, "side_dep").hidden, field(row, "side_arr").hidden];
+  // in the order they were filed (the server's order), not by callsign
   const plans = [
+    planAt("UAL3", "KORD", "KDEN", false, true),
     planAt("AAL1", "KDEN", "KCOS", true, false),
     // there and back: both sides
     planAt("N123", "KDEN", "KDEN", true, true, ""),
-    planAt("UAL3", "KORD", "KDEN", false, true),
   ];
   applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
-  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "N123", "UAL3"]);
-  assert.deepEqual(body.children.map(sides), [[false, true], [false, false], [true, false]]);
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[1], name).textContent), ["N123", "KDEN", "—", "KDEN"]);
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "AAL1", "N123"]);
+  assert.deepEqual(body.children.map(sides), [[true, false], [false, true], [false, false]]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "—", "KDEN"]);
   assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [false, true, true]);
 
-  // a poll: rows keep their place in callsign order and update in place
-  const aal = body.children[0];
+  // a poll: BAW8, filed before the others, lands first and ZZZ7, filed after them, last;
+  // N123 has gone; UAL3 and AAL1 keep their rows and their order and update in place
+  const [ual, aal] = body.children;
   applySnapshot(page, detailSnapshot({
-    ...counts(1, 2), plans: [planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN"), planAt("BAW8", "EGLL", "KDEN", false, true), plans[2]],
+    ...counts(1, 3), plans: [
+      planAt("BAW8", "EGLL", "KDEN", false, true), plans[0],
+      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
+    ],
   }));
-  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "BAW8", "UAL3"]);
-  assert.equal(body.children[0], aal);
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["BAW8", "UAL3", "AAL1", "ZZZ7"]);
+  assert.equal(body.children[1], ual);
+  assert.equal(body.children[2], aal);
   assert.equal(field(aal, "route").textContent, "TOMSN");
 
   // none: said plainly, no empty table

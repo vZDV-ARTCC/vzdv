@@ -3241,18 +3241,25 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn flight_plan_lists_on_the_pages_and_in_their_data() {
         let state = state().await;
-        let plan = |callsign: &str, departure: &str, arrival: &str, route: &str| {
-            json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
+        // when each was filed, as the feed tells it: a pilot's logon time, a prefile's last update
+        let plan = |callsign: &str,
+                    departure: &str,
+                    arrival: &str,
+                    route: &str,
+                    (field, time): (&str, &str)| {
+            let mut plan = json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
                 "departure": departure, "arrival": arrival, "route": route, "aircraft_short": "B738"
-            } })
+            } });
+            plan[field] = json!(time);
+            plan
         };
         let feed = json!({
             "pilots": [
-                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>"),
-                plan("AAL1", "KDEN", "KCOS", "DCT"),
-                plan("SKW3", "KAPA", "KDEN", ""),
+                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", ("logon_time", "2026-12-19T01:00:00Z")),
+                plan("AAL1", "KDEN", "KCOS", "DCT", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
+                plan("SKW3", "KAPA", "KDEN", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
             ],
-            "prefiles": [plan("N123", "KGXY", "KGXY", "")],
+            "prefiles": [plan("N123", "KGXY", "KGXY", "", ("last_updated", "2026-12-19T00:30:00Z"))],
         });
         set_feed(&state, &feed_read(&state, feed, Utc::now()));
         let snapshot = get_snapshot(&state).await.unwrap();
@@ -3265,14 +3272,14 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         };
         let side = |key: &str, departs, arrives| (key.to_string(), departs, arrives);
-        // by callsign, each with its side; the same flight plans as the counts
+        // in the order they were filed, not by callsign, each with its side; the same flight plans as the counts
         let den = &snapshot.airports["KDEN"];
         assert_eq!(
             sides(&den.plans),
             [
-                side("AAL1", true, false),
+                side("UAL2", true, false),
                 side("SKW3", false, true),
-                side("UAL2", true, false)
+                side("AAL1", true, false)
             ]
         );
         assert_eq!(
@@ -3303,10 +3310,10 @@ pub(crate) mod tests {
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "airports": ["KDEN", "KCOS"] },
                 { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "airports": ["KGXY"] },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "airports": ["KAPA", "KDEN"] },
                 { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "airports": ["KDEN"] },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "airports": ["KAPA", "KDEN"] },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "airports": ["KDEN", "KCOS"] },
             ])
         );
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
@@ -3338,7 +3345,7 @@ pub(crate) mod tests {
         assert!(section.contains(
             "<table id=\"ids-plans-table\" class=\"table table-sm small mb-0 ids-plans-table\">"
         ));
-        let positions: Vec<usize> = ["AAL1", "SKW3", "UAL2"]
+        let positions: Vec<usize> = ["UAL2", "SKW3", "AAL1"]
             .iter()
             .map(|key| at(section, &format!("<tr data-key=\"{key}\">")))
             .collect();

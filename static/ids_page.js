@@ -310,7 +310,7 @@
       (shape.counts || []).every((key) => nullableCount(value[key]));
   }
 
-  // The table of an airport's flight plans, by callsign, on its page.
+  // The table of an airport's flight plans on its page, in the data's order (as filed).
   function airportPlans(key) {
     return { name: "plans", rows: (data) => data[key].plans ?? [], key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
   }
@@ -325,7 +325,7 @@
       { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
       { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
-      // every flight plan once, by callsign; the table's filters choose which are shown
+      // every flight plan once, in the data's order (as filed); the table's filters choose which are shown
       { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
     ],
     airport: [
