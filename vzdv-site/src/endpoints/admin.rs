@@ -1755,7 +1755,10 @@ const RESOURCE_UPLOAD_LIMIT: usize = 50 * 1024 * 1024;
 /// out longer is refused with 413 when reading passes the limit. It also sets axum's
 /// own limit, which is 2 MB unless changed, to `limit`.
 fn body_limit(limit: usize) -> (DefaultBodyLimit, RequestBodyLimitLayer) {
-    (DefaultBodyLimit::max(limit), RequestBodyLimitLayer::new(limit))
+    (
+        DefaultBodyLimit::max(limit),
+        RequestBodyLimitLayer::new(limit),
+    )
 }
 
 /// Middleware that refuses users outside the routes' permissions group before a route
@@ -1892,11 +1895,27 @@ mod tests {
         ("POST", "/admin/emails/update", PermissionsGroup::Admin),
         ("POST", "/admin/emails/send", PermissionsGroup::Admin),
         ("GET", "/admin/logs", PermissionsGroup::Admin),
-        ("GET", "/admin/visitor_applications", PermissionsGroup::Admin),
-        ("GET", "/admin/visitor_applications/1", PermissionsGroup::Admin),
+        (
+            "GET",
+            "/admin/visitor_applications",
+            PermissionsGroup::Admin,
+        ),
+        (
+            "GET",
+            "/admin/visitor_applications/1",
+            PermissionsGroup::Admin,
+        ),
         ("GET", "/admin/activity_report", PermissionsGroup::Admin),
-        ("GET", "/admin/activity_report/generate", PermissionsGroup::Admin),
-        ("GET", "/admin/activity_report/delete", PermissionsGroup::Admin),
+        (
+            "GET",
+            "/admin/activity_report/generate",
+            PermissionsGroup::Admin,
+        ),
+        (
+            "GET",
+            "/admin/activity_report/delete",
+            PermissionsGroup::Admin,
+        ),
         (
             "POST",
             "/admin/activity_report/roster_remove",
@@ -1905,14 +1924,30 @@ mod tests {
         ("GET", "/admin/audit_log", PermissionsGroup::Admin),
         ("GET", "/admin/resources", PermissionsGroup::NamedPosition),
         ("POST", "/admin/resources", PermissionsGroup::NamedPosition),
-        ("POST", "/admin/resources/edit", PermissionsGroup::NamedPosition),
-        ("DELETE", "/admin/resources/1", PermissionsGroup::NamedPosition),
+        (
+            "POST",
+            "/admin/resources/edit",
+            PermissionsGroup::NamedPosition,
+        ),
+        (
+            "DELETE",
+            "/admin/resources/1",
+            PermissionsGroup::NamedPosition,
+        ),
         ("GET", "/admin/off_roster_list", PermissionsGroup::SomeStaff),
         ("GET", "/admin/solo_cert_list", PermissionsGroup::SomeStaff),
-        ("GET", "/admin/resource_initials", PermissionsGroup::SomeStaff),
+        (
+            "GET",
+            "/admin/resource_initials",
+            PermissionsGroup::SomeStaff,
+        ),
         ("GET", "/admin/no_show_list", PermissionsGroup::SomeStaff),
         ("POST", "/admin/no_show_list", PermissionsGroup::SomeStaff),
-        ("DELETE", "/admin/no_show_list/1", PermissionsGroup::SomeStaff),
+        (
+            "DELETE",
+            "/admin/no_show_list/1",
+            PermissionsGroup::SomeStaff,
+        ),
     ];
 
     /// The two routes with the larger limit.
@@ -2137,7 +2172,11 @@ mod tests {
                     assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} as {user:?}");
                 } else {
                     assert_eq!(status, StatusCode::SEE_OTHER, "{method} {path} as {user:?}");
-                    assert_eq!(location.as_deref(), Some("/"), "{method} {path} as {user:?}");
+                    assert_eq!(
+                        location.as_deref(),
+                        Some("/"),
+                        "{method} {path} as {user:?}"
+                    );
                 }
                 assert!(!read, "{method} {path} as {user:?} read the body");
             }
@@ -2156,9 +2195,7 @@ mod tests {
                 ADMIN_BODY_LIMIT
             };
             for user in [As::Anonymous, AIR_TRAFFIC_MANAGER] {
-                let (status, _, read) = app
-                    .send_watched(method, path, user, limit + 1, true)
-                    .await;
+                let (status, _, read) = app.send_watched(method, path, user, limit + 1, true).await;
                 assert_eq!(
                     status,
                     StatusCode::PAYLOAD_TOO_LARGE,
@@ -2277,7 +2314,11 @@ mod tests {
 
         let new_version: Vec<u8> = file.iter().rev().copied().collect();
         let (body, content_type) = multipart(
-            &[("id", &id.to_string()), ("name", "SOP"), ("category", "SOPs")],
+            &[
+                ("id", &id.to_string()),
+                ("name", "SOP"),
+                ("category", "SOPs"),
+            ],
             &new_version,
         );
         let response = app
