@@ -1501,20 +1501,18 @@ function columnsPage({ user = "1234567" } = {}) {
   table.appendChild(page.querySelector("#ids-airports-rows"));
   const row = element({}, [
     element({}, [
-      element({ "data-field": "airport-link" }), element({ "data-field": "charts" }), element({ "data-field": "column-cue" }),
+      element({ "data-field": "airport-link" }), element({ "data-field": "charts" }),
       ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": `fp_${key}` })])),
     ]),
     ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": key })])),
     ...Object.entries(ROW_CELLS).map(([key, fields]) => element({ "data-column": key }, fields.map((name) => element({ "data-field": name })))),
   ]);
-  field(row, "column-cue").hidden = true;
   page.querySelector("#ids-airports-template").content = templateContent(row);
   page.appendChild(element({ id: "ids-columns", "data-user": user }, [
-    element({ id: "ids-columns-button" }, [element({ id: "ids-columns-warning" }), element({ id: "ids-columns-count" })]),
+    element({ id: "ids-columns-button" }, [element({ id: "ids-columns-count" })]),
     element({ id: "ids-columns-list" }),
     element({ id: "ids-columns-show-all" }),
   ]));
-  page.querySelector("#ids-columns-warning").hidden = true;
   page.querySelector("#ids-columns-show-all").disabled = true;
   return page;
 }
@@ -1530,10 +1528,6 @@ const toggle = (page, key, checked) => {
   const box = page.querySelector(`#ids-column-${key}`);
   box.checked = checked;
   bubble(box, "change");
-};
-const pick = (control, changes) => {
-  Object.assign(control, changes);
-  bubble(control, "change");
 };
 const menu = (page) => page.querySelector("#ids-columns-list").querySelectorAll("[data-column-toggle]")
   .map((box) => [box.getAttribute("data-column-toggle"), box.checked, box.disabled]);
@@ -1691,52 +1685,4 @@ test("Show all shows every column again and clears the saved choice", () => {
   assert.deepEqual(menu(page).map(([, checked]) => checked), COLUMN_LABELS.map(() => true));
   assert.equal(page.querySelector("#ids-columns-count").textContent, "");
   assert.equal(page.querySelector("#ids-columns-show-all").disabled, true);
-});
-
-test("a hidden column with a suggestion or an issue is flagged beside the airport and on the Columns button", () => {
-  const page = columnsPage();
-  setUpFilters(page, storage());
-  setUpColumns(page, storage());
-  const problems = { KDEN: { suggestion: "D NORTH / A NORTH" }, KCOS: { issue: "METAR has no wind" } };
-  applySnapshot(page, snapshot(list(problems)));
-  const cue = (icao) => field(airportRow(page, icao), "column-cue");
-  const cued = () => ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"].filter((icao) => !cue(icao).hidden);
-  const warning = page.querySelector("#ids-columns-warning");
-  const button = page.querySelector("#ids-columns-button");
-  // shown: nothing to flag
-  assert.deepEqual(cued(), []);
-  assert.equal(warning.hidden, true);
-
-  toggle(page, "flow", false);
-  assert.deepEqual(cued(), ["KDEN", "KCOS"]);
-  assert.equal(cue("KDEN").getAttribute("title"), "Flow (hidden): Suggested: D NORTH / A NORTH. Click to show.");
-  assert.equal(cue("KCOS").getAttribute("aria-label"), "Flow (hidden): METAR has no wind. Show the column.");
-  assert.equal(warning.hidden, false);
-  assert.equal(button.getAttribute("title"), "Flow is hidden and has a suggested flow or an issue for KDEN, KCOS");
-
-  // another hidden column without a problem adds nothing
-  toggle(page, "flow", true);
-  toggle(page, "wind", false);
-  assert.deepEqual(cued(), []);
-  assert.equal(warning.hidden, true);
-  assert.equal(button.getAttribute("title"), "Show or hide the table's columns");
-  toggle(page, "flow", false);
-
-  // a refresh that clears KDEN's suggestion clears its cue
-  applySnapshot(page, snapshot(list({ KCOS: problems.KCOS })));
-  assert.deepEqual(cued(), ["KCOS"]);
-  assert.equal(button.getAttribute("title"), "Flow is hidden and has a suggested flow or an issue for KCOS");
-
-  // an airport the filter leaves out doesn't count on the button
-  pick(controls(page).set, { value: "D01" });
-  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KBKF", "KGXY"]);
-  assert.equal(warning.hidden, true);
-  pick(controls(page).set, { value: "all" });
-  assert.equal(warning.hidden, false);
-
-  // the cue shows the column it warns about, and keeps the rest hidden
-  bubble(cue("KCOS"), "click");
-  assert.deepEqual(hiddenColumns(page), ["wind"]);
-  assert.deepEqual(cued(), []);
-  assert.equal(warning.hidden, true);
 });

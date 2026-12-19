@@ -562,17 +562,6 @@
   // each controller.
   const COLUMNS_STORAGE_KEY = "vzdv.ids.columns";
 
-  // What a hidden column would keep from the controller: a row with one of these gets
-  // a cue beside its airport, and the Columns button a warning.
-  const shownText = (element) => (element && !element.hidden ? element.textContent.trim() : "");
-  const COLUMN_PROBLEMS = {
-    // the flow the weather suggests when the ATIS's differs, and the row's issue
-    flow: {
-      what: "a suggested flow or an issue",
-      find: (row) => [shownText(field(row, "suggestion")), shownText(field(row, "issue"))].filter(Boolean),
-    },
-  };
-
   // The columns, as the headings list them.
   function tableColumns(page) {
     const head = page.querySelector("#ids-airports-head");
@@ -588,11 +577,10 @@
     return new Set((table?.dataset.hiddenColumns ?? "").split(" ").filter(Boolean));
   }
 
-  // Hide the chosen columns, then say where a hidden one has a problem.
+  // Hide the chosen columns, and show the choice in the Columns menu.
   function applyColumns(page) {
     const table = page.querySelector("#ids-airports-table");
-    const body = page.querySelector("#ids-airports-rows");
-    if (!table || !body) return;
+    if (!table) return;
     const hidden = hiddenColumns(page);
     const template = page.querySelector("#ids-airports-template");
     for (const root of [table, template?.content]) {
@@ -600,40 +588,8 @@
         setHidden(element, hidden.has(element.getAttribute("data-column")));
       }
     }
-    const labels = new Map(tableColumns(page).map((column) => [column.key, column.label]));
-    const listed = new Map();
-    for (const row of body.children) {
-      const problems = Object.entries(COLUMN_PROBLEMS)
-        .filter(([key]) => hidden.has(key))
-        .map(([key, problem]) => ({ key, notes: problem.find(row) }))
-        .filter((problem) => problem.notes.length);
-      const cue = field(row, "column-cue");
-      if (cue) {
-        const text = problems.map((problem) => `${labels.get(problem.key)} (hidden): ${problem.notes.join("; ")}`).join(" · ");
-        setHidden(cue, !text);
-        setAttribute(cue, "title", text && `${text}. Click to show.`);
-        setAttribute(cue, "aria-label", text && `${text}. Show the column.`);
-        setAttribute(cue, "data-columns", problems.map((problem) => problem.key).join(" "));
-      }
-      // rows the filter leaves out don't count
-      if (row.hidden) continue;
-      for (const problem of problems) {
-        if (!listed.has(problem.key)) listed.set(problem.key, []);
-        listed.get(problem.key).push(row.dataset.key);
-      }
-    }
     const count = page.querySelector("#ids-columns-count");
     if (count) setText(count, hidden.size ? ` · ${hidden.size} hidden` : "");
-    const warning = page.querySelector("#ids-columns-warning");
-    if (warning) setHidden(warning, listed.size === 0);
-    const button = page.querySelector("#ids-columns-button");
-    if (button) {
-      const notes = Array.from(listed, ([key, airports]) => {
-        const shown = airports.length > 6 ? `${airports.slice(0, 5).join(", ")} and ${airports.length - 5} more` : airports.join(", ");
-        return `${labels.get(key)} is hidden and has ${COLUMN_PROBLEMS[key].what} for ${shown}`;
-      });
-      setAttribute(button, "title", notes.length ? notes.join(". ") : "Show or hide the table's columns");
-    }
     for (const box of page.querySelectorAll("[data-column-toggle]")) {
       const checked = !hidden.has(box.getAttribute("data-column-toggle"));
       if (box.checked !== checked) box.checked = checked;
@@ -701,25 +657,14 @@
     };
     page.addEventListener("change", (event) => {
       const box = event.target.closest?.("[data-column-toggle]");
-      if (box) {
-        const hidden = hiddenColumns(page);
-        if (box.checked) hidden.delete(box.getAttribute("data-column-toggle"));
-        else hidden.add(box.getAttribute("data-column-toggle"));
-        choose(hidden);
-      } else {
-        // the filter changed which rows are listed
-        applyColumns(page);
-      }
+      if (!box) return;
+      const hidden = hiddenColumns(page);
+      if (box.checked) hidden.delete(box.getAttribute("data-column-toggle"));
+      else hidden.add(box.getAttribute("data-column-toggle"));
+      choose(hidden);
     });
     page.addEventListener("click", (event) => {
-      if (event.target.closest?.("#ids-columns-show-all")) return choose(new Set());
-      // a row's cue shows the hidden columns it warns about
-      const cue = event.target.closest?.('[data-field="column-cue"]');
-      if (cue) {
-        const hidden = hiddenColumns(page);
-        for (const column of (cue.getAttribute("data-columns") ?? "").split(" ")) hidden.delete(column);
-        choose(hidden);
-      }
+      if (event.target.closest?.("#ids-columns-show-all")) choose(new Set());
     });
     applyColumns(page);
   }

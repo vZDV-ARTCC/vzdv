@@ -2179,14 +2179,12 @@ pub(crate) mod tests {
             &[
                 "ids-columns",
                 "ids-columns-button",
-                "ids-columns-warning",
                 "ids-columns-count",
                 "ids-columns-menu",
                 "ids-columns-list",
                 "ids-columns-show-all",
             ],
         );
-        has(&overview, "data-field", &["column-cue"]);
         let columns = [
             "departures",
             "arrivals",

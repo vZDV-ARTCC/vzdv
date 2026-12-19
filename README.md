@@ -80,7 +80,7 @@ The IDS lists an airport without an IDS procedure while a flight plan or prefile
 
 The IDS table shows, for every airport it lists, how many of those flight plans and prefiles depart from it and arrive at it, and the total of the two (as three columns on wide screens, and as three figures beside or under the airport on narrower ones); each airport's IDS page shows the same counts. While the feed can't be read they show as unknown ("?"), not 0. The table is sorted by the total, highest first, then by identifier; a column heading sorts by that column and a second click reverses it, until the page is reloaded.
 
-The Columns menu beside the IDS filters hides and shows any column of the table but the airport's. The choice is kept in that browser, apart for each controller signed in there (it isn't an account setting), and "Show all" clears it. While a hidden column has a problem in a listed row (in Flow: a suggested flow that differs from the ATIS's, or an issue), a warning icon beside that airport and on the Columns button says so; the airport's icon shows the column again.
+The Columns menu beside the IDS filters hides and shows any column of the table but the airport's. The choice is kept in that browser, apart for each controller signed in there (it isn't an account setting), and "Show all" clears it.
 
 ## Deploying
 

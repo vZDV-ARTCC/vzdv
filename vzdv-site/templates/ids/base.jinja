@@ -47,8 +47,6 @@
   <td class="text-nowrap ids-cell-wide">
     <strong class="ids-airport-name"><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
-    {#- shown by static/ids_page.js when a column the controller hid has a problem in this row #}
-    <button type="button" class="btn btn-link py-0 px-1 link-warning" data-field="column-cue" hidden><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i></button>
     {{ count_line(row) }}
   </td>
   {{ count_cell(row, "departures") }}
@@ -95,7 +93,7 @@
     {#- the choice is kept in this browser, apart for each controller #}
     <div id="ids-columns" class="dropdown" data-user="{{ user_info.cid if user_info else '' }}">
       <button type="button" id="ids-columns-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Show or hide the table's columns">
-        <i id="ids-columns-warning" class="bi bi-exclamation-triangle-fill text-warning" aria-hidden="true" hidden></i> Columns<span id="ids-columns-count"></span>
+        Columns<span id="ids-columns-count"></span>
       </button>
       <div id="ids-columns-menu" class="dropdown-menu px-3 py-2">
         <div id="ids-columns-list"></div>
