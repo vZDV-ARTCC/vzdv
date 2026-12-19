@@ -2268,6 +2268,45 @@ pub(crate) mod tests {
         }
     }
 
+    /// On /ids the Charts lookup comes before Weather; the airport and estimate pages keep Weather first.
+    #[tokio::test]
+    async fn tools_put_charts_first_on_the_overview_only() {
+        let state = state().await;
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let render = |name: &str, ctx: minijinja::Value| {
+            state
+                .templates
+                .get_template(name)
+                .unwrap()
+                .render(ctx)
+                .unwrap()
+        };
+        let charts_first = |html: &str| {
+            html.find("id=\"ids-charts-form\"").unwrap()
+                < html.find("id=\"ids-weather-form\"").unwrap()
+        };
+        let overview = render(
+            "ids/base.jinja",
+            context! { rows => snapshot.rows.clone(), updated_at => "" },
+        );
+        assert!(charts_first(&overview));
+        let with_panel = render(
+            "ids/base.jinja",
+            context! { rows => snapshot.rows.clone(), updated_at => "", ntml => ntml_panel_json() },
+        );
+        assert!(charts_first(&with_panel));
+        let airport = render(
+            "ids/airport.jinja",
+            context! { detail => snapshot.airports["KDEN"].clone(), updated_at => "" },
+        );
+        assert!(!charts_first(&airport));
+        let estimate = render(
+            "ids/estimate.jinja",
+            context! { detail => snapshot.estimates["KLIC"].clone(), updated_at => "" },
+        );
+        assert!(!charts_first(&estimate));
+    }
+
     /// KDEN's arrival-gate table has a row for each gate of the arrival flow in use and
     /// each runway its STARs land on, with those STARs. Every KDEN flow has gates; for
     /// a flow without any, the table would be hidden with its heading, while the
