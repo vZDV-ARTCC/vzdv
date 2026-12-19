@@ -3242,13 +3242,18 @@ pub(crate) mod tests {
         assert!(html.contains("Runway heading <span id=\"ids-est-heading\">285° true</span>, <span id=\"ids-est-source\">from OurAirports</span>"));
         assert!(html.contains("280@15G22 · 30.01"));
         assert!(html.contains("KGXY 121853Z 28015G22KT"));
-        // one button runs the chart lookup for it, which isn't run on load
-        assert!(html.contains("<div data-key=\"KGXY\">\n        <button type=\"button\" class=\"btn btn-outline-secondary\" data-action=\"charts\">"));
+        // one "Load Charts" button runs the chart lookup for it, which isn't run on load,
+        // without a heading or a description beside it
+        assert!(html.contains("<div data-key=\"KGXY\">\n        <button type=\"button\" class=\"btn btn-primary\" data-action=\"charts\"><i class=\"bi bi-file-earmark-text me-1\" aria-hidden=\"true\"></i>Load Charts</button>\n      </div>"));
+        assert_eq!(html.matches("data-action=\"charts\"").count(), 1);
+        assert!(!html.contains("<h4>Charts</h4>"));
+        assert!(!html.contains("in the chart lookup"));
         assert!(html.contains("name=\"icao\" value=\"KGXY\""));
         assert!(!html.contains("hx-trigger=\"submit, load\""));
-        // the procedure pages still load their charts
+        // the procedure pages still load their charts, and have no such button
         let html = body_text(request(&state, &session, "/ids/KAPA").await).await;
         assert!(html.contains("hx-trigger=\"submit, load\""));
+        assert!(!html.contains("Load Charts"));
 
         let data: serde_json::Value = serde_json::from_str(
             &body_text(request(&state, &session, "/ids/KGXY/data").await).await,
