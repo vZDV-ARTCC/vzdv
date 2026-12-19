@@ -2831,6 +2831,132 @@ pub(crate) mod tests {
         }
     }
 
+    /// Log lines captured by [`capture_logs`], as "[LEVEL target] message".
+    static LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    struct Capture;
+
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            LINES.lock().unwrap().push(format!(
+                "[{} {}] {}",
+                record.level(),
+                record.target(),
+                record.args()
+            ));
+        }
+
+        fn flush(&self) {}
+    }
+
+    static CAPTURE: Capture = Capture;
+
+    /// Send log lines, debug and up, to [`LINES`]; safe to call from every test.
+    fn capture_logs() {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
+            log::set_max_level(log::LevelFilter::Debug);
+        });
+    }
+
+    /// The captured log lines that mention `needle`.
+    fn logged(needle: &str) -> Vec<String> {
+        LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(needle))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn facility_for_log_keeps_only_a_short_plain_form() {
+        // a facility like the configured ones is kept whole
+        let config: ConfigIDS = serde_json::from_str(include_str!("../../../ids.json")).unwrap();
+        for key in config.0.keys() {
+            assert_eq!(facility_for_log(key), format!("{key:?}"));
+        }
+        assert_eq!(facility_for_log("kbkf_2-x"), r#""kbkf_2-x""#);
+        assert_eq!(facility_for_log(""), r#""""#);
+        // anything but ASCII letters, digits, '_' and '-' is replaced
+        assert_eq!(facility_for_log("<b>K\n</b>"), r#""?b?K???b?""#);
+        assert_eq!(facility_for_log("KÄPA \"x\""), r#""K?PA??x?""#);
+        // at most 16 characters, with the length sent in bytes when cut
+        assert_eq!(
+            facility_for_log(&"A".repeat(16)),
+            format!("{:?}", "A".repeat(16))
+        );
+        assert_eq!(
+            facility_for_log("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            r#""ABCDEFGHIJKLMNOP" (cut from 26 bytes)"#
+        );
+        assert_eq!(
+            facility_for_log(&"é".repeat(17)),
+            format!("{:?} (cut from 34 bytes)", "?".repeat(16))
+        );
+    }
+
+    /// Markup and line breaks in an unconfigured facility don't reach the log
+    /// in any token mode, and the logs page shows log lines as escaped text.
+    #[tokio::test]
+    async fn unconfigured_facility_is_logged_sanitized_and_logs_page_escapes() {
+        static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        capture_logs();
+        let mut lines = Vec::new();
+        for (marker, mode, status) in [
+            ("Q58M0", VatisJwtMode::Off, StatusCode::UNPROCESSABLE_ENTITY),
+            ("Q58M1", VatisJwtMode::Log, StatusCode::UNPROCESSABLE_ENTITY),
+            ("Q58M2", VatisJwtMode::Enforce, StatusCode::UNAUTHORIZED),
+        ] {
+            let state = state_with(mode).await;
+            let facility = format!("<b>{marker}</b>\n[ERROR] x");
+            assert_eq!(
+                post_vatis(&state, json!({ "facility": facility }), false).await,
+                status,
+                "{mode:?}"
+            );
+            assert!(stored_atis(&state).await.is_empty());
+            let marked = logged(marker);
+            assert!(!marked.is_empty(), "{mode:?}: nothing logged");
+            for line in &marked {
+                assert!(
+                    !line.contains(['<', '>', '\n']),
+                    "{mode:?}: markup or a line break logged: {line:?}"
+                );
+            }
+            lines.extend(marked);
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "vzdv-site-logs-test-{}-{}",
+            std::process::id(),
+            DIRS.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        lines.push("<b>x</b>".to_string());
+        std::fs::write(dir.join("vzdv_site.log"), lines.join("\n")).unwrap();
+        let state = state().await;
+        let admin = Some(UserInfo {
+            is_admin: true,
+            ..user(true, true)
+        });
+        let page = crate::endpoints::admin::render_logs_page(&state, &admin, &dir, 200);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let page = page.unwrap();
+        // minijinja's escape filter also escapes '/'
+        assert!(page.contains("&lt;b&gt;x&lt;&#x2f;b&gt;"), "{page}");
+        assert!(!page.contains("<b>"), "{page}");
+        for marker in ["Q58M0", "Q58M1", "Q58M2"] {
+            assert!(page.contains(marker), "{marker} not shown");
+        }
+    }
+
     #[tokio::test]
     async fn offline_atis_is_ignored_after_grace_period() {
         let state = state().await;
