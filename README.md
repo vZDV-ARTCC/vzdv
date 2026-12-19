@@ -82,6 +82,8 @@ The IDS table shows, for every airport it lists, how many of those flight plans 
 
 The flight plans behind those counts are listed too: at the bottom of each airport's IDS page (callsign, whether it departs or arrives there, departure, route and destination), and under the IDS table in "Show all flight plans", closed until opened, with the flight plans of the airports the table shows after its filters, each once. Both are sorted by callsign, come from the same read of the feed as the counts, and are unknown while it can't be read. They show public VATSIM data only: nothing about the pilot beyond the callsign.
 
+The Columns menu beside the IDS filters hides and shows any column of the table but the airport's. The choice is kept in that browser, apart for each controller signed in there (it isn't an account setting), and "Show all" clears it.
+
 ## Deploying
 
 This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.
