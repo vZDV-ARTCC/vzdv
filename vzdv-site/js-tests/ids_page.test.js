@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
-  setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY,
+  setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -1883,9 +1883,10 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 // airport's page.
 const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
 
-// A flight plan in the overview's list, with the airports it departs and arrives at.
+// A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
 function listed(callsign, departure, arrival, airports, route = "DCT") {
-  return { key: callsign, callsign, departure, route, arrival, airports };
+  const at = (icao) => (airports.includes(icao) ? icao : null);
+  return { key: callsign, callsign, departure, route, arrival, dep_airport: at(departure), arr_airport: at(arrival) };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
@@ -1895,7 +1896,10 @@ function planAt(callsign, departure, arrival, departs, arrives, route = "DCT") {
 
 // The overview with its filters and the closed list of flight plans under the table.
 function plansPage() {
-  const page = filterPage();
+  return addPlans(filterPage());
+}
+
+function addPlans(page) {
   const details = new Element({ id: "ids-plans" });
   details.dataset = { known: "true" };
   details.open = false;
@@ -1926,7 +1930,7 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.equal(count(), "3");
   const [aal] = page.querySelector("#ids-plans-rows").children;
   assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "DCT", "KCOS"]);
-  assert.equal(aal.dataset.airports, "KDEN KCOS");
+  assert.deepEqual([aal.dataset.dep, aal.dataset.arr], ["KDEN", "KCOS"]);
   // an empty route is a dash
   const swa = page.querySelector("#ids-plans-rows").children[1];
   assert.equal(field(swa, "route").textContent, "—");
@@ -1998,7 +2002,7 @@ test("the list of flight plans stays open through a poll, keeps its rows, and pu
   assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
   // a malformed flight plan is refused
-  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], airports: "KDEN" }] })), /Invalid IDS row/);
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], dep_airport: 5 }] })), /Invalid IDS row/);
 });
 
 test("an airport's page lists its flight plans in the data's order, with the side, none, or unknown", () => {
@@ -2051,6 +2055,176 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   const row = estimate.querySelector("#ids-plans-rows").children[0];
   assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "DCT", "KCYS"]);
   assert.deepEqual(sides(row), [false, true]);
+});
+
+// The Departure and Arrival switches (vzdv-work#50), added to a page with a list of flight plans.
+function addSides(page) {
+  if (!page.querySelector("#ids-plans")) {
+    const section = new Element({ id: "ids-plans" });
+    section.dataset = { known: "true" };
+    page.appendChild(section);
+  }
+  for (const id of ["ids-plans-dep", "ids-plans-arr"]) page.appendChild(new Control({ id }));
+  page.appendChild(new Element({ id: "ids-plans-none" }));
+  page.querySelector("#ids-plans-none").hidden = true;
+  return page;
+}
+
+const sides = (page) => ({ dep: page.querySelector("#ids-plans-dep"), arr: page.querySelector("#ids-plans-arr") });
+const planMessages = (page) => ["table", "empty", "none", "unknown"]
+  .filter((id) => !page.querySelector(`#ids-plans-${id}`).hidden);
+const SIDE_PLANS = [
+  listed("AAL1", "KDEN", "KCOS", ["KDEN", "KCOS"]),
+  listed("SWA2", "KLAX", "KGXY", ["KGXY"]),
+  // there and back
+  listed("N123", "KGXY", "KGXY", ["KGXY"]),
+  listed("UAL3", "KCOS", "KORD", ["KCOS"]),
+];
+
+test("the overview lists departures by default; Arrival adds arrivals, a plan there and back by either, and both off says so (vzdv-work#50)", () => {
+  const page = addSides(plansPage());
+  // every airport listed, so only the switches choose
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  const browser = storage();
+  setUpPlanSides(page, browser);
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  const { dep, arr } = sides(page);
+  const count = () => page.querySelector("#ids-plans-count").textContent;
+  assert.deepEqual([dep.checked, arr.checked], [true, false]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  assert.equal(count(), "3");
+  // both on: every plan
+  arr.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123", "UAL3"]);
+  assert.equal(count(), "4");
+  // arrivals only: the one there and back still, by its arrival
+  dep.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+  assert.equal(count(), "3");
+  // both off: none, and a message naming the switches, not "no flight plans"
+  arr.change({ checked: false });
+  assert.deepEqual(shownPlans(page), []);
+  assert.equal(count(), "0");
+  assert.deepEqual(planMessages(page), ["none"]);
+  assert.equal(page.querySelector("#ids-plans-none").textContent, "Departure and Arrival are both off: turn one on to list flight plans.");
+  // kept in this browser after each change, under a key with nothing about the controller in it
+  assert.equal(SIDES_STORAGE_KEY, "vzdv.ids.planSides");
+  assert.deepEqual(JSON.parse(browser.map.get(SIDES_STORAGE_KEY)), { dep: false, arr: false });
+  // the rows stay in the data's order whatever is shown
+  assert.deepEqual(page.querySelector("#ids-plans-rows").children.map((row) => row.dataset.key), ["AAL1", "SWA2", "N123", "UAL3"]);
+});
+
+test("the switches combine with the table's filters: a plan is listed by its side at an airport the table shows", () => {
+  const page = addSides(plansPage());
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage());
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  const { traffic, set } = controls(page);
+  const { dep, arr } = sides(page);
+  // COS: UAL3 departs it; AAL1 only arrives there, so Arrival adds it
+  set.change({ value: "COS" });
+  assert.deepEqual(shownPlans(page), ["UAL3"]);
+  arr.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1", "UAL3"]);
+  // D01 with the flight-plan switch: DEN and GXY
+  set.change({ value: "D01" });
+  traffic.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+  dep.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["SWA2", "N123"]);
+  // departures only, and the airports shown have only an arrival: the switches' message
+  dep.change({ checked: true });
+  arr.change({ checked: false });
+  applySnapshot(page, snapshot(list(), { plans: [SIDE_PLANS[1]] }));
+  assert.deepEqual(shownPlans(page), []);
+  assert.deepEqual(planMessages(page), ["none"]);
+  assert.equal(page.querySelector("#ids-plans-none").textContent, "No departing flight plans. Turn on Arrival to see arriving ones.");
+  // no flight plan at all for the airports shown: "no flight plans", as before
+  applySnapshot(page, snapshot(list(), { plans: [] }));
+  assert.deepEqual(planMessages(page), ["empty"]);
+  // the feed can't be read: unknown, whatever the switches
+  applySnapshot(page, snapshot(list(), { plans: null }));
+  assert.deepEqual(planMessages(page), ["unknown"]);
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "?");
+});
+
+test("the saved choice is restored on load and holds through a poll; an unreadable one, or none, gives the default", async () => {
+  // arrivals only, saved earlier in this browser
+  const page = addSides(plansPage());
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: false, arr: true }) }));
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.deepEqual([sides(page).dep.checked, sides(page).arr.checked], [false, true]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+  const body = page.querySelector("#ids-plans-rows");
+  const [aal] = body.children;
+  // a poll brings a departure filed earlier and an arrival filed later: only the arrival is shown
+  const next = snapshot(list(), {
+    plans: [listed("DAL9", "KDEN", "KATL", ["KDEN"]), ...SIDE_PLANS, listed("SKW7", "KPHX", "KDEN", ["KDEN"])],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["DAL9", "AAL1", "SWA2", "N123", "UAL3", "SKW7"]);
+  assert.equal(body.children[1], aal);
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123", "SKW7"]);
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "4");
+
+  for (const browser of [storage({ [SIDES_STORAGE_KEY]: "not JSON" }), storage({ [SIDES_STORAGE_KEY]: '{"dep":"yes"}' }), storage(), null]) {
+    const fresh = addSides(plansPage());
+    setUpFilters(fresh, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+    setUpPlanSides(fresh, browser);
+    applySnapshot(fresh, snapshot(list(), { plans: SIDE_PLANS }));
+    assert.deepEqual([sides(fresh).dep.checked, sides(fresh).arr.checked], [true, false]);
+    assert.deepEqual(shownPlans(fresh), ["AAL1", "N123", "UAL3"]);
+    // a change still applies, even where it can't be kept
+    sides(fresh).arr.change({ checked: true });
+    assert.equal(shownPlans(fresh).length, 4);
+  }
+});
+
+test("an airport's page lists its departures by default, and the switches choose its sides there too", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  addSides(page);
+  setUpPlanSides(page, storage());
+  const plans = [
+    planAt("UAL3", "KORD", "KDEN", false, true),
+    planAt("AAL1", "KDEN", "KCOS", true, false),
+    // there and back: listed by either switch
+    planAt("N123", "KDEN", "KDEN", true, true, ""),
+  ];
+  applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
+  const rows = () => page.querySelector("#ids-plans-rows").children.filter((row) => !row.hidden).map((row) => row.dataset.key);
+  const { dep, arr } = sides(page);
+  assert.deepEqual(rows(), ["AAL1", "N123"]);
+  assert.deepEqual(planMessages(page), ["table"]);
+  arr.change({ checked: true });
+  assert.deepEqual(rows(), ["UAL3", "AAL1", "N123"]);
+  dep.change({ checked: false });
+  assert.deepEqual(rows(), ["UAL3", "N123"]);
+  // a poll with Departure off: a new departure stays hidden, a new arrival is shown
+  applySnapshot(page, detailSnapshot({
+    ...counts(3, 3), plans: [...plans, planAt("DAL9", "KDEN", "KATL", true, false), planAt("SKW7", "KPHX", "KDEN", false, true)],
+  }));
+  assert.deepEqual(rows(), ["UAL3", "N123", "SKW7"]);
+  // arrivals only and only departures here: the switches' message
+  applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [plans[1]] }));
+  assert.deepEqual(planMessages(page), ["none"]);
+  assert.equal(page.querySelector("#ids-plans-none").textContent, "No arriving flight plans. Turn on Departure to see departing ones.");
+  // both off
+  arr.change({ checked: false });
+  assert.deepEqual(planMessages(page), ["none"]);
+  // none at all: the airport's own message, as before
+  arr.change({ checked: true });
+  applySnapshot(page, detailSnapshot({ ...counts(0, 0), plans: [] }));
+  assert.deepEqual(planMessages(page), ["empty"]);
+  // the feed can't be read: unknown
+  applySnapshot(page, detailSnapshot({ ...UNKNOWN, plans: null }));
+  assert.deepEqual(planMessages(page), ["unknown"]);
 });
 
 // The Columns menu (#47): base.jinja's headings, each cell's column, and the menu.
@@ -2494,4 +2668,23 @@ test("airports always listed sit at the top in that list's order, under every so
   }
   // the module's list is as it was
   assert.deepEqual(ALWAYS_LISTED, ["KDEN"]);
+});
+
+test("the Columns menu and the Departure and Arrival switches leave each other alone (vzdv-work#50)", () => {
+  const page = addSides(addPlans(columnsPage()));
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage());
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  setUpColumns(page, storage());
+  toggle(page, "wind", false);
+  toggle(page, "raw_metar", false);
+  assert.deepEqual(hiddenColumns(page), ["raw_metar", "wind"]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  sides(page).arr.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123", "UAL3"]);
+  assert.deepEqual(hiddenColumns(page), ["raw_metar", "wind"]);
+  sides(page).dep.change({ checked: false });
+  toggle(page, "wind", true);
+  assert.deepEqual(hiddenColumns(page), ["raw_metar"]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
 });

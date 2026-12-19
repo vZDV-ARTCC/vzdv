@@ -111,8 +111,9 @@ pub(crate) struct AirportPlan {
 }
 
 /// A flight plan in the overview's list, with the IDS identifiers of the
-/// airports it departs and arrives at: the page lists it while the table
-/// lists one of them.
+/// airports it departs and arrives at (`None` where that isn't an IDS
+/// airport): the page lists it while the table lists one of them on a side
+/// the Departure and Arrival switches choose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ListedPlan {
     pub key: String,
@@ -120,24 +121,20 @@ pub(crate) struct ListedPlan {
     pub departure: String,
     pub route: String,
     pub arrival: String,
-    pub airports: Vec<String>,
+    pub dep_airport: Option<String>,
+    pub arr_airport: Option<String>,
 }
 
 impl ListedPlan {
     pub fn of(plan: &FlightPlan) -> Self {
-        let mut airports: Vec<String> = [&plan.departs, &plan.arrives]
-            .into_iter()
-            .flatten()
-            .map(|code| ids_ident(code))
-            .collect();
-        airports.dedup();
         Self {
             key: plan.key.clone(),
             callsign: plan.callsign.clone(),
             departure: plan.departure.clone(),
             route: plan.route.clone(),
             arrival: plan.arrival.clone(),
-            airports,
+            dep_airport: plan.departs.as_deref().map(ids_ident),
+            arr_airport: plan.arrives.as_deref().map(ids_ident),
         }
     }
 }
@@ -854,13 +851,17 @@ pub(crate) mod tests {
         );
         // the overview's list: the IDS identifiers, and nothing about the pilot beyond the callsign
         let listed: Vec<ListedPlan> = read.flight_plans.iter().map(ListedPlan::of).collect();
-        assert_eq!(listed[0].airports, ["KCOS", "1V6"]);
-        assert_eq!(listed[1].airports, ["KGXY"]);
+        let sides = |plan: &ListedPlan| (plan.dep_airport.clone(), plan.arr_airport.clone());
+        let ident = |ident: &str| Some(ident.to_string());
+        assert_eq!(sides(&listed[0]), (ident("KCOS"), ident("1V6")));
+        // there and back: the same airport on both sides
+        assert_eq!(sides(&listed[1]), (ident("KGXY"), ident("KGXY")));
         assert_eq!(
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
-                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "airports": ["KDEN"]
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD",
+                "dep_airport": "KDEN", "arr_airport": null
             })
         );
         let mut state = TrafficState::default();
