@@ -5,8 +5,11 @@ build:
   cargo +nightly clippy
   cargo t
 
+test-js:
+  node --test vzdv-site/js-tests/ids_page.test.js vzdv-site/js-tests/ids_tools.test.js
+
 build-release:
-  cargo b --release --all-features
+  cargo b --release --features vzdv-site/bundled
 
 deploy-static:
   rsync -avz ./static zdv-droplet-1:/home/zdv/vzdv/

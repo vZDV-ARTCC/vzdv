@@ -1,0 +1,1122 @@
+(() => {
+  const POLL_INTERVAL = 30000;
+  const REQUEST_TIMEOUT = 15000;
+
+  const SOURCE_BADGES = {
+    atis: { text: "ATIS", className: "badge text-bg-success ms-1", title: "From the online ATIS" },
+    matched: { text: "MATCH", className: "badge text-bg-info ms-1", title: "" },
+    weather: { text: "EST", className: "badge text-bg-secondary ms-1", title: "Estimated from the current wind and SOP rules" },
+  };
+
+  const CONDITION_BADGES = {
+    VFR: "badge rounded-pill text-bg-success",
+    MVFR: "badge rounded-pill text-bg-info",
+    IFR: "badge rounded-pill text-bg-danger",
+    LIFR: "badge rounded-pill",
+  };
+
+  function setText(element, value) {
+    const text = String(value ?? "");
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  function setHidden(element, hidden) {
+    if (element.hidden !== hidden) element.hidden = hidden;
+  }
+
+  function setClass(element, className) {
+    if (element.className !== className) element.className = className;
+  }
+
+  function setAttribute(element, name, value) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
+
+  function field(row, name) {
+    return row.querySelector(`[data-field="${name}"]`);
+  }
+
+  // Show text in an element, hiding it when there's nothing to show.
+  function setOptionalText(element, text) {
+    setText(element, text || "");
+    setHidden(element, !text);
+  }
+
+  function zulu(timestamp) {
+    const date = new Date(timestamp);
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}Z`;
+  }
+
+  function updateSourceBadge(element, source, matchIcao) {
+    const known = Object.hasOwn(SOURCE_BADGES, source);
+    const badge = known ? SOURCE_BADGES[source] : null;
+    setText(element, known ? badge.text : "");
+    setClass(element, known ? badge.className : "badge ms-1");
+    setAttribute(element, "title", !known ? "" : source === "matched" ? `Matched to ${matchIcao}'s flow` : badge.title);
+    setHidden(element, !known);
+  }
+
+  function updateConditions(element, conditions) {
+    const known = Object.hasOwn(CONDITION_BADGES, conditions);
+    setText(element, known ? conditions : "—");
+    setClass(element, known ? CONDITION_BADGES[conditions] : "text-muted");
+    const background = conditions === "LIFR" ? "purple" : "";
+    if (element.style.backgroundColor !== background) element.style.backgroundColor = background;
+  }
+
+  // Render a METAR, highlighting its below-VFR ceilings and visibilities.
+  function updateMetar(element, parts, placeholder) {
+    const text = parts.map((part) => part.text).join("");
+    if (!text) return setText(element, placeholder);
+    if (element.textContent === text) return;
+    const document = element.ownerDocument;
+    element.replaceChildren(...parts.map((part) => {
+      if (!Object.hasOwn(CONDITION_BADGES, part.conditions)) return document.createTextNode(part.text);
+      const span = document.createElement("span");
+      span.className = `metar-${part.conditions.toLowerCase()}`;
+      span.title = part.conditions;
+      span.textContent = part.text;
+      return span;
+    }));
+  }
+
+  // A flight plan count, "?" while the VATSIM data feed can't be read.
+  function updateCount(element, value) {
+    const unknown = value === null;
+    setText(element, unknown ? "?" : value);
+    setClass(element, value ? "" : "text-muted");
+    setAttribute(element, "title", unknown ? "Unknown: the VATSIM data feed can't be read" : "");
+  }
+
+  function updateOverviewRow(row, data) {
+    // for the list's filter
+    row.dataset.traffic = String(data.has_traffic);
+    row.dataset.towered = String(data.towered);
+    const link = field(row, "airport-link");
+    setText(link, data.icao);
+    setAttribute(link, "href", `/ids/${encodeURIComponent(data.icao)}`);
+    const charts = field(row, "charts");
+    setAttribute(charts, "title", `Show ${data.icao} charts`);
+    setAttribute(charts, "aria-label", `Show ${data.icao} charts`);
+
+    for (const key of ["dep_rwys", "arr_rwys", "wind", "altimeter"]) {
+      const element = field(row, key);
+      setText(element, data[key] || "—");
+      setClass(element, data[key] ? "" : "text-muted");
+    }
+    const metar = field(row, "raw_metar");
+    updateMetar(metar, data.metar_parts, "—");
+    setClass(metar, data.metar_parts.length ? "font-monospace small" : "text-muted");
+    // the table only marks runways from an online ATIS
+    updateSourceBadge(field(row, "dep_source"), data.dep_source === "atis" ? "atis" : null, null);
+    updateSourceBadge(field(row, "arr_source"), data.arr_source === "atis" ? "atis" : null, null);
+    setText(field(row, "atis_info"), data.atis_info);
+    // three columns on wide screens, and one line under the airport on narrower ones
+    for (const key of ["departures", "arrivals", "total"]) {
+      updateCount(field(row, key), data[key]);
+      updateCount(field(row, `fp_${key}`), data[key]);
+    }
+
+    setHidden(field(row, "split"), !data.is_split);
+    setText(field(row, "dep_name"), data.is_split ? `DEP: ${data.dep_name || "—"}` : "");
+    setText(field(row, "arr_name"), data.is_split ? `ARR: ${data.arr_name || "—"}` : "");
+    setHidden(field(row, "flow_name"), data.is_split);
+    // airports without a procedure say their runways are estimated from the wind
+    setText(field(row, "flow_name"), data.is_split ? "" : data.estimate_note || data.dep_name || "—");
+    setClass(field(row, "flow_name"), data.estimate_note ? "text-muted fst-italic" : "");
+    setOptionalText(field(row, "suggestion"), data.suggestion && `Suggested: ${data.suggestion}`);
+    setOptionalText(field(row, "issue"), data.issue);
+
+    updateConditions(field(row, "conditions"), data.conditions);
+  }
+
+  // The NTML panel's rows.
+  function updateNtmlLeg(row, data) {
+    setAttribute(row, "title", data.raw);
+    const status = field(row, "status");
+    setText(status, data.status_label);
+    setClass(status, data.status === "upcoming" ? "text-muted" : "fw-semibold");
+    for (const key of ["destination", "fixes", "restriction", "window", "pair"]) setText(field(row, key), data[key]);
+  }
+
+  function updateNtmlConfig(row, data) {
+    setAttribute(row, "title", data.raw);
+    for (const key of ["airport", "text", "time"]) setText(field(row, key), data[key]);
+    setHidden(field(row, "stale"), !data.stale);
+  }
+
+  function updateNtmlNote(row, data) {
+    setAttribute(row, "title", data.raw);
+    setText(field(row, "time"), data.time);
+    setText(field(row, "text"), data.text);
+  }
+
+  function updateGates(element, gates) {
+    setText(element, gates.length ? gates.join(" ") : "No gates assigned");
+    setClass(element, gates.length ? "" : "text-muted");
+  }
+
+  function updateDepartureRow(row, data) {
+    setText(field(row, "direction"), data.direction);
+    setText(field(row, "rwy"), data.rwy);
+    updateGates(field(row, "gates"), data.gates);
+  }
+
+  function updateArrivalRow(row, data) {
+    setText(field(row, "gate"), data.gate);
+    setText(field(row, "rwy"), data.rwy);
+    setText(field(row, "stars"), data.stars.join(" "));
+  }
+
+  // The half of a converging arrival flow whose gates the arrival table shows; split airports only.
+  function updateArrVariant(page, variant) {
+    const element = page.querySelector("#ids-arr-variant");
+    if (element) setOptionalText(element, variant && `Half for this weather: ${variant}`);
+  }
+
+  // KDEN on the overview: the line with its flows, or that it has none, over the gate tables
+  // (the "dep" and "arr" sections, as on /ids/KDEN). Hidden while KDEN has no procedure.
+  function updateGatePanel(page, gates) {
+    const panel = page.querySelector("#ids-kden");
+    if (!panel) return;
+    setHidden(panel, !gates);
+    if (!gates) return;
+    const element = (id) => page.querySelector(`#ids-kden-${id}`);
+    setText(element("dep-name"), gates.dep_name || "—");
+    setText(element("arr-name"), gates.arr_name || "—");
+    const noFlow = !gates.dep_name && !gates.arr_name;
+    setHidden(element("none"), !noFlow);
+    setHidden(element("body"), noFlow);
+    updateArrVariant(page, gates.arr_variant);
+  }
+
+  function updateAtisRow(row, data) {
+    setText(field(row, "label"), data.label);
+    setText(field(row, "letter"), data.letter);
+    setText(field(row, "preset"), data.preset);
+    setText(field(row, "received"), `Received ${data.received} (${data.age})`);
+    setOptionalText(field(row, "airport_conditions"), data.airport_conditions);
+    setOptionalText(field(row, "notams"), data.notams);
+    setOptionalText(field(row, "text_atis"), data.text_atis);
+  }
+
+  // A flight plan: callsign, departure, route and destination, "—" where one is empty.
+  function updatePlanRow(row, data) {
+    for (const key of ["callsign", "departure", "route", "arrival"]) setText(field(row, key), data[key] || "—");
+    setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
+  }
+
+  // On an airport's page: whether it departs or arrives there, both for one there and back.
+  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches.
+  function updateAirportPlanRow(row, data) {
+    updatePlanRow(row, data);
+    setHidden(field(row, "side_dep"), !data.departs);
+    setHidden(field(row, "side_arr"), !data.arrives);
+    row.dataset.dep = data.departs ? "true" : "";
+    row.dataset.arr = data.arrives ? "true" : "";
+  }
+
+  // In the overview's list: the IDS identifiers of the airports it departs and arrives at
+  // (empty for one that isn't an IDS airport), for the table's filters and the switches.
+  function updateListedPlanRow(row, data) {
+    updatePlanRow(row, data);
+    row.dataset.dep = data.dep_airport ?? "";
+    row.dataset.arr = data.arr_airport ?? "";
+  }
+
+  function updateDetailSummary(page, detail) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    for (const side of ["dep", "arr"]) {
+      setText(element(`${side}-name`), detail[`${side}_name`] || "—");
+      setText(element(`${side}-rwys`), detail[`${side}_rwys`] || "—");
+      updateSourceBadge(element(`${side}-source`), detail[`${side}_source`], detail.match_icao);
+    }
+    setHidden(element("suggestion"), !detail.suggestion);
+    setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
+    setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
+    updateArrVariant(page, detail.arr_variant);
+    setOptionalText(element("issue"), detail.issue);
+    updateFlightPlans(page, detail);
+    updateWeather(page, detail);
+  }
+
+  // An airport's flight plan counts on its page.
+  function updateFlightPlans(page, detail) {
+    const element = (id) => page.querySelector(`#ids-fp-${id}`);
+    for (const key of ["departures", "arrivals", "total"]) updateCount(element(key), detail[key]);
+    setHidden(element("unknown"), detail.total !== null);
+    showPlansKnown(page, detail.plans);
+  }
+
+  // The list of the flight plans is unknown (null) while the VATSIM data feed can't be read,
+  // like the counts: it says so instead of saying there are none.
+  function showPlansKnown(page, plans) {
+    const list = page.querySelector("#ids-plans");
+    if (list) list.dataset.known = String(Array.isArray(plans));
+    const unknown = page.querySelector("#ids-plans-unknown");
+    if (!unknown) return;
+    setHidden(unknown, Array.isArray(plans));
+    if (!Array.isArray(plans)) setHidden(page.querySelector("#ids-plans-empty"), true);
+    filterPlans(page);
+  }
+
+  function updateWeather(page, detail) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    updateConditions(element("conditions"), detail.conditions);
+    setText(element("weather"), [detail.wind, detail.altimeter].filter(Boolean).join(" · ") || "No METAR");
+    updateMetar(element("metar"), detail.metar_parts, "");
+    setHidden(element("metar"), !detail.metar_parts.length);
+  }
+
+  // The page of an airport without a procedure: the runway the wind favors, and the weather.
+  function updateEstimate(page, estimate) {
+    const element = (id) => page.querySelector(`#ids-${id}`);
+    const runway = estimate.runway;
+    setHidden(element("est"), !runway);
+    setText(element("est-rwy"), runway?.runway);
+    setText(element("est-wind"), runway?.wind);
+    setText(element("est-basis"), runway?.basis);
+    // a light wind has no reason: the line shows the wind alone
+    setHidden(element("est-reason"), !runway?.basis);
+    setHidden(element("est-end"), !runway?.along);
+    setText(element("est-along"), runway?.along);
+    setText(element("est-crosswind"), runway?.crosswind);
+    setText(element("est-heading"), runway?.heading);
+    setText(element("est-source"), runway?.heading_source);
+    setOptionalText(element("est-none"), runway ? "" : estimate.estimate_note);
+    updateFlightPlans(page, estimate);
+    updateWeather(page, estimate);
+  }
+
+  const isString = (value) => typeof value === "string";
+  const nullableString = (value) => value === null || isString(value);
+  const stringArray = (value) => Array.isArray(value) && value.every(isString);
+  const metarParts = (value) => Array.isArray(value) &&
+    value.every((part) => !!part && isString(part.text) && nullableString(part.conditions));
+  const nullableCount = (value) => value === null || (Number.isInteger(value) && value >= 0);
+  const COUNT_FIELDS = ["departures", "arrivals", "total"];
+
+  const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
+    "conditions", "wind", "altimeter", "raw_metar", "issue"];
+  const SHAPES = {
+    airport: {
+      strings: ["icao", "dep_rwys", "arr_rwys", "atis_info"],
+      nullable: [...FLOW_FIELDS, "estimate_note"],
+      booleans: ["is_split", "towered", "has_traffic"],
+      metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
+    },
+    estimate: {
+      strings: ["icao", "name", "location", "estimate_note"],
+      nullable: ["conditions", "wind", "altimeter", "raw_metar"],
+      booleans: ["towered", "has_traffic"],
+      metar: ["metar_parts"],
+      counts: COUNT_FIELDS,
+    },
+    runway: { strings: ["runway", "wind"], nullable: ["basis", "along", "crosswind", "heading", "heading_source"] },
+    detail: {
+      strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"],
+      metar: ["metar_parts"], counts: COUNT_FIELDS,
+    },
+    dep: { strings: ["corridor", "direction", "rwy"], arrays: ["gates"] },
+    arr: { strings: ["key", "gate", "rwy"], arrays: ["stars"] },
+    atis: { strings: ["atis_type", "label", "letter", "preset", "received", "age", "airport_conditions", "notams", "text_atis"] },
+    ntml: { strings: ["last_message", "read_as_notes"] },
+    ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
+    ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
+    ntmlNote: { strings: ["key", "time", "text", "raw"] },
+    gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
+    plan: { strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives"] },
+    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], nullable: ["dep_airport", "arr_airport"] },
+  };
+
+  function matchesShape(value, shape) {
+    return !!value && typeof value === "object" &&
+      (shape.strings || []).every((key) => isString(value[key])) &&
+      (shape.nullable || []).every((key) => nullableString(value[key])) &&
+      (shape.booleans || []).every((key) => typeof value[key] === "boolean") &&
+      (shape.arrays || []).every((key) => stringArray(value[key])) &&
+      (shape.metar || []).every((key) => metarParts(value[key])) &&
+      (shape.counts || []).every((key) => nullableCount(value[key]));
+  }
+
+  // A split airport's corridor and gate tables: the same sections on its page (from `detail`) and,
+  // for KDEN, on the overview (from `kden_gates`; no rows while it's null).
+  const gateSections = (gates) => [
+    { name: "dep", rows: (data) => gates(data).dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
+    // one row per gate and runway; not sortable, so its rows follow the data's order
+    { name: "arr", rows: (data) => gates(data).arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+  ];
+  const NO_GATES = { dep_rows: [], arr_rows: [] };
+
+  // The table of an airport's flight plans on its page, in the data's order (as filed).
+  function airportPlans(key) {
+    return { name: "plans", rows: (data) => data[key].plans ?? [], key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
+  }
+
+  // Keyed, reconciled lists on each page. Elements are found by id:
+  // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
+  // (the list with its heading, hidden while there are no rows).
+  const SECTIONS = {
+    overview: [
+      { name: "airports", rows: (data) => data.rows, key: "icao", shape: SHAPES.airport, update: updateOverviewRow },
+      // the NTML panel, when the feed is on
+      { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
+      { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
+      { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
+      ...gateSections((data) => data.kden_gates ?? NO_GATES),
+      // every flight plan once, in the data's order (as filed); the table's filters choose which are shown
+      { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
+    ],
+    airport: [
+      ...gateSections((data) => data.detail),
+      { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
+      airportPlans("detail"),
+    ],
+    estimate: [airportPlans("estimate")],
+  };
+
+  // Rows are matched by key and updated in place; new rows go last, so a table the
+  // user has sorted keeps its order. With `ordered`, rows are moved to the data's
+  // order when they are out of it.
+  function reconcileRows(body, rows, key, createRow, updateRow, ordered = false) {
+    const existing = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
+    for (const data of rows) {
+      const id = data[key];
+      let row = existing.get(id);
+      if (row) {
+        existing.delete(id);
+        updateRow(row, data);
+      } else {
+        row = createRow();
+        row.dataset.key = id;
+        updateRow(row, data);
+        body.appendChild(row);
+      }
+    }
+    for (const row of existing.values()) row.remove();
+    if (ordered && rows.some((data, index) => body.children[index]?.dataset.key !== data[key])) {
+      const byKey = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
+      for (const data of rows) body.appendChild(byKey.get(data[key]));
+    }
+  }
+
+  function validateSnapshot(data, mode) {
+    if (!data || !isString(data.updated_at) || !Number.isFinite(Date.parse(data.updated_at)) ||
+        !nullableString(data.warning) || !Object.hasOwn(SECTIONS, mode)) {
+      throw new Error("Invalid IDS snapshot");
+    }
+    if (mode === "airport" && !matchesShape(data.detail, SHAPES.detail)) {
+      throw new Error("Invalid IDS detail");
+    }
+    if (mode === "estimate" && !(matchesShape(data.estimate, SHAPES.estimate) &&
+        (data.estimate.runway === null || matchesShape(data.estimate.runway, SHAPES.runway)))) {
+      throw new Error("Invalid IDS estimate");
+    }
+    if (mode === "overview" && data.ntml != null && !matchesShape(data.ntml, SHAPES.ntml)) {
+      throw new Error("Invalid NTML panel");
+    }
+    // null when KDEN has no procedure
+    if (mode === "overview" && data.kden_gates != null && !matchesShape(data.kden_gates, SHAPES.gates)) {
+      throw new Error("Invalid KDEN gates");
+    }
+    for (const section of SECTIONS[mode]) {
+      const rows = section.rows(data);
+      if (!Array.isArray(rows)) throw new Error("Invalid IDS rows");
+      const keys = new Set();
+      for (const row of rows) {
+        if (!matchesShape(row, section.shape) || !row[section.key] || keys.has(row[section.key])) {
+          throw new Error("Invalid IDS row");
+        }
+        keys.add(row[section.key]);
+      }
+    }
+  }
+
+  function applySnapshot(page, data) {
+    const mode = page.dataset.mode;
+    validateSnapshot(data, mode);
+    for (const section of SECTIONS[mode]) {
+      const body = page.querySelector(`#ids-${section.name}-rows`);
+      if (!body) continue;
+      const rows = section.rows(data);
+      const template = page.querySelector(`#ids-${section.name}-template`);
+      reconcileRows(body, rows, section.key,
+        () => template.content.firstElementChild.cloneNode(true), section.update, section.ordered);
+      const table = page.querySelector(`#ids-${section.name}-table`);
+      if (table) setHidden(table, rows.length === 0);
+      const empty = page.querySelector(`#ids-${section.name}-empty`);
+      if (empty) setHidden(empty, rows.length !== 0);
+      const wrapper = page.querySelector(`#ids-${section.name}-section`);
+      if (wrapper) setHidden(wrapper, rows.length === 0);
+    }
+    if (mode === "airport") updateDetailSummary(page, data.detail);
+    if (mode === "estimate") updateEstimate(page, data.estimate);
+    if (mode === "overview") {
+      const plans = page.querySelector("#ids-plans");
+      if (plans) plans.dataset.known = String(Array.isArray(data.plans));
+      sortAirports(page);
+      applyFilters(page);
+      applyColumns(page);
+      updateGatePanel(page, data.kden_gates);
+      if (data.ntml) {
+        const last = page.querySelector("#ids-ntml-last");
+        if (last) setText(last, data.ntml.last_message);
+        const notes = page.querySelector("#ids-ntml-read-as-notes");
+        if (notes) setText(notes, data.ntml.read_as_notes);
+      }
+    }
+    const timestamp = page.querySelector("#ids-updated");
+    setText(timestamp, zulu(data.updated_at));
+    setAttribute(timestamp, "datetime", data.updated_at);
+  }
+
+  // The overview's sort: a column heading sorts the table by it, and a second
+  // click reverses it. It starts as the template says (Total, highest first)
+  // and is kept through every refresh, not across a reload. Empty cells and
+  // unknown counts go last, and ties go by airport code. The airports in
+  // ALWAYS_LISTED are pinned to the top, in its order, whatever the sort.
+  const cellText = (row, name) => {
+    const text = (field(row, name)?.textContent ?? "").trim();
+    return text === "" || text === "—" ? null : text;
+  };
+  const cellCount = (row, name) => {
+    const value = Number.parseInt(field(row, name)?.textContent ?? "", 10);
+    return Number.isNaN(value) ? null : value;
+  };
+  const textColumn = (name) => ({ value: (row) => cellText(row, name) });
+  const countColumn = (name) => ({ numeric: true, value: (row) => cellCount(row, name) });
+  const SORT_COLUMNS = {
+    icao: { value: (row) => row.dataset.key || null },
+    departures: countColumn("departures"),
+    arrivals: countColumn("arrivals"),
+    total: countColumn("total"),
+    dep_rwys: textColumn("dep_rwys"),
+    arr_rwys: textColumn("arr_rwys"),
+    // a split flow's DEP and ARR, or a combined flow's name or estimate note
+    flow: { value: (row) => cellText(row, "split") ?? cellText(row, "flow_name") },
+    atis_info: textColumn("atis_info"),
+    conditions: textColumn("conditions"),
+    wind: textColumn("wind"),
+    altimeter: textColumn("altimeter"),
+    raw_metar: textColumn("raw_metar"),
+  };
+
+  function compareSorted(a, b, numeric, direction) {
+    if (a.value === null || b.value === null) {
+      if (a.value !== b.value) return a.value === null ? 1 : -1;
+    } else {
+      const order = numeric ? a.value - b.value : a.value.localeCompare(b.value, "en", { numeric: true });
+      if (order !== 0) return direction * order;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  }
+
+  // Put the rows in the table's chosen order, the pinned airports first, moving
+  // only the rows from the first one out of place: a pinned row already at the
+  // top is never moved.
+  function sortAirports(page) {
+    const table = page.querySelector("#ids-airports-table");
+    const body = page.querySelector("#ids-airports-rows");
+    if (!body) return;
+    const key = table?.dataset.sortKey;
+    // a table without a sort keeps the order it has, but for the pinned airports
+    const column = Object.hasOwn(SORT_COLUMNS, key) ? SORT_COLUMNS[key] : null;
+    const direction = table?.dataset.sortDir === "asc" ? 1 : -1;
+    const rows = Array.from(body.children);
+    const sorted = !column ? rows : rows
+      .map((row) => ({ row, key: row.dataset.key ?? "", value: column.value(row) }))
+      .sort((a, b) => compareSorted(a, b, column.numeric, direction))
+      .map((entry) => entry.row);
+    const pinned = ALWAYS_LISTED.flatMap((icao) => sorted.filter((row) => row.dataset.key === icao));
+    const order = [...pinned, ...sorted.filter((row) => !pinned.includes(row))];
+    const first = order.findIndex((row, index) => row !== rows[index]);
+    if (first !== -1) {
+      for (const row of order.slice(first)) body.appendChild(row);
+    }
+    if (!column) return;
+    for (const name of Object.keys(SORT_COLUMNS)) {
+      const state = name !== key ? "none" : direction === 1 ? "ascending" : "descending";
+      const heading = page.querySelector(`#ids-sort-${name}`);
+      if (heading) setAttribute(heading, "aria-sort", state);
+      // the counts' buttons under "Airport" on narrower screens
+      const compact = page.querySelector(`#ids-sort-${name}-compact`);
+      if (compact) setAttribute(compact, "data-sorted", state);
+    }
+  }
+
+  // A click on a column heading: sort by it, or reverse the sort it already gives.
+  function chooseSort(page, key) {
+    const table = page.querySelector("#ids-airports-table");
+    if (!table || !Object.hasOwn(SORT_COLUMNS, key)) return;
+    if (table.dataset.sortKey === key) {
+      table.dataset.sortDir = table.dataset.sortDir === "asc" ? "desc" : "asc";
+    } else {
+      table.dataset.sortKey = key;
+      // counts start with the most, text from A
+      table.dataset.sortDir = SORT_COLUMNS[key].numeric ? "desc" : "asc";
+    }
+    sortAirports(page);
+  }
+
+  function setUpSort(page) {
+    const head = page.querySelector("#ids-airports-head");
+    if (!head) return;
+    head.addEventListener("click", (event) => {
+      const button = event.target.closest?.("[data-sort]");
+      if (button) chooseSort(page, button.dataset.sort);
+    });
+    sortAirports(page);
+  }
+
+  // The list's filter: a switch for airports with flight plans and a set of
+  // airports, combined. The choice is kept in this browser only; until one is
+  // saved, the switch starts on, listing only airports with flight plans and
+  // those in ALWAYS_LISTED.
+  const FILTER_STORAGE_KEY = "vzdv.ids.filter";
+  const DEFAULT_FILTER = { traffic: true, set: "all" };
+
+  function filterControls(page) {
+    const filters = page.querySelector("#ids-filters");
+    const traffic = page.querySelector("#ids-filter-traffic");
+    const set = page.querySelector("#ids-filter-set");
+    if (!filters || !traffic || !set) return null;
+    let presets = {};
+    try {
+      presets = JSON.parse(filters.dataset.presets || "{}") || {};
+    } catch {
+      presets = {};
+    }
+    return { traffic, set, presets };
+  }
+
+  // Airports listed even while the flight-plan switch hides those without one,
+  // and pinned to the top of the table in this order, whatever the sort
+  // (vzdv-work#51); the set of airports still applies to them. Adding an
+  // airport is a one-line change here.
+  const ALWAYS_LISTED = ["KDEN"];
+
+  function rowShown(row, filter, presets) {
+    if (filter.traffic && row.dataset.traffic !== "true" && !ALWAYS_LISTED.includes(row.dataset.key)) return false;
+    if (filter.set === "towered") return row.dataset.towered === "true";
+    if (Object.hasOwn(presets, filter.set)) return presets[filter.set].includes(row.dataset.key);
+    return true;
+  }
+
+  // Hide the rows the filter leaves out, or say that it leaves out every one.
+  function applyFilters(page) {
+    const controls = filterControls(page);
+    const body = page.querySelector("#ids-airports-rows");
+    if (!controls || !body) return filterPlans(page);
+    const filter = { traffic: controls.traffic.checked, set: controls.set.value };
+    let shown = 0;
+    for (const row of body.children) {
+      const show = rowShown(row, filter, controls.presets);
+      setHidden(row, !show);
+      if (show) shown++;
+    }
+    setHidden(page.querySelector("#ids-airports-table"), shown === 0);
+    setHidden(page.querySelector("#ids-filter-empty"), body.children.length === 0 || shown > 0);
+    filterPlans(page);
+  }
+
+  // The flight plan lists' Departure and Arrival switches (vzdv-work#50): a plan is listed when
+  // its side at an airport shown matches a switch that is on, so one from an airport back to it
+  // by either. The choice is kept in this browser for both lists; until one is saved, only
+  // departures. A page without the switches lists both sides.
+  const SIDES_STORAGE_KEY = "vzdv.ids.planSides";
+  const DEFAULT_SIDES = { dep: true, arr: false };
+
+  function sideControls(page) {
+    const dep = page.querySelector("#ids-plans-dep");
+    const arr = page.querySelector("#ids-plans-arr");
+    return dep && arr ? { dep, arr } : null;
+  }
+
+  function chosenSides(page) {
+    const controls = sideControls(page);
+    return controls ? { dep: controls.dep.checked, arr: controls.arr.checked } : { dep: true, arr: true };
+  }
+
+  function sidesMessage(sides) {
+    if (sides.dep) return "No departing flight plans. Turn on Arrival to see arriving ones.";
+    if (sides.arr) return "No arriving flight plans. Turn on Departure to see departing ones.";
+    return "Departure and Arrival are both off: turn one on to list flight plans.";
+  }
+
+  // The flight plans shown, and their number beside "Show all flight plans". On the overview,
+  // those departing or arriving at an airport the table shows after its filters, each once; on
+  // an airport's page, its own. On both, only the sides the switches choose, and not the plans
+  // hidden with their button unless "Show hidden flight plans" is on.
+  function filterPlans(page) {
+    const list = page.querySelector("#ids-plans");
+    const body = page.querySelector("#ids-plans-rows");
+    if (!list || !body) return;
+    const airports = page.querySelector("#ids-airports-rows");
+    let listed = null;
+    if (airports) {
+      listed = new Set();
+      for (const row of airports.children) {
+        if (!row.hidden) listed.add(row.dataset.key);
+      }
+    }
+    // on an airport's page, `data-dep` and `data-arr` are only set for its own side
+    const at = (ident) => !!ident && (!listed || listed.has(ident));
+    const sides = chosenSides(page);
+    const known = list.dataset.known !== "false";
+    const hiding = hidingStates.get(page);
+    const marks = hiding ? readHiddenPlans(hiding) : new Map();
+    const showHidden = page.querySelector("#ids-plans-hidden");
+    const now = hiding?.now();
+    let seen = false;
+    let shown = 0;
+    let touching = 0;
+    // listed by the switches, and of those, hidden
+    let onSide = 0;
+    let hidden = 0;
+    for (const row of body.children) {
+      const departs = at(row.dataset.dep);
+      const arrives = at(row.dataset.arr);
+      const key = planKey(row);
+      const isHidden = marks.has(key);
+      // still in the feed: its mark is kept another day (noted once an hour, not on every poll)
+      if (isHidden && known && now - marks.get(key) >= HIDDEN_PLAN_SEEN_EVERY) {
+        marks.set(key, now);
+        seen = true;
+      }
+      const side = (sides.dep && departs) || (sides.arr && arrives);
+      const show = side && (!isHidden || !!showHidden?.checked);
+      setHidden(row, !show);
+      markPlanRow(row, isHidden);
+      if (departs || arrives) touching++;
+      if (side) onSide++;
+      if (side && isHidden) hidden++;
+      if (show) shown++;
+    }
+    // only on a change, so pages open side by side don't answer each other's writes forever
+    if (hiding && known && (seen || marks.size > MAX_HIDDEN_PLANS ||
+        Array.from(marks.values()).some((last) => now - last >= HIDDEN_PLAN_TTL))) {
+      writeHiddenPlans(hiding, marks);
+    }
+    const off = !sides.dep && !sides.arr;
+    const set = (id, update) => {
+      const element = page.querySelector(`#ids-plans-${id}`);
+      if (element) update(element);
+    };
+    // with none hidden here, the switch is off and can't be turned on
+    if (showHidden) {
+      if (!hidden && showHidden.checked) showHidden.checked = false;
+      if (showHidden.disabled !== !hidden) showHidden.disabled = !hidden;
+    }
+    set("hidden-count", (count) => setText(count, hidden));
+    set("count", (count) => setText(count, known ? shown : "?"));
+    set("table", (table) => setHidden(table, !known || shown === 0));
+    // none at all, none of the sides chosen, or all of those hidden: each says so in its own words
+    set("empty", (empty) => setHidden(empty, !known || off || touching > 0));
+    set("none", (none) => {
+      setText(none, onSide ? "Every flight plan here is hidden. Turn on Show hidden flight plans to see them." : sidesMessage(sides));
+      setHidden(none, !known || shown > 0 || (!off && touching === 0));
+    });
+    set("unknown", (unknown) => setHidden(unknown, known));
+  }
+
+  function savedSides(storage) {
+    try {
+      const saved = JSON.parse(storage.getItem(SIDES_STORAGE_KEY));
+      return {
+        dep: typeof saved?.dep === "boolean" ? saved.dep : DEFAULT_SIDES.dep,
+        arr: typeof saved?.arr === "boolean" ? saved.arr : DEFAULT_SIDES.arr,
+      };
+    } catch {
+      return { ...DEFAULT_SIDES };
+    }
+  }
+
+  // Restore this browser's choice of sides, apply it, and keep each change.
+  function setUpPlanSides(page, storage) {
+    const controls = sideControls(page);
+    if (!controls) return;
+    const saved = savedSides(storage);
+    controls.dep.checked = saved.dep;
+    controls.arr.checked = saved.arr;
+    const changed = () => {
+      try {
+        storage.setItem(SIDES_STORAGE_KEY, JSON.stringify(chosenSides(page)));
+      } catch {
+        // not kept, but still applied
+      }
+      filterPlans(page);
+    };
+    controls.dep.addEventListener("change", changed);
+    controls.arr.addEventListener("change", changed);
+    filterPlans(page);
+  }
+
+  // Hidden flight plans (vzdv-work#56): a row's button hides its flight plan from both lists in
+  // this browser, until it is unhidden; "Show hidden flight plans" lists them again, dimmed, each
+  // with Unhide. That switch is not kept: on each load, hidden plans are hidden. A plan is hidden
+  // by its callsign, departure and destination, so a new flight plan under the same callsign is
+  // not. The marks are saved as { key: when last seen }: a mark is kept while its plan is in the
+  // feed, forgotten a day after it was last seen (to the hour), and at most MAX_HIDDEN_PLANS are
+  // kept, the most recently seen.
+  const HIDDEN_PLANS_STORAGE_KEY = "vzdv.ids.hiddenPlans";
+  const HIDDEN_PLAN_TTL = 24 * 60 * 60 * 1000;
+  const HIDDEN_PLAN_SEEN_EVERY = 60 * 60 * 1000;
+  const MAX_HIDDEN_PLANS = 200;
+  const hidingStates = new WeakMap();
+
+  const planKey = (row) => ["callsign", "departure", "arrival"]
+    .map((name) => (field(row, name)?.textContent ?? "").trim()).join(" ");
+
+  // The saved marks, read each time, so two pages open in this browser don't undo each other.
+  // Without storage, or once it refused a write, they're kept in the page only.
+  function readHiddenPlans(state) {
+    let saved = state.memory;
+    if (state.storage) {
+      try {
+        saved = JSON.parse(state.storage.getItem(HIDDEN_PLANS_STORAGE_KEY));
+      } catch {
+        // unreadable: nothing hidden, and the next change replaces it
+        saved = null;
+      }
+    }
+    const marks = new Map();
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      for (const [key, seen] of Object.entries(saved)) {
+        if (key && Number.isFinite(seen)) marks.set(key, seen);
+      }
+    }
+    return marks;
+  }
+
+  // Keep the marks seen in the last day, at most MAX_HIDDEN_PLANS, the most recently seen.
+  function writeHiddenPlans(state, marks) {
+    const now = state.now();
+    const kept = Array.from(marks).filter(([, seen]) => now - seen < HIDDEN_PLAN_TTL)
+      .sort((a, b) => b[1] - a[1]).slice(0, MAX_HIDDEN_PLANS);
+    state.memory = Object.fromEntries(kept);
+    if (!state.storage) return;
+    try {
+      if (kept.length) state.storage.setItem(HIDDEN_PLANS_STORAGE_KEY, JSON.stringify(state.memory));
+      else state.storage.removeItem(HIDDEN_PLANS_STORAGE_KEY);
+    } catch {
+      // not kept across a reload, but still applied
+      state.storage = null;
+    }
+  }
+
+  // A hidden plan's row, while the switch lists it: dimmed, with Unhide instead of Hide.
+  function markPlanRow(row, hidden) {
+    const value = hidden ? "true" : "";
+    if ((row.dataset.hiddenPlan ?? "") !== value) row.dataset.hiddenPlan = value;
+    const button = field(row, "hide");
+    if (!button) return;
+    const action = hidden ? "Unhide" : "Hide";
+    setAttribute(button, "title", `${action} flight plan`);
+    setAttribute(button, "aria-label", `${action} flight plan ${(field(row, "callsign")?.textContent ?? "").trim()}`.trim());
+    const icon = field(row, "hide_icon");
+    if (icon) setClass(icon, hidden ? "bi bi-eye" : "bi bi-eye-slash");
+    const text = field(row, "hide_text");
+    if (text) setHidden(text, !hidden);
+  }
+
+  // Restore this browser's hidden plans, apply them, and keep each hide and unhide.
+  function setUpHiddenPlans(page, storage, now = () => Date.now()) {
+    const body = page.querySelector("#ids-plans-rows");
+    if (!body) return;
+    const state = { storage, memory: {}, now };
+    hidingStates.set(page, state);
+    // off on each load, also where the browser restores a form's state
+    const showHidden = page.querySelector("#ids-plans-hidden");
+    if (showHidden) showHidden.checked = false;
+    page.addEventListener("click", (event) => {
+      let row = event.target.closest?.('[data-field="hide"]');
+      while (row && row.parentNode !== body) row = row.parentNode;
+      if (!row) return;
+      const key = planKey(row);
+      const marks = readHiddenPlans(state);
+      if (marks.has(key)) marks.delete(key);
+      else marks.set(key, now());
+      writeHiddenPlans(state, marks);
+      filterPlans(page);
+      // gone from the list: keep the keyboard in it, on the next row's button, else the switch
+      if (row.hidden) {
+        const rows = Array.from(body.children);
+        const index = rows.indexOf(row);
+        const next = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()].find((other) => !other.hidden);
+        (next ? field(next, "hide") : page.querySelector("#ids-plans-hidden"))?.focus?.();
+      }
+    });
+    showHidden?.addEventListener("change", () => filterPlans(page));
+    // hidden or unhidden on another page open in this browser
+    page.ownerDocument.defaultView?.addEventListener("storage", (event) => {
+      if (event.key === HIDDEN_PLANS_STORAGE_KEY) filterPlans(page);
+    });
+    filterPlans(page);
+  }
+
+  function savedFilter(storage) {
+    try {
+      const saved = JSON.parse(storage.getItem(FILTER_STORAGE_KEY));
+      return {
+        traffic: typeof saved?.traffic === "boolean" ? saved.traffic : DEFAULT_FILTER.traffic,
+        set: typeof saved?.set === "string" ? saved.set : DEFAULT_FILTER.set,
+      };
+    } catch {
+      return { ...DEFAULT_FILTER };
+    }
+  }
+
+  // Restore this browser's choice, apply it, and keep each change.
+  function setUpFilters(page, storage) {
+    const controls = filterControls(page);
+    if (!controls) return;
+    const saved = savedFilter(storage);
+    controls.traffic.checked = saved.traffic;
+    controls.set.value = saved.set;
+    // a choice no longer offered leaves nothing selected
+    if (controls.set.value !== saved.set) controls.set.value = "all";
+    const changed = () => {
+      try {
+        storage.setItem(FILTER_STORAGE_KEY, JSON.stringify({ traffic: controls.traffic.checked, set: controls.set.value }));
+      } catch {
+        // not kept, but still applied
+      }
+      applyFilters(page);
+    };
+    controls.traffic.addEventListener("change", changed);
+    controls.set.addEventListener("change", changed);
+    applyFilters(page);
+  }
+
+  // The table's columns: a controller can hide any but the airport's, from the Columns
+  // menu. Headings and cells name their column (`data-column`); a hidden column's are
+  // `hidden`, in the rows and in the template new rows are made from, and the table
+  // lists them in `data-hidden-columns`. The choice is kept in this browser, apart for
+  // each controller.
+  const COLUMNS_STORAGE_KEY = "vzdv.ids.columns";
+
+  // The columns, as the headings list them.
+  function tableColumns(page) {
+    const head = page.querySelector("#ids-airports-head");
+    return Array.from(head?.querySelectorAll("[data-column-label]") ?? [], (heading) => ({
+      key: heading.getAttribute("data-column"),
+      label: heading.getAttribute("data-column-label"),
+      fixed: heading.getAttribute("data-column-fixed") === "true",
+    }));
+  }
+
+  function hiddenColumns(page) {
+    const table = page.querySelector("#ids-airports-table");
+    return new Set((table?.dataset.hiddenColumns ?? "").split(" ").filter(Boolean));
+  }
+
+  // Hide the chosen columns, and show the choice in the Columns menu.
+  function applyColumns(page) {
+    const table = page.querySelector("#ids-airports-table");
+    if (!table) return;
+    const hidden = hiddenColumns(page);
+    const template = page.querySelector("#ids-airports-template");
+    for (const root of [table, template?.content]) {
+      for (const element of root?.querySelectorAll("[data-column]") ?? []) {
+        setHidden(element, hidden.has(element.getAttribute("data-column")));
+      }
+    }
+    const count = page.querySelector("#ids-columns-count");
+    if (count) setText(count, hidden.size ? ` · ${hidden.size} hidden` : "");
+    for (const box of page.querySelectorAll("[data-column-toggle]")) {
+      const checked = !hidden.has(box.getAttribute("data-column-toggle"));
+      if (box.checked !== checked) box.checked = checked;
+    }
+    const showAll = page.querySelector("#ids-columns-show-all");
+    if (showAll && showAll.disabled !== (hidden.size === 0)) showAll.disabled = hidden.size === 0;
+  }
+
+  function columnsStorageKey(page) {
+    const user = page.querySelector("#ids-columns")?.getAttribute("data-user");
+    return user ? `${COLUMNS_STORAGE_KEY}.${user}` : COLUMNS_STORAGE_KEY;
+  }
+
+  // The saved choice, without columns the table no longer has or can't hide.
+  function savedColumns(storage, key, columns) {
+    try {
+      const saved = JSON.parse(storage.getItem(key));
+      if (!Array.isArray(saved)) return [];
+      return columns.filter((column) => !column.fixed && saved.includes(column.key)).map((column) => column.key);
+    } catch {
+      return [];
+    }
+  }
+
+  // Restore this controller's choice, fill the Columns menu, and keep each change.
+  function setUpColumns(page, storage) {
+    const table = page.querySelector("#ids-airports-table");
+    const list = page.querySelector("#ids-columns-list");
+    if (!table || !list) return;
+    const document = list.ownerDocument;
+    const columns = tableColumns(page);
+    const key = columnsStorageKey(page);
+    table.dataset.hiddenColumns = savedColumns(storage, key, columns).join(" ");
+
+    for (const column of columns) {
+      const item = document.createElement("div");
+      item.className = "form-check text-nowrap";
+      const box = document.createElement("input");
+      box.className = "form-check-input";
+      box.setAttribute("type", "checkbox");
+      box.setAttribute("id", `ids-column-${column.key}`);
+      box.setAttribute("data-column-toggle", column.key);
+      box.checked = true;
+      // a row is never anonymous
+      box.disabled = column.fixed;
+      const label = document.createElement("label");
+      label.className = "form-check-label";
+      label.setAttribute("for", `ids-column-${column.key}`);
+      label.textContent = column.fixed ? `${column.label} (always shown)` : column.label;
+      item.appendChild(box);
+      item.appendChild(label);
+      list.appendChild(item);
+    }
+
+    const choose = (hidden) => {
+      const keys = columns.filter((column) => !column.fixed && hidden.has(column.key)).map((column) => column.key);
+      table.dataset.hiddenColumns = keys.join(" ");
+      try {
+        if (keys.length) storage.setItem(key, JSON.stringify(keys));
+        else storage.removeItem(key);
+      } catch {
+        // not kept, but still applied
+      }
+      applyColumns(page);
+    };
+    page.addEventListener("change", (event) => {
+      const box = event.target.closest?.("[data-column-toggle]");
+      if (!box) return;
+      const hidden = hiddenColumns(page);
+      if (box.checked) hidden.delete(box.getAttribute("data-column-toggle"));
+      else hidden.add(box.getAttribute("data-column-toggle"));
+      choose(hidden);
+    });
+    page.addEventListener("click", (event) => {
+      if (event.target.closest?.("#ids-columns-show-all")) choose(new Set());
+    });
+    applyColumns(page);
+  }
+
+  function startPolling(page, environment = globalThis) {
+    const document = page.ownerDocument;
+    let timer = null;
+    let controller = null;
+    let running = false;
+    let stopped = false;
+    let serverWarning = page.dataset.warning || "";
+
+    function showWarning(failure = "") {
+      const message = [serverWarning, failure].filter(Boolean).join(" ");
+      setText(page.querySelector("#ids-warning"), message ? `${message} Displaying last available data; it may be stale.` : "");
+      setHidden(page.querySelector("#ids-warning"), !message);
+      setClass(page.querySelector("#ids-status"), message ? "text-warning" : "text-muted");
+    }
+
+    function clearTimer() {
+      if (timer !== null) environment.clearTimeout(timer);
+      timer = null;
+    }
+
+    function schedule() {
+      clearTimer();
+      if (!stopped && !document.hidden) timer = environment.setTimeout(refresh, POLL_INTERVAL);
+    }
+
+    async function refresh() {
+      if (stopped || running || document.hidden) return;
+      clearTimer();
+      running = true;
+      controller = new environment.AbortController();
+      try {
+        const deadline = new Promise((resolve, reject) => {
+          timer = environment.setTimeout(() => {
+            reject(new Error("IDS request timed out"));
+            controller.abort();
+          }, REQUEST_TIMEOUT);
+        });
+        const request = async () => {
+          const response = await environment.fetch(page.dataset.url, {
+            headers: { Accept: "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (response.status === 401 || response.status === 403) return { accessDenied: true };
+          if (!response.ok) throw new Error(`IDS request failed: ${response.status}`);
+          return { data: await response.json() };
+        };
+        const result = await Promise.race([request(), deadline]);
+        if (stopped) return;
+        if (result.accessDenied) {
+          stopped = true;
+          document.removeEventListener("visibilitychange", visibilityChanged);
+          showWarning("IDS access or session expired. Sign in or confirm roster access, then reload. Automatic updates stopped.");
+        } else {
+          applySnapshot(page, result.data);
+          serverWarning = result.data.warning || "";
+          showWarning();
+        }
+      } catch (error) {
+        if (!stopped) showWarning("IDS refresh failed. Retrying automatically.");
+      } finally {
+        clearTimer();
+        controller = null;
+        running = false;
+        schedule();
+      }
+    }
+
+    function visibilityChanged() {
+      if (document.hidden) {
+        if (!running) clearTimer();
+      } else {
+        refresh();
+      }
+    }
+
+    function stop() {
+      stopped = true;
+      clearTimer();
+      if (controller) controller.abort();
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    }
+
+    document.addEventListener("visibilitychange", visibilityChanged);
+    schedule();
+    return { refresh, stop };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
+      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
+      setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
+    };
+  } else {
+    const page = document.querySelector("#ids-page");
+    if (page) {
+      let storage = null;
+      try {
+        storage = window.localStorage;
+      } catch {
+        // storage blocked: the filters still work, they just aren't kept
+      }
+      if (page.dataset.mode === "overview") {
+        setUpFilters(page, storage);
+        setUpColumns(page, storage);
+        setUpSort(page);
+      }
+      setUpPlanSides(page, storage);
+      setUpHiddenPlans(page, storage);
+      startPolling(page);
+    }
+  }
+})();

@@ -18,10 +18,12 @@ indexmap = "2.7.0"
 anyhow = "1.0.95"
 axum = { version = "0.8.1", features = ["multipart"] }
 axum-extra = { version = "0.10.0", features = ["query"] }
+base64 = "0.22.1"
 chrono = { version = "0.4.39", features = ["serde"] }
 chrono-tz = "0.10.0"
 clap = { version = "4.5.26", features = ["derive"] }
 itertools = "0.14.0"
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["rust_crypto"] }
 geo = "0.29.3"
 lettre = "0.11.11"
 log = "0.4.22"
@@ -42,14 +44,20 @@ time = { version = "0.3.47", default-features = false }
 tokio = { version = "1.43.0", features = ["full"] }
 urlencoding = "2.1.3"
 tower = "0.5.2"
-tower-http = { version = "0.6.2", features = ["fs", "timeout"] }
+tower-http = { version = "0.6.2", features = ["fs", "limit", "timeout"] }
 tower-sessions = "0.14.0"
 tower-sessions-sqlx-store = { version = "0.15.0", features = ["sqlite"] }
 uuid = { version = "1.11.0", features = ["v4", "fast-rng"] }
 vatsim_utils = "0.5.4"
+
+[dev-dependencies]
+futures-util = "0.3.31"
 
 [build-dependencies]
 minijinja-embed = "2.6.0"
 
 [features]
 bundled = []
+# Sign in as any controller without VATSIM, for local development. Never in a
+# release: an optimized build with this feature refuses to compile.
+dev-login = []

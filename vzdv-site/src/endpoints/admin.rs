@@ -11,7 +11,9 @@ use crate::{
 };
 use axum::{
     Form, Router,
-    extract::{DefaultBodyLimit, Json, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Json, Multipart, Path, Request, State},
+    http::Method,
+    middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post},
 };
@@ -26,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
 use std::{collections::HashMap, io::BufRead, path::Path as FilePath, sync::Arc, time::Instant};
+use tower_http::limit::RequestBodyLimitLayer;
 use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
@@ -473,16 +476,28 @@ async fn page_logs(
         },
         None => 100,
     };
+    let rendered = render_logs_page(&state, &user_info, FilePath::new("."), line_count)?;
+    Ok(Html(rendered).into_response())
+}
 
+/// Render the logs page with the last `line_count` lines of each log file in
+/// `dir`, oldest first. The template gets each file's lines as a list and
+/// escapes every line.
+pub(crate) fn render_logs_page(
+    state: &AppState,
+    user_info: &Option<UserInfo>,
+    dir: &FilePath,
+    line_count: u64,
+) -> Result<String, AppError> {
     let file_names = ["vzdv_site.log", "vzdv_tasks.log", "vzdv_bot.log"];
-    let mut logs: HashMap<&str, String> = HashMap::new();
+    let mut logs: HashMap<&str, Vec<String>> = HashMap::new();
     for name in file_names {
         let mut buffer = Vec::new();
-        let file = match std::fs::File::open(name) {
+        let file = match std::fs::File::open(dir.join(name)) {
             Ok(f) => f,
             Err(e) => {
                 error!("Error reading log file: {e}");
-                logs.insert(name, String::new());
+                logs.insert(name, Vec::new());
                 continue;
             }
         };
@@ -497,12 +512,11 @@ async fn page_logs(
             }
         }
         buffer.reverse();
-        logs.insert(name, buffer.join("<br>"));
+        logs.insert(name, buffer);
     }
 
     let template = state.templates.get_template("admin/logs.jinja")?;
-    let rendered = template.render(context! { user_info, logs, line_count })?;
-    Ok(Html(rendered).into_response())
+    Ok(template.render(context! { user_info, logs, line_count })?)
 }
 
 /// Page for managing visitor applications.
@@ -713,7 +727,12 @@ async fn page_resources(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    let categories = &state.config.database.resource_category_ordering;
+    let database_config = &state.config.database;
+    let categories = &database_config.resource_category_ordering;
+    let categories_with_initials: Vec<&String> = categories
+        .iter()
+        .filter(|c| database_config.category_needs_initials(c))
+        .collect();
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("admin/resources.jinja")?;
     let rendered = template.render(context! {
@@ -721,6 +740,7 @@ async fn page_resources(
         flashed_messages,
         resources,
         categories,
+        categories_with_initials,
     })?;
     Ok(Html(rendered).into_response())
 }
@@ -802,6 +822,8 @@ async fn page_resource_initials(
         id: u32,
         name: &'a str,
         version_posted: DateTime<Utc>,
+        /// Set when the current version didn't need initialing again.
+        initials_since: Option<DateTime<Utc>>,
         initialed: Vec<ControllerEntry<'a>>,
         outstanding: Vec<ControllerEntry<'a>>,
     }
@@ -852,12 +874,13 @@ async fn page_resource_initials(
     let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?;
-    // same categories and order as the Resources page; empty categories are skipped
-    let categories: Vec<(&str, Vec<&Resource>)> = state
-        .config
-        .database
+    // same categories and order as the Resources page, less the ones that don't need
+    // initials; empty categories are skipped
+    let database_config = &state.config.database;
+    let categories: Vec<(&str, Vec<&Resource>)> = database_config
         .resource_category_ordering
         .iter()
+        .filter(|category| database_config.category_needs_initials(category))
         .map(|category| {
             let in_category: Vec<&Resource> = resources
                 .iter()
@@ -882,7 +905,7 @@ async fn page_resource_initials(
     let status_of = |controller: &Controller, resource: &Resource| {
         InitialStatus::new(
             latest.get(&(controller.cid, resource.id)).copied(),
-            resource.updated,
+            resource.initials_required_since(),
         )
     };
 
@@ -907,6 +930,7 @@ async fn page_resource_initials(
                         id: resource.id,
                         name: &resource.name,
                         version_posted: resource.updated,
+                        initials_since: resource.initials_since,
                         initialed,
                         outstanding,
                     }
@@ -1046,7 +1070,8 @@ async fn post_new_resource(
 ///
 /// Uploading a new file (or changing a link resource's link) posts a new version
 /// of the resource and moves its `updated` date, which means that controllers'
-/// initials on it no longer cover it. Renaming or recategorizing doesn't.
+/// initials on it no longer cover it, unless staff tick "Read and initial not
+/// needed". Renaming or recategorizing doesn't post a new version.
 async fn api_edit_resource(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1064,6 +1089,8 @@ async fn api_edit_resource(
     let mut category = String::new();
     let mut uploaded_file = None;
     let mut submitted_link = None;
+    // checkboxes are only submitted when checked
+    let mut initials_not_needed = false;
 
     // the form always submits both the file and link inputs; empty ones mean "unchanged"
     while let Some(field) = form.next_field().await? {
@@ -1088,6 +1115,7 @@ async fn api_edit_resource(
                     submitted_link = Some(link);
                 }
             }
+            "initials_not_needed" => initials_not_needed = true,
             _ => {}
         }
     }
@@ -1121,7 +1149,15 @@ async fn api_edit_resource(
         resource.link = Some(link);
         new_version = true;
     }
+    // the box only matters when posting a new version: it keeps initials on earlier
+    // versions counting, while controllers who never initialed it still need to
+    let keep_initials = new_version && initials_not_needed;
     if new_version {
+        resource.initials_since = if keep_initials {
+            Some(resource.initials_required_since())
+        } else {
+            None
+        };
         resource.updated = Utc::now();
     }
 
@@ -1133,6 +1169,7 @@ async fn api_edit_resource(
         .bind(&resource.file_name)
         .bind(&resource.link)
         .bind(resource.updated)
+        .bind(resource.initials_since)
         .execute(&state.db)
         .await?;
 
@@ -1152,7 +1189,9 @@ async fn api_edit_resource(
         resource.id,
         resource.name,
         resource.category,
-        if new_version {
+        if keep_initials {
+            ", posting a new version that doesn't need initialing again"
+        } else if new_version {
             ", posting a new version"
         } else {
             ""
@@ -1160,8 +1199,16 @@ async fn api_edit_resource(
     );
     record_log(update_message.clone(), &state.db, true).await?;
     post_audit(&state.config, update_message);
-    let flash = if new_version {
+    let needs_initials = state
+        .config
+        .database
+        .category_needs_initials(&resource.category);
+    let flash = if new_version && needs_initials && keep_initials {
+        "New version posted. Controllers who initialed an earlier version don't need to initial it again."
+    } else if new_version && needs_initials {
         "New version posted. Controllers will need to initial it again."
+    } else if new_version {
+        "New version posted"
     } else {
         "Resource updated"
     };
@@ -1705,9 +1752,53 @@ async fn page_audit_log(
     Ok(Html(rendered).into_response())
 }
 
+/// The most an admin route accepts in a request body, other than the resource uploads.
+/// Its forms send a few kilobytes; an email template is the largest.
+const ADMIN_BODY_LIMIT: usize = 1024 * 1024;
+
+/// The most a resource upload, new or edited, accepts in a request body: the file and
+/// the form's other fields.
+const RESOURCE_UPLOAD_LIMIT: usize = 50 * 1024 * 1024;
+
+/// Limit request bodies to `limit` bytes.
+///
+/// A body declared longer is refused with 413 before anything reads it; one that turns
+/// out longer is refused with 413 when reading passes the limit. It also sets axum's
+/// own limit, which is 2 MB unless changed, to `limit`.
+fn body_limit(limit: usize) -> (DefaultBodyLimit, RequestBodyLimitLayer) {
+    (
+        DefaultBodyLimit::max(limit),
+        RequestBodyLimitLayer::new(limit),
+    )
+}
+
+/// Middleware that refuses users outside the routes' permissions group before a route
+/// reads the request body. Each route still checks its own group as well.
+///
+/// Pages and forms redirect to the homepage, as their own checks do. The DELETE
+/// endpoints, which page scripts call, answer 403, as theirs do.
+async fn require_group(
+    State((state, group)): State<(Arc<AppState>, PermissionsGroup)>,
+    session: Session,
+    request: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
+    if let Some(redirect) = reject_if_not_in(&state, &user_info, group).await {
+        if request.method() == Method::DELETE {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        return Ok(redirect.into_response());
+    }
+    Ok(next.run(request).await)
+}
+
 /// This file's routes and templates.
-pub fn router() -> Router<Arc<AppState>> {
-    Router::new()
+///
+/// The routes are grouped by who may use them. Each group checks its permissions before
+/// a route reads the request body, and every route has a body limit.
+pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
+    let admin = Router::new()
         .route(
             "/admin/feedback",
             get(page_feedback).post(post_feedback_form_handle),
@@ -1728,15 +1819,6 @@ pub fn router() -> Router<Arc<AppState>> {
             "/admin/visitor_applications/{id}",
             get(post_visitor_application_action),
         )
-        .route(
-            "/admin/resources",
-            get(page_resources).post(post_new_resource),
-        )
-        .layer(DefaultBodyLimit::disable()) // no upload limit on this endpoint
-        .route("/admin/resources/{id}", delete(api_delete_resource))
-        .route("/admin/resources/edit", post(api_edit_resource))
-        .layer(DefaultBodyLimit::disable()) // no upload limit on this endpoint
-        .route("/admin/off_roster_list", get(page_off_roster_list))
         .route("/admin/activity_report", get(page_activity_report))
         .route(
             "/admin/activity_report/generate",
@@ -1750,6 +1832,22 @@ pub fn router() -> Router<Arc<AppState>> {
             "/admin/activity_report/roster_remove",
             post(page_activity_report_roster_remove),
         )
+        .route("/admin/audit_log", get(page_audit_log))
+        .route_layer(middleware::from_fn_with_state(
+            (app_state.clone(), PermissionsGroup::Admin),
+            require_group,
+        ));
+
+    let named_staff = Router::new()
+        .route("/admin/resources", get(page_resources))
+        .route("/admin/resources/{id}", delete(api_delete_resource))
+        .route_layer(middleware::from_fn_with_state(
+            (app_state.clone(), PermissionsGroup::NamedPosition),
+            require_group,
+        ));
+
+    let some_staff = Router::new()
+        .route("/admin/off_roster_list", get(page_off_roster_list))
         .route("/admin/solo_cert_list", get(page_solo_cert_list))
         .route("/admin/resource_initials", get(page_resource_initials))
         .route(
@@ -1757,5 +1855,497 @@ pub fn router() -> Router<Arc<AppState>> {
             get(page_no_show_list).post(post_new_no_show),
         )
         .route("/admin/no_show_list/{id}", delete(api_delete_no_show_entry))
-        .route("/admin/audit_log", get(page_audit_log))
+        .route_layer(middleware::from_fn_with_state(
+            (app_state.clone(), PermissionsGroup::SomeStaff),
+            require_group,
+        ));
+
+    // named staff too, with a larger body limit
+    let resource_uploads = Router::new()
+        .route("/admin/resources", post(post_new_resource))
+        .route("/admin/resources/edit", post(api_edit_resource))
+        .route_layer(middleware::from_fn_with_state(
+            (app_state.clone(), PermissionsGroup::NamedPosition),
+            require_group,
+        ))
+        .layer(body_limit(RESOURCE_UPLOAD_LIMIT));
+
+    admin
+        .merge(named_staff)
+        .merge(some_staff)
+        .layer(body_limit(ADMIN_BODY_LIMIT))
+        .merge(resource_uploads)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Requests go through the site's whole router and session layers, on the in-memory
+    //! DB of the auth tests. A body records whether anything read it.
+
+    use super::*;
+    use crate::endpoints::auth::tests::TestApp;
+    use axum::{
+        body::{Body, Bytes},
+        http::header,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use time::OffsetDateTime;
+    use tower::ServiceExt;
+    use tower_sessions::{
+        SessionManagerLayer, SessionStore,
+        session::{Id, Record},
+    };
+    use tower_sessions_sqlx_store::SqliteStore;
+
+    /// Every admin route, with the group that may use it.
+    const ROUTES: &[(&str, &str, PermissionsGroup)] = &[
+        ("GET", "/admin/feedback", PermissionsGroup::Admin),
+        ("POST", "/admin/feedback", PermissionsGroup::Admin),
+        ("POST", "/admin/feedback/edited", PermissionsGroup::Admin),
+        ("GET", "/admin/emails", PermissionsGroup::Admin),
+        ("POST", "/admin/emails/update", PermissionsGroup::Admin),
+        ("POST", "/admin/emails/send", PermissionsGroup::Admin),
+        ("GET", "/admin/logs", PermissionsGroup::Admin),
+        (
+            "GET",
+            "/admin/visitor_applications",
+            PermissionsGroup::Admin,
+        ),
+        (
+            "GET",
+            "/admin/visitor_applications/1",
+            PermissionsGroup::Admin,
+        ),
+        ("GET", "/admin/activity_report", PermissionsGroup::Admin),
+        (
+            "GET",
+            "/admin/activity_report/generate",
+            PermissionsGroup::Admin,
+        ),
+        (
+            "GET",
+            "/admin/activity_report/delete",
+            PermissionsGroup::Admin,
+        ),
+        (
+            "POST",
+            "/admin/activity_report/roster_remove",
+            PermissionsGroup::Admin,
+        ),
+        ("GET", "/admin/audit_log", PermissionsGroup::Admin),
+        ("GET", "/admin/resources", PermissionsGroup::NamedPosition),
+        ("POST", "/admin/resources", PermissionsGroup::NamedPosition),
+        (
+            "POST",
+            "/admin/resources/edit",
+            PermissionsGroup::NamedPosition,
+        ),
+        (
+            "DELETE",
+            "/admin/resources/1",
+            PermissionsGroup::NamedPosition,
+        ),
+        ("GET", "/admin/off_roster_list", PermissionsGroup::SomeStaff),
+        ("GET", "/admin/solo_cert_list", PermissionsGroup::SomeStaff),
+        (
+            "GET",
+            "/admin/resource_initials",
+            PermissionsGroup::SomeStaff,
+        ),
+        ("GET", "/admin/no_show_list", PermissionsGroup::SomeStaff),
+        ("POST", "/admin/no_show_list", PermissionsGroup::SomeStaff),
+        (
+            "DELETE",
+            "/admin/no_show_list/1",
+            PermissionsGroup::SomeStaff,
+        ),
+    ];
+
+    /// The two routes with the larger limit.
+    fn is_upload(path: &str) -> bool {
+        path == "/admin/resources" || path == "/admin/resources/edit"
+    }
+
+    /// The admin form routes that had no body limit.
+    const FORM_ROUTES: [&str; 4] = [
+        "/admin/feedback",
+        "/admin/feedback/edited",
+        "/admin/emails/update",
+        "/admin/emails/send",
+    ];
+
+    const MB: usize = 1000 * 1000;
+
+    /// The site's router, its session store and its state.
+    struct App {
+        router: Router,
+        store: SqliteStore,
+        state: Arc<AppState>,
+    }
+
+    /// A user to send requests as: nobody, or a controller on the roster with these roles.
+    #[derive(Clone, Copy, Debug)]
+    enum As {
+        Anonymous,
+        Roles(u32, &'static str),
+    }
+
+    /// On the roster with no staff role.
+    const MEMBER: As = As::Roles(1_000_001, "");
+    /// Some staff, but not a named position.
+    const MENTOR: As = As::Roles(1_000_002, "MTR");
+    /// A named position, but not an admin.
+    const FACILITY_ENGINEER: As = As::Roles(1_000_003, "FE");
+    /// An admin.
+    const AIR_TRAFFIC_MANAGER: As = As::Roles(1_000_004, "ATM");
+
+    /// A request body of `len` bytes that sets `read` when anything polls it.
+    fn watched_body(len: usize, read: &Arc<AtomicBool>) -> Body {
+        let read = read.clone();
+        Body::from_stream(futures_util::stream::once(async move {
+            read.store(true, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(Bytes::from(vec![b'a'; len]))
+        }))
+    }
+
+    /// A multipart form with the fields and one file field, and its content type.
+    fn multipart(fields: &[(&str, &str)], file: &[u8]) -> (Vec<u8>, String) {
+        let boundary = "vzdv-test-boundary";
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sop.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(file);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        (body, format!("multipart/form-data; boundary={boundary}"))
+    }
+
+    impl App {
+        async fn new() -> Self {
+            let state = TestApp::new(false).await.state;
+            let store = SqliteStore::new(state.db.clone());
+            store.migrate().await.unwrap();
+            for user in [MEMBER, MENTOR, FACILITY_ENGINEER, AIR_TRAFFIC_MANAGER] {
+                let As::Roles(cid, roles) = user else {
+                    continue;
+                };
+                sqlx::query(
+                    "INSERT INTO controller \
+                     (cid, first_name, last_name, email, rating, status, home_facility, \
+                     is_on_roster, roles) \
+                     VALUES ($1, 'Test', 'User', '', 5, 'active', 'ZDV', TRUE, $2)",
+                )
+                .bind(cid)
+                .bind(roles)
+                .execute(&state.db)
+                .await
+                .unwrap();
+            }
+            let router = crate::load_router(SessionManagerLayer::new(store.clone()), &state)
+                .with_state(state.clone());
+            Self {
+                router,
+                store,
+                state,
+            }
+        }
+
+        /// The session cookie of a new session signed in as `user`.
+        async fn cookie(&self, user: As) -> Option<String> {
+            let As::Roles(cid, _) = user else {
+                return None;
+            };
+            let controller: Option<Controller> = sqlx::query_as(sql::GET_CONTROLLER_BY_CID)
+                .bind(cid)
+                .fetch_optional(&self.state.db)
+                .await
+                .unwrap();
+            let user_info = UserInfo::new(cid, "Test".to_owned(), "User".to_owned(), &controller);
+            let mut record = Record {
+                id: Id::default(),
+                data: HashMap::from([(
+                    SESSION_USER_INFO_KEY.to_owned(),
+                    serde_json::to_value(user_info).unwrap(),
+                )]),
+                expiry_date: OffsetDateTime::now_utc() + time::Duration::hours(1),
+            };
+            self.store.create(&mut record).await.unwrap();
+            Some(format!("id={}", record.id))
+        }
+
+        /// Send a request as `user`, with a `Content-Length` header if `length` is given.
+        async fn send(
+            &self,
+            method: &str,
+            uri: &str,
+            user: As,
+            content_type: &str,
+            length: Option<usize>,
+            body: Body,
+        ) -> Response {
+            let mut request = axum::http::Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::CONTENT_TYPE, content_type);
+            if let Some(cookie) = self.cookie(user).await {
+                request = request.header(header::COOKIE, cookie);
+            }
+            if let Some(length) = length {
+                request = request.header(header::CONTENT_LENGTH, length);
+            }
+            self.router
+                .clone()
+                .oneshot(request.body(body).unwrap())
+                .await
+                .unwrap()
+        }
+
+        /// Send a body of `len` bytes that records whether it was read; return the
+        /// status, where it redirects to, and whether the body was read.
+        async fn send_watched(
+            &self,
+            method: &str,
+            uri: &str,
+            user: As,
+            len: usize,
+            declare_length: bool,
+        ) -> (StatusCode, Option<String>, bool) {
+            let read = Arc::new(AtomicBool::new(false));
+            let response = self
+                .send(
+                    method,
+                    uri,
+                    user,
+                    "application/x-www-form-urlencoded",
+                    declare_length.then_some(len),
+                    watched_body(len, &read),
+                )
+                .await;
+            let location = response
+                .headers()
+                .get(header::LOCATION)
+                .map(|v| v.to_str().unwrap().to_owned());
+            (response.status(), location, read.load(Ordering::SeqCst))
+        }
+    }
+
+    fn is_in(user: As, group: PermissionsGroup) -> bool {
+        match user {
+            As::Anonymous => false,
+            As::Roles(_, roles) => {
+                let controller = Controller {
+                    roles: roles.to_owned(),
+                    ..Default::default()
+                };
+                vzdv::controller_can_see(&Some(controller), group)
+            }
+        }
+    }
+
+    /// Form bodies of 10 MB from someone not signed in get 413, and nothing reads them.
+    #[tokio::test]
+    async fn form_routes_refuse_10_mb_unread() {
+        let app = App::new().await;
+        for path in FORM_ROUTES {
+            let (status, _, read) = app
+                .send_watched("POST", path, As::Anonymous, 10 * MB, true)
+                .await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+            assert!(!read, "{path} read the body");
+        }
+    }
+
+    /// Every admin route refuses a user outside its group before reading the body, with
+    /// the response its own check gives: a redirect home, or 403 for the DELETE endpoints.
+    /// The body declares no length, so only the permissions check can stop it.
+    #[tokio::test]
+    async fn every_route_checks_permissions_before_reading() {
+        let app = App::new().await;
+        for &(method, path, group) in ROUTES {
+            for user in [As::Anonymous, MEMBER, MENTOR, FACILITY_ENGINEER] {
+                if is_in(user, group) {
+                    continue;
+                }
+                let (status, location, read) =
+                    app.send_watched(method, path, user, 1000, false).await;
+                if method == "DELETE" {
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} as {user:?}");
+                } else {
+                    assert_eq!(status, StatusCode::SEE_OTHER, "{method} {path} as {user:?}");
+                    assert_eq!(
+                        location.as_deref(),
+                        Some("/"),
+                        "{method} {path} as {user:?}"
+                    );
+                }
+                assert!(!read, "{method} {path} as {user:?} read the body");
+            }
+        }
+    }
+
+    /// Every admin route refuses a body declared over its limit with 413 before reading
+    /// it, whoever sends it: 1 MiB, or 50 MiB for the resource uploads.
+    #[tokio::test]
+    async fn every_route_has_a_body_limit() {
+        let app = App::new().await;
+        for &(method, path, _) in ROUTES {
+            let limit = if is_upload(path) && method == "POST" {
+                RESOURCE_UPLOAD_LIMIT
+            } else {
+                ADMIN_BODY_LIMIT
+            };
+            for user in [As::Anonymous, AIR_TRAFFIC_MANAGER] {
+                let (status, _, read) = app.send_watched(method, path, user, limit + 1, true).await;
+                assert_eq!(
+                    status,
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "{method} {path} as {user:?}"
+                );
+                assert!(!read, "{method} {path} as {user:?} read the body");
+            }
+        }
+    }
+
+    /// An admin's form still works, and one that turns out longer than the limit without
+    /// declaring it is refused once reading passes the limit.
+    #[tokio::test]
+    async fn admin_forms_work_within_the_limit() {
+        let app = App::new().await;
+        let name = email::templates::VISITOR_ACCEPTED;
+        sqlx::query("INSERT INTO email_template (name, subject, body) VALUES ($1, 'old', 'old')")
+            .bind(name)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        let template_body = "a".repeat(512 * 1024);
+        let form = format!("name={name}&subject=new&body={template_body}");
+        let response = app
+            .send(
+                "POST",
+                "/admin/emails/update",
+                AIR_TRAFFIC_MANAGER,
+                "application/x-www-form-urlencoded",
+                Some(form.len()),
+                Body::from(form),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            "/admin/emails"
+        );
+        let stored: String = sqlx::query_scalar("SELECT body FROM email_template WHERE name=$1")
+            .bind(name)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(stored, template_body);
+
+        let (status, _, read) = app
+            .send_watched(
+                "POST",
+                "/admin/emails/update",
+                AIR_TRAFFIC_MANAGER,
+                ADMIN_BODY_LIMIT + 1,
+                false,
+            )
+            .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(read);
+
+        // a page still opens for staff in its group
+        let response = app
+            .send(
+                "GET",
+                "/admin/off_roster_list",
+                MENTOR,
+                "text/plain",
+                None,
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// A named staff member uploads a 20 MB resource file, new and as a new version,
+    /// and it is stored as before.
+    #[tokio::test]
+    async fn named_staff_upload_20_mb_resources() {
+        let app = App::new().await;
+        // tests run in the crate's directory; the site writes uploads to `./assets`
+        std::fs::create_dir_all("assets").unwrap();
+        let file: Vec<u8> = (0..20 * MB).map(|i| (i % 251) as u8).collect();
+        let stored_file = |id: u32| {
+            let db = app.state.db.clone();
+            async move {
+                let resource: Resource = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
+                    .bind(id)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                let path = FilePath::new("assets").join(resource.file_name.unwrap());
+                let data = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                data
+            }
+        };
+
+        let (body, content_type) = multipart(&[("name", "SOP"), ("category", "SOPs")], &file);
+        let response = app
+            .send(
+                "POST",
+                "/admin/resources",
+                FACILITY_ENGINEER,
+                &content_type,
+                Some(body.len()),
+                Body::from(body),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            "/admin/resources"
+        );
+        let id: u32 = sqlx::query_scalar("SELECT id FROM resource WHERE name='SOP'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        assert!(stored_file(id).await == file, "new resource's file differs");
+
+        let new_version: Vec<u8> = file.iter().rev().copied().collect();
+        let (body, content_type) = multipart(
+            &[
+                ("id", &id.to_string()),
+                ("name", "SOP"),
+                ("category", "SOPs"),
+            ],
+            &new_version,
+        );
+        let response = app
+            .send(
+                "POST",
+                "/admin/resources/edit",
+                FACILITY_ENGINEER,
+                &content_type,
+                Some(body.len()),
+                Body::from(body),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert!(
+            stored_file(id).await == new_version,
+            "new version's file differs"
+        );
+    }
 }

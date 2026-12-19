@@ -3,6 +3,8 @@ hosted_domain = "http://localhost:3000/"
 [database]
 file = "./vzdv_data.sqlite"
 resource_category_ordering = ["General", "SOP", "LOA", "Misc"]
+# categories that controllers don't need to initial; defaults to ["Misc"]
+resource_categories_without_initials = ["Misc"]
 
 [staff]
 email_domain = "zdvartcc.org"
@@ -14,6 +16,7 @@ oauth_url_base = "https://auth-dev.vatsim.net/"
 oauth_client_id = "225"
 oauth_client_secret = "D3vUzNSt7HbhdaRYlIcBkBznBoh0JjTHAYHrOrn9"
 oauth_client_callback_url = "http://localhost:3000/auth/callback"
+# status_url = "https://status.vatsim.net/status.json"  # optional: the VATSIM status file that lists the data feed (tests, demos)
 
 [training]
 certifications = [
@@ -165,7 +168,7 @@ all = [
   { code = "LAR", name = "LARAMIE RGNL", location = "LARAMIE, WY", towered = false, class = "" },
   { code = "LBF", name = "NORTH PLATTE RGNL/LEE BIRD FLD", location = "NORTH PLATTE, NE", towered = false, class = "" },
   { code = "LHX", name = "LA JUNTA MUNI", location = "LA JUNTA, CO", towered = false, class = "" },
-  { code = "1", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
+  { code = "LIC", name = "LIMON MUNI", location = "LIMON, CO", towered = false, class = "" },
   { code = "LMO", name = "VANCE BRAND", location = "LONGMONT, CO", towered = false, class = "" },
   { code = "LSK", name = "LUSK MUNI", location = "LUSK, WY", towered = false, class = "" },
   { code = "LXN", name = "JIM KELLY FLD", location = "LEXINGTON, NE", towered = false, class = "" },
@@ -345,6 +348,16 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+# The channel that follows vATCSCC's #ntml (the national traffic management
+# log), read for the IDS. 0 or absent turns it off.
+# vZDV's channel is 1570618021616025730.
+# vzdv-bot stores its posts. Before setting it, switch on the Message Content
+# intent for the bot in the Discord developer portal (Bot, Privileged Gateway
+# Intents), next to the Server Members intent that the bot always asks for,
+# and let the bot see the channel (View Channel, Read Message History). With
+# either privileged intent off, Discord refuses the bot's connection (close
+# code 4014).
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
@@ -408,3 +421,18 @@ user = ""
 password = ""
 from = ""
 reply_to = ""
+
+[airspace_maps]
+# CARTO basemap key used by the sector splits map; may be left empty.
+carto_key = ""
+
+[ids]
+# How to treat the JWT vATIS attaches to IDS updates: "enforce" (reject updates
+# without a valid token), "log" (accept them but log failures), or "off" (don't
+# check). Optional; "enforce" when left out. "log" and "off" accept updates
+# from anyone who can reach the site: use them only for local development.
+vatis_jwt = "enforce"
+# Minutes an airport without an IDS procedure stays on the IDS list after the
+# last flight plan or prefile to or from it leaves the VATSIM data feed.
+# Optional; 30 when left out.
+traffic_linger_minutes = 30

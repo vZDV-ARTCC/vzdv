@@ -3,6 +3,7 @@ hosted_domain = ""
 [database]
 file = "./vzdv_data.sqlite"
 resource_category_ordering = []
+resource_categories_without_initials = []
 
 [staff]
 email_domain = ""
@@ -38,6 +39,7 @@ off_roster_channel = 0
 owner_id = 0
 solo_cert_expiration_channel = 0
 streamers = []
+ntml_channel = 0
 
 [discord.auth]
 client_id = ""
@@ -101,3 +103,18 @@ user = ""
 password = ""
 from = ""
 reply_to = ""
+
+[airspace_maps]
+# CARTO basemap key used by the sector splits map; may be left empty.
+carto_key = ""
+
+[ids]
+# How to treat the JWT vATIS attaches to IDS updates: "enforce" (reject updates
+# without a valid token), "log" (accept them but log failures), or "off" (don't
+# check). Optional; "enforce" when left out. "log" and "off" accept updates
+# from anyone who can reach the site: use them only for local development.
+vatis_jwt = "enforce"
+# Minutes an airport without an IDS procedure stays on the IDS list after the
+# last flight plan or prefile to or from it leaves the VATSIM data feed.
+# Optional; 30 when left out.
+traffic_linger_minutes = 30

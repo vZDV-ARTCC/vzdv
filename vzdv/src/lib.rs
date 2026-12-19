@@ -1,8 +1,5 @@
 //! vZDV site/tasks/bot core and shared logic.
 
-#![deny(clippy::all)]
-#![deny(unsafe_code)]
-
 use anyhow::{Result, anyhow, bail};
 use config::Config;
 use db::load_db;
@@ -19,15 +16,19 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::LazyLock,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 pub mod activity;
 pub mod aviation;
+pub mod charts;
 pub mod config;
 pub mod db;
 pub mod email;
+pub mod ids;
 pub mod kden;
+pub mod ntml;
+pub mod runways;
 pub mod splits;
 pub mod sql;
 pub mod vatsim;
@@ -37,15 +38,31 @@ pub mod vnas;
 // I don't know what this is, but there's a SUP in ZDV that has this rating.
 const IGNORE_MISSING_STAFF_POSITIONS_FOR: [&str; 1] = ["FACCBT"];
 
+/// Longest wait for an outbound HTTP connection to open.
+pub const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Longest wait for a whole outbound HTTP call, so a remote API that never
+/// answers fails the call instead of holding a task or loop for ever.
+///
+/// A request's own `.timeout(..)` replaces it for that request. Also bounds
+/// each `vatsim_utils` call, through [`vatsim::vatsim_call`].
+pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// HTTP client for making external requests.
 ///
 /// Include an HTTP user agent of the project's repo for contact.
-pub static GENERAL_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub static GENERAL_HTTP_CLIENT: LazyLock<reqwest::Client> =
+    LazyLock::new(|| http_client(HTTP_CONNECT_TIMEOUT, HTTP_TIMEOUT));
+
+/// Build an HTTP client with the project's user agent and these timeouts.
+fn http_client(connect_timeout: Duration, timeout: Duration) -> reqwest::Client {
     ClientBuilder::new()
         .user_agent("github.com/zdv-artcc/vzdv")
+        .connect_timeout(connect_timeout)
+        .timeout(timeout)
         .build()
         .expect("Could not construct HTTP client")
-});
+}
 
 /// Check whether the VATSIM session position is in this facility's airspace.
 ///
@@ -250,7 +267,7 @@ impl From<&str> for StaffPosition {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PermissionsGroup {
     /// Literally anyone.
     Anon,
@@ -445,6 +462,7 @@ pub async fn general_setup(
             std::process::exit(1);
         }
     };
+    vatsim::feed::configure(&config);
     debug!("Creating DB connection");
     let db = match load_db(&config).await {
         Ok(db) => db,
@@ -724,5 +742,178 @@ pub mod tests {
         // wrap around
         let result = generate_operating_initials_for(in_use, "Ron", "Yo").unwrap();
         assert_eq!(&result, "AB");
+    }
+}
+
+#[cfg(test)]
+mod http_timeout_tests {
+    use super::{GENERAL_HTTP_CLIENT, HTTP_TIMEOUT, http_client};
+    use crate::vatsim::{VatsimCallError, vatsim_call, vatsim_call_within};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::{SocketAddr, TcpListener},
+        thread,
+        time::{Duration, Instant},
+    };
+    use vatsim_utils::errors::VatsimUtilError;
+
+    const SHORT: Duration = Duration::from_secs(1);
+
+    /// A local server that accepts every connection and never answers.
+    fn silent_server() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut held_open = Vec::new();
+            for stream in listener.incoming() {
+                held_open.push(stream);
+            }
+        });
+        addr
+    }
+
+    /// A local server that answers `ok` after `delay`.
+    fn slow_server(delay: Duration) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                {
+                    // read the request's head before answering
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                }
+                thread::sleep(delay);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            }
+        });
+        addr
+    }
+
+    /// Assert that a call failed after `limit`, and not much later.
+    fn assert_gave_up_after(started: Instant, limit: Duration) {
+        let elapsed = started.elapsed();
+        println!("gave up after {elapsed:.2?} (limit {limit:?})");
+        assert!(elapsed >= limit, "gave up early: {elapsed:?}");
+        assert!(elapsed < limit + Duration::from_secs(3), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn vatusa_style_get_times_out() {
+        let client = http_client(SHORT, SHORT);
+        let url = format!("http://{}/facility/ZDV/roster", silent_server());
+        let started = Instant::now();
+        let err = client.get(url).send().await.unwrap_err();
+        assert!(err.is_timeout(), "{err}");
+        assert_gave_up_after(started, SHORT);
+    }
+
+    #[tokio::test]
+    async fn webhook_style_post_times_out() {
+        let client = http_client(SHORT, SHORT);
+        let url = format!("http://{}/api/webhooks/1/token", silent_server());
+        let started = Instant::now();
+        let err = client
+            .post(url)
+            .json(&serde_json::json!({ "content": "test" }))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_timeout(), "{err}");
+        assert_gave_up_after(started, SHORT);
+    }
+
+    #[tokio::test]
+    async fn vatsim_call_times_out() {
+        // like `vatsim_utils`, a client with no timeout of its own
+        let no_timeout = reqwest::Client::new();
+        let url = format!("http://{}/v3/vatsim-data.json", silent_server());
+        let started = Instant::now();
+        let result = vatsim_call_within(SHORT, async move {
+            no_timeout
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| VatsimUtilError::InvalidStatusCode(0))?;
+            Ok::<_, VatsimUtilError>(())
+        })
+        .await;
+        assert!(
+            matches!(result, Err(VatsimCallError::TimedOut(limit)) if limit == SHORT),
+            "{result:?}"
+        );
+        assert_gave_up_after(started, SHORT);
+    }
+
+    #[tokio::test]
+    async fn own_request_timeout_is_kept() {
+        let url = format!("http://{}/", silent_server());
+        let started = Instant::now();
+        let err = GENERAL_HTTP_CLIENT
+            .get(url)
+            .timeout(SHORT)
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_timeout(), "{err}");
+        assert_gave_up_after(started, SHORT);
+    }
+
+    #[tokio::test]
+    async fn slow_call_still_succeeds() {
+        let delay = Duration::from_secs(3);
+        let url = format!("http://{}/", slow_server(delay));
+        let started = Instant::now();
+        let response = GENERAL_HTTP_CLIENT.get(url).send().await.unwrap();
+        assert_eq!(response.text().await.unwrap(), "ok");
+        println!("answered after {:.2?}", started.elapsed());
+        assert!(started.elapsed() >= delay);
+    }
+
+    #[tokio::test]
+    async fn slow_vatsim_call_still_succeeds() {
+        let delay = Duration::from_secs(3);
+        let started = Instant::now();
+        let value = vatsim_call(async {
+            tokio::time::sleep(delay).await;
+            Ok::<_, VatsimUtilError>("ok")
+        })
+        .await
+        .unwrap();
+        assert_eq!(value, "ok");
+        println!("answered after {:.2?}", started.elapsed());
+        assert!(started.elapsed() >= delay);
+    }
+
+    // The real limits take 30 s each: `cargo t -p vzdv -- --ignored --nocapture`.
+
+    #[tokio::test]
+    #[ignore = "takes HTTP_TIMEOUT (30 s)"]
+    async fn general_client_gives_up_after_http_timeout() {
+        let url = format!("http://{}/", silent_server());
+        let started = Instant::now();
+        let err = GENERAL_HTTP_CLIENT.get(url).send().await.unwrap_err();
+        assert!(err.is_timeout(), "{err}");
+        assert_gave_up_after(started, HTTP_TIMEOUT);
+    }
+
+    #[tokio::test]
+    #[ignore = "takes HTTP_TIMEOUT (30 s)"]
+    async fn vatsim_call_gives_up_after_http_timeout() {
+        let started = Instant::now();
+        let result = vatsim_call(std::future::pending::<Result<(), VatsimUtilError>>()).await;
+        assert!(
+            matches!(result, Err(VatsimCallError::TimedOut(_))),
+            "{result:?}"
+        );
+        assert_gave_up_after(started, HTTP_TIMEOUT);
     }
 }

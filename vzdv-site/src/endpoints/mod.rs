@@ -7,6 +7,7 @@ use crate::{
 use axum::{
     Form, Router,
     extract::State,
+    http::StatusCode,
     response::{Html, Redirect},
     routing::{get, post},
 };
@@ -27,19 +28,27 @@ pub mod airspace;
 pub mod api;
 pub mod auth;
 pub mod controller;
+#[cfg(feature = "dev-login")]
+pub mod dev_login;
 pub mod events;
 pub mod facility;
 pub mod homepage;
 pub mod ids;
+pub mod ids_lookup;
+pub mod ids_ntml;
+pub mod ids_presets;
+pub mod ids_traffic;
 pub mod user;
 
-/// 404 not found page.
+/// 404 not found page, with a 404 status.
 ///
-/// Redirected to whenever the router cannot find a valid handler for the requested path.
-pub async fn page_404(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
+/// The router's fallback for any path without a handler, and the `/404` route itself.
+pub async fn page_404(
+    State(state): State<Arc<AppState>>,
+) -> Result<(StatusCode, Html<String>), AppError> {
     let template = state.templates.get_template("404.jinja")?;
     let rendered = template.render(context! { no_links => true })?;
-    Ok(Html(rendered))
+    Ok((StatusCode::NOT_FOUND, Html(rendered)))
 }
 
 /// View the feedback form.
@@ -219,5 +228,12 @@ pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
             app_state.clone(),
             crate::middleware::asset_access,
         ))
-        .nest_service("/static", ServeDir::new("static"))
+}
+
+/// The site's static files: scripts, styles and images.
+///
+/// They need no session, so the app adds them outside its session layers:
+/// a request for one neither loads nor writes a session.
+pub fn static_files() -> Router<Arc<AppState>> {
+    crate::static_files::router(crate::static_files::STATIC_DIR)
 }
