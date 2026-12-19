@@ -175,9 +175,12 @@
     .ids-head-ntml.ids-head-gates { grid-template-areas: "title ntml clock" "filters ntml clock" "gates gates gates"; }
     .ids-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
     .ids-head > #ids-kden { align-self: stretch; }
+    /* in a row of its own, last in the head: apart from the list */
+    .ids-head-ntml.ids-head-gates > #ids-kden { margin-bottom: .5rem; }
   }
   @media (min-width: 1900px) {
     .ids-head-ntml.ids-head-gates { grid-template-columns: auto minmax(0, 1fr) minmax(0, 44rem) auto; grid-template-areas: "title ntml gates clock" "filters ntml gates clock"; }
+    .ids-head-ntml.ids-head-gates > #ids-kden { margin-bottom: 0; }
   }
 
   /* KDEN's gates: a line per departure runway with its corridors (each corridor's first gate, then the
@@ -190,7 +193,7 @@
   #ids-kden .ids-kden-label, #ids-kden [data-field="first"] { font-weight: 600; }
   #ids-kden .ids-kden-dep { color: var(--bs-success-text-emphasis); }
   #ids-kden .ids-kden-arr { color: var(--bs-danger-text-emphasis); }
-  #ids-kden .ids-kden-runway .ids-kden-item { margin-right: .625rem; }
+  #ids-kden #ids-kden-dep-rows .ids-kden-item { margin-right: .625rem; }
   #ids-kden .ids-kden-arr-runway .ids-kden-item + .ids-kden-item { margin-left: .25rem; }
   #ids-kden .ids-kden-arr-runway + .ids-kden-arr-runway::before { content: "·"; margin: 0 .5rem; color: var(--bs-secondary-color); }
   #ids-kden #ids-kden-arr-variant { margin-left: .75rem; }
