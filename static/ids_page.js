@@ -479,7 +479,8 @@
 
   // The list's filter: a switch for airports with flight plans and a set of
   // airports, combined. The choice is kept in this browser only; until one is
-  // saved, the switch starts on, listing only airports with flight plans.
+  // saved, the switch starts on, listing only airports with flight plans and
+  // those in ALWAYS_LISTED.
   const FILTER_STORAGE_KEY = "vzdv.ids.filter";
   const DEFAULT_FILTER = { traffic: true, set: "all" };
 
@@ -497,8 +498,13 @@
     return { traffic, set, presets };
   }
 
+  // Airports listed even while the flight-plan switch hides those without one
+  // (vzdv-work#51); the set of airports still applies to them. Adding an
+  // airport is a one-line change here.
+  const ALWAYS_LISTED = ["KDEN"];
+
   function rowShown(row, filter, presets) {
-    if (filter.traffic && row.dataset.traffic !== "true") return false;
+    if (filter.traffic && row.dataset.traffic !== "true" && !ALWAYS_LISTED.includes(row.dataset.key)) return false;
     if (filter.set === "towered") return row.dataset.towered === "true";
     if (Object.hasOwn(presets, filter.set)) return presets[filter.set].includes(row.dataset.key);
     return true;
@@ -646,7 +652,7 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
-      applyFilters, setUpFilters, FILTER_STORAGE_KEY, sortAirports, chooseSort, setUpSort,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
     };
   } else {
     const page = document.querySelector("#ids-page");
