@@ -390,8 +390,8 @@
   // The overview's sort: a column heading sorts the table by it, and a second
   // click reverses it. It starts as the template says (Total, highest first)
   // and is kept through every refresh, not across a reload. Empty cells and
-  // unknown counts go last, and ties go by airport code. The airports in
-  // ALWAYS_LISTED are pinned to the top, in its order, whatever the sort.
+  // unknown counts go last, and ties go by airport code. The sort's comparator
+  // puts the airports in ALWAYS_LISTED first, in its order, whatever the sort.
   const cellText = (row, name) => {
     const text = (field(row, name)?.textContent ?? "").trim();
     return text === "" || text === "—" ? null : text;
@@ -428,24 +428,30 @@
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   }
 
-  // Put the rows in the table's chosen order, the pinned airports first, moving
-  // only the rows from the first one out of place: a pinned row already at the
-  // top is never moved.
+  // A pinned airport's rank is its place in ALWAYS_LISTED; every other airport
+  // ranks after all of them.
+  const pinRank = (key) => {
+    const index = ALWAYS_LISTED.indexOf(key);
+    return index === -1 ? ALWAYS_LISTED.length : index;
+  };
+
+  // Put the rows in the table's chosen order with one comparator: the pinned
+  // airports first, in ALWAYS_LISTED's order, then the column's order. A table
+  // without a sort compares only the ranks, so (the sort being stable) the
+  // others keep the order they have. Only the rows from the first one out of
+  // place are moved: a pinned row already at the top is never moved.
   function sortAirports(page) {
     const table = page.querySelector("#ids-airports-table");
     const body = page.querySelector("#ids-airports-rows");
     if (!body) return;
     const key = table?.dataset.sortKey;
-    // a table without a sort keeps the order it has, but for the pinned airports
     const column = Object.hasOwn(SORT_COLUMNS, key) ? SORT_COLUMNS[key] : null;
     const direction = table?.dataset.sortDir === "asc" ? 1 : -1;
     const rows = Array.from(body.children);
-    const sorted = !column ? rows : rows
-      .map((row) => ({ row, key: row.dataset.key ?? "", value: column.value(row) }))
-      .sort((a, b) => compareSorted(a, b, column.numeric, direction))
+    const order = rows
+      .map((row) => ({ row, key: row.dataset.key ?? "", value: column?.value(row) }))
+      .sort((a, b) => pinRank(a.key) - pinRank(b.key) || (column ? compareSorted(a, b, column.numeric, direction) : 0))
       .map((entry) => entry.row);
-    const pinned = ALWAYS_LISTED.flatMap((icao) => sorted.filter((row) => row.dataset.key === icao));
-    const order = [...pinned, ...sorted.filter((row) => !pinned.includes(row))];
     const first = order.findIndex((row, index) => row !== rows[index]);
     if (first !== -1) {
       for (const row of order.slice(first)) body.appendChild(row);
@@ -507,9 +513,9 @@
   }
 
   // Airports listed even while the flight-plan switch hides those without one,
-  // and pinned to the top of the table in this order, whatever the sort
-  // (vzdv-work#51); the set of airports still applies to them. Adding an
-  // airport is a one-line change here.
+  // and sorted to the top of the table in this order, whatever the sort (by
+  // pinRank in the sort's comparator) (vzdv-work#51); the set of airports
+  // still applies to them. Adding an airport is a one-line change here.
   const ALWAYS_LISTED = ["KDEN"];
 
   function rowShown(row, filter, presets) {
