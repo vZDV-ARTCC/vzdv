@@ -47,6 +47,9 @@ mod static_files;
 mod vatis_jwt;
 mod vatusa;
 
+#[cfg(test)]
+mod template_escape_tests;
+
 /// vZDV website.
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
