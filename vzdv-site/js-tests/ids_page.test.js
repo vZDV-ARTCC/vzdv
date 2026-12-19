@@ -1610,11 +1610,17 @@ test("a null gate panel hides it; an overview without the panel ignores the gate
   assert.equal(page.querySelector("#ids-kden").hidden, true);
 });
 
-test("the list's filter leaves KDEN's gates in view", () => {
+test("the list's filter leaves KDEN's gates in view, also when it hides KDEN's row", () => {
   const page = gatesFixture(filterPage());
   setUpFilters(page, storage());
-  applySnapshot(page, snapshot(list(), { kden_gates: gates() }));
-  controls(page).set.change({ value: "COS" });
+  applySnapshot(page, snapshot(list({ KDEN: { has_traffic: false } }), { kden_gates: gates() }));
+  const { traffic, set } = controls(page);
+  // the switch starts on: KDEN, without flight plans, is not listed, but its gates stay
+  assert.equal(traffic.checked, true);
+  assert.deepEqual(shown(page), ["KCOS", "KGXY"]);
+  assert.equal(page.querySelector("#ids-kden").hidden, false);
+  traffic.change({ checked: false });
+  set.change({ value: "COS" });
   assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
   assert.equal(page.querySelector("#ids-kden").hidden, false);
   assert.equal(runways(page, "dep").length, 3);
