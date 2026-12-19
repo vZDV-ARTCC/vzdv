@@ -1475,7 +1475,8 @@ const shownPlans = (page) => page.querySelector("#ids-plans-rows").children
 
 test("the overview's flight plans follow the table's filters, each once, by callsign", () => {
   const page = plansPage();
-  setUpFilters(page, storage());
+  // every airport listed, switch off (it is on by default)
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
   applySnapshot(page, snapshot(list(), { plans: PLANS }));
   const { traffic, set } = controls(page);
   const count = () => page.querySelector("#ids-plans-count").textContent;
