@@ -43,11 +43,9 @@
         </div>
       </div>
 
-      <h4>Charts</h4>
       <div data-key="{{ detail.icao }}">
-        <button type="button" class="btn btn-outline-secondary" data-action="charts"><i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Departures, arrivals and approaches</button>
+        <button type="button" class="btn btn-primary" data-action="charts"><i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Load Charts</button>
       </div>
-      <p class="small text-muted mt-2">Looks up {{ detail.icao }}'s SIDs and departure procedures, STARs and approaches in the chart lookup.</p>
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
       {{ ids.tools(detail.icao, autoload=false) }}
