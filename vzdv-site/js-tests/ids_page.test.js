@@ -1086,7 +1086,7 @@ function estimatePage() {
   const page = new Element();
   page.dataset = { mode: "estimate", url: "/ids/KGXY/data", warning: "" };
   for (const id of ["ids-status", "ids-warning", "ids-updated", "ids-est", "ids-est-rwy", "ids-est-wind",
-    "ids-est-basis", "ids-est-end", "ids-est-along", "ids-est-crosswind", "ids-est-heading", "ids-est-source",
+    "ids-est-reason", "ids-est-basis", "ids-est-end", "ids-est-along", "ids-est-crosswind", "ids-est-heading", "ids-est-source",
     "ids-est-none", "ids-conditions", "ids-weather", "ids-metar", "ids-fp-departures", "ids-fp-arrivals", "ids-fp-total",
     "ids-fp-unknown"]) {
     page.appendChild(new Element({ id }));
@@ -1119,6 +1119,7 @@ test("an airport without a procedure shows its runway estimate and weather, and 
   assert.equal(text("est-rwy"), "28");
   assert.equal(text("est-wind"), "280° at 15 kt");
   assert.equal(text("est-basis"), "Most headwind");
+  assert.equal(hidden("est-reason"), false);
   assert.equal(text("est-along"), "Headwind 15 kt");
   assert.equal(text("est-crosswind"), "Crosswind 1 kt");
   assert.equal(text("est-heading"), "285° true");
@@ -1150,6 +1151,33 @@ test("an airport without a procedure shows its runway estimate and weather, and 
   for (const bad of [{ runway: { runway: "28" } }, { estimate_note: null }, { towered: "no" }]) {
     assert.throws(() => applySnapshot(page, estimateSnapshot(bad)), /Invalid IDS estimate/);
   }
+});
+
+test("a light wind shows the wind alone, and the reason comes back in place with the next poll", () => {
+  const page = estimatePage();
+  const text = (id) => page.querySelector(`#ids-${id}`).textContent;
+  const hidden = (id) => page.querySelector(`#ids-${id}`).hidden;
+  const light = { runway: "03/21", wind: "080° at 3 kt", basis: null, along: null, crosswind: null, heading: null,
+    heading_source: null };
+  applySnapshot(page, estimateSnapshot({ runway: light }));
+  assert.equal(text("est-rwy"), "03/21");
+  assert.equal(text("est-wind"), "080° at 3 kt");
+  assert.equal(hidden("est-reason"), true);
+  assert.equal(text("est-basis"), "");
+  assert.equal(hidden("est-end"), true);
+
+  // the wind picks up: the same elements show the reason again
+  const rwy = page.querySelector("#ids-est-rwy");
+  applySnapshot(page, estimateSnapshot());
+  assert.equal(page.querySelector("#ids-est-rwy"), rwy);
+  assert.equal(text("est-rwy"), "28");
+  assert.equal(hidden("est-reason"), false);
+  assert.equal(text("est-basis"), "Most headwind");
+
+  // and it drops again
+  applySnapshot(page, estimateSnapshot({ runway: light }));
+  assert.equal(hidden("est-reason"), true);
+  assert.equal(text("est-basis"), "");
 });
 
 // The NTML panel on the overview, when the feed is on.
