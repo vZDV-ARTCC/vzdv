@@ -3310,10 +3310,10 @@ pub(crate) mod tests {
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "airports": ["KGXY"] },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "airports": ["KDEN"] },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "airports": ["KAPA", "KDEN"] },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "airports": ["KDEN", "KCOS"] },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "dep_airport": "KGXY", "arr_airport": "KGXY" },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "dep_airport": "KDEN", "arr_airport": null },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "dep_airport": "KAPA", "arr_airport": "KDEN" },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "dep_airport": "KDEN", "arr_airport": "KCOS" },
             ])
         );
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
@@ -3331,7 +3331,13 @@ pub(crate) mod tests {
             "<details id=\"ids-plans\" class=\"border rounded mb-2\" data-known=\"true\">"
         ));
         assert!(html.contains("Show all flight plans <span id=\"ids-plans-count\""));
-        assert!(html.contains("<tr data-key=\"AAL1\" data-airports=\"KDEN KCOS\">"));
+        assert!(html.contains("<tr data-key=\"AAL1\" data-dep=\"KDEN\" data-arr=\"KCOS\">"));
+        assert!(html.contains("<tr data-key=\"UAL2\" data-dep=\"KDEN\" data-arr=\"\">"));
+        // the Departure and Arrival switches, at their defaults: only departures
+        let plans = &html[at(&html, "<details id=\"ids-plans\"")..];
+        assert!(plans.contains("id=\"ids-plans-dep\" checked>"));
+        assert!(plans.contains("id=\"ids-plans-arr\">"));
+        assert!(plans.contains("<p id=\"ids-plans-none\" class=\"text-muted small mb-0\" hidden>"));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3347,10 +3353,18 @@ pub(crate) mod tests {
         ));
         let positions: Vec<usize> = ["UAL2", "SKW3", "AAL1"]
             .iter()
-            .map(|key| at(section, &format!("<tr data-key=\"{key}\">")))
+            .map(|key| at(section, &format!("<tr data-key=\"{key}\" ")))
             .collect();
         assert!(positions.is_sorted());
         let skw = &section[positions[1]..positions[2]];
+        assert!(skw.starts_with("<tr data-key=\"SKW3\" data-dep=\"\" data-arr=\"true\">"));
+        assert!(section.contains("<tr data-key=\"UAL2\" data-dep=\"true\" data-arr=\"\">"));
+        assert!(section.contains("data-known=\"true\""));
+        assert!(
+            at(section, "id=\"ids-plans-dep\" checked>") < at(section, "id=\"ids-plans-table\"")
+        );
+        assert!(section.contains("id=\"ids-plans-arr\">"));
+        assert!(section.contains("<p id=\"ids-plans-none\" class=\"text-muted mb-0\" hidden>"));
         assert!(skw.contains("<span data-field=\"side_dep\" class=\"ids-fp-dep\" title=\"Departing KDEN\" hidden>Dep</span>"));
         assert!(skw.contains("<span data-field=\"side_arr\" class=\"ids-fp-arr\" title=\"Arriving at KDEN\">Arr</span>"));
         assert!(
@@ -3366,7 +3380,8 @@ pub(crate) mod tests {
         ));
         // KGXY, without a procedure, has the same table
         let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
-        assert!(html.contains("<tr data-key=\"N123\">"));
+        // there and back: both sides
+        assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(

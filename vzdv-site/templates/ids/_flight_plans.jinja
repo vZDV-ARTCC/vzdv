@@ -23,9 +23,13 @@
 </style>
 {% endmacro %}
 
-{# One flight plan; with `sides`, whether it departs or arrives at the page's airport (both for one there and back). #}
+{# One flight plan; with `sides`, whether it departs or arrives at the page's airport (both for one there and back).
+   For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport on each side, or
+   on an airport's page say whether it departs or arrives there. #}
 {% macro row(plan, sides=false, icao="") %}
-<tr data-key="{{ plan.key or '' }}"{% if plan.airports is defined %} data-airports="{{ plan.airports|join(' ') }}"{% endif %}>
+<tr data-key="{{ plan.key or '' }}"
+  {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
+  {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign" class="fw-semibold text-nowrap">{{ plan.callsign or "—" if plan.key else "" }}</td>
   {%- if sides %}
   <td class="text-nowrap"><span data-field="side_dep" class="ids-fp-dep" title="Departing {{ icao }}"{% if not plan.departs %} hidden{% endif %}>Dep</span> <span data-field="side_arr" class="ids-fp-arr" title="Arriving at {{ icao }}"{% if not plan.arrives %} hidden{% endif %}>Arr</span></td>
@@ -53,6 +57,26 @@
 </table>
 {% endmacro %}
 
+{# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
+   defaults; static/ids_page.js restores this browser's choice, for both lists. #}
+{% macro sides() %}
+<div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-dep" checked>
+    <label class="form-check-label" for="ids-plans-dep">Departure</label>
+  </div>
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-arr">
+    <label class="form-check-label" for="ids-plans-arr">Arrival</label>
+  </div>
+</div>
+{% endmacro %}
+
+{# There are flight plans, but none on a side the switches choose. #}
+{% macro none(classes) %}
+<p id="ids-plans-none" class="{{ classes }}" hidden>No departing flight plans. Turn on Arrival to see arriving ones.</p>
+{% endmacro %}
+
 {% macro unknown(known) %}
 <p id="ids-plans-unknown" class="text-muted small mb-0"{% if known %} hidden{% endif %}>Unknown: the VATSIM data feed can't be read right now.</p>
 {% endmacro %}
@@ -60,24 +84,28 @@
 {# An airport's page: every flight plan its counts count, in the order they were filed. #}
 {% macro section(detail) %}
 {%- set known = detail.plans is defined and detail.plans is not none %}
-<section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title">
+<section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">
   <h4 id="ids-plans-title">Flight plans</h4>
+  {{ sides() }}
   {{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
+  {{ none("text-muted mb-0") }}
   {{ unknown(known) }}
   <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
 </section>
 {% endmacro %}
 
 {# The overview: the flight plans of the airports the table lists after its filters, each once,
-   closed until opened. static/ids_page.js applies the filters and the count. #}
+   closed until opened. static/ids_page.js applies the filters, the switches and the count. #}
 {% macro accordion(plans) %}
 {%- set known = plans is defined and plans is not none %}
 <details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
   <summary class="px-2 py-1">Show all flight plans <span id="ids-plans-count" class="badge rounded-pill text-bg-secondary">{{ plans|length if known else "?" }}</span></summary>
+  <div class="px-2">{{ sides() }}</div>
   <div class="ids-plans-scroll px-2 pb-2">
     {{ table(plans if known else []) }}
     <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
+    {{ none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
 </details>

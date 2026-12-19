@@ -186,16 +186,21 @@
   }
 
   // On an airport's page: whether it departs or arrives there, both for one there and back.
+  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches.
   function updateAirportPlanRow(row, data) {
     updatePlanRow(row, data);
     setHidden(field(row, "side_dep"), !data.departs);
     setHidden(field(row, "side_arr"), !data.arrives);
+    row.dataset.dep = data.departs ? "true" : "";
+    row.dataset.arr = data.arrives ? "true" : "";
   }
 
-  // In the overview's list: the airports it departs and arrives at, for the table's filters.
+  // In the overview's list: the IDS identifiers of the airports it departs and arrives at
+  // (empty for one that isn't an IDS airport), for the table's filters and the switches.
   function updateListedPlanRow(row, data) {
     updatePlanRow(row, data);
-    row.dataset.airports = data.airports.join(" ");
+    row.dataset.dep = data.dep_airport ?? "";
+    row.dataset.arr = data.arr_airport ?? "";
   }
 
   function updateDetailSummary(page, detail) {
@@ -227,10 +232,13 @@
   // The list of the flight plans is unknown (null) while the VATSIM data feed can't be read,
   // like the counts: it says so instead of saying there are none.
   function showPlansKnown(page, plans) {
+    const list = page.querySelector("#ids-plans");
+    if (list) list.dataset.known = String(Array.isArray(plans));
     const unknown = page.querySelector("#ids-plans-unknown");
     if (!unknown) return;
     setHidden(unknown, Array.isArray(plans));
     if (!Array.isArray(plans)) setHidden(page.querySelector("#ids-plans-empty"), true);
+    filterPlans(page);
   }
 
   function updateWeather(page, detail) {
@@ -297,7 +305,7 @@
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     plan: { strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives"] },
-    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], arrays: ["airports"] },
+    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], nullable: ["dep_airport", "arr_airport"] },
   };
 
   function matchesShape(value, shape) {
@@ -577,27 +585,105 @@
     filterPlans(page);
   }
 
-  // The overview's list of flight plans follows the table: those of the airports it shows after
-  // its filters, each once, with their number beside "Show all flight plans".
+  // The flight plan lists' Departure and Arrival switches (vzdv-work#50): a plan is listed when
+  // its side at an airport shown matches a switch that is on, so one from an airport back to it
+  // by either. The choice is kept in this browser for both lists; until one is saved, only
+  // departures. A page without the switches lists both sides.
+  const SIDES_STORAGE_KEY = "vzdv.ids.planSides";
+  const DEFAULT_SIDES = { dep: true, arr: false };
+
+  function sideControls(page) {
+    const dep = page.querySelector("#ids-plans-dep");
+    const arr = page.querySelector("#ids-plans-arr");
+    return dep && arr ? { dep, arr } : null;
+  }
+
+  function chosenSides(page) {
+    const controls = sideControls(page);
+    return controls ? { dep: controls.dep.checked, arr: controls.arr.checked } : { dep: true, arr: true };
+  }
+
+  function sidesMessage(sides) {
+    if (sides.dep) return "No departing flight plans. Turn on Arrival to see arriving ones.";
+    if (sides.arr) return "No arriving flight plans. Turn on Departure to see departing ones.";
+    return "Departure and Arrival are both off: turn one on to list flight plans.";
+  }
+
+  // The flight plans shown, and their number beside "Show all flight plans". On the overview,
+  // those departing or arriving at an airport the table shows after its filters, each once; on
+  // an airport's page, its own. On both, only the sides the switches choose.
   function filterPlans(page) {
     const list = page.querySelector("#ids-plans");
     const body = page.querySelector("#ids-plans-rows");
     if (!list || !body) return;
-    const listed = new Set();
-    for (const row of page.querySelector("#ids-airports-rows")?.children ?? []) {
-      if (!row.hidden) listed.add(row.dataset.key);
+    const airports = page.querySelector("#ids-airports-rows");
+    let listed = null;
+    if (airports) {
+      listed = new Set();
+      for (const row of airports.children) {
+        if (!row.hidden) listed.add(row.dataset.key);
+      }
     }
+    // on an airport's page, `data-dep` and `data-arr` are only set for its own side
+    const at = (ident) => !!ident && (!listed || listed.has(ident));
+    const sides = chosenSides(page);
     let shown = 0;
+    let touching = 0;
     for (const row of body.children) {
-      const show = (row.dataset.airports || "").split(" ").some((ident) => listed.has(ident));
+      const departs = at(row.dataset.dep);
+      const arrives = at(row.dataset.arr);
+      const show = (sides.dep && departs) || (sides.arr && arrives);
       setHidden(row, !show);
+      if (departs || arrives) touching++;
       if (show) shown++;
     }
     const known = list.dataset.known !== "false";
-    setText(page.querySelector("#ids-plans-count"), known ? shown : "?");
-    setHidden(page.querySelector("#ids-plans-table"), shown === 0);
-    setHidden(page.querySelector("#ids-plans-empty"), !known || shown > 0);
-    setHidden(page.querySelector("#ids-plans-unknown"), known);
+    const off = !sides.dep && !sides.arr;
+    const set = (id, update) => {
+      const element = page.querySelector(`#ids-plans-${id}`);
+      if (element) update(element);
+    };
+    set("count", (count) => setText(count, known ? shown : "?"));
+    set("table", (table) => setHidden(table, !known || shown === 0));
+    // none at all, or none of the sides chosen: each says so in its own words
+    set("empty", (empty) => setHidden(empty, !known || off || touching > 0));
+    set("none", (none) => {
+      setText(none, sidesMessage(sides));
+      setHidden(none, !known || shown > 0 || (!off && touching === 0));
+    });
+    set("unknown", (unknown) => setHidden(unknown, known));
+  }
+
+  function savedSides(storage) {
+    try {
+      const saved = JSON.parse(storage.getItem(SIDES_STORAGE_KEY));
+      return {
+        dep: typeof saved?.dep === "boolean" ? saved.dep : DEFAULT_SIDES.dep,
+        arr: typeof saved?.arr === "boolean" ? saved.arr : DEFAULT_SIDES.arr,
+      };
+    } catch {
+      return { ...DEFAULT_SIDES };
+    }
+  }
+
+  // Restore this browser's choice of sides, apply it, and keep each change.
+  function setUpPlanSides(page, storage) {
+    const controls = sideControls(page);
+    if (!controls) return;
+    const saved = savedSides(storage);
+    controls.dep.checked = saved.dep;
+    controls.arr.checked = saved.arr;
+    const changed = () => {
+      try {
+        storage.setItem(SIDES_STORAGE_KEY, JSON.stringify(chosenSides(page)));
+      } catch {
+        // not kept, but still applied
+      }
+      filterPlans(page);
+    };
+    controls.dep.addEventListener("change", changed);
+    controls.arr.addEventListener("change", changed);
+    filterPlans(page);
   }
 
   function savedFilter(storage) {
@@ -841,22 +927,23 @@
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
-      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY,
+      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
     };
   } else {
     const page = document.querySelector("#ids-page");
     if (page) {
+      let storage = null;
+      try {
+        storage = window.localStorage;
+      } catch {
+        // storage blocked: the filters still work, they just aren't kept
+      }
       if (page.dataset.mode === "overview") {
-        let storage = null;
-        try {
-          storage = window.localStorage;
-        } catch {
-          // storage blocked: the filter still works, it just isn't kept
-        }
         setUpFilters(page, storage);
         setUpColumns(page, storage);
         setUpSort(page);
       }
+      setUpPlanSides(page, storage);
       startPolling(page);
     }
   }
