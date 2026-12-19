@@ -1809,6 +1809,8 @@ pub(crate) mod tests {
         );
         assert!(!html.contains("<img src=x"));
         assert!(html.contains("&lt;img"));
+        // the Columns menu keeps each controller's choice apart
+        assert!(html.contains("id=\"ids-columns\" class=\"dropdown\" data-user=\"123\""));
         // the table only marks runways from an online ATIS
         let html = render(
             "ids/base.jinja",
@@ -2170,6 +2172,52 @@ pub(crate) mod tests {
         has(&overview, "id", &common);
         has(&overview, "id", &overview_ids);
         has(&overview, "data-field", &overview_fields);
+        // the Columns menu: every heading and cell names its column, and the airport's can't be hidden
+        has(
+            &overview,
+            "id",
+            &[
+                "ids-columns",
+                "ids-columns-button",
+                "ids-columns-warning",
+                "ids-columns-count",
+                "ids-columns-menu",
+                "ids-columns-list",
+                "ids-columns-show-all",
+            ],
+        );
+        has(&overview, "data-field", &["column-cue"]);
+        let columns = [
+            "departures",
+            "arrivals",
+            "total",
+            "dep_rwys",
+            "arr_rwys",
+            "flow",
+            "atis_info",
+            "conditions",
+            "wind",
+            "altimeter",
+            "raw_metar",
+        ];
+        // the rows and the template's row
+        let rows = snapshot.rows.len() + 1;
+        for column in columns {
+            let marks = overview
+                .matches(&format!("data-column=\"{column}\""))
+                .count();
+            // its heading and a cell in each row; a count also has its part of the line under
+            // each airport, and its sort button under the airport's heading
+            let expected = if ["departures", "arrivals", "total"].contains(&column) {
+                2 * rows + 2
+            } else {
+                rows + 1
+            };
+            assert_eq!(marks, expected, "{column}");
+        }
+        assert!(overview.contains(
+            "id=\"ids-sort-icao\" data-column=\"icao\" data-column-label=\"Airport\" data-column-fixed=\"true\""
+        ));
         // the NTML panel, when the feed is on
         let ntml_ids = [
             "ids-ntml",
