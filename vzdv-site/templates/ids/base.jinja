@@ -1,9 +1,10 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
+{% import "ids/_flight_plans.jinja" as plans_list %}
 
 {% block title %}IDS | {{ super() }}{% endblock %}
 
-{% block extra_head %}{{ ids.styles() }}{% endblock %}
+{% block extra_head %}{{ ids.styles() }}{{ plans_list.styles() }}{% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
@@ -194,6 +195,7 @@
   <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
   <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
   <template id="ids-airports-template">{{ airport_row({}) }}</template>
+  {{ plans_list.accordion(plans) }}
   {{ ids.tools(layout="row") }}
 </div>
 

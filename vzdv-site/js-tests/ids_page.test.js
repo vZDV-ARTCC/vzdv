@@ -1335,3 +1335,165 @@ test("an airport's page shows its departures, arrivals and total, or that they a
   assert.equal(hidden(estimate, "unknown"), false);
   assert.throws(() => applySnapshot(estimate, estimateSnapshot({ departures: -2 })), /Invalid IDS estimate/);
 });
+
+// The flight plans behind the counts (vzdv-work#50): the overview's list under the table and the table on an
+// airport's page.
+const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
+
+// A flight plan in the overview's list, with the airports it departs and arrives at.
+function listed(callsign, departure, arrival, airports, route = "DCT") {
+  return { key: callsign, callsign, departure, route, arrival, airports };
+}
+
+// A flight plan on an airport's page, and whether it departs or arrives there.
+function planAt(callsign, departure, arrival, departs, arrives, route = "DCT") {
+  return { key: callsign, callsign, departure, route, arrival, departs, arrives };
+}
+
+// The overview with its filters and the closed list of flight plans under the table.
+function plansPage() {
+  const page = filterPage();
+  const details = new Element({ id: "ids-plans" });
+  details.dataset = { known: "true" };
+  details.open = false;
+  page.appendChild(details);
+  for (const id of ["ids-plans-count", "ids-plans-unknown"]) page.appendChild(new Element({ id }));
+  addSection(page, "plans", PLAN_FIELDS);
+  return page;
+}
+
+// DEN, COS and GXY have flight plans in list(); AAL1 touches two of them.
+const PLANS = [
+  listed("AAL1", "KDEN", "KCOS", ["KDEN", "KCOS"]),
+  listed("SWA2", "KLAX", "KGXY", ["KGXY"], ""),
+  listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO   J10 OBH"),
+];
+
+const shownPlans = (page) => page.querySelector("#ids-plans-rows").children
+  .filter((row) => !row.hidden).map((row) => row.dataset.key);
+
+test("the overview's flight plans follow the table's filters, each once, by callsign", () => {
+  const page = plansPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list(), { plans: PLANS }));
+  const { traffic, set } = controls(page);
+  const count = () => page.querySelector("#ids-plans-count").textContent;
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
+  assert.equal(count(), "3");
+  const [aal] = page.querySelector("#ids-plans-rows").children;
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "DCT", "KCOS"]);
+  assert.equal(aal.dataset.airports, "KDEN KCOS");
+  // an empty route is a dash
+  const swa = page.querySelector("#ids-plans-rows").children[1];
+  assert.equal(field(swa, "route").textContent, "—");
+  assert.equal(field(swa, "route").className, "font-monospace text-muted");
+
+  // the COS set: COS's flight plans, AAL1 (DEN to COS) once
+  set.change({ value: "COS" });
+  assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "UAL3"]);
+  assert.equal(count(), "2");
+  // D01 with the switch: DEN and GXY
+  set.change({ value: "D01" });
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), ["KDEN", "KGXY"]);
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2"]);
+  // towered airports with flight plans: DEN and COS
+  set.change({ value: "towered" });
+  assert.deepEqual(shownPlans(page), ["AAL1", "UAL3"]);
+  assert.equal(page.querySelector("#ids-plans-table").hidden, false);
+  assert.equal(page.querySelector("#ids-plans-empty").hidden, true);
+
+  // a set whose airports have no flight plans: the list says so, without an empty table
+  applySnapshot(page, snapshot(list(), { plans: [listed("SWA2", "KLAX", "KGXY", ["KGXY"])] }));
+  assert.deepEqual(shownPlans(page), []);
+  assert.equal(count(), "0");
+  assert.equal(page.querySelector("#ids-plans-table").hidden, true);
+  assert.equal(page.querySelector("#ids-plans-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
+});
+
+test("the list of flight plans stays open through a poll and updates in place", async () => {
+  const page = plansPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list(), { plans: PLANS }));
+  const details = page.querySelector("#ids-plans");
+  details.open = true;
+  const body = page.querySelector("#ids-plans-rows");
+  const [aal, , ual] = body.children;
+  // SWA2 has gone, DAL9 is new; UAL3's route changed
+  const next = snapshot(list(), {
+    plans: [PLANS[0], listed("DAL9", "KATL", "KDEN", ["KDEN"]), listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO J10")],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  assert.equal(details.open, true);
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "DAL9", "UAL3"]);
+  assert.equal(body.children[0], aal);
+  assert.equal(body.children[2], ual);
+  assert.equal(field(ual, "route").textContent, "PSO J10");
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "3");
+
+  // the feed can't be read: unknown, not none
+  applySnapshot(page, snapshot(list(), { plans: null }));
+  assert.equal(details.dataset.known, "false");
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "?");
+  assert.equal(page.querySelector("#ids-plans-table").hidden, true);
+  assert.equal(page.querySelector("#ids-plans-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-plans-unknown").hidden, false);
+  // and known again
+  applySnapshot(page, snapshot(list(), { plans: PLANS }));
+  assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
+  // a malformed flight plan is refused
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], airports: "KDEN" }] })), /Invalid IDS row/);
+});
+
+test("an airport's page lists its flight plans by callsign, with the side, none, or unknown", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  const body = page.querySelector("#ids-plans-rows");
+  const hidden = (id) => page.querySelector(`#ids-plans-${id}`).hidden;
+  const sides = (row) => [field(row, "side_dep").hidden, field(row, "side_arr").hidden];
+  const plans = [
+    planAt("AAL1", "KDEN", "KCOS", true, false),
+    // there and back: both sides
+    planAt("N123", "KDEN", "KDEN", true, true, ""),
+    planAt("UAL3", "KORD", "KDEN", false, true),
+  ];
+  applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "N123", "UAL3"]);
+  assert.deepEqual(body.children.map(sides), [[false, true], [false, false], [true, false]]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[1], name).textContent), ["N123", "KDEN", "—", "KDEN"]);
+  assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [false, true, true]);
+
+  // a poll: rows keep their place in callsign order and update in place
+  const aal = body.children[0];
+  applySnapshot(page, detailSnapshot({
+    ...counts(1, 2), plans: [planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN"), planAt("BAW8", "EGLL", "KDEN", false, true), plans[2]],
+  }));
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["AAL1", "BAW8", "UAL3"]);
+  assert.equal(body.children[0], aal);
+  assert.equal(field(aal, "route").textContent, "TOMSN");
+
+  // none: said plainly, no empty table
+  applySnapshot(page, detailSnapshot({ ...counts(0, 0), plans: [] }));
+  assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [true, false, true]);
+  // the feed can't be read: unknown, like the counts
+  applySnapshot(page, detailSnapshot({ ...UNKNOWN, plans: null }));
+  assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [true, true, false]);
+  assert.throws(() => applySnapshot(page, detailSnapshot({ plans: [{ ...plans[0], departs: "yes" }] })), /Invalid IDS row/);
+
+  // an airport without a procedure has the same table
+  const estimate = estimatePage();
+  addSection(estimate, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
+  applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KGXY", "KCYS", true, false)] }));
+  const row = estimate.querySelector("#ids-plans-rows").children[0];
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "DCT", "KCYS"]);
+  assert.deepEqual(sides(row), [false, true]);
+});
