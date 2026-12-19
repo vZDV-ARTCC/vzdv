@@ -10,7 +10,9 @@ const NO_METAR: &str = "No METAR available";
 const NO_WIND: &str = "METAR has no wind";
 const NO_VISIBILITY: &str = "METAR has no visibility";
 const NO_SKY: &str = "METAR has no sky condition or cloud height";
-const NO_RULE: &str = "No flow matches the current weather";
+/// The weather is known but none of the airport's rules takes it. The IDS
+/// overview's row leaves this one out; its dash says it already.
+pub const NO_RULE: &str = "No flow matches the current weather";
 
 /// What a weather-based flow is chosen from.
 #[derive(Debug, Clone, Copy)]
