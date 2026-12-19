@@ -1,12 +1,13 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
+{% import "ids/_flight_plans.jinja" as plans_list %}
 
 {# The page of an airport without an IDS procedure: its weather, the runway the
    wind favors, and its charts. static/ids_page.js updates it. #}
 
 {% block title %}{{ detail.icao }} IDS | {{ super() }}{% endblock %}
 
-{% block extra_head %}{{ ids.styles() }}{% endblock %}
+{% block extra_head %}{{ ids.styles() }}{{ plans_list.styles() }}{% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4{% endblock %}
 
@@ -46,6 +47,7 @@
       <div data-key="{{ detail.icao }}">
         <button type="button" class="btn btn-primary" data-action="charts"><i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Load Charts</button>
       </div>
+      {{ plans_list.section(detail) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
       {{ ids.tools(detail.icao, autoload=false) }}
