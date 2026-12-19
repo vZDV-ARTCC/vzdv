@@ -249,6 +249,8 @@
     setText(element("est-rwy"), runway?.runway);
     setText(element("est-wind"), runway?.wind);
     setText(element("est-basis"), runway?.basis);
+    // a light wind has no reason: the line shows the wind alone
+    setHidden(element("est-reason"), !runway?.basis);
     setHidden(element("est-end"), !runway?.along);
     setText(element("est-along"), runway?.along);
     setText(element("est-crosswind"), runway?.crosswind);
@@ -284,7 +286,7 @@
       metar: ["metar_parts"],
       counts: COUNT_FIELDS,
     },
-    runway: { strings: ["runway", "wind", "basis"], nullable: ["along", "crosswind", "heading", "heading_source"] },
+    runway: { strings: ["runway", "wind"], nullable: ["basis", "along", "crosswind", "heading", "heading_source"] },
     detail: {
       strings: ["icao", "dep_rwys", "arr_rwys"], nullable: FLOW_FIELDS, booleans: ["is_split", "suggestion_differs"],
       metar: ["metar_parts"], counts: COUNT_FIELDS,

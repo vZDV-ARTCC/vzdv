@@ -28,8 +28,7 @@
           <h4>Runway in use</h4>
           <div id="ids-est"{% if not detail.runway %} hidden{% endif %}>
             <div class="fs-4"><span id="ids-est-rwy">{{ rwy.runway or '' }}</span><span class="badge text-bg-secondary ms-1" title="Estimated from the wind, not an ATC assignment">EST</span></div>
-            <p class="small text-muted mb-2">Estimated from the wind, not an ATC assignment.</p>
-            <p class="mb-1">Wind <span id="ids-est-wind" class="fw-semibold">{{ rwy.wind or '' }}</span> · <span id="ids-est-basis">{{ rwy.basis or '' }}</span></p>
+            <p class="mb-1">Wind <span id="ids-est-wind" class="fw-semibold">{{ rwy.wind or '' }}</span><span id="ids-est-reason"{% if not rwy.basis %} hidden{% endif %}> · <span id="ids-est-basis">{{ rwy.basis or '' }}</span></span></p>
             <div id="ids-est-end"{% if not rwy.along %} hidden{% endif %}>
               <p class="mb-1"><span id="ids-est-along">{{ rwy.along or '' }}</span> · <span id="ids-est-crosswind">{{ rwy.crosswind or '' }}</span></p>
               <p class="small text-muted mb-0">Runway heading <span id="ids-est-heading">{{ rwy.heading or '' }}</span>, <span id="ids-est-source">{{ rwy.heading_source or '' }}</span></p>
