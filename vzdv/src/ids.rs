@@ -10,7 +10,7 @@ const NO_METAR: &str = "No METAR available";
 const NO_WIND: &str = "METAR has no wind";
 const NO_VISIBILITY: &str = "METAR has no visibility";
 const NO_SKY: &str = "METAR has no sky condition or cloud height";
-const NO_RULE: &str = "No rule matches the current weather";
+const NO_RULE: &str = "No flow matches the current weather";
 
 /// What a weather-based flow is chosen from.
 #[derive(Debug, Clone, Copy)]
