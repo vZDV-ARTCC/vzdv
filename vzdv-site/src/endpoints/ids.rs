@@ -3057,12 +3057,14 @@ pub(crate) mod tests {
             .collect();
         assert!(positions.is_sorted(), "{idents:?}");
         assert!(html.contains("data-sort-key=\"total\" data-sort-dir=\"desc\""));
-        assert!(
-            html.contains(
-                "<th id=\"ids-sort-total\" class=\"ids-count\" aria-sort=\"descending\">"
-            )
-        );
-        assert!(html.contains("<th id=\"ids-sort-icao\" aria-sort=\"none\">"));
+        assert!(html.contains(
+            "<th id=\"ids-sort-total\" class=\"ids-count\" data-column=\"total\" \
+             data-column-label=\"Total flight plans\" aria-sort=\"descending\">"
+        ));
+        assert!(html.contains(
+            "<th id=\"ids-sort-icao\" data-column=\"icao\" data-column-label=\"Airport\" \
+             data-column-fixed=\"true\" aria-sort=\"none\">"
+        ));
         // every column left-aligned, and each airport's name the same width so the charts icons line up
         let start = html.find("<table id=\"ids-airports-table\"").unwrap();
         let table = &html[start..start + html[start..].find("</table>").unwrap()];
@@ -3090,9 +3092,12 @@ pub(crate) mod tests {
         assert!(cos.contains("<span data-field=\"total\">3</span>"));
         // the same in the line beside or under the airport
         assert!(cos.contains(
-            "<span data-field=\"fp_departures\">1</span><span class=\"ids-fp-word\"> dep</span> · \
-             <span data-field=\"fp_arrivals\">2</span><span class=\"ids-fp-word\"> arr</span> · \
-             <span data-field=\"fp_total\">3</span><span class=\"ids-fp-word\"> total</span>"
+            "<span class=\"ids-fp-part\" data-column=\"departures\">\
+             <span data-field=\"fp_departures\">1</span><span class=\"ids-fp-word\"> dep</span></span>\
+             <span class=\"ids-fp-part\" data-column=\"arrivals\"><span class=\"ids-fp-sep\"> · </span>\
+             <span data-field=\"fp_arrivals\">2</span><span class=\"ids-fp-word\"> arr</span></span>\
+             <span class=\"ids-fp-part\" data-column=\"total\"><span class=\"ids-fp-sep\"> · </span>\
+             <span data-field=\"fp_total\">3</span><span class=\"ids-fp-word\"> total</span></span>"
         ));
         // no flight plans: 0, not an empty cell
         let ase = &html[positions[4]..positions[5]];
