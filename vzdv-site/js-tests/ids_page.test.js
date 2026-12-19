@@ -782,6 +782,8 @@ function list(changes = {}) {
 
 const shown = (page) => page.querySelector("#ids-airports-rows").children
   .filter((row) => !row.hidden).map((row) => row.dataset.key);
+const EVERY_AIRPORT = ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"];
+const WITH_FLIGHT_PLANS = ["KDEN", "KCOS", "KGXY"];
 const controls = (page) => ({ traffic: page.querySelector("#ids-filter-traffic"), set: page.querySelector("#ids-filter-set") });
 
 test("rows carry whether a flight plan touches them and whether they are towered", () => {
@@ -808,16 +810,35 @@ test("rows carry whether a flight plan touches them and whether they are towered
   assert.equal(field(gxy, "flow_name").className, "");
 });
 
-test("flight-plan switch lists only airports with flight plans, and off shows the chosen set again", () => {
+test("with no saved choice, the flight-plan switch starts on and lists only airports with flight plans (vzdv-work#49 AC1)", () => {
+  // the server renders the rows, then the choice is applied to them
+  const browser = storage();
+  const page = filterPage();
+  applySnapshot(page, snapshot(list()));
+  setUpFilters(page, browser);
+  const { traffic, set } = controls(page);
+  assert.equal(traffic.checked, true);
+  assert.equal(set.value, "all");
+  // KAPA and KBKF are towered but have no flight plan, so they are hidden too
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  // nothing is saved until the controller makes a choice
+  assert.equal(browser.map.has(FILTER_STORAGE_KEY), false);
+});
+
+test("flight-plan switch off lists every airport again without a reload, and on lists only those with flight plans (vzdv-work#49 AC2)", () => {
   const page = filterPage();
   setUpFilters(page, storage());
   applySnapshot(page, snapshot(list()));
   const { traffic, set } = controls(page);
-  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]);
-  traffic.change({ checked: true });
-  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KGXY"]);
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
   traffic.change({ checked: false });
-  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]);
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
   set.change({ value: "COS" });
   traffic.change({ checked: true });
   assert.deepEqual(shown(page), ["KCOS"]);
@@ -829,12 +850,13 @@ test("each filter lists its own airports", () => {
   const page = filterPage();
   setUpFilters(page, storage());
   applySnapshot(page, snapshot(list()));
-  const { set } = controls(page);
+  const { traffic, set } = controls(page);
+  traffic.change({ checked: false });
   for (const [choice, expected] of [
     ["towered", ["KDEN", "KAPA", "KCOS", "KBKF"]],
     ["D01", ["KDEN", "KAPA", "KBKF", "KGXY"]],
     ["COS", ["KCOS", "KFLY"]],
-    ["all", ["KDEN", "KAPA", "KCOS", "KBKF", "KFLY", "KGXY"]],
+    ["all", EVERY_AIRPORT],
   ]) {
     set.change({ value: choice });
     assert.deepEqual(shown(page), expected, choice);
@@ -881,6 +903,60 @@ test("a filter that matches nothing says so in one line", () => {
   assert.equal(page.querySelector("#ids-airports-empty").hidden, false);
 });
 
+test("with the switch on by default and no airport with a flight plan, the list says no airport matches (vzdv-work#49 AC5)", () => {
+  const none = list({ KDEN: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } });
+  const page = filterPage();
+  applySnapshot(page, snapshot(none));
+  assert.doesNotThrow(() => setUpFilters(page, storage()));
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), []);
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, true);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+  // and the same after a refresh
+  assert.doesNotThrow(() => applySnapshot(page, snapshot(none)));
+  assert.equal(page.querySelector("#ids-airports-table").hidden, true);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, false);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+});
+
+test("a switch turned off stays off after a reload, and one turned back on stays on (vzdv-work#49 AC3)", () => {
+  const browser = storage();
+  const page = filterPage();
+  applySnapshot(page, snapshot(list()));
+  setUpFilters(page, browser);
+  assert.equal(controls(page).traffic.checked, true);
+  controls(page).traffic.change({ checked: false });
+  assert.deepEqual(JSON.parse(browser.map.get(FILTER_STORAGE_KEY)), { traffic: false, set: "all" });
+
+  // reload: the saved "off" is kept, not replaced by the default
+  const off = filterPage();
+  applySnapshot(off, snapshot(list()));
+  setUpFilters(off, browser);
+  assert.equal(controls(off).traffic.checked, false);
+  assert.deepEqual(shown(off), EVERY_AIRPORT);
+
+  // turned back on, and reloaded again
+  controls(off).traffic.change({ checked: true });
+  assert.deepEqual(JSON.parse(browser.map.get(FILTER_STORAGE_KEY)), { traffic: true, set: "all" });
+  const on = filterPage();
+  applySnapshot(on, snapshot(list()));
+  setUpFilters(on, browser);
+  assert.equal(controls(on).traffic.checked, true);
+  assert.deepEqual(shown(on), WITH_FLIGHT_PLANS);
+
+  // a saved "off", with or without a set, is never overridden
+  for (const saved of [{ traffic: false, set: "all" }, { traffic: false }]) {
+    const page = filterPage();
+    applySnapshot(page, snapshot(list()));
+    setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify(saved) }));
+    assert.equal(controls(page).traffic.checked, false, JSON.stringify(saved));
+    assert.equal(controls(page).set.value, "all", JSON.stringify(saved));
+    assert.deepEqual(shown(page), EVERY_AIRPORT, JSON.stringify(saved));
+  }
+});
+
 test("the choice is kept across a reload, in this browser only", () => {
   const browser = storage();
   const page = filterPage();
@@ -898,23 +974,24 @@ test("the choice is kept across a reload, in this browser only", () => {
   assert.equal(controls(reloaded).set.value, "D01");
   assert.deepEqual(shown(reloaded), ["KDEN", "KGXY"]);
 
-  // another controller's browser is unchanged
+  // another controller's browser is unchanged: it starts with the default
   const other = filterPage();
   setUpFilters(other, storage());
   applySnapshot(other, snapshot(list()));
-  assert.equal(controls(other).traffic.checked, false);
+  assert.equal(controls(other).traffic.checked, true);
   assert.equal(controls(other).set.value, "all");
-  assert.equal(shown(other).length, 6);
+  assert.deepEqual(shown(other), WITH_FLIGHT_PLANS);
 });
 
-test("an unreadable or outdated choice, or no storage, falls back to all airports", () => {
-  for (const saved of ["not JSON", JSON.stringify({ traffic: "yes", set: "D02" }), JSON.stringify(null)]) {
+test("an unreadable or outdated choice, or no storage, falls back to the default: the switch on, all airports", () => {
+  for (const saved of ["not JSON", JSON.stringify({ traffic: "yes", set: "D02" }), JSON.stringify({ traffic: 1 }),
+    JSON.stringify({}), JSON.stringify(null)]) {
     const page = filterPage();
     setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: saved }));
     applySnapshot(page, snapshot(list()));
-    assert.equal(controls(page).traffic.checked, false, saved);
+    assert.equal(controls(page).traffic.checked, true, saved);
     assert.equal(controls(page).set.value, "all", saved);
-    assert.equal(shown(page).length, 6, saved);
+    assert.deepEqual(shown(page), WITH_FLIGHT_PLANS, saved);
   }
   // storage blocked: the filter still works, it just isn't kept
   const blocked = {
@@ -925,9 +1002,33 @@ test("an unreadable or outdated choice, or no storage, falls back to all airport
     const page = filterPage();
     setUpFilters(page, browser);
     applySnapshot(page, snapshot(list()));
+    assert.equal(controls(page).traffic.checked, true);
+    assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
     controls(page).set.change({ value: "COS" });
+    assert.deepEqual(shown(page), ["KCOS"]);
+    controls(page).traffic.change({ checked: false });
     assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
   }
+});
+
+test("with the switch on by default, a refresh hides an airport whose flight plans have gone and shows one that has one now (vzdv-work#49 AC4)", async () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
+  const rows = page.querySelector("#ids-airports-rows").children;
+  const [apa, gxy] = [rows[1], rows[5]];
+  assert.equal(apa.hidden, true);
+  // the next poll: GXY's last flight plan has gone, APA has one now
+  const env = environment(async () => response(snapshot(list({ KGXY: { has_traffic: false }, KAPA: { has_traffic: true } }))));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  assert.deepEqual(shown(page), ["KDEN", "KAPA", "KCOS"]);
+  assert.equal(apa.hidden, false);
+  assert.equal(gxy.hidden, true);
+  assert.equal(controls(page).traffic.checked, true);
+  poller.stop();
 });
 
 test("the filter is applied again after each live refresh", async () => {
