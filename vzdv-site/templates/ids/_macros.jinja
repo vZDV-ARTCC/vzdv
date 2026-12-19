@@ -199,7 +199,7 @@
 <div id="ids-date" class="font-monospace small text-muted"></div>
 {% endmacro %}
 
-{% macro weather_tool(section_class) %}
+{% macro weather_tool(section_class) -%}
   <section{% if section_class %} class="{{ section_class }}"{% endif %}>
     <h5>Weather</h5>
     <form id="ids-weather-form" class="input-group input-group-sm" hx-get="/ids/lookup/weather" hx-target="#ids-weather-result" hx-disabled-elt="find button">
@@ -208,9 +208,9 @@
     </form>
     <div id="ids-weather-result" class="mt-2" aria-live="polite"></div>
   </section>
-{% endmacro %}
+{%- endmacro %}
 
-{% macro charts_tool(section_class, charts_icao, autoload) %}
+{% macro charts_tool(section_class, charts_icao, autoload) -%}
   <section{% if section_class %} class="{{ section_class }}"{% endif %}>
     <h5>Charts</h5>
     <form id="ids-charts-form" class="input-group input-group-sm" hx-get="/ids/lookup/charts" hx-target="#ids-charts-result" hx-disabled-elt="find button"{% if charts_icao and autoload %} hx-trigger="submit, load"{% endif %}>
@@ -220,7 +220,7 @@
     </form>
     <div id="ids-charts-result" class="mt-2" aria-live="polite"></div>
   </section>
-{% endmacro %}
+{%- endmacro %}
 
 {# Weather and chart lookups: beside the main content ("side", Weather first), or in a row under it
    ("row", Charts first). With `autoload`, the charts of `charts_icao` are looked up when the page loads. #}
@@ -228,11 +228,11 @@
 {%- set section_class = "col-12 col-md-6 col-xl-4" if layout == "row" else "" %}
 <aside id="ids-tools" class="{{ 'ids-tools-row row g-4' if layout == 'row' else 'ids-tools-side vstack gap-4' }}">
 {%- if layout == "row" %}
-{{ charts_tool(section_class, charts_icao, autoload) }}
-{{- weather_tool(section_class) }}
+  {{ charts_tool(section_class, charts_icao, autoload) }}
+  {{ weather_tool(section_class) }}
 {%- else %}
-{{ weather_tool(section_class) }}
-{{- charts_tool(section_class, charts_icao, autoload) }}
+  {{ weather_tool(section_class) }}
+  {{ charts_tool(section_class, charts_icao, autoload) }}
 {%- endif %}
 </aside>
 {% endmacro %}
