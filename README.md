@@ -84,6 +84,18 @@ The flight plans behind those counts are listed too: at the bottom of each airpo
 
 The Columns menu beside the IDS filters hides and shows any column of the table but the airport's. The choice is kept in that browser, apart for each controller signed in there (it isn't an account setting), and "Show all" clears it.
 
+## IDS vATIS updates
+
+The IDS shows each airport's ATIS (its letter and text, and the flow its preset names) from the updates vATIS sends to `POST /ids/vatis/submit`. vATIS signs each update with a short-lived token, and `[ids] vatis_jwt` in the config file sets what the site does with it:
+
+- `"enforce"`, the default, also when the key or the `[ids]` table is left out: an update without a valid token gets 401 and changes nothing, and that includes the update vATIS sends when an ATIS disconnects (no letter and no preset), which clears it. Updates with a valid token are accepted as in the other modes.
+- `"log"`: the token is checked and a failed check is logged, but the update is accepted.
+- `"off"`: the token isn't checked.
+
+`"log"` and `"off"` accept updates from anyone who can reach the site, so use them only for local development, for example to send test updates without a token. Any other value is a config error, and the programs that read the file don't start.
+
+In `"enforce"` and `"log"` the site fetches vATIS's public keys from `hub.vatis.app` at start-up and every 6 hours. While it has none, every update gets 401 in `"enforce"`; it tries again at most every 5 minutes. A token is still accepted up to 120 seconds before or after its validity times, for a controller's clock that is off.
+
 ## Deploying
 
 This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.

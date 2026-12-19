@@ -260,15 +260,19 @@ impl ConfigIdsOptions {
 }
 
 /// How strictly to check the JWT that vATIS attaches to IDS updates.
+///
+/// `enforce` unless the config file says otherwise. `log` and `off` accept
+/// updates that carry no valid token, so they are for local development and
+/// testing, not for a site on the internet.
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum VatisJwtMode {
-    /// Don't check tokens.
+    /// Don't check tokens: accept every update.
     Off,
     /// Check tokens and log failures, but still accept the update.
-    #[default]
     Log,
-    /// Reject updates without a valid token.
+    /// Reject updates without a valid token (the default).
+    #[default]
     Enforce,
 }
 
@@ -499,7 +503,10 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions};
+    use super::{
+        Config, ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions,
+        VatisJwtMode,
+    };
     use crate::ids::{AirportProcedure, arr_entry, arrival_landings};
     use chrono::TimeDelta;
     use itertools::Itertools;
@@ -997,6 +1004,45 @@ mod tests {
         let with =
             ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
         assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
+    }
+
+    #[test]
+    fn vatis_jwt_is_enforce_unless_set() {
+        let line = "vatis_jwt = \"enforce\"\n";
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains(&format!("\n{line}")), "{file}");
+            assert_eq!(ids_table(&text).vatis_jwt, VatisJwtMode::Enforce, "{file}");
+        }
+        assert_eq!(VatisJwtMode::default(), VatisJwtMode::Enforce);
+        assert_eq!(ConfigIdsOptions::default().vatis_jwt, VatisJwtMode::Enforce);
+        assert_eq!(Config::default().ids.vatis_jwt, VatisJwtMode::Enforce);
+
+        // a config file without the key, or without the [ids] table, gets enforce
+        let text = std::fs::read_to_string("../vzdv.example.toml").unwrap();
+        let without = ids_table(&text.replace(line, ""));
+        assert_eq!(without.vatis_jwt, VatisJwtMode::Enforce);
+        let without: ConfigIdsOptions = toml::from_str("").unwrap();
+        assert_eq!(without.vatis_jwt, VatisJwtMode::Enforce);
+        let (before_ids, _) = text.split_once("\n[ids]\n").unwrap();
+        let without: Config = toml::from_str(before_ids).unwrap();
+        assert_eq!(without.ids.vatis_jwt, VatisJwtMode::Enforce);
+
+        // log and off can still be chosen
+        for (value, mode) in [
+            ("off", VatisJwtMode::Off),
+            ("log", VatisJwtMode::Log),
+            ("enforce", VatisJwtMode::Enforce),
+        ] {
+            let with = ids_table(&text.replace(line, &format!("vatis_jwt = \"{value}\"\n")));
+            assert_eq!(with.vatis_jwt, mode, "{value}");
+        }
+        // any other value is an error, not a quiet fallback to a weaker mode
+        for value in ["Enforce", "LOG", "strict", ""] {
+            let with = text.replace(line, &format!("vatis_jwt = \"{value}\"\n"));
+            let error = toml::from_str::<Config>(&with).unwrap_err().to_string();
+            assert!(error.contains("unknown variant"), "{value}: {error}");
+        }
     }
 
     #[test]
