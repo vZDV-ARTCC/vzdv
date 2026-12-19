@@ -1,0 +1,1031 @@
+//! Which airports the flight plans in the VATSIM data feed touch, so the IDS
+//! can list airports without a procedure while there is traffic for them.
+
+use super::ids::ids_ident;
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use vzdv::{config::Airport, runways::AirportRunways};
+
+/// A value that is `None` when it isn't of the expected type, so one odd
+/// entry doesn't make the whole feed unreadable.
+#[derive(Debug)]
+pub(crate) struct Lenient<T>(pub Option<T>);
+
+impl<T> Default for Lenient<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Lenient<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(Self(serde_json::from_value(value).ok()))
+    }
+}
+
+/// The parts of the VATSIM v3 data feed the IDS reads; the rest is skipped.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Feed {
+    #[serde(default)]
+    pub atis: Vec<Lenient<FeedAtis>>,
+    #[serde(default)]
+    pub pilots: Vec<Lenient<FeedEntry>>,
+    #[serde(default)]
+    pub prefiles: Vec<Lenient<FeedEntry>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct FeedAtis {
+    pub callsign: String,
+}
+
+/// A connected pilot or a prefile.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FeedEntry {
+    #[serde(default)]
+    pub callsign: Lenient<String>,
+    #[serde(default)]
+    pub flight_plan: Lenient<FeedFlightPlan>,
+    /// A pilot's: when it connected.
+    #[serde(default)]
+    pub logon_time: Lenient<String>,
+    /// A prefile's: when it was filed or last changed. (A pilot's is when its
+    /// position was last updated, which the IDS doesn't read.)
+    #[serde(default)]
+    pub last_updated: Lenient<String>,
+}
+
+/// The departure and arrival, which list airports (an alternate never does),
+/// and the route the IDS shows.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FeedFlightPlan {
+    #[serde(default)]
+    pub departure: Lenient<String>,
+    #[serde(default)]
+    pub arrival: Lenient<String>,
+    #[serde(default)]
+    pub route: Lenient<String>,
+}
+
+/// A flight plan or prefile departing or arriving at a config airport: what
+/// the IDS counts and lists. Public VATSIM data only: the callsign and the
+/// plan's departure, route and destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FlightPlan {
+    /// Unique in a feed read: the callsign, and "UAL1 (2)" for a second
+    /// flight plan under the same one.
+    pub key: String,
+    pub callsign: String,
+    /// As filed, in capitals.
+    pub departure: String,
+    /// As filed, on one line; empty when there is none.
+    pub route: String,
+    /// As filed, in capitals.
+    pub arrival: String,
+    pub prefile: bool,
+    /// When it was filed, as near as the feed tells. The feed has no filing
+    /// time for a flight plan, so a prefile's `last_updated` (when it was
+    /// filed or last changed) and a connected pilot's `logon_time`. `None`
+    /// when that is missing or unreadable.
+    #[serde(default)]
+    pub filed: Option<DateTime<Utc>>,
+    /// The config airport it departs, by code.
+    pub departs: Option<String>,
+    /// The config airport it arrives at, by code.
+    pub arrives: Option<String>,
+}
+
+/// A flight plan on an airport's page, and which side of it the airport is:
+/// both for one from the airport back to it, which counts once each way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct AirportPlan {
+    pub key: String,
+    pub callsign: String,
+    pub departure: String,
+    pub route: String,
+    pub arrival: String,
+    pub departs: bool,
+    pub arrives: bool,
+}
+
+/// A flight plan in the overview's list, with the IDS identifiers of the
+/// airports it departs and arrives at (`None` where that isn't an IDS
+/// airport): the page lists it while the table lists one of them on a side
+/// the Departure and Arrival switches choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ListedPlan {
+    pub key: String,
+    pub callsign: String,
+    pub departure: String,
+    pub route: String,
+    pub arrival: String,
+    pub dep_airport: Option<String>,
+    pub arr_airport: Option<String>,
+}
+
+impl ListedPlan {
+    pub fn of(plan: &FlightPlan) -> Self {
+        Self {
+            key: plan.key.clone(),
+            callsign: plan.callsign.clone(),
+            departure: plan.departure.clone(),
+            route: plan.route.clone(),
+            arrival: plan.arrival.clone(),
+            dep_airport: plan.departs.as_deref().map(ids_ident),
+            arr_airport: plan.arrives.as_deref().map(ids_ident),
+        }
+    }
+}
+
+/// Flight plans touching one airport in a feed read. A flight plan from an
+/// airport back to it counts once each way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Traffic {
+    /// Flight plans and prefiles departing it.
+    pub departing: u32,
+    /// Flight plans and prefiles arriving at it.
+    pub arriving: u32,
+    /// How many of the flight plans touching it are prefiles.
+    pub prefiles: u32,
+}
+
+/// An airport's flight plans and prefiles in the latest feed read, for the
+/// IDS table and the airport's page. Each is `None` while the feed can't be
+/// read, so an unreadable feed never shows as no traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct FlightPlanCounts {
+    pub departures: Option<u32>,
+    pub arrivals: Option<u32>,
+    /// Departures plus arrivals.
+    pub total: Option<u32>,
+}
+
+impl FlightPlanCounts {
+    pub const UNKNOWN: Self = Self {
+        departures: None,
+        arrivals: None,
+        total: None,
+    };
+
+    fn of(traffic: Traffic) -> Self {
+        Self {
+            departures: Some(traffic.departing),
+            arrivals: Some(traffic.arriving),
+            total: Some(traffic.departing + traffic.arriving),
+        }
+    }
+}
+
+/// What one read of the feed gives the IDS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct FeedRead {
+    pub read_at: DateTime<Utc>,
+    /// Callsigns of the online ATISes.
+    pub online_atis: HashSet<String>,
+    /// By config airport code, the airports flight plans touch.
+    pub traffic: BTreeMap<String, Traffic>,
+    /// The flight plans `traffic` counts, by callsign.
+    #[serde(default)]
+    pub flight_plans: Vec<FlightPlan>,
+    pub pilots: usize,
+    pub prefiles: usize,
+}
+
+impl FeedRead {
+    pub fn new(feed: &Feed, matcher: &AirportMatcher, read_at: DateTime<Utc>) -> Self {
+        let plans = flight_plans(feed, matcher);
+        Self {
+            read_at,
+            online_atis: feed
+                .atis
+                .iter()
+                .filter_map(|atis| atis.0.as_ref())
+                .map(|atis| atis.callsign.clone())
+                .collect(),
+            traffic: count_traffic(&plans),
+            flight_plans: plans,
+            pilots: feed.pilots.len(),
+            prefiles: feed.prefiles.len(),
+        }
+    }
+
+    /// The airports touched, with their counts, for the log, like
+    /// "GXY 1 dep 0 arr (1 prefile)".
+    pub fn describe_traffic(&self) -> String {
+        self.traffic
+            .iter()
+            .map(|(code, t)| {
+                format!(
+                    "{code} {} dep {} arr ({} prefile{})",
+                    t.departing,
+                    t.arriving,
+                    t.prefiles,
+                    if t.prefiles == 1 { "" } else { "s" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Finds the config airport that a flight plan's departure or arrival names.
+pub(crate) struct AirportMatcher(HashMap<String, String>);
+
+impl AirportMatcher {
+    /// An airport is named by its config code, "K" and the code, or its
+    /// identifier in the runway data. Where one name could be two airports,
+    /// the airport whose code it is wins, then the one it is "K" and the code of.
+    pub fn new<'a>(
+        airports: impl IntoIterator<Item = &'a Airport>,
+        runways: &BTreeMap<String, AirportRunways>,
+    ) -> Self {
+        let codes: Vec<&str> = airports.into_iter().map(|a| a.code.as_str()).collect();
+        let mut names = HashMap::new();
+        let mut add = |name: String, code: &str| {
+            names
+                .entry(name.to_uppercase())
+                .or_insert_with(|| code.to_string());
+        };
+        for code in &codes {
+            add(code.to_string(), code);
+        }
+        for code in &codes {
+            add(format!("K{code}"), code);
+        }
+        for code in &codes {
+            if let Some(airport) = runways.get(*code) {
+                add(airport.ident.clone(), code);
+            }
+        }
+        Self(names)
+    }
+
+    /// The config code of the airport a flight plan field names, if any.
+    /// Surrounding spaces and case don't matter; a blank field names none.
+    pub fn find(&self, field: &str) -> Option<&str> {
+        let name = field.trim().to_uppercase();
+        if name.is_empty() {
+            return None;
+        }
+        self.0.get(&name).map(String::as_str)
+    }
+}
+
+/// The flight plans and prefiles departing or arriving at a config airport,
+/// by callsign. The one rule for the IDS's flight plans: the counts are
+/// counted from this list, and the lists show it.
+pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightPlan> {
+    let entries = feed
+        .pilots
+        .iter()
+        .map(|entry| (entry, false))
+        .chain(feed.prefiles.iter().map(|entry| (entry, true)));
+    let text = |field: &Lenient<String>| field.0.as_deref().unwrap_or_default().trim().to_string();
+    let mut plans: Vec<FlightPlan> = entries
+        .filter_map(|(entry, prefile)| {
+            let entry = entry.0.as_ref()?;
+            let plan = entry.flight_plan.0.as_ref()?;
+            let departure = text(&plan.departure).to_uppercase();
+            let arrival = text(&plan.arrival).to_uppercase();
+            let departs = matcher.find(&departure).map(str::to_string);
+            let arrives = matcher.find(&arrival).map(str::to_string);
+            if departs.is_none() && arrives.is_none() {
+                return None;
+            }
+            let filed = if prefile {
+                &entry.last_updated
+            } else {
+                &entry.logon_time
+            };
+            let filed = filed
+                .0
+                .as_deref()
+                .and_then(|time| DateTime::parse_from_rfc3339(time.trim()).ok())
+                .map(|time| time.to_utc());
+            Some(FlightPlan {
+                key: String::new(),
+                callsign: text(&entry.callsign),
+                departure,
+                route: text(&plan.route)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                arrival,
+                prefile,
+                filed,
+                departs,
+                arrives,
+            })
+        })
+        .collect();
+    // in the order they were filed, ties by callsign, and those without a time
+    // last, by callsign; under the same callsign and time, a pilot's before a
+    // prefile (the sort is stable)
+    plans.sort_by(|a, b| {
+        (a.filed.is_none(), a.filed, a.callsign.as_str()).cmp(&(
+            b.filed.is_none(),
+            b.filed,
+            b.callsign.as_str(),
+        ))
+    });
+    let mut keys = HashSet::new();
+    for plan in &mut plans {
+        let callsign = if plan.callsign.is_empty() {
+            "?"
+        } else {
+            plan.callsign.as_str()
+        };
+        let mut key = callsign.to_string();
+        let mut n = 1;
+        while !keys.insert(key.clone()) {
+            n += 1;
+            key = format!("{callsign} ({n})");
+        }
+        plan.key = key;
+    }
+    plans
+}
+
+/// Count the flight plans and prefiles touching each config airport.
+pub(crate) fn count_traffic(plans: &[FlightPlan]) -> BTreeMap<String, Traffic> {
+    let mut traffic: BTreeMap<String, Traffic> = BTreeMap::new();
+    for plan in plans {
+        if let Some(code) = &plan.departs {
+            traffic.entry(code.clone()).or_default().departing += 1;
+        }
+        if let Some(code) = &plan.arrives {
+            traffic.entry(code.clone()).or_default().arriving += 1;
+        }
+        if plan.prefile {
+            for code in [&plan.departs, &plan.arrives]
+                .into_iter()
+                .flatten()
+                .collect::<HashSet<_>>()
+            {
+                traffic.entry(code.clone()).or_default().prefiles += 1;
+            }
+        }
+    }
+    traffic
+}
+
+/// When a flight plan last touched each airport, and so which airports
+/// without a procedure the IDS lists.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TrafficState {
+    last_touched: HashMap<String, DateTime<Utc>>,
+    /// From the latest feed read taken.
+    current: BTreeMap<String, Traffic>,
+    /// The flight plans `current` counts.
+    plans: Vec<FlightPlan>,
+    read_at: Option<DateTime<Utc>>,
+    /// Whether the latest refresh could read the feed, so the counts are known.
+    readable: bool,
+}
+
+impl TrafficState {
+    /// Take a feed read: airports it touches are listed, and ones no read has
+    /// touched for longer than `linger` before it are dropped. A read no newer
+    /// than the last one taken changes nothing. Without a new read, nothing
+    /// changes, so the list stays as it is while the feed can't be read.
+    pub fn update(&mut self, read: &FeedRead, linger: TimeDelta) {
+        self.readable = true;
+        if self.read_at.is_some_and(|last| read.read_at <= last) {
+            return;
+        }
+        for code in read.traffic.keys() {
+            self.last_touched.insert(code.clone(), read.read_at);
+        }
+        self.last_touched
+            .retain(|_, touched| read.read_at - *touched <= linger);
+        self.current = read.traffic.clone();
+        self.plans = read.flight_plans.clone();
+        self.read_at = Some(read.read_at);
+    }
+
+    /// Whether an airport without a procedure is on the list.
+    pub fn listed(&self, code: &str) -> bool {
+        self.last_touched.contains_key(code)
+    }
+
+    /// Whether a flight plan touches an airport in the latest feed read taken.
+    pub fn has_traffic(&self, code: &str) -> bool {
+        self.current.contains_key(code)
+    }
+
+    /// The feed couldn't be read: the list stays as it is, but the counts are
+    /// unknown until it can be read again.
+    pub fn feed_unreadable(&mut self) {
+        self.readable = false;
+    }
+
+    /// An airport's flight plans and prefiles in the latest feed read, by its
+    /// config code (0 for one no flight plan names), or unknown while the feed
+    /// can't be read, as before the first read.
+    pub fn counts(&self, code: &str) -> FlightPlanCounts {
+        if !self.readable {
+            return FlightPlanCounts::UNKNOWN;
+        }
+        FlightPlanCounts::of(self.current.get(code).copied().unwrap_or_default())
+    }
+
+    /// The flight plans the counts count, by callsign, or `None` while the
+    /// feed can't be read, as the counts are unknown then.
+    pub fn flight_plans(&self) -> Option<&[FlightPlan]> {
+        self.readable.then_some(self.plans.as_slice())
+    }
+
+    /// The flight plans departing or arriving at an airport, by its config
+    /// code, by callsign: those its counts count, each once. `None` while the
+    /// feed can't be read.
+    pub fn plans_at(&self, code: &str) -> Option<Vec<AirportPlan>> {
+        let plans = self.flight_plans()?;
+        Some(
+            plans
+                .iter()
+                .filter_map(|plan| {
+                    let departs = plan.departs.as_deref() == Some(code);
+                    let arrives = plan.arrives.as_deref() == Some(code);
+                    (departs || arrives).then(|| AirportPlan {
+                        key: plan.key.clone(),
+                        callsign: plan.callsign.clone(),
+                        departure: plan.departure.clone(),
+                        route: plan.route.clone(),
+                        arrival: plan.arrival.clone(),
+                        departs,
+                        arrives,
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use itertools::Itertools;
+    use serde_json::json;
+    use vzdv::runways::RunwayData;
+
+    fn airport(code: &str, towered: bool) -> Airport {
+        Airport {
+            code: code.to_string(),
+            name: format!("{code} AIRPORT"),
+            location: "SOMEWHERE, CO".to_string(),
+            towered,
+            class: String::new(),
+        }
+    }
+
+    /// Some config airports, among them FLY (Meadow Lake, "K00V" in the
+    /// runway data) and CFO ("KFTG" there).
+    pub(crate) fn matcher() -> AirportMatcher {
+        let runways = RunwayData::load_from_disk(std::path::Path::new("../runways.json")).unwrap();
+        let airports: Vec<Airport> = [
+            "DEN", "COS", "CFO", "GXY", "1V6", "FLY", "LMO", "BDU", "EIK",
+        ]
+        .iter()
+        .map(|code| airport(code, ["DEN", "COS", "CFO"].contains(code)))
+        .collect();
+        AirportMatcher::new(&airports, &runways.airports)
+    }
+
+    fn plan(departure: &str, arrival: &str, alternate: &str) -> serde_json::Value {
+        json!({
+            "cid": 1, "callsign": "TEST1",
+            "flight_plan": {
+                "flight_rules": "I", "aircraft_short": "C172",
+                "departure": departure, "arrival": arrival, "alternate": alternate,
+                "route": "DCT", "altitude": "9000"
+            }
+        })
+    }
+
+    fn feed(value: serde_json::Value) -> Feed {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn read(value: serde_json::Value, read_at: DateTime<Utc>) -> FeedRead {
+        FeedRead::new(&feed(value), &matcher(), read_at)
+    }
+
+    fn time(minutes: i64) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-12T18:00:00Z")
+            .unwrap()
+            .to_utc()
+            + TimeDelta::minutes(minutes)
+    }
+
+    #[test]
+    fn airports_are_named_by_code_k_code_or_runway_ident() {
+        let matcher = matcher();
+        for (field, code) in [
+            ("KDEN", Some("DEN")),
+            ("DEN", Some("DEN")),
+            (" kgxy ", Some("GXY")),
+            ("1V6", Some("1V6")),
+            ("K1V6", Some("1V6")),
+            ("KFLY", Some("FLY")),
+            ("K00V", Some("FLY")),
+            ("KFTG", Some("CFO")),
+            ("KCFO", Some("CFO")),
+            ("", None),
+            ("   ", None),
+            ("KXYZ", None),
+            ("K DEN", None),
+            ("KDENX", None),
+        ] {
+            assert_eq!(matcher.find(field), code, "{field:?}");
+        }
+    }
+
+    #[test]
+    fn example_config_names_are_unambiguous() {
+        let airports = crate::endpoints::ids::tests::example_config().airports;
+        let runways = RunwayData::load_from_disk(std::path::Path::new("../runways.json")).unwrap();
+        let mut owners: HashMap<String, HashSet<&str>> = HashMap::new();
+        for airport in &airports.all {
+            let code = airport.code.as_str();
+            let ident = runways.airports.get(code).map(|r| r.ident.clone());
+            for name in [Some(code.to_string()), Some(format!("K{code}")), ident]
+                .into_iter()
+                .flatten()
+            {
+                owners.entry(name).or_default().insert(code);
+            }
+        }
+        let shared: Vec<_> = owners.iter().filter(|(_, codes)| codes.len() > 1).collect();
+        assert!(shared.is_empty(), "{shared:?}");
+        let matcher = AirportMatcher::new(&airports.all, &runways.airports);
+        for airport in &airports.all {
+            assert_eq!(
+                matcher.find(&format!("K{}", airport.code)),
+                Some(airport.code.as_str())
+            );
+        }
+    }
+
+    /// A hand-made feed: a flight to GXY, one from 1V6, a prefile to FLY
+    /// (filed as K00V, its runway data identifier), a prefile from LMO, a
+    /// flight to CFO filed as KFTG, and BDU, EIK and DEN only as alternates.
+    pub(crate) fn sample_feed() -> serde_json::Value {
+        json!({
+            "general": { "update_timestamp": "2026-12-12T18:00:00Z" },
+            "atis": [{ "callsign": "KDEN_D_ATIS", "frequency": "134.025" }],
+            "pilots": [
+                plan("KSFO", "KGXY", "KDEN"),
+                plan("1v6", "KCOS", "DEN"),
+                plan("KLAX", "KPHX", "KBDU"),
+                plan("KLAX", "KFTG", "KDEN"),
+                { "cid": 2, "callsign": "VFR1", "flight_plan": null },
+                { "cid": 3, "callsign": "VFR2" },
+            ],
+            "prefiles": [
+                plan("KABQ", "K00V", "KDEN"),
+                plan("KLMO", "", "KEIK"),
+            ],
+            "controllers": []
+        })
+    }
+
+    #[test]
+    fn flight_plans_and_prefiles_list_their_airports_but_alternates_do_not() {
+        let read = read(sample_feed(), time(0));
+        let traffic = |departing, arriving, prefiles| Traffic {
+            departing,
+            arriving,
+            prefiles,
+        };
+        assert_eq!(
+            read.traffic,
+            BTreeMap::from([
+                ("1V6".to_string(), traffic(1, 0, 0)),
+                ("CFO".to_string(), traffic(0, 1, 0)),
+                ("COS".to_string(), traffic(0, 1, 0)),
+                ("FLY".to_string(), traffic(0, 1, 1)),
+                ("GXY".to_string(), traffic(0, 1, 0)),
+                ("LMO".to_string(), traffic(1, 0, 1)),
+            ])
+        );
+        // only ever alternates
+        for code in ["DEN", "BDU", "EIK"] {
+            assert!(!read.traffic.contains_key(code), "{code}");
+        }
+        assert_eq!(read.online_atis, HashSet::from(["KDEN_D_ATIS".to_string()]));
+        assert_eq!((read.pilots, read.prefiles), (6, 2));
+        assert_eq!(
+            read.describe_traffic(),
+            "1V6 1 dep 0 arr (0 prefiles), CFO 0 dep 1 arr (0 prefiles), \
+             COS 0 dep 1 arr (0 prefiles), FLY 0 dep 1 arr (1 prefile), \
+             GXY 0 dep 1 arr (0 prefiles), LMO 1 dep 0 arr (1 prefile)"
+        );
+    }
+
+    #[test]
+    fn counts_are_departures_arrivals_and_their_sum_without_alternates() {
+        let mut state = TrafficState::default();
+        state.update(&read(sample_feed(), time(0)), TimeDelta::minutes(30));
+        let counts = |departures, arrivals| FlightPlanCounts {
+            departures: Some(departures),
+            arrivals: Some(arrivals),
+            total: Some(departures + arrivals),
+        };
+        for (code, expected) in [
+            ("1V6", counts(1, 0)),
+            ("CFO", counts(0, 1)),
+            ("COS", counts(0, 1)),
+            // a prefile counts like a flight plan
+            ("FLY", counts(0, 1)),
+            ("GXY", counts(0, 1)),
+            ("LMO", counts(1, 0)),
+            // only ever alternates: 0, not unknown
+            ("DEN", counts(0, 0)),
+            ("BDU", counts(0, 0)),
+            ("EIK", counts(0, 0)),
+        ] {
+            assert_eq!(state.counts(code), expected, "{code}");
+        }
+        // there and back: one each way, two in all
+        state.update(
+            &read(json!({ "prefiles": [plan("KGXY", "KGXY", "")] }), time(1)),
+            TimeDelta::minutes(30),
+        );
+        assert_eq!(state.counts("GXY"), counts(1, 1));
+        assert_eq!(state.counts("1V6"), counts(0, 0));
+    }
+
+    #[test]
+    fn counts_are_unknown_until_the_feed_is_read_and_while_it_cannot_be() {
+        let linger = TimeDelta::minutes(30);
+        let mut state = TrafficState::default();
+        assert_eq!(state.counts("GXY"), FlightPlanCounts::UNKNOWN);
+        state.update(&read(sample_feed(), time(0)), linger);
+        assert_eq!(state.counts("GXY").total, Some(1));
+        // the feed can't be read: unknown, while the list stays as it is
+        state.feed_unreadable();
+        assert_eq!(state.counts("GXY"), FlightPlanCounts::UNKNOWN);
+        assert_eq!(state.counts("DEN"), FlightPlanCounts::UNKNOWN);
+        assert!(state.listed("GXY") && state.has_traffic("GXY"));
+        // the cached read again, or a new one: known again
+        state.update(&read(sample_feed(), time(0)), linger);
+        assert_eq!(state.counts("GXY").total, Some(1));
+        state.feed_unreadable();
+        state.update(&read(json!({}), time(1)), linger);
+        assert_eq!(state.counts("GXY").total, Some(0));
+    }
+
+    #[test]
+    fn same_airport_both_ways_counts_each_way_and_one_prefile() {
+        let read = read(json!({ "prefiles": [plan("KGXY", "KGXY", "")] }), time(0));
+        assert_eq!(
+            read.traffic["GXY"],
+            Traffic {
+                departing: 1,
+                arriving: 1,
+                prefiles: 1
+            }
+        );
+    }
+
+    /// Pilots and prefiles with their callsigns and routes: UAL123 twice (a
+    /// pilot and a prefile), a prefile there and back without a route, and a
+    /// flight touching no config airport.
+    fn named_feed() -> serde_json::Value {
+        json!({
+            "pilots": [
+                {
+                    "cid": 1, "name": "A PILOT", "callsign": "UAL123",
+                    "flight_plan": {
+                        "departure": "kden", "arrival": "KORD", "alternate": "KMDW",
+                        "route": "  TOMSN6 TOMSN\n  J10   OBH ", "aircraft_short": "B738", "remarks": "/v/"
+                    }
+                },
+                { "cid": 2, "callsign": "AAL1", "flight_plan": { "departure": "KCOS", "arrival": "K1V6", "route": null } },
+                { "cid": 3, "callsign": "SWA9", "flight_plan": { "departure": "KLAX", "arrival": "KPHX", "route": "DCT" } },
+            ],
+            "prefiles": [
+                { "cid": 4, "callsign": "N123", "flight_plan": { "departure": "KGXY", "arrival": "KGXY" } },
+                { "cid": 5, "callsign": "UAL123", "flight_plan": { "departure": "KDEN", "arrival": "KLAX", "route": "DCT" } },
+            ]
+        })
+    }
+
+    /// Flight plans to KDEN with times out of callsign order: when the feed
+    /// says each was filed, and some without one.
+    fn filed_feed() -> serde_json::Value {
+        let entry = |callsign: &str, times: serde_json::Value| {
+            let mut entry = json!({
+                "cid": 1, "callsign": callsign,
+                "flight_plan": { "departure": "KORD", "arrival": "KDEN", "route": "DCT" }
+            });
+            for (field, time) in times.as_object().unwrap() {
+                entry[field] = time.clone();
+            }
+            entry
+        };
+        json!({
+            "pilots": [
+                // a pilot's last_updated is its last position, not when it filed
+                entry("AAL1", json!({ "logon_time": "2026-12-19T03:10:05.1Z", "last_updated": "2026-12-19T00:00:00Z" })),
+                // no fraction of a second: earlier than .1, not later
+                entry("UAL9", json!({ "logon_time": "2026-12-19T03:10:05Z", "last_updated": "2026-12-19T04:00:00Z" })),
+                // the same time as AAL1, written with more digits: by callsign
+                entry("DAL2", json!({ "logon_time": "2026-12-19T03:10:05.1000000Z" })),
+                entry("SKW4", json!({ "logon_time": "not a time" })),
+                entry("FFT5", json!({})),
+            ],
+            "prefiles": [
+                entry("N123", json!({ "last_updated": "2026-12-19T01:00:00.1234567Z" })),
+                // a prefile has no logon time; were one there, it wouldn't count
+                entry("JBU6", json!({ "logon_time": "2026-12-19T00:00:00Z" })),
+            ]
+        })
+    }
+
+    /// In the order they were filed, as near as the feed tells: a prefile by
+    /// its `last_updated`, a connected pilot by its `logon_time` (the feed has
+    /// no filing time for a flight plan); ties by callsign, and those without
+    /// a time last, by callsign.
+    #[test]
+    fn flight_plans_are_listed_in_the_order_they_were_filed() {
+        let read = read(filed_feed(), time(0));
+        let keys: Vec<&str> = read.flight_plans.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["N123", "UAL9", "AAL1", "DAL2", "FFT5", "JBU6", "SKW4"]
+        );
+        let filed = |key: &str| {
+            read.flight_plans
+                .iter()
+                .find(|p| p.key == key)
+                .unwrap()
+                .filed
+        };
+        let at = |stamp: &str| Some(DateTime::parse_from_rfc3339(stamp).unwrap().to_utc());
+        assert_eq!(filed("N123"), at("2026-12-19T01:00:00.1234567Z"));
+        assert_eq!(filed("UAL9"), at("2026-12-19T03:10:05Z"));
+        assert_eq!(filed("AAL1"), at("2026-12-19T03:10:05.1Z"));
+        assert_eq!(filed("DAL2"), filed("AAL1"));
+        for key in ["FFT5", "JBU6", "SKW4"] {
+            assert_eq!(filed(key), None, "{key}");
+        }
+        // the same order on the airport's page
+        let mut state = TrafficState::default();
+        state.update(&read, TimeDelta::minutes(30));
+        let den: Vec<String> = state
+            .plans_at("DEN")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(den, keys);
+        // a read cached before this change has no times, and still reads
+        let mut cached = serde_json::to_value(&read).unwrap();
+        for plan in cached["flight_plans"].as_array_mut().unwrap() {
+            plan.as_object_mut().unwrap().remove("filed");
+        }
+        let cached: FeedRead = serde_json::from_value(cached).unwrap();
+        assert!(cached.flight_plans.iter().all(|p| p.filed.is_none()));
+    }
+
+    /// Without filing times (none in this feed), by callsign.
+    #[test]
+    fn flight_plans_are_listed_with_callsign_departure_route_and_destination() {
+        let read = read(named_feed(), time(0));
+        let plan = |key: &str,
+                    callsign: &str,
+                    route: &str,
+                    prefile,
+                    (departure, departs): (&str, Option<&str>),
+                    (arrival, arrives): (&str, Option<&str>)| FlightPlan {
+            key: key.to_string(),
+            callsign: callsign.to_string(),
+            departure: departure.to_string(),
+            route: route.to_string(),
+            arrival: arrival.to_string(),
+            prefile,
+            filed: None,
+            departs: departs.map(str::to_string),
+            arrives: arrives.map(str::to_string),
+        };
+        assert_eq!(
+            read.flight_plans,
+            [
+                plan(
+                    "AAL1",
+                    "AAL1",
+                    "",
+                    false,
+                    ("KCOS", Some("COS")),
+                    ("K1V6", Some("1V6"))
+                ),
+                plan(
+                    "N123",
+                    "N123",
+                    "",
+                    true,
+                    ("KGXY", Some("GXY")),
+                    ("KGXY", Some("GXY"))
+                ),
+                // the route on one line; a second flight plan under a callsign gets its own key
+                plan(
+                    "UAL123",
+                    "UAL123",
+                    "TOMSN6 TOMSN J10 OBH",
+                    false,
+                    ("KDEN", Some("DEN")),
+                    ("KORD", None)
+                ),
+                plan(
+                    "UAL123 (2)",
+                    "UAL123",
+                    "DCT",
+                    true,
+                    ("KDEN", Some("DEN")),
+                    ("KLAX", None)
+                ),
+            ]
+        );
+        // the overview's list: the IDS identifiers, and nothing about the pilot beyond the callsign
+        let listed: Vec<ListedPlan> = read.flight_plans.iter().map(ListedPlan::of).collect();
+        let sides = |plan: &ListedPlan| (plan.dep_airport.clone(), plan.arr_airport.clone());
+        let ident = |ident: &str| Some(ident.to_string());
+        assert_eq!(sides(&listed[0]), (ident("KCOS"), ident("1V6")));
+        // there and back: the same airport on both sides
+        assert_eq!(sides(&listed[1]), (ident("KGXY"), ident("KGXY")));
+        assert_eq!(
+            serde_json::to_value(&listed[2]).unwrap(),
+            json!({
+                "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD",
+                "dep_airport": "KDEN", "arr_airport": null
+            })
+        );
+        let mut state = TrafficState::default();
+        state.update(&read, TimeDelta::minutes(30));
+        let gxy = state.plans_at("GXY").unwrap();
+        assert_eq!(
+            serde_json::to_value(&gxy).unwrap(),
+            json!([{
+                "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "",
+                "arrival": "KGXY", "departs": true, "arrives": true
+            }])
+        );
+    }
+
+    /// Every airport's list holds the flight plans its counts count: its
+    /// departures and arrivals, no more and no fewer.
+    #[test]
+    fn the_lists_hold_what_the_counts_count() {
+        for feed in [sample_feed(), named_feed(), filed_feed()] {
+            let read = read(feed, time(0));
+            let mut state = TrafficState::default();
+            state.update(&read, TimeDelta::minutes(30));
+            for code in [
+                "1V6", "BDU", "CFO", "COS", "DEN", "EIK", "FLY", "GXY", "LMO",
+            ] {
+                let counts = state.counts(code);
+                let plans = state.plans_at(code).unwrap();
+                let departing = plans.iter().filter(|p| p.departs).count() as u32;
+                let arriving = plans.iter().filter(|p| p.arrives).count() as u32;
+                assert_eq!(Some(departing), counts.departures, "{code}");
+                assert_eq!(Some(arriving), counts.arrivals, "{code}");
+                // each once, in the order of the overview's list
+                let keys: Vec<&str> = plans.iter().map(|p| p.key.as_str()).collect();
+                assert!(keys.iter().all_unique(), "{code}");
+                let order: Vec<usize> = keys
+                    .iter()
+                    .map(|key| {
+                        read.flight_plans
+                            .iter()
+                            .position(|p| p.key == *key)
+                            .unwrap()
+                    })
+                    .collect();
+                assert!(order.is_sorted(), "{code}");
+            }
+            // the overview's list holds each flight plan once
+            let keys: HashSet<&str> = read.flight_plans.iter().map(|p| p.key.as_str()).collect();
+            assert_eq!(keys.len(), read.flight_plans.len());
+        }
+        // the sample's flight plans all file "TEST1": each still has its own key
+        let read = read(sample_feed(), time(0));
+        assert_eq!(
+            read.flight_plans
+                .iter()
+                .map(|p| p.key.as_str())
+                .collect::<Vec<_>>(),
+            ["TEST1", "TEST1 (2)", "TEST1 (3)", "TEST1 (4)", "TEST1 (5)"]
+        );
+    }
+
+    #[test]
+    fn the_lists_are_unknown_until_the_feed_is_read_and_while_it_cannot_be() {
+        let mut state = TrafficState::default();
+        assert!(state.flight_plans().is_none() && state.plans_at("GXY").is_none());
+        state.update(&read(named_feed(), time(0)), TimeDelta::minutes(30));
+        assert_eq!(state.flight_plans().map(<[_]>::len), Some(4));
+        assert_eq!(state.plans_at("BDU"), Some(Vec::new()));
+        state.feed_unreadable();
+        assert!(state.flight_plans().is_none() && state.plans_at("GXY").is_none());
+    }
+
+    #[test]
+    fn missing_or_malformed_airports_are_ignored() {
+        let read = read(
+            json!({
+                "atis": [{ "callsign": 7 }, "KAPA_ATIS", { "callsign": "KCOS_ATIS" }],
+                "pilots": [
+                    { "flight_plan": { "departure": 1234, "arrival": "KGXY" } },
+                    { "flight_plan": { "departure": null, "arrival": ["KDEN"] } },
+                    { "flight_plan": { "arrival": "" } },
+                    { "flight_plan": "KDEN" },
+                    { "flight_plan": { "departure": "K\u{0}DEN", "arrival": "☃" } },
+                    "not a pilot",
+                    null,
+                ],
+                "prefiles": [{ "flight_plan": {} }]
+            }),
+            time(0),
+        );
+        assert_eq!(read.traffic.keys().collect::<Vec<_>>(), ["GXY"]);
+        assert_eq!(read.online_atis, HashSet::from(["KCOS_ATIS".to_string()]));
+        // a feed with no lists at all is read as empty
+        assert!(self::read(json!({}), time(0)).traffic.is_empty());
+        // one that isn't a feed can't be read
+        assert!(serde_json::from_str::<Feed>("<html>").is_err());
+        assert!(serde_json::from_value::<Feed>(json!({ "pilots": "none" })).is_err());
+    }
+
+    fn listed(state: &TrafficState) -> Vec<&str> {
+        let mut codes: Vec<_> = state.last_touched.keys().map(String::as_str).collect();
+        codes.sort_unstable();
+        codes
+    }
+
+    #[test]
+    fn airports_linger_after_their_last_flight_plan() {
+        let linger = TimeDelta::minutes(30);
+        let mut state = TrafficState::default();
+        state.update(&read(sample_feed(), time(0)), linger);
+        assert_eq!(listed(&state), ["1V6", "CFO", "COS", "FLY", "GXY", "LMO"]);
+        assert!(state.has_traffic("GXY"));
+        assert!(!state.listed("DEN"));
+
+        // GXY's flight is still there; the others have gone
+        let gxy_only = json!({ "pilots": [plan("KSFO", "KGXY", "")] });
+        state.update(&read(gxy_only.clone(), time(10)), linger);
+        assert_eq!(listed(&state), ["1V6", "CFO", "COS", "FLY", "GXY", "LMO"]);
+        assert!(!state.has_traffic("1V6"));
+        assert_eq!(state.current.get("1V6"), None);
+        assert_eq!(state.current.get("GXY").map(|t| t.arriving), Some(1));
+
+        // 30 minutes after their last flight plan they're still listed...
+        state.update(&read(json!({ "pilots": [] }), time(30)), linger);
+        assert_eq!(listed(&state), ["1V6", "CFO", "COS", "FLY", "GXY", "LMO"]);
+        assert!(!state.has_traffic("GXY"));
+        // ...and gone after that, while GXY, last touched at 10, stays
+        state.update(&read(json!({ "pilots": [] }), time(31)), linger);
+        assert_eq!(listed(&state), ["GXY"]);
+        state.update(&read(json!({}), time(40)), linger);
+        assert_eq!(listed(&state), ["GXY"]);
+        state.update(&read(json!({}), time(41)), linger);
+        assert!(listed(&state).is_empty());
+
+        // a new flight plan lists an airport again
+        state.update(&read(gxy_only, time(42)), linger);
+        assert_eq!(listed(&state), ["GXY"]);
+    }
+
+    #[test]
+    fn linger_follows_the_config() {
+        let mut state = TrafficState::default();
+        let linger = TimeDelta::minutes(5);
+        state.update(&read(sample_feed(), time(0)), linger);
+        state.update(&read(json!({}), time(5)), linger);
+        assert_eq!(listed(&state).len(), 6);
+        state.update(&read(json!({}), time(6)), linger);
+        assert!(listed(&state).is_empty());
+    }
+
+    #[test]
+    fn without_a_new_read_nothing_changes() {
+        let linger = TimeDelta::minutes(30);
+        let mut state = TrafficState::default();
+        let first = read(sample_feed(), time(0));
+        state.update(&first, linger);
+        // the feed couldn't be read for two hours: no update, nothing expires
+        let before = listed(&state).join(" ");
+        // the same read again (from the cache), or an older one, is ignored
+        state.update(&first, linger);
+        state.update(&read(json!({}), time(-5)), linger);
+        assert_eq!(listed(&state).join(" "), before);
+        assert!(state.has_traffic("GXY"));
+        // the next read is judged by its own time
+        state.update(&read(json!({}), time(120)), linger);
+        assert!(listed(&state).is_empty());
+    }
+}

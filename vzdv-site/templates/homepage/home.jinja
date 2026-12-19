@@ -4,8 +4,8 @@
 
 {% block above_nav %}
 <picture>
-  <source srcset="/static/banner.webp" type="image/webp">
-  <img src="/static/banner.png" alt="Denver ARTCC Banner" id="banner-img" />
+  <source srcset="{{ static_url('banner.webp') }}" type="image/webp">
+  <img src="{{ static_url('banner.png') }}" alt="Denver ARTCC Banner" id="banner-img" />
 </picture>
 <style>
   #banner-img {

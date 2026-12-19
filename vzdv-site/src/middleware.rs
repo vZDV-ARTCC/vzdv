@@ -1,6 +1,6 @@
 //! App middleware functions.
 
-use crate::shared::{AppState, SESSION_USER_INFO_KEY, UserInfo};
+use crate::shared::{AppState, SESSION_USER_INFO_KEY, UserInfo, refresh_roster_status};
 use axum::{
     extract::{Request, State},
     middleware::Next,
@@ -118,10 +118,22 @@ pub async fn asset_access(
 /// `SESSION_EXTEND_INTERVAL`: the session records when it was last extended. A session
 /// therefore ends between 23 and 24 hours after the user's last request.
 ///
-/// This runs after the handler, so a session the handler ended (logging out) is not
-/// written back, and one it started is saved once. A request without a session
+/// The user's roster status is refreshed first, before the handler, so the page (and the
+/// IDS roster gate) sees it: one read per request, and a write only when it changed.
+///
+/// The extension runs after the handler, so a session the handler ended (logging out) is
+/// not written back, and one it started is saved once. A request without a session
 /// (a visitor who isn't logged in) writes nothing.
-pub async fn extend_session(session: Session, request: Request, next: Next) -> Response {
+pub async fn extend_session(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    request: Request,
+    next: Next,
+) -> Response {
+    // a failure here shouldn't take down every page
+    if let Err(e) = refresh_roster_status(&state.db, &session).await {
+        error!("Could not refresh roster status: {e}");
+    }
     let response = next.run(request).await;
     let now = Utc::now().timestamp();
     match session.get::<i64>(SESSION_LAST_EXTENDED_KEY).await {
@@ -182,6 +194,7 @@ mod tests {
         location: Option<String>,
         /// The session cookie, if the response set one.
         cookie: Option<String>,
+        cache_control: Option<String>,
     }
 
     impl App {
@@ -216,13 +229,43 @@ mod tests {
                 .unwrap()
         }
 
-        /// The session of a logged-in user, last extended at `last_extended`.
+        /// Put the test user on the roster in the DB. Their session still says they
+        /// aren't, so the roster refresh changes it.
+        async fn put_on_roster(&self) {
+            sqlx::query(
+                "INSERT INTO controller (cid, first_name, last_name, is_on_roster) \
+                 VALUES (1234567, 'Test', 'User', TRUE)",
+            )
+            .execute(&self.db)
+            .await
+            .unwrap();
+        }
+
+        /// The roster status stored in the session's row.
+        async fn stored_on_roster(&self, session: Id) -> bool {
+            let record = self.store.load(&session).await.unwrap().unwrap();
+            let user_info: UserInfo =
+                serde_json::from_value(record.data[SESSION_USER_INFO_KEY].clone()).unwrap();
+            user_info.on_roster
+        }
+
+        /// How many session rows there are.
+        async fn session_rows(&self) -> i64 {
+            sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&self.db)
+                .await
+                .unwrap()
+        }
+
+        /// The session of a logged-in user who isn't on the roster, last extended at
+        /// `last_extended`.
         async fn log_in(&self, last_extended: Option<i64>) -> Id {
             let user_info = UserInfo {
                 cid: 1_234_567,
                 first_name: "Test".to_owned(),
                 last_name: "User".to_owned(),
                 is_home: true,
+                on_roster: false,
                 is_some_staff: false,
                 is_named_staff: false,
                 is_training_staff: false,
@@ -267,6 +310,7 @@ mod tests {
                 location: header_value(header::LOCATION),
                 cookie: header_value(header::SET_COOKIE)
                     .map(|c| c.split(';').next().unwrap_or_default().to_owned()),
+                cache_control: header_value(header::CACHE_CONTROL),
             }
         }
 
@@ -355,13 +399,48 @@ mod tests {
         let app = App::new().await;
         let session = app.log_in(Some(over_an_hour_ago())).await;
         let before = app.writes().await;
-        // tests run in the crate's directory, which has no `static`, so this is the
-        // static file service's 404: enough to see that the session isn't touched
+        // in tests the static files are the repo's own (`static_files::STATIC_DIR`)
         let response = app.get("/static/index.css", Some(session)).await;
+        assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.cookie, None);
         assert_eq!(app.writes().await - before, 0);
         // a page is extended
         app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(app.writes().await - before, 1);
+    }
+
+    /// A signed-in user's static file, linked as the pages link it: cached for a year,
+    /// no cookie set and no session row written, even for a session due for extension
+    /// (#37's cache headers on #36's static files outside the session layers).
+    #[tokio::test]
+    async fn test_static_file_cached_without_touching_the_session() {
+        let app = App::new().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        let url = crate::static_files::static_url("index.css".to_owned());
+        assert!(url.starts_with("/static/index.css?v="), "{url}");
+
+        let response = app.get(&url, Some(session)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.cache_control.as_deref(),
+            Some("private, max-age=31536000, immutable")
+        );
+        assert_eq!(response.cookie, None);
+        assert_eq!(app.writes().await - before, 0);
+
+        // a visitor without a cookie gets the same file, for any cache
+        let response = app.get(&url, None).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.cache_control.as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(response.cookie, None);
+
+        // a page in the same session still extends it: the session layers still work
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.cookie, Some(format!("id={session}")));
         assert_eq!(app.writes().await - before, 1);
     }
 
@@ -388,6 +467,58 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
         assert!(!app.logged_in(session).await);
+    }
+
+    /// Logging out sticks when the roster refresh changed the session before the handler,
+    /// whether the session was extended a minute ago or is due for extension.
+    #[tokio::test]
+    async fn test_log_out_sticks_after_a_roster_refresh() {
+        for last_extended in [Utc::now().timestamp() - 60, over_an_hour_ago()] {
+            let app = App::new().await;
+            app.put_on_roster().await;
+            let session = app.log_in(Some(last_extended)).await;
+            let response = app.get("/auth/logout", Some(session)).await;
+            assert_eq!(response.location.as_deref(), Some("/"));
+            assert_eq!(app.session_rows().await, 0, "{last_extended}");
+            assert!(!app.logged_in(session).await, "{last_extended}");
+        }
+    }
+
+    /// The roster status is refreshed on every request, not only when the session is
+    /// extended, and written only when it changed.
+    #[tokio::test]
+    async fn test_roster_refresh_between_extensions() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(Utc::now().timestamp() - 60)).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let status = app.get("/privacy_policy", Some(session)).await.status;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
+    }
+
+    /// Static files skip the roster refresh as well as the extension: no cookie and no
+    /// write, even for a session both would change. A page then does both in one write.
+    #[tokio::test]
+    async fn test_static_files_skip_the_roster_refresh() {
+        let app = App::new().await;
+        app.put_on_roster().await;
+        let session = app.log_in(Some(over_an_hour_ago())).await;
+        let before = app.writes().await;
+        for _ in 0..5 {
+            let response = app.get("/static/index.css", Some(session)).await;
+            assert_eq!(response.cookie, None);
+        }
+        assert_eq!(app.writes().await - before, 0);
+        assert!(!app.stored_on_roster(session).await);
+
+        let response = app.get("/privacy_policy", Some(session)).await;
+        assert_eq!(response.cookie, Some(format!("id={session}")));
+        assert_eq!(app.writes().await - before, 1);
+        assert!(app.stored_on_roster(session).await);
     }
 }
 
@@ -492,8 +623,9 @@ mod asset_access_tests {
                 assert_eq!(status, StatusCode::NOT_FOUND, "{path} {cookie:?}");
                 assert!(body.contains(NOT_FOUND_TEXT), "{path} {cookie:?}");
             }
-            // not 5xx; observed: all 404, anonymous and signed in (ServeDir finds no
-            // `assets` or `static` directory in the crate's directory)
+            // not 5xx; observed, anonymous and signed in: the `/assets` paths 404 (ServeDir
+            // finds no `assets` directory in the crate's directory) and `/static` is 200
+            // (in tests it serves the repo's `static/`, whose `index.html` it returns)
             for path in [
                 "/assets",
                 "/assets/",

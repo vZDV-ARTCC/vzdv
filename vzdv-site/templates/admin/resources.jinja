@@ -4,8 +4,7 @@
 
 {% block body %}
 
-{# bump the version when the script changes, so browsers don't use a stale copy #}
-<script defer src="/static/resources_admin_page.js?v=2"></script>
+<script defer src="{{ static_url('resources_admin_page.js') }}"></script>
 
 <h2 class="pb-3">Manage Resources</h2>
 

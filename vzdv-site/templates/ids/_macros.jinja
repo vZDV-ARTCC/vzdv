@@ -1,0 +1,308 @@
+{# Shared markup for the IDS pages; static/ids_page.js renders the same classes and text. #}
+
+{% macro source_badge(source, match_icao, field="", id="") %}
+{%- set badges = {
+  "atis": ["ATIS", "badge text-bg-success ms-1", "From the online ATIS"],
+  "matched": ["MATCH", "badge text-bg-info ms-1", "Matched to " ~ match_icao ~ "'s flow"],
+  "weather": ["EST", "badge text-bg-secondary ms-1", "Estimated from the current wind and SOP rules"],
+} -%}
+{%- set badge = badges[source] if source in badges else none -%}
+<span{% if field %} data-field="{{ field }}"{% endif %}{% if id %} id="{{ id }}"{% endif %} class="{{ badge[1] if badge else 'badge ms-1' }}" title="{{ badge[2] if badge else '' }}"{% if not badge %} hidden{% endif %}>{{ badge[0] if badge else '' }}</span>
+{%- endmacro %}
+
+{% macro conditions_badge(conditions, field="", id="") %}
+{%- set classes = {
+  "VFR": "badge rounded-pill text-bg-success",
+  "MVFR": "badge rounded-pill text-bg-info",
+  "IFR": "badge rounded-pill text-bg-danger",
+  "LIFR": "badge rounded-pill",
+} -%}
+<span{% if field %} data-field="{{ field }}"{% endif %}{% if id %} id="{{ id }}"{% endif %} class="{{ classes[conditions] if conditions in classes else 'text-muted' }}"{% if conditions == 'LIFR' %} style="background-color: purple;"{% endif %}>{{ conditions if conditions in classes else '—' }}</span>
+{%- endmacro %}
+
+{# A METAR with its below-VFR ceilings and visibilities highlighted; static/ids_page.js renders the same. #}
+{% macro metar_text(parts) -%}
+{%- for part in parts -%}
+{%- if part.conditions -%}<span class="metar-{{ part.conditions|lower }}" title="{{ part.conditions }}">{{ part.text }}</span>{%- else -%}{{ part.text }}{%- endif -%}
+{%- endfor -%}
+{%- endmacro %}
+
+{# A flight plan count, "?" while the VATSIM data feed can't be read, empty in a template row;
+   static/ids_page.js renders the same. #}
+{% macro count_text(value) -%}
+{%- if value is none %}?{% elif value is defined %}{{ value }}{% endif -%}
+{%- endmacro %}
+
+{% macro count_attributes(value) -%}
+{%- if value is none %} class="text-muted" title="Unknown: the VATSIM data feed can't be read"{% elif value is defined and not value %} class="text-muted"{% endif -%}
+{%- endmacro %}
+
+{# An airport's flight plan counts on its page. #}
+{% macro flight_plans(detail) %}
+<p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span class="ids-fp-dep"><span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing</span> · <span class="ids-fp-arr"><span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving</span> · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
+{% endmacro %}
+
+{% macro status(updated_at, updated_z, warning) %}
+<p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time></p>
+{% endmacro %}
+
+{% macro warning_alert(warning) %}
+<p id="ids-warning" class="alert alert-warning" role="status"{% if not warning %} hidden{% endif %}>{% if warning %}{{ warning }} Displaying last available data; it may be stale.{% endif %}</p>
+{% endmacro %}
+
+{# Page styles; goes in the `extra_head` block. #}
+{% macro styles() %}
+<style>
+  #ids-page [hidden] { display: none !important; }
+  #ids-status { margin-bottom: 0; }
+  #ids-tools summary { cursor: pointer; }
+  .metar-mvfr, .metar-ifr, .metar-lifr { font-weight: 600; }
+  .metar-mvfr { color: var(--bs-info-text-emphasis); }
+  .metar-ifr { color: var(--bs-danger-text-emphasis); }
+  .metar-lifr { color: #e599f7; }
+  /* the IDS pages are as tall as their content, so the overview fits a 1080p screen */
+  .ids-container { min-height: 0 !important; }
+
+  /* Overview: column headings sort the table */
+  #ids-airports-table .ids-sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+  #ids-airports-table .ids-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  #ids-airports-table th[aria-sort="descending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="descending"]::after { content: " \25BE"; }
+  #ids-airports-table th[aria-sort="ascending"] > .ids-sort::after, #ids-airports-table .ids-sort[data-sorted="ascending"]::after { content: " \25B4"; }
+  /* the flight plan counts: three columns from 2200px. Narrower, three columns would take the METAR's
+     width and its rows would grow, so the counts are small figures beside the airport (from 1900px, where
+     most METARs fit one line) or under it (where they wrap anyway), with their sort buttons under "Airport" */
+  #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { display: none; }
+  #ids-airports-table [data-field="total"], #ids-airports-table [data-field="fp_total"] { font-weight: 600; }
+  /* departures green and arrivals red, in the table and on an airport's page; the total keeps the text
+     colour. Bootstrap's dark-mode text tokens keep at least 4.5:1 contrast on plain, striped and hovered
+     rows (text-success and text-danger have about 3:1). A 0 or ? stays muted: text-muted wins */
+  #ids-airports-table [data-field="departures"], #ids-airports-table [data-field="fp_departures"],
+  #ids-airports-table [data-field="fp_departures"]:not(.text-muted) + .ids-fp-word, .ids-fp-dep { color: var(--bs-success-text-emphasis); }
+  #ids-airports-table [data-field="arrivals"], #ids-airports-table [data-field="fp_arrivals"],
+  #ids-airports-table [data-field="fp_arrivals"]:not(.text-muted) + .ids-fp-word, .ids-fp-arr { color: var(--bs-danger-text-emphasis); }
+  .ids-fp-dep:has(> .text-muted), .ids-fp-arr:has(> .text-muted) { color: var(--bs-secondary-color); }
+  /* the airport's name takes the same width in every row (4em holds any 4-letter code, even "KWWW" in a
+     wide bold font), so the charts icon beside it lines up down the table whatever the name */
+  #ids-airports-table .ids-airport-name { display: inline-block; min-width: 4em; }
+  @media (min-width: 1200px) and (max-width: 2199.98px) {
+    #ids-airports-table .ids-count { display: none; }
+    #ids-airports-table .ids-fp-line, #ids-airports-table .ids-fp-sorts { font-size: .75rem; line-height: 1.2; word-spacing: -.2em; }
+    #ids-airports-table .ids-fp-line { display: block; }
+    #ids-airports-table .ids-fp-sorts { display: block; white-space: nowrap; font-weight: normal; margin-top: .125rem; }
+    #ids-airports-table .ids-fp-word { display: none; }
+  }
+  @media (min-width: 1900px) and (max-width: 2199.98px) {
+    #ids-airports-table .ids-fp-line { display: inline-block; margin-left: .25rem; }
+  }
+
+  /* Overview: a flow's DEP and ARR share a line when there's room */
+  #ids-airports-table [data-field="dep_name"], #ids-airports-table [data-field="arr_name"] { display: inline-block; white-space: nowrap; margin-right: .5rem; }
+  #ids-airports-table [data-field="suggestion"], #ids-airports-table [data-field="issue"] { max-width: 24rem; }
+  /* on 1080p-wide screens a split flow's DEP and ARR, and the suggestion under them, keep one line
+     each, so a flow cell with an ATIS and a suggestion stays within 3 lines; narrower, the METAR
+     column can't spare the width */
+  @media (min-width: 1800px) {
+    #ids-airports-table [data-field="split"], #ids-airports-table [data-field="suggestion"] { white-space: nowrap; }
+    #ids-airports-table [data-field="suggestion"] { max-width: none; }
+  }
+  /* ...but only up to 25rem: a longer pair (KDEN's since #60, about 500px) stacks, DEP over ARR, instead of
+     taking the METAR's width; each name still keeps one line, and the cell stays within 3 lines */
+  @media (min-width: 1200px) {
+    #ids-airports-table [data-field="split"] { display: inline-block; max-width: 25rem; white-space: normal; }
+  }
+  /* below 1200px nine columns don't fit: one block per airport, its ICAO on top and each value
+     under its column name (sorting by the column headers is for wider screens) */
+  @media (max-width: 1199.98px) {
+    #ids-airports-table thead { display: none; }
+    #ids-airports-table, #ids-airports-table > tbody { display: block; }
+    #ids-airports-table > tbody > tr {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); grid-auto-flow: row dense;
+      padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color);
+    }
+    #ids-airports-table > tbody > tr:nth-of-type(odd) { box-shadow: inset 0 0 0 9999px var(--bs-table-striped-bg); }
+    #ids-airports-table > tbody > tr > td { border-bottom-width: 0; box-shadow: none; background-color: transparent; white-space: normal !important; }
+    #ids-airports-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--bs-secondary-color); }
+    #ids-airports-table .ids-cell-wide { grid-column: 1 / -1; }
+    #ids-airports-table > tbody > tr > td.ids-count { display: none; }
+    #ids-airports-table .ids-fp-line { display: inline; margin-left: .25rem; font-size: .875em; }
+  }
+
+  /* Airport page: corridor and gate tables side by side when there's room */
+  .ids-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 1.5rem; }
+  /* lookups under the overview: long chart lists use the width */
+  .ids-tools-row [data-chart-group] > ul { columns: 13rem; column-gap: 1.5rem; }
+  @media (min-width: 1200px) {
+    .ids-tools-side { border-left: 1px solid var(--bs-border-color-translucent); padding-left: 1.5rem; }
+    /* a long chart list scrolls beside the page instead of stretching it: about the height left
+       below the navbar, header and lookup forms */
+    .ids-tools-side #ids-charts-result { max-height: max(16rem, calc(100vh - 26rem)); overflow-y: auto; }
+    .ids-tools-side #ids-charts-result:not(:empty) { border-bottom: 1px solid var(--bs-border-color-translucent); }
+  }
+
+  /* Overview with the NTML feed on: from 1200px the panel fills the space between the title (with the
+     filters under it) and the clock, as tall as they are, so the airport rows start where they did;
+     narrower, it sits under the title. Its lists scroll inside it. */
+  .ids-ntml-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title clock" "ntml ntml" "filters filters"; gap: .5rem 1.5rem; align-items: end; }
+  .ids-ntml-head > .ids-ntml-head-title { grid-area: title; }
+  .ids-ntml-head > .ids-ntml-head-clock { grid-area: clock; }
+  .ids-ntml-head > #ids-ntml { grid-area: ntml; }
+  .ids-ntml-head > #ids-filters { grid-area: filters; }
+  #ids-ntml { display: flex; flex-direction: column; min-width: 0; max-height: 18rem; container-type: inline-size; }
+  #ids-ntml .ids-ntml-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 0 1rem; }
+  #ids-ntml .table { --bs-table-bg: transparent; width: auto; }
+  #ids-ntml .table td { padding: .0625rem .5rem .0625rem 0; line-height: 1.3; }
+  #ids-ntml [data-field="status"] { white-space: nowrap; }
+  @container (min-width: 44rem) {
+    #ids-ntml .ids-ntml-body { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); overflow-y: hidden; }
+    #ids-ntml .ids-ntml-col { min-height: 0; overflow-y: auto; }
+  }
+  /* on a phone, each leg is one wrapped line */
+  @container (max-width: 30rem) {
+    #ids-ntml .table tr { display: flex; flex-wrap: wrap; column-gap: .5rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    #ids-ntml .table td { border-bottom-width: 0; padding: 0; }
+  }
+  @media (min-width: 1200px) {
+    .ids-ntml-head { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title ntml clock" "filters ntml clock"; align-items: start; }
+    .ids-ntml-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
+  }
+
+  /* Full NTML log: below 768px each entry is a block, its line under its time and kind */
+  #ids-ntml-log .ids-ntml-raw { overflow-wrap: anywhere; }
+  @media (max-width: 767.98px) {
+    #ids-ntml-log thead { display: none; }
+    #ids-ntml-log, #ids-ntml-log > tbody { display: block; }
+    #ids-ntml-log > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .75rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    #ids-ntml-log > tbody > tr:nth-of-type(odd) { box-shadow: inset 0 0 0 9999px var(--bs-table-striped-bg); }
+    #ids-ntml-log > tbody > tr > td { border-bottom-width: 0; box-shadow: none; background-color: transparent; padding: 0; }
+    #ids-ntml-log > tbody > tr > td.ids-ntml-raw { flex-basis: 100%; }
+  }
+</style>
+{% endmacro %}
+
+{# Title, snapshot status and Zulu clock across the top of each IDS page. #}
+{% macro header(title, updated_at, updated_z, warning) %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
+  <div>
+    <h2 class="mb-1">{{ title }}</h2>
+    {{ status(updated_at, updated_z, warning) }}
+  </div>
+  <div class="text-end">
+    {{ clock() }}
+  </div>
+</div>
+{{ warning_alert(warning) }}
+{% endmacro %}
+
+{# The Zulu clock and date; static/ids_tools.js keeps them current. #}
+{% macro clock() %}
+<div id="ids-clock" class="font-monospace fs-3 lh-1" role="timer" aria-label="Zulu time">--:--:--Z</div>
+<div id="ids-date" class="font-monospace small text-muted"></div>
+{% endmacro %}
+
+{% macro weather_tool(section_class) -%}
+  <section{% if section_class %} class="{{ section_class }}"{% endif %}>
+    <h5>Weather</h5>
+    <form id="ids-weather-form" class="input-group input-group-sm" hx-get="/ids/lookup/weather" hx-target="#ids-weather-result" hx-disabled-elt="find button">
+      <input type="text" name="icao" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for the METAR" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{3,4}" autocomplete="off" spellcheck="false">
+      <button type="submit" class="btn btn-outline-secondary">METAR</button>
+    </form>
+    <div id="ids-weather-result" class="mt-2" aria-live="polite"></div>
+  </section>
+{%- endmacro %}
+
+{% macro charts_tool(section_class, charts_icao, autoload) -%}
+  <section{% if section_class %} class="{{ section_class }}"{% endif %}>
+    <h5>Charts</h5>
+    <form id="ids-charts-form" class="input-group input-group-sm" hx-get="/ids/lookup/charts" hx-target="#ids-charts-result" hx-disabled-elt="find button"{% if charts_icao and autoload %} hx-trigger="submit, load"{% endif %}>
+      {#- the pattern lets the airport buttons look up a short identifier like "1"; typing one is still too short -#}
+      <input type="text" name="icao" value="{{ charts_icao }}" class="form-control font-monospace text-uppercase" placeholder="ICAO" aria-label="Airport for charts" required minlength="3" maxlength="4" pattern="[A-Za-z0-9]{1,4}" autocomplete="off" spellcheck="false">
+      <button type="submit" class="btn btn-outline-secondary">Charts</button>
+    </form>
+    <div id="ids-charts-result" class="mt-2" aria-live="polite"></div>
+  </section>
+{%- endmacro %}
+
+{# Weather and chart lookups: beside the main content ("side", Weather first), or in a row under it
+   ("row", Charts first). With `autoload`, the charts of `charts_icao` are looked up when the page loads. #}
+{% macro tools(charts_icao="", layout="side", autoload=true) %}
+{%- set section_class = "col-12 col-md-6 col-xl-4" if layout == "row" else "" %}
+<aside id="ids-tools" class="{{ 'ids-tools-row row g-4' if layout == 'row' else 'ids-tools-side vstack gap-4' }}">
+{%- if layout == "row" %}
+  {{ charts_tool(section_class, charts_icao, autoload) }}
+  {{ weather_tool(section_class) }}
+{%- else %}
+  {{ weather_tool(section_class) }}
+  {{ charts_tool(section_class, charts_icao, autoload) }}
+{%- endif %}
+</aside>
+{% endmacro %}
+
+{# A split airport's departure corridor and arrival gate tables, side by side where there's room: the
+   same on its page and, for KDEN, on the overview (vzdv-work#46). static/ids_page.js fills the same
+   ids and fields on both. On the airport page the arrival section hides, heading and all, while the
+   flow has no gates in ids.json; given `arr_empty` (the overview) it stays and says so in that line. #}
+{% macro gates(gate_list) -%}
+<span data-field="gates"{% if not gate_list %} class="text-muted"{% endif %}>{{ gate_list|join(' ') if gate_list else 'No gates assigned' }}</span>
+{%- endmacro %}
+
+{% macro departure_row(row) %}
+<tr data-key="{{ row.corridor or '' }}">
+  <td data-field="direction" class="fw-bold text-center align-middle">{{ row.direction or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td>{{ gates(row.gates) }}</td>
+</tr>
+{% endmacro %}
+
+{% macro arrival_row(row) %}
+<tr data-key="{{ row.key or '' }}">
+  <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>
+</tr>
+{% endmacro %}
+
+{% macro gate_tables(dep_rows, arr_rows, arr_variant, arr_empty="") %}
+<div class="ids-tables mb-3">
+  <div>
+    <h4>Departure Corridors</h4>
+    <table id="ids-dep-table" class="table table-bordered table-sm align-middle"{% if not dep_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 6rem;">Direction</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>Gates</th>
+        </tr>
+      </thead>
+      <tbody id="ids-dep-rows">
+        {% for row in dep_rows %}
+          {{ departure_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    <p id="ids-dep-empty" class="text-muted"{% if dep_rows %} hidden{% endif %}>No departure runway data.</p>
+    <template id="ids-dep-template">{{ departure_row({}) }}</template>
+  </div>
+  {# hidden, heading and all, while the arrival flow has no gates in ids.json; or, given `arr_empty`, saying so #}
+  <div{% if not arr_empty %} id="ids-arr-section"{% if not arr_rows %} hidden{% endif %}{% endif %}>
+    <h4>Arrival Gates</h4>
+    {# a converging flow (its vATIS name is at the top) lands on the runways of the half that fits the weather #}
+    <p id="ids-arr-variant" class="text-muted mb-2"{% if not arr_variant %} hidden{% endif %}>{% if arr_variant %}Half for this weather: {{ arr_variant }}{% endif %}</p>
+    <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not arr_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 5rem;">Gate</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>STARs</th>
+        </tr>
+      </thead>
+      <tbody id="ids-arr-rows">
+        {% for row in arr_rows %}
+          {{ arrival_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if arr_empty %}<p id="ids-arr-empty" class="text-muted"{% if arr_rows %} hidden{% endif %}>{{ arr_empty }}</p>{% endif %}
+    <template id="ids-arr-template">{{ arrival_row({}) }}</template>
+  </div>
+</div>
+{% endmacro %}
