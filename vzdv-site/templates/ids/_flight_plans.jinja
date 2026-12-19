@@ -1,0 +1,85 @@
+{# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
+   under the overview's table. Public VATSIM data only: callsign, departure, route, destination.
+   static/ids_page.js renders the same rows and keeps them current. #}
+
+{# Page styles; goes in the `extra_head` block after ids.styles(). #}
+{% macro styles() %}
+<style>
+  .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
+  .ids-plans-table [data-field="side_dep"]:not([hidden]) + [data-field="side_arr"]:not([hidden])::before { content: "· "; color: var(--bs-secondary-color); }
+  /* Overview: closed, the list takes one line; open, it scrolls inside itself, not the page */
+  #ids-plans > summary { cursor: pointer; }
+  #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }
+  #ids-plans .ids-plans-scroll thead th { position: sticky; top: 0; z-index: 1; }
+  /* on a phone, each flight plan is a block: callsign, departure and destination, then the route */
+  @media (max-width: 575.98px) {
+    .ids-plans-table thead { display: none; }
+    .ids-plans-table, .ids-plans-table > tbody { display: block; }
+    .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .5rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    .ids-plans-table > tbody > tr > td { border-bottom-width: 0; padding: 0; box-shadow: none; background-color: transparent; }
+    .ids-plans-table td[data-field="arrival"]::before { content: "→ "; color: var(--bs-secondary-color); }
+    .ids-plans-table td[data-field="route"] { order: 1; flex-basis: 100%; }
+  }
+</style>
+{% endmacro %}
+
+{# One flight plan; with `sides`, whether it departs or arrives at the page's airport (both for one there and back). #}
+{% macro row(plan, sides=false, icao="") %}
+<tr data-key="{{ plan.key or '' }}"{% if plan.airports is defined %} data-airports="{{ plan.airports|join(' ') }}"{% endif %}>
+  <td data-field="callsign" class="fw-semibold text-nowrap">{{ plan.callsign or "—" if plan.key else "" }}</td>
+  {%- if sides %}
+  <td class="text-nowrap"><span data-field="side_dep" class="ids-fp-dep" title="Departing {{ icao }}"{% if not plan.departs %} hidden{% endif %}>Dep</span> <span data-field="side_arr" class="ids-fp-arr" title="Arriving at {{ icao }}"{% if not plan.arrives %} hidden{% endif %}>Arr</span></td>
+  {%- endif %}
+  <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
+  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
+  <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
+</tr>
+{% endmacro %}
+
+{% macro table(plans, sides=false, icao="") %}
+<table id="ids-plans-table" class="table table-sm small mb-0 ids-plans-table"{% if not plans %} hidden{% endif %}>
+  <thead>
+    <tr>
+      <th scope="col">Callsign</th>
+      {%- if sides %}<th scope="col" class="text-nowrap" title="Departing or arriving at {{ icao }}">Dep / Arr</th>{% endif %}
+      <th scope="col">Departure</th>
+      <th scope="col">Route</th>
+      <th scope="col">Destination</th>
+    </tr>
+  </thead>
+  <tbody id="ids-plans-rows">
+    {% for plan in plans or [] %}{{ row(plan, sides, icao) }}{% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro unknown(known) %}
+<p id="ids-plans-unknown" class="text-muted small mb-0"{% if known %} hidden{% endif %}>Unknown: the VATSIM data feed can't be read right now.</p>
+{% endmacro %}
+
+{# An airport's page: every flight plan its counts count, in the order they were filed. #}
+{% macro section(detail) %}
+{%- set known = detail.plans is defined and detail.plans is not none %}
+<section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title">
+  <h4 id="ids-plans-title">Flight plans</h4>
+  {{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}
+  <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
+  {{ unknown(known) }}
+  <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
+</section>
+{% endmacro %}
+
+{# The overview: the flight plans of the airports the table lists after its filters, each once,
+   closed until opened. static/ids_page.js applies the filters and the count. #}
+{% macro accordion(plans) %}
+{%- set known = plans is defined and plans is not none %}
+<details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
+  <summary class="px-2 py-1">Show all flight plans <span id="ids-plans-count" class="badge rounded-pill text-bg-secondary">{{ plans|length if known else "?" }}</span></summary>
+  <div class="ids-plans-scroll px-2 pb-2">
+    {{ table(plans if known else []) }}
+    <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
+    {{ unknown(known) }}
+  </div>
+</details>
+<template id="ids-plans-template">{{ row({}) }}</template>
+{% endmacro %}

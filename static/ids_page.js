@@ -201,6 +201,25 @@
     setOptionalText(field(row, "text_atis"), data.text_atis);
   }
 
+  // A flight plan: callsign, departure, route and destination, "—" where one is empty.
+  function updatePlanRow(row, data) {
+    for (const key of ["callsign", "departure", "route", "arrival"]) setText(field(row, key), data[key] || "—");
+    setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
+  }
+
+  // On an airport's page: whether it departs or arrives there, both for one there and back.
+  function updateAirportPlanRow(row, data) {
+    updatePlanRow(row, data);
+    setHidden(field(row, "side_dep"), !data.departs);
+    setHidden(field(row, "side_arr"), !data.arrives);
+  }
+
+  // In the overview's list: the airports it departs and arrives at, for the table's filters.
+  function updateListedPlanRow(row, data) {
+    updatePlanRow(row, data);
+    row.dataset.airports = data.airports.join(" ");
+  }
+
   function updateDetailSummary(page, detail) {
     const element = (id) => page.querySelector(`#ids-${id}`);
     for (const side of ["dep", "arr"]) {
@@ -222,6 +241,16 @@
     const element = (id) => page.querySelector(`#ids-fp-${id}`);
     for (const key of ["departures", "arrivals", "total"]) updateCount(element(key), detail[key]);
     setHidden(element("unknown"), detail.total !== null);
+    showPlansKnown(page, detail.plans);
+  }
+
+  // The list of the flight plans is unknown (null) while the VATSIM data feed can't be read,
+  // like the counts: it says so instead of saying there are none.
+  function showPlansKnown(page, plans) {
+    const unknown = page.querySelector("#ids-plans-unknown");
+    if (!unknown) return;
+    setHidden(unknown, Array.isArray(plans));
+    if (!Array.isArray(plans)) setHidden(page.querySelector("#ids-plans-empty"), true);
   }
 
   function updateWeather(page, detail) {
@@ -288,6 +317,8 @@
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
+    plan: { strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives"] },
+    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], arrays: ["airports"] },
   };
 
   function matchesShape(value, shape) {
@@ -309,6 +340,11 @@
   ];
   const NO_GATES = { dep_rows: [], arr_rows: [] };
 
+  // The table of an airport's flight plans on its page, in the data's order (as filed).
+  function airportPlans(key) {
+    return { name: "plans", rows: (data) => data[key].plans ?? [], key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
+  }
+
   // Keyed, reconciled lists on each page. Elements are found by id:
   // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
   // (the list with its heading, hidden while there are no rows).
@@ -320,12 +356,15 @@
       { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
       ...gateSections((data) => data.kden_gates ?? NO_GATES),
+      // every flight plan once, in the data's order (as filed); the table's filters choose which are shown
+      { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
     ],
     airport: [
       ...gateSections((data) => data.detail),
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
+      airportPlans("detail"),
     ],
-    estimate: [],
+    estimate: [airportPlans("estimate")],
   };
 
   // Rows are matched by key and updated in place; new rows go last, so a table the
@@ -405,6 +444,8 @@
     if (mode === "airport") updateDetailSummary(page, data.detail);
     if (mode === "estimate") updateEstimate(page, data.estimate);
     if (mode === "overview") {
+      const plans = page.querySelector("#ids-plans");
+      if (plans) plans.dataset.known = String(Array.isArray(data.plans));
       sortAirports(page);
       applyFilters(page);
       applyColumns(page);
@@ -424,7 +465,8 @@
   // The overview's sort: a column heading sorts the table by it, and a second
   // click reverses it. It starts as the template says (Total, highest first)
   // and is kept through every refresh, not across a reload. Empty cells and
-  // unknown counts go last, and ties go by airport code.
+  // unknown counts go last, and ties go by airport code. The airports in
+  // ALWAYS_LISTED are pinned to the top, in its order, whatever the sort.
   const cellText = (row, name) => {
     const text = (field(row, name)?.textContent ?? "").trim();
     return text === "" || text === "—" ? null : text;
@@ -461,23 +503,29 @@
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   }
 
-  // Put the rows in the table's chosen order, moving them only if it changed.
+  // Put the rows in the table's chosen order, the pinned airports first, moving
+  // only the rows from the first one out of place: a pinned row already at the
+  // top is never moved.
   function sortAirports(page) {
     const table = page.querySelector("#ids-airports-table");
     const body = page.querySelector("#ids-airports-rows");
+    if (!body) return;
     const key = table?.dataset.sortKey;
-    // a table without a sort keeps the order it has
-    if (!body || !Object.hasOwn(SORT_COLUMNS, key)) return;
-    const column = SORT_COLUMNS[key];
-    const direction = table.dataset.sortDir === "asc" ? 1 : -1;
+    // a table without a sort keeps the order it has, but for the pinned airports
+    const column = Object.hasOwn(SORT_COLUMNS, key) ? SORT_COLUMNS[key] : null;
+    const direction = table?.dataset.sortDir === "asc" ? 1 : -1;
     const rows = Array.from(body.children);
-    const sorted = rows
+    const sorted = !column ? rows : rows
       .map((row) => ({ row, key: row.dataset.key ?? "", value: column.value(row) }))
       .sort((a, b) => compareSorted(a, b, column.numeric, direction))
       .map((entry) => entry.row);
-    if (sorted.some((row, index) => row !== rows[index])) {
-      for (const row of sorted) body.appendChild(row);
+    const pinned = ALWAYS_LISTED.flatMap((icao) => sorted.filter((row) => row.dataset.key === icao));
+    const order = [...pinned, ...sorted.filter((row) => !pinned.includes(row))];
+    const first = order.findIndex((row, index) => row !== rows[index]);
+    if (first !== -1) {
+      for (const row of order.slice(first)) body.appendChild(row);
     }
+    if (!column) return;
     for (const name of Object.keys(SORT_COLUMNS)) {
       const state = name !== key ? "none" : direction === 1 ? "ascending" : "descending";
       const heading = page.querySelector(`#ids-sort-${name}`);
@@ -514,7 +562,8 @@
 
   // The list's filter: a switch for airports with flight plans and a set of
   // airports, combined. The choice is kept in this browser only; until one is
-  // saved, the switch starts on, listing only airports with flight plans.
+  // saved, the switch starts on, listing only airports with flight plans and
+  // those in ALWAYS_LISTED.
   const FILTER_STORAGE_KEY = "vzdv.ids.filter";
   const DEFAULT_FILTER = { traffic: true, set: "all" };
 
@@ -532,8 +581,14 @@
     return { traffic, set, presets };
   }
 
+  // Airports listed even while the flight-plan switch hides those without one,
+  // and pinned to the top of the table in this order, whatever the sort
+  // (vzdv-work#51); the set of airports still applies to them. Adding an
+  // airport is a one-line change here.
+  const ALWAYS_LISTED = ["KDEN"];
+
   function rowShown(row, filter, presets) {
-    if (filter.traffic && row.dataset.traffic !== "true") return false;
+    if (filter.traffic && row.dataset.traffic !== "true" && !ALWAYS_LISTED.includes(row.dataset.key)) return false;
     if (filter.set === "towered") return row.dataset.towered === "true";
     if (Object.hasOwn(presets, filter.set)) return presets[filter.set].includes(row.dataset.key);
     return true;
@@ -543,7 +598,7 @@
   function applyFilters(page) {
     const controls = filterControls(page);
     const body = page.querySelector("#ids-airports-rows");
-    if (!controls || !body) return;
+    if (!controls || !body) return filterPlans(page);
     const filter = { traffic: controls.traffic.checked, set: controls.set.value };
     let shown = 0;
     for (const row of body.children) {
@@ -553,6 +608,30 @@
     }
     setHidden(page.querySelector("#ids-airports-table"), shown === 0);
     setHidden(page.querySelector("#ids-filter-empty"), body.children.length === 0 || shown > 0);
+    filterPlans(page);
+  }
+
+  // The overview's list of flight plans follows the table: those of the airports it shows after
+  // its filters, each once, with their number beside "Show all flight plans".
+  function filterPlans(page) {
+    const list = page.querySelector("#ids-plans");
+    const body = page.querySelector("#ids-plans-rows");
+    if (!list || !body) return;
+    const listed = new Set();
+    for (const row of page.querySelector("#ids-airports-rows")?.children ?? []) {
+      if (!row.hidden) listed.add(row.dataset.key);
+    }
+    let shown = 0;
+    for (const row of body.children) {
+      const show = (row.dataset.airports || "").split(" ").some((ident) => listed.has(ident));
+      setHidden(row, !show);
+      if (show) shown++;
+    }
+    const known = list.dataset.known !== "false";
+    setText(page.querySelector("#ids-plans-count"), known ? shown : "?");
+    setHidden(page.querySelector("#ids-plans-table"), shown === 0);
+    setHidden(page.querySelector("#ids-plans-empty"), !known || shown > 0);
+    setHidden(page.querySelector("#ids-plans-unknown"), known);
   }
 
   function savedFilter(storage) {
@@ -795,7 +874,7 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
-      applyFilters, setUpFilters, FILTER_STORAGE_KEY, sortAirports, chooseSort, setUpSort,
+      applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
       applyColumns, setUpColumns, COLUMNS_STORAGE_KEY,
     };
   } else {

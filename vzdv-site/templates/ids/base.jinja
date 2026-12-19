@@ -1,9 +1,10 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
+{% import "ids/_flight_plans.jinja" as plans_list %}
 
 {% block title %}IDS | {{ super() }}{% endblock %}
 
-{% block extra_head %}{{ ids.styles() }}
+{% block extra_head %}{{ ids.styles() }}{{ plans_list.styles() }}
 <style>
   /* Columns a controller hides (static/ids_page.js): a flight plan count's " · " shows only after a count still shown */
   #ids-airports-table .ids-fp-part > .ids-fp-sep { display: none; }
@@ -234,6 +235,7 @@
   <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
   <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
   <template id="ids-airports-template">{{ airport_row({}) }}</template>
+  {{ plans_list.accordion(plans) }}
   {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
   {{ ids.tools(layout="row") }}
 </div>

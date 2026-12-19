@@ -1,9 +1,10 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
+{% import "ids/_flight_plans.jinja" as plans_list %}
 
 {% block title %}{{ detail.icao }} IDS | {{ super() }}{% endblock %}
 
-{% block extra_head %}{{ ids.styles() }}{% endblock %}
+{% block extra_head %}{{ ids.styles() }}{{ plans_list.styles() }}{% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
@@ -70,6 +71,7 @@
           <template id="ids-atis-template">{{ atis_card({}) }}</template>
         </div>
       </div>
+      {{ plans_list.section(detail) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
       {{ ids.tools(detail.icao) }}
