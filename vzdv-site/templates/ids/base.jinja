@@ -3,7 +3,14 @@
 
 {% block title %}IDS | {{ super() }}{% endblock %}
 
-{% block extra_head %}{{ ids.styles() }}{% endblock %}
+{% block extra_head %}{{ ids.styles() }}
+<style>
+  /* Columns a controller hides (static/ids_page.js): a flight plan count's " · " shows only after a count still shown */
+  #ids-airports-table .ids-fp-part > .ids-fp-sep { display: none; }
+  #ids-airports-table .ids-fp-part:not([hidden]) ~ .ids-fp-part > .ids-fp-sep { display: inline; }
+  #ids-columns-menu { max-height: 70vh; overflow-y: auto; }
+</style>
+{% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
@@ -12,22 +19,25 @@
 <button type="button"{% if id %} id="{{ id }}"{% endif %} class="ids-sort" data-sort="{{ key }}"{% if title %} title="{{ title }}"{% endif %}{% if id %} data-sorted="{{ 'descending' if key == 'total' else 'none' }}"{% endif %}>{{ text }}</button>
 {%- endmacro %}
 
-{% macro sort_heading(key, text, title="", count=false) %}
-<th id="ids-sort-{{ key }}"{% if count %} class="ids-count"{% endif %} aria-sort="{{ 'descending' if key == 'total' else 'none' }}">{{ sort_button(key, text, title) }}</th>
+{# Each heading and cell names its column (`data-column`), so the Columns menu can hide it;
+   a heading also gives the column's name in that menu. #}
+{% macro sort_heading(key, text, title="", count=false, label="") %}
+<th id="ids-sort-{{ key }}"{% if count %} class="ids-count"{% endif %} data-column="{{ key }}" data-column-label="{{ label or text }}" aria-sort="{{ 'descending' if key == 'total' else 'none' }}">{{ sort_button(key, text, title) }}</th>
 {% endmacro %}
 
 {# A row's flight plan counts, in three columns from 2200px. Narrower, they are small figures beside or
    under the airport ("9 · 5 · 14", with their sort buttons under "Airport") so the METAR keeps its
    width, and "Flight plans: 9 dep · 5 arr · 14 total" where the table is a list of blocks. #}
 {% macro count_cell(row, key) %}
-<td class="ids-count"><span data-field="{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span></td>
+<td class="ids-count" data-column="{{ key }}"><span data-field="{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span></td>
 {% endmacro %}
 
 {% macro count_line(row) -%}
 <span class="ids-fp-line" title="Flight plans and prefiles: departing · arriving · total"><span class="ids-fp-word">Flight plans: </span>
 {%- for key, word in [("departures", "dep"), ("arrivals", "arr"), ("total", "total")] -%}
-{%- if not loop.first %} · {% endif -%}
-<span data-field="fp_{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span><span class="ids-fp-word"> {{ word }}</span>
+<span class="ids-fp-part" data-column="{{ key }}">
+{%- if not loop.first %}<span class="ids-fp-sep"> · </span>{% endif -%}
+<span data-field="fp_{{ key }}"{{ ids.count_attributes(row[key]) }}>{{ ids.count_text(row[key]) }}</span><span class="ids-fp-word"> {{ word }}</span></span>
 {%- endfor -%}
 </span>
 {%- endmacro %}
@@ -42,15 +52,15 @@
   {{ count_cell(row, "departures") }}
   {{ count_cell(row, "arrivals") }}
   {{ count_cell(row, "total") }}
-  <td class="text-nowrap" data-label="Departure Runways">
+  <td class="text-nowrap" data-label="Departure Runways" data-column="dep_rwys">
     <span data-field="dep_rwys"{% if not row.dep_rwys %} class="text-muted"{% endif %}>{{ row.dep_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.dep_source == "atis" else none, none, field="dep_source") }}
   </td>
-  <td class="text-nowrap" data-label="Arrival Runways">
+  <td class="text-nowrap" data-label="Arrival Runways" data-column="arr_rwys">
     <span data-field="arr_rwys"{% if not row.arr_rwys %} class="text-muted"{% endif %}>{{ row.arr_rwys or "—" }}</span>
     {{- ids.source_badge("atis" if row.arr_source == "atis" else none, none, field="arr_source") }}
   </td>
-  <td class="ids-cell-wide" data-label="Flow">
+  <td class="ids-cell-wide" data-label="Flow" data-column="flow">
     <span data-field="split"{% if not row.is_split %} hidden{% endif %}>
       <span data-field="dep_name" class="text-muted">{% if row.is_split %}DEP: {{ row.dep_name or "—" }}{% endif %}</span>
       <span data-field="arr_name" class="text-muted">{% if row.is_split %}ARR: {{ row.arr_name or "—" }}{% endif %}</span>
@@ -59,15 +69,15 @@
     <div data-field="suggestion" class="small fst-italic text-muted"{% if not row.suggestion %} hidden{% endif %}>{% if row.suggestion %}Suggested: {{ row.suggestion }}{% endif %}</div>
     <div data-field="issue" class="small text-warning"{% if not row.issue %} hidden{% endif %}>{{ row.issue or '' }}</div>
   </td>
-  <td class="text-nowrap" data-label="ATIS"><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
-  <td class="text-nowrap" data-label="Conditions">{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
-  <td class="text-nowrap" data-label="Wind"><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
-  <td class="text-nowrap" data-label="Altimeter"><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
-  <td class="ids-cell-wide" data-label="METAR"><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
+  <td class="text-nowrap" data-label="ATIS" data-column="atis_info"><span data-field="atis_info">{{ row.atis_info or '' }}</span></td>
+  <td class="text-nowrap" data-label="Conditions" data-column="conditions">{{ ids.conditions_badge(row.conditions, field="conditions") }}</td>
+  <td class="text-nowrap" data-label="Wind" data-column="wind"><span data-field="wind"{% if not row.wind %} class="text-muted"{% endif %}>{{ row.wind or "—" }}</span></td>
+  <td class="text-nowrap" data-label="Altimeter" data-column="altimeter"><span data-field="altimeter"{% if not row.altimeter %} class="text-muted"{% endif %}>{{ row.altimeter or "—" }}</span></td>
+  <td class="ids-cell-wide" data-label="METAR" data-column="raw_metar"><span data-field="raw_metar" class="{% if row.raw_metar %}font-monospace small{% else %}text-muted{% endif %}">{% if row.raw_metar %}{{ ids.metar_text(row.metar_parts) }}{% else %}—{% endif %}</span></td>
 </tr>
 {% endmacro %}
 
-{% macro filters(presets, presets_json) %}
+{% macro filters(presets, presets_json, user_info) %}
   <div id="ids-filters" class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2 mb-2" data-presets="{{ presets_json or '{}' }}">
     <div class="form-check form-switch mb-0">
       <input class="form-check-input" type="checkbox" role="switch" id="ids-filter-traffic">
@@ -80,6 +90,17 @@
       <option value="{{ preset }}">{{ preset }}</option>
       {% endfor %}
     </select>
+    {#- the choice is kept in this browser, apart for each controller #}
+    <div id="ids-columns" class="dropdown" data-user="{{ user_info.cid if user_info else '' }}">
+      <button type="button" id="ids-columns-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Show or hide the table's columns">
+        Columns<span id="ids-columns-count"></span>
+      </button>
+      <div id="ids-columns-menu" class="dropdown-menu px-3 py-2">
+        <div id="ids-columns-list"></div>
+        <hr class="dropdown-divider">
+        <button type="button" id="ids-columns-show-all" class="btn btn-sm btn-link px-0" disabled>Show all</button>
+      </div>
+    </div>
   </div>
 {% endmacro %}
 
@@ -210,20 +231,24 @@
     </div>
     {% if ntml %}{{ ntml_panel(ntml) }}{% endif %}
     {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
-    {{ filters(presets, presets_json) }}
+    {{ filters(presets, presets_json, user_info) }}
   </div>
   {{ ids.warning_alert(warning) }}
   <div class="table-responsive">
     <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
       <thead id="ids-airports-head">
         <tr>
-          <th id="ids-sort-icao" aria-sort="none">
+          <th id="ids-sort-icao" data-column="icao" data-column-label="Airport" data-column-fixed="true" aria-sort="none">
             {{- sort_button("icao", "Airport") -}}
-            <span class="ids-fp-sorts">{{ sort_button("departures", "Dep", "Departing flight plans and prefiles", id="ids-sort-departures-compact") }} · {{ sort_button("arrivals", "Arr", "Arriving flight plans and prefiles", id="ids-sort-arrivals-compact") }} · {{ sort_button("total", "Total", "Departures plus arrivals", id="ids-sort-total-compact") }}</span>
+            <span class="ids-fp-sorts">
+              {%- for key, text, title in [("departures", "Dep", "Departing flight plans and prefiles"), ("arrivals", "Arr", "Arriving flight plans and prefiles"), ("total", "Total", "Departures plus arrivals")] -%}
+              <span class="ids-fp-part" data-column="{{ key }}">{% if not loop.first %}<span class="ids-fp-sep"> · </span>{% endif %}{{ sort_button(key, text, title, id="ids-sort-" ~ key ~ "-compact") }}</span>
+              {%- endfor -%}
+            </span>
           </th>
-          {{ sort_heading("departures", "Deps", "Departing flight plans and prefiles", count=true) }}
-          {{ sort_heading("arrivals", "Arrs", "Arriving flight plans and prefiles", count=true) }}
-          {{ sort_heading("total", "Total", "Departures plus arrivals", count=true) }}
+          {{ sort_heading("departures", "Deps", "Departing flight plans and prefiles", count=true, label="Departing flight plans") }}
+          {{ sort_heading("arrivals", "Arrs", "Arriving flight plans and prefiles", count=true, label="Arriving flight plans") }}
+          {{ sort_heading("total", "Total", "Departures plus arrivals", count=true, label="Total flight plans") }}
           {{ sort_heading("dep_rwys", "Departure Runways") }}
           {{ sort_heading("arr_rwys", "Arrival Runways") }}
           {{ sort_heading("flow", "Flow") }}

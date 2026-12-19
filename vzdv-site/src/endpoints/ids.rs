@@ -1872,6 +1872,8 @@ pub(crate) mod tests {
         );
         assert!(!html.contains("<img src=x"));
         assert!(html.contains("&lt;img"));
+        // the Columns menu keeps each controller's choice apart
+        assert!(html.contains("id=\"ids-columns\" class=\"dropdown\" data-user=\"123\""));
         // the table only marks runways from an online ATIS
         let html = render(
             "ids/base.jinja",
@@ -2233,6 +2235,50 @@ pub(crate) mod tests {
         has(&overview, "id", &common);
         has(&overview, "id", &overview_ids);
         has(&overview, "data-field", &overview_fields);
+        // the Columns menu: every heading and cell names its column, and the airport's can't be hidden
+        has(
+            &overview,
+            "id",
+            &[
+                "ids-columns",
+                "ids-columns-button",
+                "ids-columns-count",
+                "ids-columns-menu",
+                "ids-columns-list",
+                "ids-columns-show-all",
+            ],
+        );
+        let columns = [
+            "departures",
+            "arrivals",
+            "total",
+            "dep_rwys",
+            "arr_rwys",
+            "flow",
+            "atis_info",
+            "conditions",
+            "wind",
+            "altimeter",
+            "raw_metar",
+        ];
+        // the rows and the template's row
+        let rows = snapshot.rows.len() + 1;
+        for column in columns {
+            let marks = overview
+                .matches(&format!("data-column=\"{column}\""))
+                .count();
+            // its heading and a cell in each row; a count also has its part of the line under
+            // each airport, and its sort button under the airport's heading
+            let expected = if ["departures", "arrivals", "total"].contains(&column) {
+                2 * rows + 2
+            } else {
+                rows + 1
+            };
+            assert_eq!(marks, expected, "{column}");
+        }
+        assert!(overview.contains(
+            "id=\"ids-sort-icao\" data-column=\"icao\" data-column-label=\"Airport\" data-column-fixed=\"true\""
+        ));
         // the NTML panel, when the feed is on
         let ntml_ids = [
             "ids-ntml",
@@ -3150,12 +3196,14 @@ pub(crate) mod tests {
             .collect();
         assert!(positions.is_sorted(), "{idents:?}");
         assert!(html.contains("data-sort-key=\"total\" data-sort-dir=\"desc\""));
-        assert!(
-            html.contains(
-                "<th id=\"ids-sort-total\" class=\"ids-count\" aria-sort=\"descending\">"
-            )
-        );
-        assert!(html.contains("<th id=\"ids-sort-icao\" aria-sort=\"none\">"));
+        assert!(html.contains(
+            "<th id=\"ids-sort-total\" class=\"ids-count\" data-column=\"total\" \
+             data-column-label=\"Total flight plans\" aria-sort=\"descending\">"
+        ));
+        assert!(html.contains(
+            "<th id=\"ids-sort-icao\" data-column=\"icao\" data-column-label=\"Airport\" \
+             data-column-fixed=\"true\" aria-sort=\"none\">"
+        ));
         // every column left-aligned, and each airport's name the same width so the charts icons line up
         let start = html.find("<table id=\"ids-airports-table\"").unwrap();
         let table = &html[start..start + html[start..].find("</table>").unwrap()];
@@ -3183,9 +3231,12 @@ pub(crate) mod tests {
         assert!(cos.contains("<span data-field=\"total\">3</span>"));
         // the same in the line beside or under the airport
         assert!(cos.contains(
-            "<span data-field=\"fp_departures\">1</span><span class=\"ids-fp-word\"> dep</span> · \
-             <span data-field=\"fp_arrivals\">2</span><span class=\"ids-fp-word\"> arr</span> · \
-             <span data-field=\"fp_total\">3</span><span class=\"ids-fp-word\"> total</span>"
+            "<span class=\"ids-fp-part\" data-column=\"departures\">\
+             <span data-field=\"fp_departures\">1</span><span class=\"ids-fp-word\"> dep</span></span>\
+             <span class=\"ids-fp-part\" data-column=\"arrivals\"><span class=\"ids-fp-sep\"> · </span>\
+             <span data-field=\"fp_arrivals\">2</span><span class=\"ids-fp-word\"> arr</span></span>\
+             <span class=\"ids-fp-part\" data-column=\"total\"><span class=\"ids-fp-sep\"> · </span>\
+             <span data-field=\"fp_total\">3</span><span class=\"ids-fp-word\"> total</span></span>"
         ));
         // no flight plans: 0, not an empty cell
         let ase = &html[positions[4]..positions[5]];
