@@ -427,9 +427,11 @@ reply_to = ""
 carto_key = ""
 
 [ids]
-# How to treat the JWT vATIS attaches to IDS updates: "off", "log" (accept but
-# log failures), or "enforce" (reject updates without a valid token).
-vatis_jwt = "log"
+# How to treat the JWT vATIS attaches to IDS updates: "enforce" (reject updates
+# without a valid token), "log" (accept them but log failures), or "off" (don't
+# check). Optional; "enforce" when left out. "log" and "off" accept updates
+# from anyone who can reach the site: use them only for local development.
+vatis_jwt = "enforce"
 # Minutes an airport without an IDS procedure stays on the IDS list after the
 # last flight plan or prefile to or from it leaves the VATSIM data feed.
 # Optional; 30 when left out.
