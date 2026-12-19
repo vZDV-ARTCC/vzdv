@@ -473,16 +473,28 @@ async fn page_logs(
         },
         None => 100,
     };
+    let rendered = render_logs_page(&state, &user_info, FilePath::new("."), line_count)?;
+    Ok(Html(rendered).into_response())
+}
 
+/// Render the logs page with the last `line_count` lines of each log file in
+/// `dir`, oldest first. The template gets each file's lines as a list and
+/// escapes every line.
+pub(crate) fn render_logs_page(
+    state: &AppState,
+    user_info: &Option<UserInfo>,
+    dir: &FilePath,
+    line_count: u64,
+) -> Result<String, AppError> {
     let file_names = ["vzdv_site.log", "vzdv_tasks.log", "vzdv_bot.log"];
-    let mut logs: HashMap<&str, String> = HashMap::new();
+    let mut logs: HashMap<&str, Vec<String>> = HashMap::new();
     for name in file_names {
         let mut buffer = Vec::new();
-        let file = match std::fs::File::open(name) {
+        let file = match std::fs::File::open(dir.join(name)) {
             Ok(f) => f,
             Err(e) => {
                 error!("Error reading log file: {e}");
-                logs.insert(name, String::new());
+                logs.insert(name, Vec::new());
                 continue;
             }
         };
@@ -497,12 +509,11 @@ async fn page_logs(
             }
         }
         buffer.reverse();
-        logs.insert(name, buffer.join("<br>"));
+        logs.insert(name, buffer);
     }
 
     let template = state.templates.get_template("admin/logs.jinja")?;
-    let rendered = template.render(context! { user_info, logs, line_count })?;
-    Ok(Html(rendered).into_response())
+    Ok(template.render(context! { user_info, logs, line_count })?)
 }
 
 /// Page for managing visitor applications.
