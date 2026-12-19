@@ -1,8 +1,10 @@
 const config = JSON.parse(document.getElementById("splits-config").textContent);
-const geojsonUrl = document.getElementById("geojson-url").textContent.trim();
-const currentSplitName = document
-  .getElementById("current-split")
-  .textContent.trim();
+const geojsonUrl = JSON.parse(
+  document.getElementById("geojson-url").textContent,
+);
+const currentSplitName = JSON.parse(
+  document.getElementById("current-split").textContent,
+);
 
 const PALETTE = [
   "#1f77b4",

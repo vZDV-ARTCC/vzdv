@@ -108,13 +108,10 @@ fn holiday_on(date: NaiveDate) -> Option<&'static str> {
 /// macro and supply to the minijinja environment.
 fn load_templates() -> Result<Environment<'static>, AppError> {
     let mut env = Environment::new();
-    env.set_auto_escape_callback(|name| {
-        if name.starts_with("ids/") {
-            minijinja::AutoEscape::Html
-        } else {
-            minijinja::default_auto_escape_callback(name)
-        }
-    });
+    // Every template is HTML, so every value a template prints is HTML-escaped.
+    // HTML from outside sources goes through `sanitize_html`, which marks only its
+    // cleaned output as safe.
+    env.set_auto_escape_callback(shared::html_auto_escape);
 
     #[cfg(feature = "bundled")]
     {
@@ -188,6 +185,9 @@ fn load_templates() -> Result<Environment<'static>, AppError> {
             .to_string()
     });
     env.add_filter("urlencode", |s: String| urlencoding::encode(&s).to_string());
+    env.add_filter("sanitize_html", |s: Option<String>| {
+        shared::sanitize_html(s.as_deref().unwrap_or_default())
+    });
     env.add_function("active_holiday", || {
         holiday_on(Utc::now().with_timezone(&Denver).date_naive())
     });

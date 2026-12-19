@@ -51,17 +51,17 @@
 <div class="tab-content pt-2">
   <div class="tab-pane show active" id="site-tab-pane" role="tabpanel" aria-labelledby="site-tab" tabindex="0">
     <p>
-      {{ logs['vzdv_site.log'] }}
+      {% for line in logs['vzdv_site.log'] %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}
     </p>
   </div>
   <div class="tab-pane" id="tasks-tab-pane" role="tabpanel" aria-labelledby="tasks-tab" tabindex="0">
     <p>
-      {{ logs['vzdv_tasks.log'] }}
+      {% for line in logs['vzdv_tasks.log'] %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}
     </p>
   </div>
   <div class="tab-pane" id="bot-tab-pane" role="tabpanel" aria-labelledby="bot-tab" tabindex="0">
     <p>
-      {{ logs['vzdv_bot.log'] }}
+      {% for line in logs['vzdv_bot.log'] %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}
     </p>
   </div>
 </div>

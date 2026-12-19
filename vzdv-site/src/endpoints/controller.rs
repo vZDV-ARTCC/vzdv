@@ -4,7 +4,7 @@ use crate::{
     flashed_messages::{MessageLevel, drain_flashed_messages, push_flashed_message},
     shared::{
         AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, js_timestamp_to_utc, post_audit,
-        record_log, reject_if_not_in, remove_controller_from_roster, strip_some_tags,
+        record_log, reject_if_not_in, remove_controller_from_roster,
     },
     vatusa::{
         self, NewTrainingRecord, TrainingDataType, TrainingRecord, get_training_records,
@@ -734,7 +734,8 @@ async fn snippet_get_training_records(
         .map(|record| {
             let record = record.clone();
             TrainingRecord {
-                notes: strip_some_tags(&record.notes).replace("\n", "<br>"),
+                // HTML from VATUSA: the template prints it through `sanitize_html`
+                notes: record.notes.replace('\n', "<br>"),
                 ..record
             }
         })
