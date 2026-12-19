@@ -39,9 +39,10 @@ use vzdv::{
 /// How many of the newest posts a catch-up reads: Discord's maximum for one request.
 pub const CATCH_UP_LIMIT: u16 = 100;
 
-/// The gateway intents. Message events and their text are requested only
-/// when the #ntml channel is set: Message Content is a privileged intent that
-/// must be switched on for the bot in the Discord developer portal first.
+/// The gateway intents. Server Members is always requested. Message events
+/// and their text are requested only when the #ntml channel is set. Server
+/// Members and Message Content are privileged intents: each must be switched
+/// on for the bot in the Discord developer portal first.
 pub fn intents(ntml_channel: Option<u64>) -> Intents {
     if ntml_channel.is_some() {
         Intents::GUILD_MEMBERS | Intents::GUILD_MESSAGES | Intents::MESSAGE_CONTENT
@@ -50,15 +51,50 @@ pub fn intents(ntml_channel: Option<u64>) -> Intents {
     }
 }
 
-/// What to log when Discord closes the gateway for good because of the
-/// intents that [`intents`] added.
-pub fn close_hint(close_code: CloseCode, ntml_channel: Option<u64>) -> Option<&'static str> {
-    (close_code == CloseCode::DisallowedIntents && ntml_channel.is_some()).then_some(
-        "Discord refused the bot's intents (close code 4014): the Message Content intent \
-         must be switched on for the bot in the Discord developer portal (Bot, Privileged \
-         Gateway Intents) while [discord] ntml_channel is set; ntml_channel = 0 starts the \
-         bot without it",
-    )
+/// The privileged intents among `intents`, named as the Discord developer
+/// portal names them under Bot, Privileged Gateway Intents.
+pub fn privileged_intent_names(intents: Intents) -> Vec<&'static str> {
+    [
+        (Intents::GUILD_PRESENCES, "Presence Intent"),
+        (Intents::GUILD_MEMBERS, "Server Members Intent"),
+        (Intents::MESSAGE_CONTENT, "Message Content Intent"),
+    ]
+    .into_iter()
+    .filter(|(intent, _)| intents.contains(*intent))
+    .map(|(_, name)| name)
+    .collect()
+}
+
+/// What to log when Discord closes the gateway for good, if there is more to
+/// say than the close code.
+pub fn close_hint(close_code: CloseCode, ntml_channel: Option<u64>) -> Option<String> {
+    (close_code == CloseCode::DisallowedIntents).then(|| disallowed_intents_message(ntml_channel))
+}
+
+/// The log line for close code 4014 (DisallowedIntents). Discord does not say
+/// which intent it refused, so this names every privileged intent that
+/// [`intents`] asks for with this `ntml_channel`, and where to switch them on.
+pub fn disallowed_intents_message(ntml_channel: Option<u64>) -> String {
+    let names = privileged_intent_names(intents(ntml_channel));
+    let (intent, check) = if names.len() == 1 {
+        ("intent", "it is")
+    } else {
+        ("intents", "each of them is")
+    };
+    let mut message = format!(
+        "Discord refused the bot's intents (close code 4014, DisallowedIntents). The \
+         privileged {intent} the bot asks for in this configuration: {}. Check that {check} \
+         switched on for the bot in the Discord developer portal (Bot, Privileged Gateway \
+         Intents).",
+        names.join(", ")
+    );
+    if ntml_channel.is_some() {
+        message.push_str(
+            " Message Content Intent is asked for only because [discord] ntml_channel is set; \
+             ntml_channel = 0 starts the bot without it.",
+        );
+    }
+    message
 }
 
 /// A message as Discord sends it, reduced to what is stored. A gateway
@@ -1082,14 +1118,61 @@ mod tests {
     // AC8
     #[test]
     fn refused_intents_name_the_portal_switch() {
-        let hint = close_hint(CloseCode::DisallowedIntents, Some(CHANNEL)).unwrap();
-        assert!(hint.contains("the Message Content intent must be switched on for the bot"));
-        assert!(hint.contains("Discord developer portal"));
-        assert_eq!(close_hint(CloseCode::DisallowedIntents, None), None);
+        for channel in [None, Some(CHANNEL)] {
+            let hint = close_hint(CloseCode::DisallowedIntents, channel).unwrap();
+            assert_eq!(hint, disallowed_intents_message(channel));
+            assert!(hint.contains("close code 4014"), "{hint}");
+            assert!(
+                hint.contains("Discord developer portal (Bot, Privileged Gateway Intents)"),
+                "{hint}"
+            );
+            assert_eq!(close_hint(CloseCode::AuthenticationFailed, channel), None);
+        }
+    }
+
+    #[test]
+    fn privileged_intents_are_named_as_in_the_portal() {
         assert_eq!(
-            close_hint(CloseCode::AuthenticationFailed, Some(CHANNEL)),
-            None
+            privileged_intent_names(intents(None)),
+            ["Server Members Intent"]
         );
+        assert_eq!(
+            privileged_intent_names(intents(Some(CHANNEL))),
+            ["Server Members Intent", "Message Content Intent"]
+        );
+        assert_eq!(
+            privileged_intent_names(Intents::GUILD_PRESENCES | Intents::GUILD_MESSAGES),
+            ["Presence Intent"]
+        );
+        assert!(privileged_intent_names(Intents::GUILD_MESSAGES).is_empty());
+    }
+
+    #[test]
+    fn refused_intents_with_the_channel_name_both_privileged_intents() {
+        assert_eq!(
+            disallowed_intents_message(Some(CHANNEL)),
+            "Discord refused the bot's intents (close code 4014, DisallowedIntents). The \
+             privileged intents the bot asks for in this configuration: Server Members Intent, \
+             Message Content Intent. Check that each of them is switched on for the bot in the \
+             Discord developer portal (Bot, Privileged Gateway Intents). Message Content \
+             Intent is asked for only because [discord] ntml_channel is set; ntml_channel = 0 \
+             starts the bot without it."
+        );
+    }
+
+    #[test]
+    fn refused_intents_without_the_channel_name_only_server_members() {
+        let discord = vzdv::config::ConfigDiscord::default();
+        assert_eq!(discord.ntml_channel, 0);
+        let message = disallowed_intents_message(discord.ntml_channel_id());
+        assert_eq!(
+            message,
+            "Discord refused the bot's intents (close code 4014, DisallowedIntents). The \
+             privileged intent the bot asks for in this configuration: Server Members Intent. \
+             Check that it is switched on for the bot in the Discord developer portal (Bot, \
+             Privileged Gateway Intents)."
+        );
+        assert!(!message.contains("Message Content"));
     }
 
     /// Writes the rows of the catch-up to a new SQLite file for a look with
