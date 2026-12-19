@@ -1682,6 +1682,203 @@ test("an airport's page shows its departures, arrivals and total, or that they a
   assert.throws(() => applySnapshot(estimate, estimateSnapshot({ departures: -2 })), /Invalid IDS estimate/);
 });
 
+// KDEN's gates on the overview: /ids/KDEN's corridor and gate tables (the same "dep" and "arr"
+// sections, ids and fields), under a line with its flows. Unlike its page, the arrival table has no
+// section that hides: a line says when the flow has no gates.
+const GATE_IDS = ["ids-kden", "ids-kden-dep-name", "ids-kden-arr-name", "ids-kden-none", "ids-kden-body", "ids-arr-variant"];
+
+// An overview with KDEN's tables, made as the airport page's are.
+function gatesFixture(page = fixture()) {
+  for (const id of GATE_IDS) page.appendChild(new Element({ id }));
+  addSection(page, "dep", SECTION_FIELDS.dep);
+  addSection(page, "arr", SECTION_FIELDS.arr);
+  return page;
+}
+
+function corridor(name, direction, rwy, gates) {
+  return { corridor: name, direction, rwy, gates };
+}
+
+// SOUTH CALM's rows, as /ids/KDEN/data gives them
+function gates(changes = {}) {
+  return {
+    icao: "KDEN", dep_name: "SOUTH CALM", arr_name: "SOUTH CALM", arr_variant: null,
+    dep_rows: [
+      corridor("EEONS", "East", "8", ["EEONS", "HCT", "AKO", "ASHBY"]),
+      corridor("SMMUR", "South", "17L", ["SMMUR", "ALS"]),
+      corridor("SUDDZ", "South", "17L", ["SUDDZ"]),
+      corridor("BAYLR", "West", "25", ["BAYLR", "BOBBA", "DVC", "HBU", "MTJ"]),
+    ],
+    arr_rows: [arrival("SW", "16R", ["SSKII", "TBARR"]), arrival("NE", "17R", ["AALLE"]), arrival("SE", "17R", ["CLASH"])],
+    ...changes,
+  };
+}
+
+const tableRows = (page, side) => page.querySelector(`#ids-${side}-rows`).children;
+// each row's key and cells, as a table reads
+const tableText = (page, side) => tableRows(page, side).map((row) => [
+  row.dataset.key, ...SECTION_FIELDS[side].map((name) => field(row, name).textContent),
+]);
+
+test("the overview shows KDEN's corridor and gate tables, a row for each corridor and each gate's runway", () => {
+  const page = gatesFixture();
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates() }));
+  assert.equal(page.querySelector("#ids-kden").hidden, false);
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "SOUTH CALM");
+  assert.equal(page.querySelector("#ids-kden-arr-name").textContent, "SOUTH CALM");
+  assert.equal(page.querySelector("#ids-kden-none").hidden, true);
+  assert.equal(page.querySelector("#ids-kden-body").hidden, false);
+  assert.equal(page.querySelector("#ids-arr-variant").hidden, true);
+  assert.deepEqual(tableText(page, "dep"), [
+    ["EEONS", "East", "8", "EEONS HCT AKO ASHBY"],
+    ["SMMUR", "South", "17L", "SMMUR ALS"],
+    ["SUDDZ", "South", "17L", "SUDDZ"],
+    ["BAYLR", "West", "25", "BAYLR BOBBA DVC HBU MTJ"],
+  ]);
+  assert.deepEqual(tableText(page, "arr"), [
+    ["SW 16R", "SW", "16R", "SSKII TBARR"], ["NE 17R", "NE", "17R", "AALLE"], ["SE 17R", "SE", "17R", "CLASH"],
+  ]);
+  for (const id of ["dep-table", "arr-table"]) assert.equal(page.querySelector(`#ids-${id}`).hidden, false, id);
+  for (const id of ["dep-empty", "arr-empty"]) assert.equal(page.querySelector(`#ids-${id}`).hidden, true, id);
+  // the airports' rows are the airports' only
+  assert.deepEqual(page.querySelector("#ids-airports-rows").children.map((row) => row.dataset.key), ["KDEN"]);
+});
+
+test("the overview and KDEN's page fill their tables alike from the same rows", () => {
+  const overview = gatesFixture();
+  const airportPage = fixture("airport");
+  const flows = [gates(), gates({ dep_rows: gates().dep_rows.slice(1), arr_rows: [arrival("NE", "35R", ["AALLE", "LAWGR"])] })];
+  for (const flow of flows) {
+    applySnapshot(overview, snapshot([airport()], { kden_gates: flow }));
+    applySnapshot(airportPage, detailSnapshot({ dep_rows: flow.dep_rows, arr_rows: flow.arr_rows }));
+    for (const side of ["dep", "arr"]) assert.deepEqual(tableText(overview, side), tableText(airportPage, side), side);
+    assert.equal(field(tableRows(overview, "dep")[0], "rwy").textContent, field(tableRows(airportPage, "dep")[0], "rwy").textContent);
+  }
+  // a corridor without gates says so on both
+  const none = gates({ dep_rows: [corridor("EEONS", "East", "8", [])] });
+  applySnapshot(overview, snapshot([airport()], { kden_gates: none }));
+  applySnapshot(airportPage, detailSnapshot({ dep_rows: none.dep_rows }));
+  for (const page of [overview, airportPage]) {
+    const gatesCell = field(tableRows(page, "dep")[0], "gates");
+    assert.equal(gatesCell.textContent, "No gates assigned");
+    assert.equal(gatesCell.className, "text-muted");
+  }
+});
+
+test("a refresh changes KDEN's tables in place: kept corridors and gates keep their rows and cells", () => {
+  const page = gatesFixture();
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates() }));
+  const [eeons, smmur, , baylr] = tableRows(page, "dep");
+  const runway = field(baylr, "rwy");
+  const [, ne] = tableRows(page, "arr");
+  const panel = page.querySelector("#ids-kden");
+
+  // NORTH CALM's departures and SOUTH EAST's arrivals: SUDDZ goes, DDRTH comes, BAYLR and SMMUR
+  // move to 25 and EEONS stays on 8
+  const north = gates({
+    dep_name: "NORTH CALM", arr_name: "SOUTH EAST", arr_variant: "SOUTH EAST VISUAL (MORE SOUTH)",
+    dep_rows: [
+      corridor("EEONS", "East", "8", ["EEONS", "HCT", "AKO", "ASHBY"]),
+      corridor("DDRTH", "North", "34L", ["DDRTH", "LAR", "MBW", "NATTI"]),
+      corridor("SMMUR", "South", "25", ["SMMUR", "ALS"]),
+      corridor("BAYLR", "West", "25", ["BAYLR", "BOBBA", "DVC", "HBU", "MTJ"]),
+    ],
+    arr_rows: [arrival("NE", "16L", ["AALLE"]), arrival("SE", "17R", ["CLASH"])],
+  });
+  applySnapshot(page, snapshot([airport()], { kden_gates: north }));
+  assert.equal(page.querySelector("#ids-kden"), panel);
+  assert.equal(tableRows(page, "dep")[0], eeons);
+  assert.equal(tableRows(page, "dep")[1], smmur);
+  assert.equal(tableRows(page, "dep")[2], baylr);
+  assert.equal(field(baylr, "rwy"), runway);
+  // new rows go last, as on /ids/KDEN; the arrival table follows the data's order
+  assert.deepEqual(tableText(page, "dep"), [
+    ["EEONS", "East", "8", "EEONS HCT AKO ASHBY"],
+    ["SMMUR", "South", "25", "SMMUR ALS"],
+    ["BAYLR", "West", "25", "BAYLR BOBBA DVC HBU MTJ"],
+    ["DDRTH", "North", "34L", "DDRTH LAR MBW NATTI"],
+  ]);
+  assert.deepEqual(tableText(page, "arr"), [["NE 16L", "NE", "16L", "AALLE"], ["SE 17R", "SE", "17R", "CLASH"]]);
+  assert.notEqual(tableRows(page, "arr")[0], ne);
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "NORTH CALM");
+  assert.equal(page.querySelector("#ids-kden-arr-name").textContent, "SOUTH EAST");
+  const variant = page.querySelector("#ids-arr-variant");
+  assert.equal(variant.hidden, false);
+  assert.equal(variant.textContent, "Half for this weather: SOUTH EAST VISUAL (MORE SOUTH)");
+
+  // the same data again writes nothing
+  const writes = textWrites(page);
+  const appends = ["dep", "arr"].map((side) => page.querySelector(`#ids-${side}-rows`).appends);
+  applySnapshot(page, snapshot([airport()], { kden_gates: north }));
+  assert.equal(textWrites(page), writes);
+  assert.deepEqual(["dep", "arr"].map((side) => page.querySelector(`#ids-${side}-rows`).appends), appends);
+});
+
+test("KDEN's tables say when there's no flow, no departure runway data or no arrival gates", () => {
+  const page = gatesFixture();
+  const shown = (id) => !page.querySelector(`#ids-${id}`).hidden;
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates({ dep_name: null, arr_name: null, dep_rows: [], arr_rows: [] }) }));
+  assert.equal(shown("kden-none"), true);
+  assert.equal(shown("kden-body"), false);
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "—");
+  assert.equal(page.querySelector("#ids-kden-arr-name").textContent, "—");
+
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates({ arr_name: null, arr_rows: [] }) }));
+  assert.equal(shown("kden-none"), false);
+  assert.equal(shown("kden-body"), true);
+  assert.deepEqual([shown("dep-table"), shown("dep-empty")], [true, false]);
+  assert.deepEqual([shown("arr-table"), shown("arr-empty")], [false, true]);
+  assert.equal(tableRows(page, "arr").length, 0);
+
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates({ dep_name: null, dep_rows: [] }) }));
+  assert.deepEqual([shown("dep-table"), shown("dep-empty")], [false, true]);
+  assert.deepEqual([shown("arr-table"), shown("arr-empty")], [true, false]);
+  assert.equal(tableRows(page, "dep").length, 0);
+});
+
+test("null KDEN gates hide the tables; an overview without them ignores the gates; bad gates are refused", () => {
+  const page = gatesFixture();
+  applySnapshot(page, snapshot([airport()], { kden_gates: gates() }));
+  applySnapshot(page, snapshot([airport()], { kden_gates: null }));
+  assert.equal(page.querySelector("#ids-kden").hidden, true);
+  assert.equal(tableRows(page, "dep").length, 0);
+  assert.equal(tableRows(page, "arr").length, 0);
+  applySnapshot(page, snapshot([airport()]));
+  assert.equal(page.querySelector("#ids-kden").hidden, true);
+
+  // the template leaves the tables out when KDEN has no procedure
+  const without = fixture();
+  applySnapshot(without, snapshot([airport()], { kden_gates: gates() }));
+  assert.equal(without.querySelector("#ids-airports-rows").children.length, 1);
+
+  assert.throws(() => applySnapshot(page, snapshot([airport()], { kden_gates: gates({ dep_name: 5 }) })), /KDEN gates/);
+  assert.throws(() => applySnapshot(page, snapshot([airport()], { kden_gates: gates({ arr_rows: "17R" }) })), /rows/);
+  const twice = corridor("EEONS", "East", "8", ["EEONS"]);
+  assert.throws(() => applySnapshot(page, snapshot([airport()], { kden_gates: gates({ dep_rows: [twice, twice] }) })), /row/);
+  assert.throws(() => applySnapshot(page, snapshot([airport()], { kden_gates: gates({ dep_rows: [{ ...twice, gates: "EEONS" }] }) })), /row/);
+  // a refused snapshot leaves the tables as they were
+  assert.equal(page.querySelector("#ids-kden").hidden, true);
+});
+
+test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's row", () => {
+  const page = gatesFixture(filterPage());
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list({ KDEN: { has_traffic: false } }), { kden_gates: gates() }));
+  const { traffic, set } = controls(page);
+  // the switch starts on, and KDEN stays listed without flight plans (#83)
+  assert.equal(traffic.checked, true);
+  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KGXY"]);
+  assert.equal(page.querySelector("#ids-kden").hidden, false);
+  // the COS set doesn't list KDEN; its gates stay
+  set.change({ value: "COS" });
+  assert.deepEqual(shown(page), ["KCOS"]);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), ["KCOS", "KFLY"]);
+  assert.equal(page.querySelector("#ids-kden").hidden, false);
+  assert.equal(tableRows(page, "dep").length, 4);
+  assert.equal(tableRows(page, "arr").length, 3);
+});
+
 // The flight plans behind the counts (vzdv-work#50): the overview's list under the table and the table on an
 // airport's page.
 const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];

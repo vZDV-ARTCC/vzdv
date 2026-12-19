@@ -165,6 +165,21 @@
 </section>
 {% endmacro %}
 
+{# KDEN's corridor and gate tables, made by the macros of /ids/KDEN's own (ids/_macros.jinja), under a
+   line naming its flows; static/ids_page.js fills them on each refresh as it does there. #}
+{% macro gate_panel(gates) %}
+{%- set no_flow = not gates.dep_name and not gates.arr_name %}
+<section id="ids-kden" aria-labelledby="ids-kden-title">
+  <p id="ids-kden-title" class="mb-2"><a href="/ids/{{ gates.icao }}" class="fw-bold">{{ gates.icao }}</a>
+    <span class="text-muted ms-2">DEP</span> <span id="ids-kden-dep-name">{{ gates.dep_name or "—" }}</span>
+    <span class="text-muted ms-2">ARR</span> <span id="ids-kden-arr-name">{{ gates.arr_name or "—" }}</span></p>
+  <p id="ids-kden-none" class="text-muted"{% if not no_flow %} hidden{% endif %}>No {{ gates.icao }} flow.</p>
+  <div id="ids-kden-body"{% if no_flow %} hidden{% endif %}>
+    {{ ids.gate_tables(gates.dep_rows, gates.arr_rows, gates.arr_variant, arr_empty="No arrival gates for this flow.") }}
+  </div>
+</section>
+{% endmacro %}
+
 {% block body %}
 
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
@@ -221,6 +236,7 @@
   <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
   <template id="ids-airports-template">{{ airport_row({}) }}</template>
   {{ plans_list.accordion(plans) }}
+  {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
   {{ ids.tools(layout="row") }}
 </div>
 

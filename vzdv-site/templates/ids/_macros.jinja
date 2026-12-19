@@ -236,3 +236,73 @@
 {%- endif %}
 </aside>
 {% endmacro %}
+
+{# A split airport's departure corridor and arrival gate tables, side by side where there's room: the
+   same on its page and, for KDEN, on the overview (vzdv-work#46). static/ids_page.js fills the same
+   ids and fields on both. On the airport page the arrival section hides, heading and all, while the
+   flow has no gates in ids.json; given `arr_empty` (the overview) it stays and says so in that line. #}
+{% macro gates(gate_list) -%}
+<span data-field="gates"{% if not gate_list %} class="text-muted"{% endif %}>{{ gate_list|join(' ') if gate_list else 'No gates assigned' }}</span>
+{%- endmacro %}
+
+{% macro departure_row(row) %}
+<tr data-key="{{ row.corridor or '' }}">
+  <td data-field="direction" class="fw-bold text-center align-middle">{{ row.direction or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td>{{ gates(row.gates) }}</td>
+</tr>
+{% endmacro %}
+
+{% macro arrival_row(row) %}
+<tr data-key="{{ row.key or '' }}">
+  <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>
+</tr>
+{% endmacro %}
+
+{% macro gate_tables(dep_rows, arr_rows, arr_variant, arr_empty="") %}
+<div class="ids-tables mb-3">
+  <div>
+    <h4>Departure Corridors</h4>
+    <table id="ids-dep-table" class="table table-bordered table-sm align-middle"{% if not dep_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 6rem;">Direction</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>Gates</th>
+        </tr>
+      </thead>
+      <tbody id="ids-dep-rows">
+        {% for row in dep_rows %}
+          {{ departure_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    <p id="ids-dep-empty" class="text-muted"{% if dep_rows %} hidden{% endif %}>No departure runway data.</p>
+    <template id="ids-dep-template">{{ departure_row({}) }}</template>
+  </div>
+  {# hidden, heading and all, while the arrival flow has no gates in ids.json; or, given `arr_empty`, saying so #}
+  <div{% if not arr_empty %} id="ids-arr-section"{% if not arr_rows %} hidden{% endif %}{% endif %}>
+    <h4>Arrival Gates</h4>
+    {# a converging flow (its vATIS name is at the top) lands on the runways of the half that fits the weather #}
+    <p id="ids-arr-variant" class="text-muted mb-2"{% if not arr_variant %} hidden{% endif %}>{% if arr_variant %}Half for this weather: {{ arr_variant }}{% endif %}</p>
+    <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not arr_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 5rem;">Gate</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>STARs</th>
+        </tr>
+      </thead>
+      <tbody id="ids-arr-rows">
+        {% for row in arr_rows %}
+          {{ arrival_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if arr_empty %}<p id="ids-arr-empty" class="text-muted"{% if arr_rows %} hidden{% endif %}>{{ arr_empty }}</p>{% endif %}
+    <template id="ids-arr-template">{{ arrival_row({}) }}</template>
+  </div>
+</div>
+{% endmacro %}

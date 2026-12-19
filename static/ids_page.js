@@ -169,6 +169,28 @@
     setText(field(row, "stars"), data.stars.join(" "));
   }
 
+  // The half of a converging arrival flow whose gates the arrival table shows; split airports only.
+  function updateArrVariant(page, variant) {
+    const element = page.querySelector("#ids-arr-variant");
+    if (element) setOptionalText(element, variant && `Half for this weather: ${variant}`);
+  }
+
+  // KDEN on the overview: the line with its flows, or that it has none, over the gate tables
+  // (the "dep" and "arr" sections, as on /ids/KDEN). Hidden while KDEN has no procedure.
+  function updateGatePanel(page, gates) {
+    const panel = page.querySelector("#ids-kden");
+    if (!panel) return;
+    setHidden(panel, !gates);
+    if (!gates) return;
+    const element = (id) => page.querySelector(`#ids-kden-${id}`);
+    setText(element("dep-name"), gates.dep_name || "—");
+    setText(element("arr-name"), gates.arr_name || "—");
+    const noFlow = !gates.dep_name && !gates.arr_name;
+    setHidden(element("none"), !noFlow);
+    setHidden(element("body"), noFlow);
+    updateArrVariant(page, gates.arr_variant);
+  }
+
   function updateAtisRow(row, data) {
     setText(field(row, "label"), data.label);
     setText(field(row, "letter"), data.letter);
@@ -208,9 +230,7 @@
     setHidden(element("suggestion"), !detail.suggestion);
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
     setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
-    // the half of a converging arrival flow whose gates the table shows; split airports only
-    const variant = element("arr-variant");
-    if (variant) setOptionalText(variant, detail.arr_variant && `Half for this weather: ${detail.arr_variant}`);
+    updateArrVariant(page, detail.arr_variant);
     setOptionalText(element("issue"), detail.issue);
     updateFlightPlans(page, detail);
     updateWeather(page, detail);
@@ -298,6 +318,7 @@
     ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
+    gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: { strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives"] },
     listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], arrays: ["airports"] },
   };
@@ -311,6 +332,15 @@
       (shape.metar || []).every((key) => metarParts(value[key])) &&
       (shape.counts || []).every((key) => nullableCount(value[key]));
   }
+
+  // A split airport's corridor and gate tables: the same sections on its page (from `detail`) and,
+  // for KDEN, on the overview (from `kden_gates`; no rows while it's null).
+  const gateSections = (gates) => [
+    { name: "dep", rows: (data) => gates(data).dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
+    // one row per gate and runway; not sortable, so its rows follow the data's order
+    { name: "arr", rows: (data) => gates(data).arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+  ];
+  const NO_GATES = { dep_rows: [], arr_rows: [] };
 
   // The table of an airport's flight plans on its page, in the data's order (as filed).
   function airportPlans(key) {
@@ -327,13 +357,12 @@
       { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
       { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
+      ...gateSections((data) => data.kden_gates ?? NO_GATES),
       // every flight plan once, in the data's order (as filed); the table's filters choose which are shown
       { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
     ],
     airport: [
-      { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
-      // one row per gate and runway; not sortable, so its rows follow the data's order
-      { name: "arr", rows: (data) => data.detail.arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+      ...gateSections((data) => data.detail),
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
       airportPlans("detail"),
     ],
@@ -380,6 +409,10 @@
     if (mode === "overview" && data.ntml != null && !matchesShape(data.ntml, SHAPES.ntml)) {
       throw new Error("Invalid NTML panel");
     }
+    // null when KDEN has no procedure
+    if (mode === "overview" && data.kden_gates != null && !matchesShape(data.kden_gates, SHAPES.gates)) {
+      throw new Error("Invalid KDEN gates");
+    }
     for (const section of SECTIONS[mode]) {
       const rows = section.rows(data);
       if (!Array.isArray(rows)) throw new Error("Invalid IDS rows");
@@ -418,6 +451,7 @@
       sortAirports(page);
       applyFilters(page);
       applyColumns(page);
+      updateGatePanel(page, data.kden_gates);
       if (data.ntml) {
         const last = page.querySelector("#ids-ntml-last");
         if (last) setText(last, data.ntml.last_message);
