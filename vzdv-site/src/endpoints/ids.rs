@@ -3422,6 +3422,17 @@ pub(crate) mod tests {
         assert!(plans.contains("id=\"ids-plans-dep\" checked>"));
         assert!(plans.contains("id=\"ids-plans-arr\">"));
         assert!(plans.contains("<p id=\"ids-plans-none\" class=\"text-muted small mb-0\" hidden>"));
+        // a hide button in each row, and the switch for hidden ones, off and disabled (vzdv-work#56)
+        assert!(plans.contains("id=\"ids-plans-hidden\" disabled>"));
+        assert!(plans.contains(
+            "Show hidden flight plans (<span id=\"ids-plans-hidden-count\">0</span>)"
+        ));
+        let rows = &plans[..at(plans, "</details>")];
+        assert_eq!(
+            rows.matches("data-field=\"hide\"").count(),
+            rows.matches("<tr data-key=").count()
+        );
+        assert!(rows.matches("data-field=\"hide\"").count() > 1);
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3449,6 +3460,10 @@ pub(crate) mod tests {
         );
         assert!(section.contains("id=\"ids-plans-arr\">"));
         assert!(section.contains("<p id=\"ids-plans-none\" class=\"text-muted mb-0\" hidden>"));
+        assert!(section.contains("id=\"ids-plans-hidden\" disabled>"));
+        assert!(skw.contains(
+            "aria-label=\"Hide flight plan\"><i data-field=\"hide_icon\" class=\"bi bi-eye-slash\""
+        ));
         assert!(skw.contains("<span data-field=\"side_dep\" class=\"ids-fp-dep\" title=\"Departing KDEN\" hidden>Dep</span>"));
         assert!(skw.contains("<span data-field=\"side_arr\" class=\"ids-fp-arr\" title=\"Arriving at KDEN\">Arr</span>"));
         assert!(

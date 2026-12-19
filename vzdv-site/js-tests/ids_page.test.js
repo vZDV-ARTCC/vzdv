@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
   setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
+  setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -2225,6 +2226,307 @@ test("an airport's page lists its departures by default, and the switches choose
   // the feed can't be read: unknown
   applySnapshot(page, detailSnapshot({ ...UNKNOWN, plans: null }));
   assert.deepEqual(planMessages(page), ["unknown"]);
+});
+
+// Hidden flight plans (vzdv-work#56): a hide button in each row, and "Show hidden flight plans" beside the
+// Departure and Arrival switches. `clock.now` is the time the page sees.
+const HIDE_FIELDS = ["hide", "hide_icon", "hide_text"];
+const T0 = Date.UTC(2026, 11, 19, 12);
+const HOUR = 60 * 60 * 1000;
+const ALL_SIDE_PLANS = ["AAL1", "SWA2", "N123", "UAL3"];
+
+function addHiding(page) {
+  addSides(page);
+  page.appendChild(new Control({ id: "ids-plans-hidden" }));
+  page.querySelector("#ids-plans-hidden").disabled = true;
+  // as a browser that restores a form's state after a reload might leave it
+  page.querySelector("#ids-plans-hidden").checked = true;
+  page.appendChild(new Element({ id: "ids-plans-hidden-count" }));
+  return page;
+}
+
+// The overview with every airport listed and both sides on, so that only hiding chooses.
+function hidingOverview(browser, clock = { now: T0 }) {
+  const page = filterPage();
+  const details = new Element({ id: "ids-plans" });
+  details.dataset = { known: "true" };
+  page.appendChild(details);
+  for (const id of ["ids-plans-count", "ids-plans-unknown"]) page.appendChild(new Element({ id }));
+  addSection(page, "plans", [...PLAN_FIELDS, ...HIDE_FIELDS]);
+  addHiding(page);
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(page, browser, () => clock.now);
+  return page;
+}
+
+const planRow = (page, key) => page.querySelector("#ids-plans-rows").children.find((row) => row.dataset.key === key);
+const hidePlan = (page, key) => bubble(field(planRow(page, key), "hide"), "click");
+const hidingSwitch = (page) => ({
+  count: page.querySelector("#ids-plans-hidden-count").textContent,
+  disabled: page.querySelector("#ids-plans-hidden").disabled,
+  checked: page.querySelector("#ids-plans-hidden").checked,
+});
+const hideButton = (row) => ({
+  label: field(row, "hide").getAttribute("aria-label"),
+  title: field(row, "hide").getAttribute("title"),
+  icon: field(row, "hide_icon").className,
+  unhide: !field(row, "hide_text").hidden,
+  dimmed: row.dataset.hiddenPlan === "true",
+});
+const savedMarks = (browser) => JSON.parse(browser.map.get(HIDDEN_PLANS_STORAGE_KEY) ?? "{}");
+
+test("each flight plan has a hide button; it takes the plan out at once, and the switch lists it again, dimmed, with Unhide (vzdv-work#56 AC1 to AC4)", () => {
+  const browser = storage();
+  const page = hidingOverview(browser);
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  const count = () => page.querySelector("#ids-plans-count").textContent;
+  const hiddenSwitch = page.querySelector("#ids-plans-hidden");
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  // AC1: a button in every row, named for screen readers, with a tooltip
+  for (const key of ALL_SIDE_PLANS) {
+    assert.deepEqual(hideButton(planRow(page, key)),
+      { label: `Hide flight plan ${key}`, title: "Hide flight plan", icon: "bi bi-eye-slash", unhide: false, dimmed: false });
+  }
+  // AC3: none hidden: the switch is off, can't be turned on, and shows (0)
+  assert.deepEqual(hidingSwitch(page), { count: "0", disabled: true, checked: false });
+  // AC2: gone at once, and the count beside "Show all flight plans" follows
+  hidePlan(page, "SWA2");
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  assert.equal(count(), "3");
+  assert.deepEqual(hidingSwitch(page), { count: "1", disabled: false, checked: false });
+  hidePlan(page, "UAL3");
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123"]);
+  assert.deepEqual(hidingSwitch(page), { count: "2", disabled: false, checked: false });
+  // AC4: listed again, dimmed, each with Unhide instead of Hide
+  hiddenSwitch.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  assert.equal(count(), "4");
+  assert.deepEqual(hideButton(planRow(page, "SWA2")),
+    { label: "Unhide flight plan SWA2", title: "Unhide flight plan", icon: "bi bi-eye", unhide: true, dimmed: true });
+  assert.equal(hideButton(planRow(page, "AAL1")).dimmed, false);
+  // Unhide: an ordinary row again, still listed
+  hidePlan(page, "SWA2");
+  assert.deepEqual(hideButton(planRow(page, "SWA2")),
+    { label: "Hide flight plan SWA2", title: "Hide flight plan", icon: "bi bi-eye-slash", unhide: false, dimmed: false });
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  assert.deepEqual(hidingSwitch(page), { count: "1", disabled: false, checked: true });
+  // the last one unhidden: the switch goes off and can't be turned on, and nothing is saved
+  hidePlan(page, "UAL3");
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  assert.deepEqual(hidingSwitch(page), { count: "0", disabled: true, checked: false });
+  assert.equal(browser.map.has(HIDDEN_PLANS_STORAGE_KEY), false);
+});
+
+test("hiding combines with the side switches and the table's filters, leaves the table's counts alone, and all hidden says so (vzdv-work#56 AC10, AC11)", () => {
+  const page = hidingOverview(storage());
+  applySnapshot(page, snapshot(list({ KDEN: counts(1, 0), KCOS: counts(1, 1), KGXY: counts(1, 2) }), { plans: SIDE_PLANS }));
+  const tableCounts = () => page.querySelector("#ids-airports-rows").children
+    .map((row) => ["departures", "arrivals", "total"].map((name) => field(row, name).textContent).join("/"));
+  const before = tableCounts();
+  const hiddenSwitch = page.querySelector("#ids-plans-hidden");
+  const { dep, arr } = sides(page);
+  // SWA2 only arrives at GXY; AAL1 departs DEN and arrives at COS
+  hidePlan(page, "SWA2");
+  hidePlan(page, "AAL1");
+  assert.deepEqual(shownPlans(page), ["N123", "UAL3"]);
+  // AC11: the table's counts are the same
+  assert.deepEqual(tableCounts(), before);
+  // departures only: SWA2 isn't listed by the switches anyway, so only AAL1 counts as hidden
+  arr.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["N123", "UAL3"]);
+  assert.equal(hidingSwitch(page).count, "1");
+  // shown again only where the side switch allows it
+  hiddenSwitch.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  arr.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  assert.equal(hidingSwitch(page).count, "2");
+  dep.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+  hiddenSwitch.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["N123"]);
+  // COS with arrivals only: AAL1 is the one, and it is hidden; the message says so, not "no arriving flight plans"
+  controls(page).set.change({ value: "COS" });
+  assert.deepEqual(shownPlans(page), []);
+  assert.deepEqual(planMessages(page), ["none"]);
+  assert.equal(page.querySelector("#ids-plans-none").textContent,
+    "Every flight plan here is hidden. Turn on Show hidden flight plans to see them.");
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "0");
+  hiddenSwitch.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["AAL1"]);
+  assert.deepEqual(planMessages(page), ["table"]);
+  // both side switches off: their own message, and nothing hidden to show
+  arr.change({ checked: false });
+  assert.equal(page.querySelector("#ids-plans-none").textContent, "Departure and Arrival are both off: turn one on to list flight plans.");
+  assert.deepEqual(hidingSwitch(page), { count: "0", disabled: true, checked: false });
+  assert.deepEqual(tableCounts(), before);
+});
+
+test("hidden plans stay hidden after a reload and through polls; a new flight plan under the same callsign is listed (vzdv-work#56 AC5, AC6, AC8)", async () => {
+  const browser = storage();
+  const first = hidingOverview(browser);
+  applySnapshot(first, snapshot(list(), { plans: SIDE_PLANS }));
+  hidePlan(first, "SWA2");
+  // AC8: kept in this browser under the callsign, departure and destination, with when it was last seen
+  assert.equal(HIDDEN_PLANS_STORAGE_KEY, "vzdv.ids.hiddenPlans");
+  assert.deepEqual(savedMarks(browser), { "SWA2 KLAX KGXY": T0 });
+  // AC5: a reload ten minutes later; the switch itself starts off again
+  const page = hidingOverview(browser, { now: T0 + 10 * 60 * 1000 });
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  assert.deepEqual(hidingSwitch(page), { count: "1", disabled: false, checked: false });
+  // AC6: a poll: SWA2 stays hidden in its row; AAL1's new route goes into its row; SKW7 is new
+  const aal = planRow(page, "AAL1");
+  const swa = planRow(page, "SWA2");
+  const next = snapshot(list(), {
+    plans: [listed("AAL1", "KDEN", "KCOS", ["KDEN", "KCOS"], "TOMSN6 TOMSN"), ...SIDE_PLANS.slice(1), listed("SKW7", "KPHX", "KDEN", ["KDEN"])],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3", "SKW7"]);
+  assert.equal(planRow(page, "AAL1"), aal);
+  assert.equal(field(aal, "route").textContent, "TOMSN6 TOMSN");
+  assert.equal(planRow(page, "SWA2"), swa);
+  assert.equal(swa.hidden, true);
+  // AC8: SWA2 files a new flight plan, to Denver: listed in the same row, and the switch has none to show
+  applySnapshot(page, snapshot(list(), { plans: [SIDE_PLANS[0], listed("SWA2", "KLAX", "KDEN", ["KDEN"]), ...SIDE_PLANS.slice(2)] }));
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  assert.equal(planRow(page, "SWA2"), swa);
+  assert.deepEqual(hideButton(swa).dimmed, false);
+  assert.deepEqual(hidingSwitch(page), { count: "0", disabled: true, checked: false });
+});
+
+test("a plan hidden on an airport's page is hidden on the overview, and unhidden there, it is back on the airport's page (vzdv-work#56 AC9, AC11)", () => {
+  const browser = storage();
+  const airportPage = fixture("airport");
+  addSection(airportPage, "plans", [...PLAN_FIELDS, "side_dep", "side_arr", ...HIDE_FIELDS]);
+  airportPage.appendChild(new Element({ id: "ids-plans-unknown" }));
+  addHiding(airportPage);
+  setUpPlanSides(airportPage, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(airportPage, browser, () => T0);
+  const kden = detailSnapshot({ ...counts(1, 1), plans: [planAt("AAL1", "KDEN", "KCOS", true, false), planAt("SKW3", "KAPA", "KDEN", false, true)] });
+  applySnapshot(airportPage, kden);
+  const total = () => airportPage.querySelector("#ids-fp-total").textContent;
+  assert.equal(total(), "2");
+  hidePlan(airportPage, "AAL1");
+  assert.deepEqual(shownPlans(airportPage), ["SKW3"]);
+  assert.deepEqual(hidingSwitch(airportPage), { count: "1", disabled: false, checked: false });
+  // AC11: the airport's own counts are the same
+  assert.equal(total(), "2");
+  // the overview in the same browser: one list of hidden plans for both
+  const overview = hidingOverview(browser);
+  applySnapshot(overview, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.deepEqual(shownPlans(overview), ["SWA2", "N123", "UAL3"]);
+  overview.querySelector("#ids-plans-hidden").change({ checked: true });
+  hidePlan(overview, "AAL1");
+  // the airport's page on its next poll
+  applySnapshot(airportPage, kden);
+  assert.deepEqual(shownPlans(airportPage), ["AAL1", "SKW3"]);
+  assert.deepEqual(hidingSwitch(airportPage), { count: "0", disabled: true, checked: false });
+});
+
+test("a hidden mark is forgotten a day after its plan was last seen, and at most 200 are kept, the most recently seen (vzdv-work#56 AC7)", () => {
+  const clock = { now: T0 };
+  const browser = storage();
+  const page = hidingOverview(browser, clock);
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  hidePlan(page, "SWA2");
+  hidePlan(page, "UAL3");
+  // UAL3 leaves the feed at once; SWA2 stays, and the page notes that it is still there once an hour
+  const without = snapshot(list(), { plans: SIDE_PLANS.slice(0, 3) });
+  for (let hour = 1; hour <= 23; hour++) {
+    clock.now = T0 + hour * HOUR;
+    applySnapshot(page, without);
+  }
+  assert.deepEqual(savedMarks(browser), { "SWA2 KLAX KGXY": T0 + 23 * HOUR, "UAL3 KCOS KORD": T0 });
+  clock.now = T0 + 24 * HOUR;
+  applySnapshot(page, without);
+  assert.deepEqual(savedMarks(browser), { "SWA2 KLAX KGXY": T0 + 24 * HOUR });
+  assert.equal(HIDDEN_PLAN_TTL, 24 * HOUR);
+  // the same plan filed again after that is listed
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  // the only hidden plan has left: the first poll a day after it was last seen forgets it
+  const lone = storage();
+  const loneClock = { now: T0 };
+  const alone = hidingOverview(lone, loneClock);
+  applySnapshot(alone, snapshot(list(), { plans: SIDE_PLANS }));
+  hidePlan(alone, "N123");
+  const gone = snapshot(list(), { plans: SIDE_PLANS.filter((plan) => plan.key !== "N123") });
+  loneClock.now = T0 + 24 * HOUR - 1;
+  applySnapshot(alone, gone);
+  assert.deepEqual(savedMarks(lone), { "N123 KGXY KGXY": T0 });
+  loneClock.now = T0 + 24 * HOUR;
+  applySnapshot(alone, gone);
+  assert.equal(lone.map.has(HIDDEN_PLANS_STORAGE_KEY), false);
+
+  // a list over the cap, from an older page: cut to the 200 most recently seen on load, and a new hide is kept
+  assert.equal(MAX_HIDDEN_PLANS, 200);
+  const marks = Object.fromEntries(Array.from({ length: MAX_HIDDEN_PLANS + 50 }, (_, i) => [`N${i} KDEN KCOS`, T0 - i * 60000]));
+  const full = storage({ [HIDDEN_PLANS_STORAGE_KEY]: JSON.stringify(marks) });
+  const crowded = hidingOverview(full);
+  applySnapshot(crowded, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.equal(Object.keys(savedMarks(full)).length, MAX_HIDDEN_PLANS);
+  hidePlan(crowded, "AAL1");
+  const kept = savedMarks(full);
+  assert.equal(Object.keys(kept).length, MAX_HIDDEN_PLANS);
+  assert.ok(Object.hasOwn(kept, "AAL1 KDEN KCOS"));
+  assert.ok(Object.hasOwn(kept, "N0 KDEN KCOS"));
+  assert.ok(!Object.hasOwn(kept, `N${MAX_HIDDEN_PLANS - 1} KDEN KCOS`));
+  assert.deepEqual(shownPlans(crowded), ["SWA2", "N123", "UAL3"]);
+});
+
+test("an unreadable saved list hides nothing, hiding works without storage, and the page writes only on a change (vzdv-work#56)", () => {
+  for (const browser of [
+    storage({ [HIDDEN_PLANS_STORAGE_KEY]: "not JSON" }),
+    storage({ [HIDDEN_PLANS_STORAGE_KEY]: '["SWA2 KLAX KGXY"]' }),
+    storage({ [HIDDEN_PLANS_STORAGE_KEY]: '{"SWA2 KLAX KGXY":"yesterday"}' }),
+    null,
+  ]) {
+    const page = hidingOverview(browser);
+    applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+    assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+    hidePlan(page, "SWA2");
+    assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+    applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+    assert.deepEqual(shownPlans(page), ["AAL1", "N123", "UAL3"]);
+  }
+  // a storage that refuses writes: still applied in the page
+  const refusing = storage();
+  refusing.setItem = () => { throw new Error("QuotaExceededError"); };
+  const page = hidingOverview(refusing);
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  hidePlan(page, "UAL3");
+  hidePlan(page, "SWA2");
+  assert.deepEqual(shownPlans(page), ["AAL1", "N123"]);
+
+  // polls within the hour write nothing, so two pages open in this browser don't answer each other's writes
+  const browser = storage();
+  let writes = 0;
+  const setItem = browser.setItem;
+  browser.setItem = (key, value) => {
+    writes++;
+    setItem(key, value);
+  };
+  const clock = { now: T0 };
+  const watched = hidingOverview(browser, clock);
+  applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.equal(writes, 0);
+  hidePlan(watched, "SWA2");
+  assert.equal(writes, 1);
+  for (const minutes of [30, 59]) {
+    clock.now = T0 + minutes * 60000;
+    applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
+  }
+  assert.equal(writes, 1);
+  clock.now = T0 + HOUR;
+  applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
+  applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.equal(writes, 2);
 });
 
 // The Columns menu (#47): base.jinja's headings, each cell's column, and the menu.
