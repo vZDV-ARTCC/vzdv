@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
-  setUpSort,
+  setUpSort, setUpColumns, COLUMNS_STORAGE_KEY,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -80,6 +80,27 @@ class Element {
     return null;
   }
 
+  // `#id`, `[name]` and `[name="value"]` only
+  matches(selector) {
+    if (selector.startsWith("#")) return this.attributes.id === selector.slice(1);
+    const [, name, value] = selector.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/) ?? [];
+    assert.ok(name, `the fake DOM can't match ${selector}`);
+    return value === undefined ? Object.hasOwn(this.attributes, name) : this.attributes[name] === value;
+  }
+
+  querySelectorAll(selector) {
+    return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+
+  closest(selector) {
+    for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+    return null;
+  }
+
+  addEventListener(name, callback) {
+    ((this.listeners ??= {})[name] ??= []).push(callback);
+  }
+
   cloneNode() {
     const clone = new Element(this.attributes);
     clone.dataset = { ...this.dataset };
@@ -112,7 +133,12 @@ function addSection(page, name, fields, { table = true, empty = true, section = 
   for (const id of ids) page.appendChild(new Element({ id }));
   const prototype = new Element();
   for (const name of fields) prototype.appendChild(new Element({ "data-field": name }));
-  page.querySelector(`#ids-${name}-template`).content = { firstElementChild: prototype };
+  page.querySelector(`#ids-${name}-template`).content = templateContent(prototype);
+}
+
+// A template's content: its one row.
+function templateContent(row) {
+  return { firstElementChild: row, querySelectorAll: (selector) => row.querySelectorAll(selector) };
 }
 
 // A fake IDS page. Airport pages for combined airports have no corridor or gate tables;
@@ -761,6 +787,7 @@ function storage(items = {}) {
     map,
     getItem: (key) => (map.has(key) ? map.get(key) : null),
     setItem: (key, value) => map.set(key, String(value)),
+    removeItem: (key) => map.delete(key),
   };
 }
 
@@ -1602,4 +1629,226 @@ test("an airport's page shows its departures, arrivals and total, or that they a
   assert.deepEqual(["departures", "arrivals", "total"].map((id) => text(estimate, id)), ["?", "?", "?"]);
   assert.equal(hidden(estimate, "unknown"), false);
   assert.throws(() => applySnapshot(estimate, estimateSnapshot({ departures: -2 })), /Invalid IDS estimate/);
+});
+
+// The Columns menu (#47): base.jinja's headings, each cell's column, and the menu.
+const COLUMN_LABELS = [
+  ["icao", "Airport"], ["departures", "Departing flight plans"], ["arrivals", "Arriving flight plans"],
+  ["total", "Total flight plans"], ["dep_rwys", "Departure Runways"], ["arr_rwys", "Arrival Runways"], ["flow", "Flow"],
+  ["atis_info", "ATIS"], ["conditions", "Conditions"], ["wind", "Wind"], ["altimeter", "Altimeter"], ["raw_metar", "METAR"],
+];
+const COUNT_KEYS = ["departures", "arrivals", "total"];
+// a row's cells after the airport and the counts, and the fields in each
+const ROW_CELLS = {
+  dep_rwys: ["dep_rwys", "dep_source"], arr_rwys: ["arr_rwys", "arr_source"],
+  flow: ["split", "dep_name", "arr_name", "flow_name", "suggestion", "issue"], atis_info: ["atis_info"],
+  conditions: ["conditions"], wind: ["wind"], altimeter: ["altimeter"], raw_metar: ["raw_metar"],
+};
+const columnsKey = (user = "1234567") => `${COLUMNS_STORAGE_KEY}.${user}`;
+
+function element(attributes, children = []) {
+  const node = new Element(attributes);
+  for (const child of children) node.appendChild(child);
+  return node;
+}
+
+// The overview as base.jinja renders it: the heading row, rows whose cells name their column
+// (the counts also as parts of the line under the airport, and as sort buttons under its
+// heading), and the Columns menu.
+function columnsPage({ user = "1234567" } = {}) {
+  const page = filterPage();
+  const table = page.querySelector("#ids-airports-table");
+  const compact = COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ id: `ids-sort-${key}-compact` })]));
+  const headings = COLUMN_LABELS.map(([key, label]) => element(
+    { id: `ids-sort-${key}`, "data-column": key, "data-column-label": label, ...(key === "icao" && { "data-column-fixed": "true" }) },
+    key === "icao" ? compact : [],
+  ));
+  table.appendChild(element({ id: "ids-airports-head" }, [element({}, headings)]));
+  table.appendChild(page.querySelector("#ids-airports-rows"));
+  const row = element({}, [
+    element({}, [
+      element({ "data-field": "airport-link" }), element({ "data-field": "charts" }),
+      ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": `fp_${key}` })])),
+    ]),
+    ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": key })])),
+    ...Object.entries(ROW_CELLS).map(([key, fields]) => element({ "data-column": key }, fields.map((name) => element({ "data-field": name })))),
+  ]);
+  page.querySelector("#ids-airports-template").content = templateContent(row);
+  page.appendChild(element({ id: "ids-columns", "data-user": user }, [
+    element({ id: "ids-columns-button" }, [element({ id: "ids-columns-count" })]),
+    element({ id: "ids-columns-list" }),
+    element({ id: "ids-columns-show-all" }),
+  ]));
+  page.querySelector("#ids-columns-show-all").disabled = true;
+  return page;
+}
+
+// An event from `target`, seen by it and then by each element around it.
+function bubble(target, name) {
+  for (let node = target; node; node = node.parentNode) {
+    for (const callback of node.listeners?.[name] ?? []) callback({ target });
+  }
+}
+
+const toggle = (page, key, checked) => {
+  const box = page.querySelector(`#ids-column-${key}`);
+  box.checked = checked;
+  bubble(box, "change");
+};
+const menu = (page) => page.querySelector("#ids-columns-list").querySelectorAll("[data-column-toggle]")
+  .map((box) => [box.getAttribute("data-column-toggle"), box.checked, box.disabled]);
+const airportRow = (page, icao) => page.querySelector("#ids-airports-rows").children.find((row) => row.dataset.key === icao);
+
+// The hidden columns, from every heading and cell in the table and the template; a column
+// with some of its cells hidden and others not is listed as "key: mixed".
+function hiddenColumns(page) {
+  const elements = [
+    ...page.querySelector("#ids-airports-table").querySelectorAll("[data-column]"),
+    ...page.querySelector("#ids-airports-template").content.querySelectorAll("[data-column]"),
+  ];
+  const state = new Map();
+  for (const cell of elements) {
+    const key = cell.getAttribute("data-column");
+    state.set(key, !state.has(key) || state.get(key) === cell.hidden ? cell.hidden : "mixed");
+  }
+  return Array.from(state).filter(([, hidden]) => hidden !== false)
+    .map(([key, hidden]) => (hidden === "mixed" ? `${key}: mixed` : key)).sort();
+}
+
+test("the Columns menu lists every column with a checkbox, all shown, and the airport's can't be cleared", () => {
+  const page = columnsPage();
+  applySnapshot(page, snapshot(list()));
+  setUpColumns(page, storage());
+  assert.deepEqual(menu(page), COLUMN_LABELS.map(([key]) => [key, true, key === "icao"]));
+  assert.deepEqual(page.querySelector("#ids-columns-list").children.map((item) => item.children[1].textContent),
+    ["Airport (always shown)", ...COLUMN_LABELS.slice(1).map(([, label]) => label)]);
+  assert.equal(page.querySelector("#ids-column-wind").attributes.type, "checkbox");
+  assert.deepEqual(hiddenColumns(page), []);
+  assert.equal(page.querySelector("#ids-columns-count").textContent, "");
+  assert.equal(page.querySelector("#ids-columns-show-all").disabled, true);
+
+  // a row is never anonymous: clearing the airport's box, or a saved choice with it, hides nothing
+  toggle(page, "icao", false);
+  assert.deepEqual(hiddenColumns(page), []);
+  assert.equal(page.querySelector("#ids-column-icao").checked, true);
+  const saved = columnsPage();
+  setUpColumns(saved, storage({ [columnsKey()]: JSON.stringify(["icao", "wind"]) }));
+  assert.deepEqual(hiddenColumns(saved), ["wind"]);
+  assert.equal(saved.querySelector("#ids-column-icao").checked, true);
+});
+
+test("clearing a column's box hides its heading and every cell in it at once, and keeps the choice", () => {
+  const browser = storage();
+  const page = columnsPage();
+  applySnapshot(page, snapshot(list()));
+  setUpColumns(page, browser);
+  const table = page.querySelector("#ids-airports-table");
+
+  toggle(page, "wind", false);
+  assert.deepEqual(hiddenColumns(page), ["wind"]);
+  // the heading and the six rows' cells
+  assert.equal(table.querySelectorAll('[data-column="wind"]').filter((cell) => cell.hidden).length, 7);
+  assert.equal(table.dataset.hiddenColumns, "wind");
+  // a count: its column, its part of the line under each airport, and its sort button there
+  toggle(page, "total", false);
+  assert.deepEqual(hiddenColumns(page), ["total", "wind"]);
+  assert.equal(table.querySelectorAll('[data-column="total"]').filter((cell) => cell.hidden).length, 14);
+  assert.equal(page.querySelector("#ids-sort-total-compact").parentNode.hidden, true);
+  assert.equal(page.querySelector("#ids-sort-arrivals-compact").parentNode.hidden, false);
+  assert.deepEqual(JSON.parse(browser.map.get(columnsKey())), ["total", "wind"]);
+  assert.equal(page.querySelector("#ids-columns-count").textContent, " · 2 hidden");
+  assert.equal(page.querySelector("#ids-columns-show-all").disabled, false);
+  assert.deepEqual(menu(page).filter(([, checked]) => !checked).map(([key]) => key), ["total", "wind"]);
+
+  // and shown again
+  toggle(page, "wind", true);
+  assert.deepEqual(hiddenColumns(page), ["total"]);
+  assert.deepEqual(JSON.parse(browser.map.get(columnsKey())), ["total"]);
+  assert.equal(page.querySelector("#ids-columns-count").textContent, " · 1 hidden");
+});
+
+test("hidden columns stay hidden when the page polls, for rows that are updated or added", async () => {
+  const page = columnsPage();
+  setUpColumns(page, storage({ [columnsKey()]: JSON.stringify(["flow", "wind"]) }));
+  applySnapshot(page, snapshot([airport("KDEN")]));
+  assert.deepEqual(hiddenColumns(page), ["flow", "wind"]);
+
+  // KDEN changes and five airports are added
+  const env = environment(async () => response(snapshot(list({ KDEN: { wind: "VRB03KT", is_split: false } }))));
+  startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
+  assert.equal(field(airportRow(page, "KDEN"), "wind").textContent, "VRB03KT");
+  assert.deepEqual(hiddenColumns(page), ["flow", "wind"]);
+  assert.equal(page.querySelector("#ids-airports-table").querySelectorAll('[data-column="wind"]').length, 7);
+});
+
+test("the choice comes back after a reload, and each controller has their own", () => {
+  const browser = storage();
+  const page = columnsPage({ user: "1111111" });
+  applySnapshot(page, snapshot(list()));
+  setUpColumns(page, browser);
+  toggle(page, "altimeter", false);
+
+  // reload: the server renders the rows, then the choice is applied to them
+  const reloaded = columnsPage({ user: "1111111" });
+  applySnapshot(reloaded, snapshot(list()));
+  setUpColumns(reloaded, browser);
+  assert.deepEqual(hiddenColumns(reloaded), ["altimeter"]);
+  assert.equal(reloaded.querySelector("#ids-column-altimeter").checked, false);
+
+  // another controller signed in on the same browser sees their own choice
+  const other = columnsPage({ user: "2222222" });
+  applySnapshot(other, snapshot(list()));
+  setUpColumns(other, browser);
+  assert.deepEqual(hiddenColumns(other), []);
+  toggle(other, "raw_metar", false);
+  assert.deepEqual(JSON.parse(browser.map.get(columnsKey("1111111"))), ["altimeter"]);
+  assert.deepEqual(JSON.parse(browser.map.get(columnsKey("2222222"))), ["raw_metar"]);
+  const again = columnsPage({ user: "1111111" });
+  setUpColumns(again, browser);
+  assert.deepEqual(hiddenColumns(again), ["altimeter"]);
+
+  // and another browser has nothing saved
+  const elsewhere = columnsPage({ user: "1111111" });
+  setUpColumns(elsewhere, storage());
+  assert.deepEqual(hiddenColumns(elsewhere), []);
+});
+
+test("an unreadable or outdated choice, or no storage, shows every column", () => {
+  for (const saved of ["not JSON", JSON.stringify({ wind: true }), JSON.stringify(["nope"]), JSON.stringify(null)]) {
+    const page = columnsPage();
+    applySnapshot(page, snapshot(list()));
+    setUpColumns(page, storage({ [columnsKey()]: saved }));
+    assert.deepEqual(hiddenColumns(page), [], saved);
+  }
+  // storage blocked: columns still hide, the choice just isn't kept
+  const blocked = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+    removeItem() { throw new Error("blocked"); },
+  };
+  for (const browser of [null, blocked]) {
+    const page = columnsPage();
+    applySnapshot(page, snapshot(list()));
+    setUpColumns(page, browser);
+    toggle(page, "conditions", false);
+    assert.deepEqual(hiddenColumns(page), ["conditions"]);
+    bubble(page.querySelector("#ids-columns-show-all"), "click");
+    assert.deepEqual(hiddenColumns(page), []);
+  }
+});
+
+test("Show all shows every column again and clears the saved choice", () => {
+  const browser = storage({ [columnsKey()]: JSON.stringify(["departures", "flow", "raw_metar"]) });
+  const page = columnsPage();
+  applySnapshot(page, snapshot(list()));
+  setUpColumns(page, browser);
+  assert.deepEqual(hiddenColumns(page), ["departures", "flow", "raw_metar"]);
+  bubble(page.querySelector("#ids-columns-show-all"), "click");
+  assert.deepEqual(hiddenColumns(page), []);
+  assert.equal(browser.map.has(columnsKey()), false);
+  assert.deepEqual(menu(page).map(([, checked]) => checked), COLUMN_LABELS.map(() => true));
+  assert.equal(page.querySelector("#ids-columns-count").textContent, "");
+  assert.equal(page.querySelector("#ids-columns-show-all").disabled, true);
 });

@@ -374,6 +374,7 @@
     if (mode === "overview") {
       sortAirports(page);
       applyFilters(page);
+      applyColumns(page);
       if (data.ntml) {
         const last = page.querySelector("#ids-ntml-last");
         if (last) setText(last, data.ntml.last_message);
@@ -560,6 +561,120 @@
     applyFilters(page);
   }
 
+  // The table's columns: a controller can hide any but the airport's, from the Columns
+  // menu. Headings and cells name their column (`data-column`); a hidden column's are
+  // `hidden`, in the rows and in the template new rows are made from, and the table
+  // lists them in `data-hidden-columns`. The choice is kept in this browser, apart for
+  // each controller.
+  const COLUMNS_STORAGE_KEY = "vzdv.ids.columns";
+
+  // The columns, as the headings list them.
+  function tableColumns(page) {
+    const head = page.querySelector("#ids-airports-head");
+    return Array.from(head?.querySelectorAll("[data-column-label]") ?? [], (heading) => ({
+      key: heading.getAttribute("data-column"),
+      label: heading.getAttribute("data-column-label"),
+      fixed: heading.getAttribute("data-column-fixed") === "true",
+    }));
+  }
+
+  function hiddenColumns(page) {
+    const table = page.querySelector("#ids-airports-table");
+    return new Set((table?.dataset.hiddenColumns ?? "").split(" ").filter(Boolean));
+  }
+
+  // Hide the chosen columns, and show the choice in the Columns menu.
+  function applyColumns(page) {
+    const table = page.querySelector("#ids-airports-table");
+    if (!table) return;
+    const hidden = hiddenColumns(page);
+    const template = page.querySelector("#ids-airports-template");
+    for (const root of [table, template?.content]) {
+      for (const element of root?.querySelectorAll("[data-column]") ?? []) {
+        setHidden(element, hidden.has(element.getAttribute("data-column")));
+      }
+    }
+    const count = page.querySelector("#ids-columns-count");
+    if (count) setText(count, hidden.size ? ` · ${hidden.size} hidden` : "");
+    for (const box of page.querySelectorAll("[data-column-toggle]")) {
+      const checked = !hidden.has(box.getAttribute("data-column-toggle"));
+      if (box.checked !== checked) box.checked = checked;
+    }
+    const showAll = page.querySelector("#ids-columns-show-all");
+    if (showAll && showAll.disabled !== (hidden.size === 0)) showAll.disabled = hidden.size === 0;
+  }
+
+  function columnsStorageKey(page) {
+    const user = page.querySelector("#ids-columns")?.getAttribute("data-user");
+    return user ? `${COLUMNS_STORAGE_KEY}.${user}` : COLUMNS_STORAGE_KEY;
+  }
+
+  // The saved choice, without columns the table no longer has or can't hide.
+  function savedColumns(storage, key, columns) {
+    try {
+      const saved = JSON.parse(storage.getItem(key));
+      if (!Array.isArray(saved)) return [];
+      return columns.filter((column) => !column.fixed && saved.includes(column.key)).map((column) => column.key);
+    } catch {
+      return [];
+    }
+  }
+
+  // Restore this controller's choice, fill the Columns menu, and keep each change.
+  function setUpColumns(page, storage) {
+    const table = page.querySelector("#ids-airports-table");
+    const list = page.querySelector("#ids-columns-list");
+    if (!table || !list) return;
+    const document = list.ownerDocument;
+    const columns = tableColumns(page);
+    const key = columnsStorageKey(page);
+    table.dataset.hiddenColumns = savedColumns(storage, key, columns).join(" ");
+
+    for (const column of columns) {
+      const item = document.createElement("div");
+      item.className = "form-check text-nowrap";
+      const box = document.createElement("input");
+      box.className = "form-check-input";
+      box.setAttribute("type", "checkbox");
+      box.setAttribute("id", `ids-column-${column.key}`);
+      box.setAttribute("data-column-toggle", column.key);
+      box.checked = true;
+      // a row is never anonymous
+      box.disabled = column.fixed;
+      const label = document.createElement("label");
+      label.className = "form-check-label";
+      label.setAttribute("for", `ids-column-${column.key}`);
+      label.textContent = column.fixed ? `${column.label} (always shown)` : column.label;
+      item.appendChild(box);
+      item.appendChild(label);
+      list.appendChild(item);
+    }
+
+    const choose = (hidden) => {
+      const keys = columns.filter((column) => !column.fixed && hidden.has(column.key)).map((column) => column.key);
+      table.dataset.hiddenColumns = keys.join(" ");
+      try {
+        if (keys.length) storage.setItem(key, JSON.stringify(keys));
+        else storage.removeItem(key);
+      } catch {
+        // not kept, but still applied
+      }
+      applyColumns(page);
+    };
+    page.addEventListener("change", (event) => {
+      const box = event.target.closest?.("[data-column-toggle]");
+      if (!box) return;
+      const hidden = hiddenColumns(page);
+      if (box.checked) hidden.delete(box.getAttribute("data-column-toggle"));
+      else hidden.add(box.getAttribute("data-column-toggle"));
+      choose(hidden);
+    });
+    page.addEventListener("click", (event) => {
+      if (event.target.closest?.("#ids-columns-show-all")) choose(new Set());
+    });
+    applyColumns(page);
+  }
+
   function startPolling(page, environment = globalThis) {
     const document = page.ownerDocument;
     let timer = null;
@@ -653,6 +768,7 @@
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
+      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY,
     };
   } else {
     const page = document.querySelector("#ids-page");
@@ -665,6 +781,7 @@
           // storage blocked: the filter still works, it just isn't kept
         }
         setUpFilters(page, storage);
+        setUpColumns(page, storage);
         setUpSort(page);
       }
       startPolling(page);
