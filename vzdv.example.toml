@@ -352,9 +352,11 @@ streamers = []
 # log), read for the IDS. 0 or absent turns it off.
 # vZDV's channel is 1570618021616025730.
 # vzdv-bot stores its posts. Before setting it, switch on the Message Content
-# intent for the bot in the Discord developer portal and let the bot see the
-# channel (View Channel, Read Message History); without the intent the bot
-# cannot connect.
+# intent for the bot in the Discord developer portal (Bot, Privileged Gateway
+# Intents), next to the Server Members intent that the bot always asks for,
+# and let the bot see the channel (View Channel, Read Message History). With
+# either privileged intent off, Discord refuses the bot's connection (close
+# code 4014).
 ntml_channel = 0
 
 [discord.auth]
