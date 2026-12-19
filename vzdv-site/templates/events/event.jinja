@@ -21,7 +21,7 @@
   <div class="col-12 col-lg-6">
     <h5 class="pt-3"><strong>Start:</strong> <span class="d-none event-time" updateTarget="editFormStart">{{ event.start }}</span></h5>
     <h5><strong>End:</strong> <span class="d-none event-time" updateTarget="editFormEnd">{{ event.end }}</span></h5>
-    <p class="pt-3">{{ event.description }}</p>
+    <p class="pt-3">{{ event.description | sanitize_html }}</p>
     {% if is_event_staff %}
       <p class="text-muted">
         <i class="bi bi-map"></i>

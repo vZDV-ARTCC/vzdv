@@ -2,7 +2,7 @@
 
 use crate::{
     discord, flashed_messages,
-    shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, record_log, strip_some_tags},
+    shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, record_log},
     vatusa::{self, TrainingDataType, TrainingRecord},
 };
 use axum::{
@@ -44,7 +44,8 @@ async fn page_training_notes(
         .map(|record| {
             let record = record.clone();
             TrainingRecord {
-                notes: strip_some_tags(&record.notes).replace("\n", "<br>"),
+                // HTML from VATUSA: the template prints it through `sanitize_html`
+                notes: record.notes.replace('\n', "<br>"),
                 ..record
             }
         })

@@ -11,15 +11,14 @@ use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use itertools::Itertools;
 use log::{error, info, warn};
 use mini_moka::sync::Cache;
-use minijinja::{Environment, context};
-use regex::Regex;
+use minijinja::{AutoEscape, Environment, Value, context};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
-    sync::{LazyLock, OnceLock},
+    sync::OnceLock,
     time::Instant,
 };
 use tower_sessions_sqlx_store::sqlx::SqlitePool;
@@ -157,6 +156,7 @@ impl AppError {
 /// Try to construct the error page.
 fn try_build_error_page(error: AppError) -> Result<String, AppError> {
     let mut env = Environment::new();
+    env.set_auto_escape_callback(html_auto_escape);
     env.add_function("static_url", crate::static_files::static_url_function);
     env.add_template("_layout.jinja", include_str!("../templates/_layout.jinja"))?;
     env.add_template("_error.jinja", include_str!("../templates/_error.jinja"))?;
@@ -406,25 +406,19 @@ pub fn post_audit(config: &Config, message: String) {
     });
 }
 
-static TAG_REGEX_REPLACEMENTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    vec![
-        Regex::new(r"(?i)<form").unwrap(),
-        Regex::new(r"(?i)<script").unwrap(),
-        Regex::new(r"(?i)<button").unwrap(),
-        Regex::new(r"(?i)<a").unwrap(),
-    ]
-});
+/// The site's templates are all HTML: escape every value they print.
+pub fn html_auto_escape(_template_name: &str) -> AutoEscape {
+    AutoEscape::Html
+}
 
-/// Strip some tags from the HTML string for (relatively) safe direct rendering in the DOM.
+/// Clean HTML that comes from outside the site's own templates (VATUSA training notes,
+/// event descriptions, the KDEN runway table) for direct rendering in the page.
 ///
-/// I'm not really worried about the resulting string _looking_ okay, I just don't want
-/// to render forms or scripts in people's browsers.
-pub fn strip_some_tags(s: &str) -> String {
-    let mut ret = s.to_string();
-    for re in TAG_REGEX_REPLACEMENTS.iter() {
-        ret = re.replace_all(&ret, "").to_string();
-    }
-    ret
+/// `ammonia` keeps formatting tags and drops everything that can run script: `<script>`,
+/// event handler attributes, `javascript:` links, forms and the like. The result is marked
+/// safe, so a template prints it as HTML instead of escaping it.
+pub fn sanitize_html(s: &str) -> Value {
+    Value::from_safe_string(ammonia::clean(s))
 }
 
 /// Add an audit log message to the DB.
@@ -598,7 +592,7 @@ pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{InitialStatus, UserInfo, latest_initials, strip_some_tags};
+    use super::{InitialStatus, UserInfo, latest_initials, sanitize_html};
     use chrono::{DateTime, TimeZone, Utc};
     use vzdv::sql::{Resource, SopInitial};
 
@@ -691,28 +685,50 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_some_tags() {
+    fn test_sanitize_html() {
+        let clean = |s: &str| sanitize_html(s).to_string();
+
+        // formatting and line breaks stay
         assert_eq!(
-            strip_some_tags(r#"foo <script src="https://example.com"></script> bar"#),
-            r#"foo  src="https://example.com"></script> bar"#
+            clean("<b>Good</b> session<br>next <i>time</i>"),
+            "<b>Good</b> session<br>next <i>time</i>"
         );
-        assert_eq!(
-            strip_some_tags(r#"foo <SCRIPT src="https://example.com"></SCRIPT> bar"#),
-            r#"foo  src="https://example.com"></SCRIPT> bar"#
+        // plain text stays as it is
+        assert_eq!(clean("Worked DEN_APP, 2 hours"), "Worked DEN_APP, 2 hours");
+
+        // what can run script is gone
+        for dirty in [
+            r#"foo <script src="https://example.com">run()</script> bar"#,
+            r#"foo <SCRIPT>run()</SCRIPT> bar"#,
+            r#"<img src="x" onerror="run()">"#,
+            r#"<a href="javascript:run()">here</a>"#,
+            r#"<svg><script>run()</script></svg>"#,
+            r#"<iframe src="https://example.com"></iframe>"#,
+        ] {
+            let html = clean(dirty).to_lowercase();
+            for bad in [
+                "<script",
+                "run()",
+                "onerror",
+                "javascript:",
+                "<iframe",
+                "<svg",
+            ] {
+                assert!(!html.contains(bad), "{dirty:?} gave {html:?}");
+            }
+        }
+
+        // forms and buttons are dropped, their text stays
+        let form = clean(
+            r#"<form method="POST" action="https://example.com"><button type="submit">Go</button></form>"#,
         );
-        assert_eq!(
-            strip_some_tags(
-                r#"foo <fORm method="POST" action="https://example.com"></SCRIPT> bar"#
-            ),
-            r#"foo  method="POST" action="https://example.com"></SCRIPT> bar"#
+        assert!(
+            !form.contains("<form") && !form.contains("<button"),
+            "{form}"
         );
-        assert_eq!(
-            strip_some_tags(r#"something <button type="submit"></button>"#),
-            r#"something  type="submit"></button>"#
-        );
-        assert_eq!(
-            strip_some_tags(r#"click <a href="https://example.com">here</a> to win"#),
-            r#"click  href="https://example.com">here</a> to win"#
-        );
+        assert!(form.contains("Go"), "{form}");
+
+        // the result is marked safe, so templates print it as HTML
+        assert!(sanitize_html("<b>x</b>").is_safe());
     }
 }

@@ -97,9 +97,9 @@
       <tbody>
         {% for item in runway_selection %}
           <tr>
-            <td>{{ item[0] }}</td>
-            <td>{{ item[1] }}</td>
-            <td>{{ item[2] }}</td>
+            <td>{{ item[0] | sanitize_html }}</td>
+            <td>{{ item[1] | sanitize_html }}</td>
+            <td>{{ item[2] | sanitize_html }}</td>
           </tr>
         {% endfor %}
       </tbody>

@@ -17,7 +17,7 @@ use axum::{
 use chrono::Utc;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use minijinja::context;
+use minijinja::{Value, context};
 use num_format::{Locale, ToFormattedString};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -536,6 +536,18 @@ async fn active_event_split_name(db: &sqlx::SqlitePool) -> Result<Option<String>
     Ok(row.map(|r| r.0))
 }
 
+/// JSON for a `<script type="application/json">` block, marked safe for the template.
+///
+/// `<`, `>` and `&` can only occur inside JSON strings, where `\u003c`, `\u003e` and
+/// `\u0026` mean the same thing, so no value in it can end the script element.
+pub fn json_for_script_block<T: Serialize>(value: &T) -> Result<Value, serde_json::Error> {
+    let json = serde_json::to_string(value)?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    Ok(Value::from_safe_string(json))
+}
+
 /// Map view of configured sector splits.
 async fn page_splits(
     State(state): State<Arc<AppState>>,
@@ -558,7 +570,7 @@ async fn page_splits(
             }
         }
     };
-    let splits_json = serde_json::to_string(&splits)?;
+    let splits_json = json_for_script_block(&splits)?;
     let carto_key = state.config.airspace_maps.carto_key.clone();
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("airspace/splits.jinja")?;
