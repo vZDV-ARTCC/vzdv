@@ -1153,31 +1153,52 @@ test("an airport without a procedure shows its runway estimate and weather, and 
   }
 });
 
-test("a light wind shows the wind alone, and the reason comes back in place with the next poll", () => {
+test("a light wind names the favored end without a reason, and the end switches in place with the wind", () => {
   const page = estimatePage();
   const text = (id) => page.querySelector(`#ids-${id}`).textContent;
   const hidden = (id) => page.querySelector(`#ids-${id}`).hidden;
-  const light = { runway: "03/21", wind: "080° at 3 kt", basis: null, along: null, crosswind: null, heading: null,
-    heading_source: null };
-  applySnapshot(page, estimateSnapshot({ runway: light }));
-  assert.equal(text("est-rwy"), "03/21");
+  // Durango, 03/21: what the server sends for 080 and 260 at 3 kt, and calm
+  const east = { runway: "03", wind: "080° at 3 kt", basis: null, along: "Headwind 2 kt", crosswind: "Crosswind 2 kt",
+    heading: "037° true", heading_source: "from OurAirports" };
+  const west = { ...east, runway: "21", wind: "260° at 3 kt", heading: "217° true" };
+  const calm = { runway: "03/21", wind: "Calm", basis: "Calm wind: the longest runway", along: null, crosswind: null,
+    heading: null, heading_source: null };
+  applySnapshot(page, estimateSnapshot({ runway: east }));
+  assert.equal(text("est-rwy"), "03");
   assert.equal(text("est-wind"), "080° at 3 kt");
   assert.equal(hidden("est-reason"), true);
   assert.equal(text("est-basis"), "");
+  assert.equal(hidden("est-end"), false);
+  assert.equal(text("est-along"), "Headwind 2 kt");
+  assert.equal(text("est-heading"), "037° true");
+
+  // the wind turns: the same elements show the other end
+  const rwy = page.querySelector("#ids-est-rwy");
+  const reason = page.querySelector("#ids-est-reason");
+  applySnapshot(page, estimateSnapshot({ runway: west }));
+  assert.equal(page.querySelector("#ids-est-rwy"), rwy);
+  assert.equal(text("est-rwy"), "21");
+  assert.equal(text("est-heading"), "217° true");
+  assert.equal(hidden("est-reason"), true);
+
+  // calm: the pair, and its reason comes back in place
+  applySnapshot(page, estimateSnapshot({ runway: calm }));
+  assert.equal(page.querySelector("#ids-est-reason"), reason);
+  assert.equal(text("est-rwy"), "03/21");
+  assert.equal(hidden("est-reason"), false);
+  assert.equal(text("est-basis"), "Calm wind: the longest runway");
   assert.equal(hidden("est-end"), true);
 
-  // the wind picks up: the same elements show the reason again
-  const rwy = page.querySelector("#ids-est-rwy");
+  // and a stronger wind keeps its reason
   applySnapshot(page, estimateSnapshot());
-  assert.equal(page.querySelector("#ids-est-rwy"), rwy);
   assert.equal(text("est-rwy"), "28");
   assert.equal(hidden("est-reason"), false);
   assert.equal(text("est-basis"), "Most headwind");
 
-  // and it drops again
-  applySnapshot(page, estimateSnapshot({ runway: light }));
+  applySnapshot(page, estimateSnapshot({ runway: east }));
+  assert.equal(page.querySelector("#ids-est-rwy"), rwy);
+  assert.equal(text("est-rwy"), "03");
   assert.equal(hidden("est-reason"), true);
-  assert.equal(text("est-basis"), "");
 });
 
 // The NTML panel on the overview, when the feed is on.

@@ -527,13 +527,14 @@ impl<'a> Facility<'a> {
 /// The runway the wind favors at an airport without a procedure, for display.
 #[derive(Debug, Clone, Serialize)]
 struct RunwayEstimate {
-    /// The end into the wind, like "26", or a whole runway, like "08/26".
+    /// The end the wind favors, like "26", or a whole runway, like "08/26",
+    /// when it favors neither end.
     runway: String,
     /// The wind the choice was made from, like "260° at 15 kt" or, for a
     /// variable wind, "VRB at 5 kt".
     wind: String,
-    /// Why this runway, like "Most headwind"; `None` for a light wind, which
-    /// shows the wind alone.
+    /// Why this runway, like "Most headwind"; `None` for a light wind or one
+    /// straight across the runway, which show the wind alone.
     basis: Option<String>,
     /// Like "Headwind 15 kt" or "Tailwind 2 kt"; `None` for a whole runway.
     along: Option<String>,
@@ -555,12 +556,12 @@ impl RunwayEstimate {
                 speed_kt,
             } => format!("{direction_true:03}° at {speed_kt} kt"),
         };
-        let basis = match (choice.reason, choice.wind) {
-            (ChoiceReason::Headwind, _) => Some("Most headwind"),
-            (ChoiceReason::Calm, Wind::Calm) => Some("Calm wind: the longest runway"),
-            // a light wind: the wind alone, without a reason
-            (ChoiceReason::Calm, _) => None,
-            (ChoiceReason::Variable, _) => Some("Variable wind: the longest runway"),
+        let basis = match choice.reason {
+            ChoiceReason::Headwind => Some("Most headwind"),
+            ChoiceReason::Calm => Some("Calm wind: the longest runway"),
+            ChoiceReason::Variable => Some("Variable wind: the longest runway"),
+            // the wind alone, without a reason
+            ChoiceReason::Light | ChoiceReason::Crosswind => None,
         };
         let end = choice.end.as_ref();
         Self {
@@ -3279,19 +3280,59 @@ pub(crate) mod tests {
         assert!(html.contains("<div id=\"ids-est-end\" hidden>"));
         assert!(html.contains("<span id=\"ids-est-along\"></span>"));
         assert!(!html.contains(">none<"));
-        // a light wind: the longest runway, and the wind alone without a reason
-        set_weather(&state, &["KGXY 122153Z 08003KT 10SM CLR 05/M05 A3001"]);
+        // a light wind: Durango's 03/21, only the end the wind favors, and the
+        // wind alone without a reason
+        set_weather(&state, &["KDRO 122153Z 08003KT 10SM CLR 05/M05 A3001"]);
         expire(&state).await;
-        let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
-        assert!(html.contains("<span id=\"ids-est-rwy\">17&#x2f;35</span>"));
+        let html = body_text(request(&state, &session, "/ids/KDRO").await).await;
+        assert!(
+            html.contains("<span id=\"ids-est-rwy\">03</span>"),
+            "{html}"
+        );
         assert!(html.contains("Wind <span id=\"ids-est-wind\" class=\"fw-semibold\">080° at 3 kt</span><span id=\"ids-est-reason\" hidden> · <span id=\"ids-est-basis\"></span></span></p>"));
-        assert!(!html.contains("Light wind"));
+        assert!(html.contains("<span id=\"ids-est-along\">Headwind 2 kt</span> · <span id=\"ids-est-crosswind\">Crosswind 2 kt</span>"));
+        assert!(html.contains("<span id=\"ids-est-heading\">037° true</span>"));
+        assert!(!html.contains("Light wind") && !html.contains("03&#x2f;21"));
         let data: serde_json::Value = serde_json::from_str(
-            &body_text(request(&state, &session, "/ids/KGXY/data").await).await,
+            &body_text(request(&state, &session, "/ids/KDRO/data").await).await,
         )
         .unwrap();
-        assert_eq!(data["estimate"]["runway"]["wind"], "080° at 3 kt");
+        assert_eq!(
+            data["estimate"]["runway"],
+            serde_json::json!({
+                "runway": "03",
+                "wind": "080° at 3 kt",
+                "basis": null,
+                "along": "Headwind 2 kt",
+                "crosswind": "Crosswind 2 kt",
+                "heading": "037° true",
+                "heading_source": "from OurAirports",
+            })
+        );
+        // the overview row takes the same end
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let row = snapshot.estimates["KDRO"].row();
+        assert_eq!(
+            (row.flow.dep_rwys.as_str(), row.flow.arr_rwys.as_str()),
+            ("03", "03")
+        );
+        // the opposite wind: the other end
+        set_weather(&state, &["KDRO 122253Z 26003KT 10SM CLR 05/M05 A3001"]);
+        expire(&state).await;
+        let data: serde_json::Value = serde_json::from_str(
+            &body_text(request(&state, &session, "/ids/KDRO/data").await).await,
+        )
+        .unwrap();
+        assert_eq!(data["estimate"]["runway"]["runway"], "21");
+        assert_eq!(data["estimate"]["runway"]["heading"], "217° true");
         assert!(data["estimate"]["runway"]["basis"].is_null());
+        // calm: the pair, with its reason
+        set_weather(&state, &["KDRO 122353Z 00000KT 10SM CLR 05/M05 A3001"]);
+        expire(&state).await;
+        let html = body_text(request(&state, &session, "/ids/KDRO").await).await;
+        assert!(html.contains("<span id=\"ids-est-rwy\">03&#x2f;21</span>"));
+        assert!(html.contains("<span id=\"ids-est-reason\"> · <span id=\"ids-est-basis\">Calm wind: the longest runway</span></span>"));
+        assert!(html.contains("<div id=\"ids-est-end\" hidden>"));
         // variable: the longest runway as a whole, shown as VRB and not as calm
         set_weather(&state, &["KGXY 122053Z VRB05KT 10SM CLR 05/M05 A3001"]);
         expire(&state).await;
@@ -3504,14 +3545,29 @@ pub(crate) mod tests {
             slight.heading_source.as_deref(),
             Some("from the runway threshold positions")
         );
-        // a whole runway: no end, so no components
-        let light = choice("08/26", ChoiceReason::Calm, from(80, 3), None);
+        // a light wind names its end without a reason
+        let light = choice(
+            "03",
+            ChoiceReason::Light,
+            from(80, 3),
+            Some(end(2.19, 37.0, HeadingSource::File)),
+        );
+        assert_eq!(light.runway, "03");
         assert_eq!(light.wind, "080° at 3 kt");
         assert_eq!(light.basis, None);
+        assert_eq!(light.along.as_deref(), Some("Headwind 2 kt"));
+        assert_eq!(light.heading.as_deref(), Some("037° true"));
+        // a whole runway: no end, so no components
+        let across = choice("03/21", ChoiceReason::Light, from(127, 3), None);
+        assert_eq!(across.basis, None);
         assert_eq!(
-            (light.along, light.crosswind, light.heading),
+            (across.along, across.crosswind, across.heading),
             (None, None, None)
         );
+        let crosswind = choice("03/21", ChoiceReason::Crosswind, from(127, 10), None);
+        assert_eq!(crosswind.runway, "03/21");
+        assert_eq!(crosswind.basis, None);
+        assert_eq!(crosswind.along, None);
         let variable = choice(
             "08/26",
             ChoiceReason::Variable,
