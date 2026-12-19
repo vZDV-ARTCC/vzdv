@@ -10,7 +10,7 @@ use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
-/// A wind this strong or lighter favors no runway end.
+/// A wind this strong or lighter keeps the longest runway.
 pub const CALM_MAX_KT: u8 = 3;
 
 /// Headwinds closer than this are a tie.
@@ -123,7 +123,13 @@ impl Wind {
 pub enum ChoiceReason {
     /// The end with the most headwind.
     Headwind,
-    /// Calm, or a wind of [`CALM_MAX_KT`] or less: the longest runway.
+    /// The runway with the most headwind is straight across the wind, so
+    /// neither of its ends is favored: the whole runway.
+    Crosswind,
+    /// A wind of [`CALM_MAX_KT`] or less: the longest runway, and its end
+    /// into the wind when one is favored.
+    Light,
+    /// Calm: the longest runway.
     Calm,
     /// A variable wind: the longest runway.
     Variable,
@@ -182,27 +188,40 @@ impl AirportRunways {
     /// closures can all decide otherwise.
     ///
     /// Only open land runways count; with none, there is no estimate. A calm
-    /// wind, one of [`CALM_MAX_KT`] or less, or a variable one gives the
-    /// longest runway (ties: the wider, then the name in ascending order).
-    /// Otherwise the end with the most headwind from the sustained speed wins
-    /// (headwinds within 0.05 kt tie: the longer runway, then the end's ident
-    /// in ascending order); ends without a heading are skipped, and with no
+    /// or variable wind gives the longest runway as a whole (ties: the wider,
+    /// then the name in ascending order). A wind of [`CALM_MAX_KT`] or less
+    /// keeps that runway and takes its end with the most headwind. A stronger
+    /// wind takes the end with the most headwind of any runway (headwinds
+    /// within 0.05 kt tie: the longer runway, then the end's ident in
+    /// ascending order); ends without a heading are skipped, and with no
     /// heading at all there is no estimate.
+    ///
+    /// The end is named only when it is favored: its headwind is above zero
+    /// and at least 0.05 kt more than every other end of its runway has.
+    /// Otherwise, as with a wind straight across the runway, or a light wind
+    /// on a runway without headings, the whole runway is given.
     pub fn runway_in_use(&self, wind: Wind) -> Option<RunwayInUse> {
         let (direction_true, speed_kt) = match wind {
-            Wind::Calm => return self.longest(wind, ChoiceReason::Calm),
-            Wind::Variable { .. } => return self.longest(wind, ChoiceReason::Variable),
-            Wind::From { speed_kt, .. } if speed_kt <= CALM_MAX_KT => {
-                return self.longest(wind, ChoiceReason::Calm);
+            Wind::Calm => return Some(whole(self.longest()?, wind, ChoiceReason::Calm)),
+            Wind::Variable { .. } => {
+                return Some(whole(self.longest()?, wind, ChoiceReason::Variable));
             }
             Wind::From {
                 direction_true,
                 speed_kt,
             } => (f64::from(direction_true), f64::from(speed_kt)),
         };
+        let longest = self.longest()?;
+        let light = speed_kt <= f64::from(CALM_MAX_KT);
+        // a light wind keeps the longest runway; a stronger one may take any
+        let runways: Vec<&Runway> = if light {
+            vec![longest]
+        } else {
+            self.usable().collect()
+        };
 
-        let ends: Vec<(&Runway, &RunwayEnd, EndWind)> = self
-            .usable()
+        let ends: Vec<(&Runway, &RunwayEnd, EndWind)> = runways
+            .into_iter()
             .flat_map(|runway| runway.ends.iter().map(move |end| (runway, end)))
             .filter_map(|(runway, end)| {
                 let heading_true = end.heading_true?;
@@ -216,24 +235,44 @@ impl AirportRunways {
                 Some((runway, end, wind))
             })
             .collect();
-        let most = ends
+        let Some(most) = ends
             .iter()
             .map(|(_, _, wind)| wind.headwind_kt)
-            .max_by(f64::total_cmp)?;
-        let (_, end, end_wind) = ends
-            .into_iter()
+            .max_by(f64::total_cmp)
+        else {
+            // no heading to tell the ends apart
+            return light.then(|| whole(longest, wind, ChoiceReason::Light));
+        };
+        let (runway, end, end_wind) = ends
+            .iter()
             .filter(|(_, _, wind)| most - wind.headwind_kt < HEADWIND_TIE_KT)
             .min_by(|(a_runway, a_end, _), (b_runway, b_end, _)| {
                 b_runway
                     .length_ft
                     .cmp(&a_runway.length_ft)
                     .then_with(|| a_end.ident.cmp(&b_end.ident))
-            })?;
-        Some(RunwayInUse {
-            runway: end.ident.clone(),
-            reason: ChoiceReason::Headwind,
-            wind,
-            end: Some(end_wind),
+            })
+            .copied()?;
+        let favored = end_wind.headwind_kt > 0.0
+            && ends
+                .iter()
+                .filter(|(other_runway, other, _)| {
+                    std::ptr::eq(*other_runway, runway) && !std::ptr::eq(*other, end)
+                })
+                .all(|(_, _, other)| end_wind.headwind_kt - other.headwind_kt >= HEADWIND_TIE_KT);
+        Some(match (favored, light) {
+            (true, light) => RunwayInUse {
+                runway: end.ident.clone(),
+                reason: if light {
+                    ChoiceReason::Light
+                } else {
+                    ChoiceReason::Headwind
+                },
+                wind,
+                end: Some(end_wind),
+            },
+            (false, true) => whole(runway, wind, ChoiceReason::Light),
+            (false, false) => whole(runway, wind, ChoiceReason::Crosswind),
         })
     }
 
@@ -246,20 +285,24 @@ impl AirportRunways {
         self.runways.iter().filter(|runway| runway.is_usable())
     }
 
-    /// The longest usable runway, as a whole.
-    fn longest(&self, wind: Wind, reason: ChoiceReason) -> Option<RunwayInUse> {
-        let runway = self.usable().min_by(|a, b| {
+    /// The longest usable runway.
+    fn longest(&self) -> Option<&Runway> {
+        self.usable().min_by(|a, b| {
             b.length_ft
                 .cmp(&a.length_ft)
                 .then_with(|| b.width_ft.cmp(&a.width_ft))
                 .then_with(|| a.name().cmp(&b.name()))
-        })?;
-        Some(RunwayInUse {
-            runway: runway.name(),
-            reason,
-            wind,
-            end: None,
         })
+    }
+}
+
+/// A whole runway, like "08/26", when the wind favors none of its ends.
+fn whole(runway: &Runway, wind: Wind, reason: ChoiceReason) -> RunwayInUse {
+    RunwayInUse {
+        runway: runway.name(),
+        reason,
+        wind,
+        end: None,
     }
 }
 
@@ -382,10 +425,14 @@ mod tests {
 
     #[test]
     fn perpendicular_wind_ties_break_on_length_then_ident() {
-        // both ends of one runway: no headwind either way, so the lower ident
+        // both ends of one runway: no headwind either way, so no end is
+        // favored and the runway is given as a whole
         let one = airport(vec![runway("09/27", (90.0, 270.0), 5_000)]);
-        assert_eq!(chosen(&one, from(360, 10)), "09");
-        assert_eq!(chosen(&one, from(180, 10)), "09");
+        assert_eq!(chosen(&one, from(360, 10)), "09/27");
+        assert_eq!(chosen(&one, from(180, 10)), "09/27");
+        let across = one.runway_in_use(from(360, 10)).unwrap();
+        assert_eq!(across.reason, ChoiceReason::Crosswind);
+        assert_eq!(across.end, None);
         // 45 degrees between 09 and 18: the longer runway
         let two = airport(vec![
             runway("09/27", (90.0, 270.0), 5_000),
@@ -407,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn calm_and_light_wind_pick_the_longest_runway() {
+    fn calm_wind_picks_the_longest_runway_and_a_light_one_its_end_into_the_wind() {
         let airport = crossing();
         let calm = airport
             .runway_in_use_from_metar(metar_wind("00000KT"))
@@ -416,14 +463,47 @@ mod tests {
         assert_eq!(calm.reason, ChoiceReason::Calm);
         assert_eq!(calm.wind, Wind::Calm);
         assert_eq!(calm.end, None);
+        // a light wind keeps the longest runway, not 08 with more headwind
         let light = airport
             .runway_in_use_from_metar(metar_wind("08003KT"))
             .unwrap();
-        assert_eq!(light.runway, "17/35");
-        assert_eq!(light.reason, ChoiceReason::Calm);
+        assert_eq!(light.runway, "35");
+        assert_eq!(light.reason, ChoiceReason::Light);
         assert_eq!(light.wind, from(80, 3));
-        // 4 kt is enough to pick an end
+        let end = light.end.unwrap();
+        assert_eq!(end.heading_true, 353.0);
+        assert!((end.headwind_kt - 0.157).abs() < 0.001, "{end:?}");
+        // 4 kt may pick an end of any runway
         assert_eq!(chosen(&airport, from(80, 4)), "08");
+    }
+
+    #[test]
+    fn light_wind_names_the_end_into_the_wind() {
+        // Durango's 03/21 (true headings 037 and 217)
+        let durango = airport(vec![runway("03/21", (37.0, 217.0), 9_201)]);
+        let choice = durango.runway_in_use(from(80, 3)).unwrap();
+        assert_eq!(choice.runway, "03");
+        assert_eq!(choice.reason, ChoiceReason::Light);
+        let end = choice.end.unwrap();
+        assert!((end.headwind_kt - 2.194).abs() < 0.001, "{end:?}");
+        assert!((end.crosswind_kt - 2.046).abs() < 0.001, "{end:?}");
+        assert_eq!(chosen(&durango, from(260, 3)), "21");
+        assert_eq!(chosen(&durango, from(80, 1)), "03");
+        // the pair when no end is favored: calm, variable, or straight across
+        assert_eq!(chosen(&durango, Wind::Calm), "03/21");
+        assert_eq!(chosen(&durango, Wind::Variable { speed_kt: 3 }), "03/21");
+        assert_eq!(chosen(&durango, from(127, 3)), "03/21");
+        assert_eq!(chosen(&durango, from(307, 3)), "03/21");
+        assert_eq!(chosen(&durango, from(127, 10)), "03/21");
+        let across = durango.runway_in_use(from(127, 3)).unwrap();
+        assert_eq!((across.reason, across.end), (ChoiceReason::Light, None));
+        // a different pair, both ways, light and stronger
+        let other = airport(vec![runway("16/34", (163.0, 343.0), 6_000)]);
+        assert_eq!(chosen(&other, from(160, 3)), "16");
+        assert_eq!(chosen(&other, from(340, 3)), "34");
+        assert_eq!(chosen(&other, from(160, 15)), "16");
+        assert_eq!(chosen(&other, from(340, 15)), "34");
+        assert_eq!(chosen(&other, Wind::Calm), "16/34");
     }
 
     #[test]
@@ -454,8 +534,8 @@ mod tests {
     fn gust_is_ignored() {
         let airport = crossing();
         let gusty_light = airport.runway_in_use_from_metar(Some((80, 3, 25))).unwrap();
-        assert_eq!(gusty_light.runway, "17/35");
-        assert_eq!(gusty_light.reason, ChoiceReason::Calm);
+        assert_eq!(gusty_light.runway, "35");
+        assert_eq!(gusty_light.reason, ChoiceReason::Light);
         let gusty = airport
             .runway_in_use_from_metar(Some((80, 10, 30)))
             .unwrap();
@@ -527,9 +607,12 @@ mod tests {
         ]);
         assert_eq!(chosen(&both, from(90, 15)), "17");
         assert_eq!(chosen(&both, Wind::Calm), "E/W");
+        // a light wind keeps the longest runway, whose ends can't be told apart
+        assert_eq!(chosen(&both, from(90, 3)), "E/W");
         let only = airport(vec![unknown]);
         assert_eq!(chosen(&only, from(90, 15)), "-");
         assert_eq!(chosen(&only, Wind::Calm), "E/W");
+        assert_eq!(chosen(&only, from(90, 3)), "E/W");
     }
 
     fn committed() -> RunwayData {
