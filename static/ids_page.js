@@ -169,35 +169,14 @@
     setText(field(row, "stars"), data.stars.join(" "));
   }
 
-  // KDEN's gates on the overview, a runway at a time: its corridors with their gates, or its
-  // arrival gates (their STARs in the title). The items are keyed lists inside each runway's row.
-  function updateRunwayItems(row, items, page, name, key, update) {
-    const template = page.querySelector(`#ids-${name}-item-template`);
-    reconcileRows(field(row, "items"), items, key, () => template.content.firstElementChild.cloneNode(true), update, true);
+  // The half of a converging arrival flow whose gates the arrival table shows; split airports only.
+  function updateArrVariant(page, variant) {
+    const element = page.querySelector("#ids-arr-variant");
+    if (element) setOptionalText(element, variant && `Half for this weather: ${variant}`);
   }
 
-  function updateKdenCorridor(item, data) {
-    setAttribute(item, "title", data.direction);
-    setText(field(item, "first"), data.gates.length ? data.gates[0] : data.corridor);
-    setText(field(item, "rest"), data.gates.length ? data.gates.slice(1).join(" ") : "no gates assigned");
-  }
-
-  function updateKdenGate(item, data) {
-    setAttribute(item, "title", data.stars.length ? `STARs: ${data.stars.join(" ")}` : "");
-    setText(field(item, "gate"), data.gate);
-  }
-
-  function updateKdenDepRunway(row, data, page) {
-    setText(field(row, "rwy"), data.rwy);
-    updateRunwayItems(row, data.rows, page, "kden-dep", "corridor", updateKdenCorridor);
-  }
-
-  function updateKdenArrRunway(row, data, page) {
-    setText(field(row, "rwy"), data.rwy);
-    updateRunwayItems(row, data.rows, page, "kden-arr", "key", updateKdenGate);
-  }
-
-  // The panel around KDEN's runway lists: its flows, or that it has none.
+  // KDEN on the overview: the line with its flows, or that it has none, over the gate tables
+  // (the "dep" and "arr" sections, as on /ids/KDEN). Hidden while KDEN has no procedure.
   function updateGatePanel(page, gates) {
     const panel = page.querySelector("#ids-kden");
     if (!panel) return;
@@ -209,10 +188,7 @@
     const noFlow = !gates.dep_name && !gates.arr_name;
     setHidden(element("none"), !noFlow);
     setHidden(element("body"), noFlow);
-    // a converging arrival flow's gates are those of its half for this weather
-    const variant = element("arr-variant");
-    setOptionalText(variant, gates.arr_variant && `half: ${gates.arr_variant}`);
-    setAttribute(variant, "title", `The half of ${gates.arr_name || ""} for this weather, whose gates these are`);
+    updateArrVariant(page, gates.arr_variant);
   }
 
   function updateAtisRow(row, data) {
@@ -235,9 +211,7 @@
     setHidden(element("suggestion"), !detail.suggestion);
     setText(element("suggested-flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
     setClass(element("suggested-flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
-    // the half of a converging arrival flow whose gates the table shows; split airports only
-    const variant = element("arr-variant");
-    if (variant) setOptionalText(variant, detail.arr_variant && `Half for this weather: ${detail.arr_variant}`);
+    updateArrVariant(page, detail.arr_variant);
     setOptionalText(element("issue"), detail.issue);
     updateFlightPlans(page, detail);
     updateWeather(page, detail);
@@ -315,19 +289,6 @@
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
   };
-  // a runway of KDEN's gates on the overview, with the rows of /ids/KDEN's tables that use it
-  SHAPES.depRunway = { strings: ["rwy"], rows: { key: "corridor", shape: SHAPES.dep } };
-  SHAPES.arrRunway = { strings: ["rwy"], rows: { key: "key", shape: SHAPES.arr } };
-
-  // Rows of one shape, each with its own non-empty key.
-  function keyedRows(rows, key, shape) {
-    const keys = new Set();
-    for (const row of rows) {
-      if (!matchesShape(row, shape) || !row[key] || keys.has(row[key])) return false;
-      keys.add(row[key]);
-    }
-    return true;
-  }
 
   function matchesShape(value, shape) {
     return !!value && typeof value === "object" &&
@@ -336,9 +297,17 @@
       (shape.booleans || []).every((key) => typeof value[key] === "boolean") &&
       (shape.arrays || []).every((key) => stringArray(value[key])) &&
       (shape.metar || []).every((key) => metarParts(value[key])) &&
-      (shape.counts || []).every((key) => nullableCount(value[key])) &&
-      (!shape.rows || (Array.isArray(value.rows) && keyedRows(value.rows, shape.rows.key, shape.rows.shape)));
+      (shape.counts || []).every((key) => nullableCount(value[key]));
   }
+
+  // A split airport's corridor and gate tables: the same sections on its page (from `detail`) and,
+  // for KDEN, on the overview (from `kden_gates`; no rows while it's null).
+  const gateSections = (gates) => [
+    { name: "dep", rows: (data) => gates(data).dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
+    // one row per gate and runway; not sortable, so its rows follow the data's order
+    { name: "arr", rows: (data) => gates(data).arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+  ];
+  const NO_GATES = { dep_rows: [], arr_rows: [] };
 
   // Keyed, reconciled lists on each page. Elements are found by id:
   // `#ids-{name}-rows`, `-template`, and optionally `-table`, `-empty`, and `-section`
@@ -350,14 +319,10 @@
       { name: "ntml-legs", rows: (data) => data.ntml?.legs ?? [], key: "key", shape: SHAPES.ntmlLeg, update: updateNtmlLeg },
       { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
-      // KDEN's gates by runway, in the server's order
-      { name: "kden-dep", rows: (data) => data.kden_gates?.dep ?? [], key: "rwy", shape: SHAPES.depRunway, update: updateKdenDepRunway, ordered: true },
-      { name: "kden-arr", rows: (data) => data.kden_gates?.arr ?? [], key: "rwy", shape: SHAPES.arrRunway, update: updateKdenArrRunway, ordered: true },
+      ...gateSections((data) => data.kden_gates ?? NO_GATES),
     ],
     airport: [
-      { name: "dep", rows: (data) => data.detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
-      // one row per gate and runway; not sortable, so its rows follow the data's order
-      { name: "arr", rows: (data) => data.detail.arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+      ...gateSections((data) => data.detail),
       { name: "atis", rows: (data) => data.detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
     ],
     estimate: [],
@@ -410,7 +375,13 @@
     for (const section of SECTIONS[mode]) {
       const rows = section.rows(data);
       if (!Array.isArray(rows)) throw new Error("Invalid IDS rows");
-      if (!keyedRows(rows, section.key, section.shape)) throw new Error("Invalid IDS row");
+      const keys = new Set();
+      for (const row of rows) {
+        if (!matchesShape(row, section.shape) || !row[section.key] || keys.has(row[section.key])) {
+          throw new Error("Invalid IDS row");
+        }
+        keys.add(row[section.key]);
+      }
     }
   }
 
@@ -422,8 +393,8 @@
       if (!body) continue;
       const rows = section.rows(data);
       const template = page.querySelector(`#ids-${section.name}-template`);
-      reconcileRows(body, rows, section.key, () => template.content.firstElementChild.cloneNode(true),
-        (row, data) => section.update(row, data, page), section.ordered);
+      reconcileRows(body, rows, section.key,
+        () => template.content.firstElementChild.cloneNode(true), section.update, section.ordered);
       const table = page.querySelector(`#ids-${section.name}-table`);
       if (table) setHidden(table, rows.length === 0);
       const empty = page.querySelector(`#ids-${section.name}-empty`);

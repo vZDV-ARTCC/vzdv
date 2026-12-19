@@ -403,28 +403,21 @@ struct AirportDetail {
     atis: Vec<AtisDetail>,
 }
 
-/// The one airport whose departure and arrival gates the overview shows, in a
-/// panel above its list.
+/// The one airport whose departure corridor and arrival gate tables the overview
+/// shows, as its own page does (vzdv-work#46).
 const GATE_PANEL_AIRPORT: &str = "KDEN";
 
-/// The rows of one runway, in the order they had.
-#[derive(Debug, Clone, Serialize)]
-struct RunwayRows<T> {
-    rwy: String,
-    rows: Vec<T>,
-}
-
-/// [`GATE_PANEL_AIRPORT`]'s gates on the overview: the departure and arrival
-/// rows of its [`AirportDetail`], the ones its own page shows, grouped by
-/// runway. Nothing in it is worked out again.
+/// [`GATE_PANEL_AIRPORT`]'s gates on the overview: the flows and the departure and
+/// arrival rows of its [`AirportDetail`], as its own page has them, in the same order.
+/// Nothing in it is worked out again.
 #[derive(Debug, Clone, Serialize)]
 struct GatePanel {
     icao: String,
     dep_name: Option<String>,
     arr_name: Option<String>,
     arr_variant: Option<String>,
-    dep: Vec<RunwayRows<DepRow>>,
-    arr: Vec<RunwayRows<ArrRow>>,
+    dep_rows: Vec<DepRow>,
+    arr_rows: Vec<ArrRow>,
 }
 
 impl GatePanel {
@@ -434,26 +427,10 @@ impl GatePanel {
             dep_name: detail.flow.dep_name.clone(),
             arr_name: detail.flow.arr_name.clone(),
             arr_variant: detail.flow.arr_variant.clone(),
-            dep: by_runway(&detail.dep_rows, |row| &row.rwy),
-            arr: by_runway(&detail.arr_rows, |row| &row.rwy),
+            dep_rows: detail.dep_rows.clone(),
+            arr_rows: detail.arr_rows.clone(),
         }
     }
-}
-
-/// Group rows by runway: runways in the order the list's runway columns give
-/// them ([`vzdv::ids::sorted_rwy_names`]), each one's rows in their order.
-fn by_runway<T: Clone>(rows: &[T], rwy: impl Fn(&T) -> &str) -> Vec<RunwayRows<T>> {
-    let mut groups: BTreeMap<&str, Vec<T>> = BTreeMap::new();
-    for row in rows {
-        groups.entry(rwy(row)).or_default().push(row.clone());
-    }
-    groups
-        .into_iter()
-        .map(|(rwy, rows)| RunwayRows {
-            rwy: rwy.to_string(),
-            rows,
-        })
-        .collect()
 }
 
 pub(super) fn zulu(time: DateTime<Utc>) -> String {
@@ -2324,27 +2301,25 @@ pub(crate) mod tests {
         has(&with_panel, "id", &overview_ids);
         has(&with_panel, "id", &ntml_ids);
         has(&with_panel, "data-field", &ntml_fields);
-        // KDEN's gates, when it has a procedure
+        // KDEN's gates, when it has a procedure: its page's corridor and gate tables, with the same
+        // ids, and the line over them; the arrival section stays (no `ids-arr-section`) and says
+        // when the flow has no gates
         let gate_ids = [
             "ids-kden",
+            "ids-kden-title",
             "ids-kden-dep-name",
             "ids-kden-arr-name",
             "ids-kden-none",
             "ids-kden-body",
-            "ids-kden-dep-table",
-            "ids-kden-dep-rows",
-            "ids-kden-dep-empty",
-            "ids-kden-dep-template",
-            "ids-kden-dep-item-template",
-            "ids-kden-arr-table",
-            "ids-kden-arr-rows",
-            "ids-kden-arr-empty",
-            "ids-kden-arr-template",
-            "ids-kden-arr-item-template",
-            "ids-kden-arr-variant",
+            "ids-arr-empty",
         ];
-        let gate_fields = ["rwy", "items", "first", "rest", "gate"];
-        for id in gate_ids {
+        let gate_fields = ["direction", "rwy", "gates", "gate", "stars"];
+        for id in gate_ids
+            .iter()
+            .chain(&dep_ids)
+            .chain(&arr_ids)
+            .chain(&["ids-dep-name", "ids-arr-name"])
+        {
             assert!(
                 !overview.contains(&format!("id=\"{id}\"")),
                 "unexpected {id}"
@@ -2361,7 +2336,10 @@ pub(crate) mod tests {
             has(&with_gates, "id", &common);
             has(&with_gates, "id", &overview_ids);
             has(&with_gates, "id", &gate_ids);
+            has(&with_gates, "id", &dep_ids);
+            has(&with_gates, "id", &arr_ids[1..]);
             has(&with_gates, "data-field", &gate_fields);
+            assert!(!with_gates.contains("id=\"ids-arr-section\""));
         }
         // KDEN (a split airport) and KAPA
         for detail in [
@@ -3753,72 +3731,22 @@ pub(crate) mod tests {
         }
     }
 
-    /// A gate panel side's rows, out of their runway groups.
-    fn ungrouped(groups: &serde_json::Value) -> Vec<serde_json::Value> {
-        let mut rows = Vec::new();
-        for group in groups.as_array().unwrap() {
-            for row in group["rows"].as_array().unwrap() {
-                assert_eq!(row["rwy"], group["rwy"]);
-                rows.push(row.clone());
-            }
-        }
-        rows
+    /// The markup of the element with this id: from its opening tag to the first `end` after it.
+    fn element<'a>(html: &'a str, id: &str, end: &str) -> &'a str {
+        let at = html.find(&format!("id=\"{id}\"")).unwrap();
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..at + html[at..].find(end).unwrap() + end.len()]
     }
 
-    /// The gate panel's runways as `ids/base.jinja` renders them.
-    fn gate_panel_markup(gates: &serde_json::Value) -> Vec<String> {
-        let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
-        let words = |value: &serde_json::Value| -> Vec<String> {
-            value.as_array().unwrap().iter().map(text).collect()
-        };
-        let mut markup = Vec::new();
-        for group in gates["dep"].as_array().unwrap() {
-            let items: String = group["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    let gates = words(&row["gates"]);
-                    format!(
-                        "<span class=\"ids-kden-item\" data-key=\"{}\" title=\"{}\"><span data-field=\"first\">{}</span> <span data-field=\"rest\" class=\"text-muted\">{}</span></span>",
-                        text(&row["corridor"]),
-                        text(&row["direction"]),
-                        gates[0],
-                        gates[1..].join(" ")
-                    )
-                })
-                .collect();
-            markup.push(format!(
-                "<div class=\"ids-kden-runway\" data-key=\"{rwy}\"><span data-field=\"rwy\" class=\"ids-kden-label ids-kden-dep\">{rwy}</span><span data-field=\"items\">{items}</span></div>",
-                rwy = text(&group["rwy"])
-            ));
-        }
-        for group in gates["arr"].as_array().unwrap() {
-            let items: String = group["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    format!(
-                        "<span class=\"ids-kden-item\" data-key=\"{}\" title=\"STARs: {}\"><span data-field=\"gate\">{}</span></span>",
-                        text(&row["key"]),
-                        words(&row["stars"]).join(" "),
-                        text(&row["gate"])
-                    )
-                })
-                .collect();
-            markup.push(format!(
-                "<span class=\"ids-kden-arr-runway\" data-key=\"{rwy}\"><span data-field=\"rwy\" class=\"fw-semibold\">{rwy}</span> <span data-field=\"items\">{items}</span></span>",
-                rwy = text(&group["rwy"])
-            ));
-        }
-        markup
+    /// The rows in the element with this id.
+    fn row_count(html: &str, id: &str, end: &str) -> usize {
+        element(html, id, end).matches("<tr data-key=").count()
     }
 
-    /// The overview's KDEN gates are `/ids/KDEN`'s corridor and gate rows, grouped
-    /// by runway, whatever selects the flow (vzdv-work#46).
+    /// The overview's KDEN tables are `/ids/KDEN`'s: its rows, in its order, made by the same
+    /// macros, whatever selects the flow (vzdv-work#46).
     #[tokio::test]
-    async fn overview_gate_panel_has_the_kden_pages_rows_for_each_flow() {
+    async fn overview_shows_the_kden_pages_tables_for_each_flow() {
         let state = state().await;
         register_user(&state, true, "ZDV").await;
         let session = session();
@@ -3850,74 +3778,78 @@ pub(crate) mod tests {
                 assert_eq!(detail["dep_source"], "atis");
                 assert_eq!(detail["arr_source"], "atis");
             }
+            // the detail's own rows, as they are
             let gates = &overview["kden_gates"];
-            for key in ["icao", "dep_name", "arr_name", "arr_variant"] {
+            for key in [
+                "icao",
+                "dep_name",
+                "arr_name",
+                "arr_variant",
+                "dep_rows",
+                "arr_rows",
+            ] {
                 assert_eq!(gates[key], detail[key], "{name}: {key}");
             }
-            // the same rows, a group per runway, runways in the list's order
-            for (side, rows) in [("dep", "dep_rows"), ("arr", "arr_rows")] {
-                let mut expected = detail[rows].as_array().unwrap().clone();
-                assert!(!expected.is_empty(), "{name}: {rows}");
-                expected.sort_by_key(|row| row["rwy"].as_str().unwrap().to_string());
-                assert_eq!(ungrouped(&gates[side]), expected, "{name}: {side}");
-                let rwys: Vec<_> = gates[side]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|group| group["rwy"].as_str().unwrap())
-                    .collect();
-                assert!(rwys.iter().all_unique(), "{name}: {side}");
-                assert!(rwys.is_sorted(), "{name}: {side}");
+            for rows in ["dep_rows", "arr_rows"] {
+                assert!(!gates[rows].as_array().unwrap().is_empty(), "{name}: {rows}");
             }
-            let kden_row = overview["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["icao"] == "KDEN")
-                .unwrap();
-            let dep_rwys: Vec<_> = gates["dep"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|group| group["rwy"].as_str().unwrap())
-                .collect();
-            assert_eq!(dep_rwys.join(", "), kden_row["dep_rwys"], "{name}");
             if flow.is_some_and(|(_, arr)| arr == "SOUTH EAST") {
                 assert_eq!(gates["arr_variant"], "SOUTH EAST VISUAL (MORE SOUTH)");
             }
 
-            // and the page shows them, every runway with every corridor or gate
+            // and both pages render them alike
             let html = body_text(request(&state, &session, "/ids").await).await;
-            assert!(html.contains("<div class=\"ids-head ids-head-gates\">"));
+            let page = body_text(request(&state, &session, "/ids/KDEN").await).await;
             assert!(!tag(&html, "ids-kden-body").contains("hidden"), "{name}");
             assert!(tag(&html, "ids-kden-none").contains("hidden"), "{name}");
-            for id in ["ids-kden-dep-table", "ids-kden-arr-table"] {
-                assert!(!tag(&html, id).contains("hidden"), "{name}: {id}");
-            }
-            for id in ["ids-kden-dep-empty", "ids-kden-arr-empty"] {
-                assert!(tag(&html, id).contains("hidden"), "{name}: {id}");
-            }
+            assert!(tag(&html, "ids-arr-empty").contains("hidden"), "{name}");
             assert!(html.contains(&format!(
                 "<span id=\"ids-kden-dep-name\">{}</span>",
                 gates["dep_name"].as_str().unwrap()
             )));
-            for part in gate_panel_markup(gates) {
-                assert_eq!(html.matches(&part).count(), 1, "{name}: {part}");
+            assert!(html.contains(&format!(
+                "<span id=\"ids-kden-arr-name\">{}</span>",
+                gates["arr_name"].as_str().unwrap()
+            )));
+            for (id, end) in [
+                ("ids-dep-table", "</table>"),
+                ("ids-dep-empty", "</p>"),
+                ("ids-dep-template", "</template>"),
+                ("ids-arr-variant", "</p>"),
+                ("ids-arr-table", "</table>"),
+                ("ids-arr-template", "</template>"),
+            ] {
+                assert_eq!(
+                    element(&html, id, end),
+                    element(&page, id, end),
+                    "{name}: {id}"
+                );
             }
-            let variant = tag(&html, "ids-kden-arr-variant");
+            for (id, rows) in [("ids-dep-table", "dep_rows"), ("ids-arr-table", "arr_rows")] {
+                let count = gates[rows].as_array().unwrap().len();
+                assert_eq!(row_count(&html, id, "</table>"), count, "{name}: {id}");
+            }
+            for heading in ["<h4>Departure Corridors</h4>", "<h4>Arrival Gates</h4>"] {
+                assert_eq!(html.matches(heading).count(), 1, "{name}: {heading}");
+                assert_eq!(page.matches(heading).count(), 1, "{name}: {heading}");
+            }
+            let variant = tag(&html, "ids-arr-variant");
             match gates["arr_variant"].as_str() {
                 Some(half) => {
                     assert!(!variant.contains("hidden"), "{name}");
-                    assert!(html.contains(&format!(">half: {half}</span>")), "{name}");
+                    assert!(
+                        html.contains(&format!(">Half for this weather: {half}</p>")),
+                        "{name}"
+                    );
                 }
                 None => assert!(variant.contains("hidden"), "{name}"),
             }
         }
     }
 
-    /// The panel is KDEN's alone: the list's rows, KDEN's included, are as they were.
+    /// The tables are KDEN's alone: the list's rows, KDEN's included, are as they were.
     #[tokio::test]
-    async fn the_gate_panel_changes_no_row_of_the_list() {
+    async fn kden_gates_change_no_row_of_the_list() {
         let state = state().await;
         register_user(&state, true, "ZDV").await;
         let session = session();
@@ -3938,7 +3870,7 @@ pub(crate) mod tests {
             ["kden_gates", "ntml", "rows", "updated_at", "warning"]
         );
         assert_eq!(data["kden_gates"]["icao"], GATE_PANEL_AIRPORT);
-        // every row has a row's fields, nothing of the panel's
+        // every row has a row's fields, nothing of the tables'
         let rows = data["rows"].as_array().unwrap();
         let fields = |row: &serde_json::Value| -> Vec<String> {
             row.as_object().unwrap().keys().cloned().collect()
@@ -3947,22 +3879,23 @@ pub(crate) mod tests {
         for row in rows {
             assert_eq!(fields(row), fields(kden), "{}", row["icao"]);
         }
-        for key in ["dep", "arr", "dep_rows", "arr_rows", "rows", "kden_gates"] {
+        for key in ["dep_rows", "arr_rows", "kden_gates"] {
             assert!(kden.get(key).is_none(), "{key}");
         }
         assert_eq!(
             data["rows"],
             serde_json::to_value(&get_snapshot(&state).await.unwrap().rows).unwrap()
         );
-        // nor in the table
+        // nor in the list
         let html = body_text(request(&state, &session, "/ids").await).await;
-        let table = &html[html.find("id=\"ids-airports-table\"").unwrap()..];
-        let table = &table[..table.find("</table>").unwrap()];
-        assert!(!table.contains("ids-kden"));
-        assert!(!table.contains("ids-kden-item"));
+        let table = element(&html, "ids-airports-table", "</table>");
+        for id in ["ids-kden", "ids-dep-", "ids-arr-"] {
+            assert!(!table.contains(id), "{id}");
+        }
+        assert!(html.find("id=\"ids-airports-table\"") < html.find("id=\"ids-kden\""));
     }
 
-    /// Without a flow, or without gates for it, the panel says so in a line.
+    /// Without a flow, or without gates for it, the overview says so in a line.
     #[tokio::test]
     async fn gate_panel_says_when_kden_has_no_flow_or_no_gates() {
         let state = state().await;
@@ -3979,32 +3912,38 @@ pub(crate) mod tests {
         assert_eq!(
             gates,
             json!({"icao": "KDEN", "dep_name": null, "arr_name": null, "arr_variant": null,
-                "dep": [], "arr": []})
+                "dep_rows": [], "arr_rows": []})
         );
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(!tag(&html, "ids-kden-none").contains("hidden"));
         assert!(html.contains(">No KDEN flow.</p>"));
         assert!(tag(&html, "ids-kden-body").contains("hidden"));
         assert!(html.contains("<span id=\"ids-kden-dep-name\">—</span>"));
-        assert!(html.contains("<div id=\"ids-kden-dep-rows\"></div>"));
-        assert!(html.contains("<span id=\"ids-kden-arr-rows\"></span>"));
+        assert_eq!(row_count(&html, "ids-dep-rows", "</tbody>"), 0);
+        assert_eq!(row_count(&html, "ids-arr-rows", "</tbody>"), 0);
 
-        // a departure ATIS only: its corridors, and no arrival gates
+        // a departure ATIS only: its corridors, and a line for the arrival gates
         post_kden(&state, "SOUTH CALM", "").await;
         let gates =
             response_json(request(&state, &session, "/ids/data").await).await["kden_gates"].clone();
         assert_eq!(gates["dep_name"], "SOUTH CALM");
         assert!(gates["arr_name"].is_null());
-        assert_eq!(gates["dep"].as_array().unwrap().len(), 3);
-        assert_eq!(gates["arr"], json!([]));
+        assert_eq!(gates["dep_rows"].as_array().unwrap().len(), 16);
+        assert_eq!(gates["arr_rows"], json!([]));
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(tag(&html, "ids-kden-none").contains("hidden"));
         assert!(!tag(&html, "ids-kden-body").contains("hidden"));
-        assert!(!tag(&html, "ids-kden-dep-table").contains("hidden"));
-        assert!(tag(&html, "ids-kden-dep-empty").contains("hidden"));
-        assert!(tag(&html, "ids-kden-arr-table").contains("hidden"));
-        assert!(!tag(&html, "ids-kden-arr-empty").contains("hidden"));
+        assert!(!tag(&html, "ids-dep-table").contains("hidden"));
+        assert!(tag(&html, "ids-dep-empty").contains("hidden"));
+        assert!(tag(&html, "ids-arr-table").contains("hidden"));
+        assert!(!tag(&html, "ids-arr-empty").contains("hidden"));
         assert!(html.contains(">No arrival gates for this flow.</p>"));
+        assert!(html.contains("<h4>Arrival Gates</h4>"));
+        assert!(!html.contains("id=\"ids-arr-section\""));
+        // where /ids/KDEN still hides the section, heading and all
+        let kden = body_text(request(&state, &session, "/ids/KDEN").await).await;
+        assert!(tag(&kden, "ids-arr-section").contains("hidden"));
+        assert!(!kden.contains("id=\"ids-arr-empty\""));
 
         // an arrival ATIS only: no departure runway data, as /ids/KDEN says
         post_kden(&state, "", "SOUTH CALM").await;
@@ -4012,20 +3951,20 @@ pub(crate) mod tests {
             response_json(request(&state, &session, "/ids/data").await).await["kden_gates"].clone();
         assert!(gates["dep_name"].is_null());
         assert_eq!(gates["arr_name"], "SOUTH CALM");
-        assert_eq!(gates["dep"], json!([]));
+        assert_eq!(gates["dep_rows"], json!([]));
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(!tag(&html, "ids-kden-body").contains("hidden"));
-        assert!(tag(&html, "ids-kden-dep-table").contains("hidden"));
-        assert!(!tag(&html, "ids-kden-dep-empty").contains("hidden"));
+        assert!(tag(&html, "ids-dep-table").contains("hidden"));
+        assert!(!tag(&html, "ids-dep-empty").contains("hidden"));
         assert!(html.contains(">No departure runway data.</p>"));
-        assert!(!tag(&html, "ids-kden-arr-table").contains("hidden"));
-        assert!(tag(&html, "ids-kden-arr-empty").contains("hidden"));
+        assert!(!tag(&html, "ids-arr-table").contains("hidden"));
+        assert!(tag(&html, "ids-arr-empty").contains("hidden"));
         let kden = body_text(request(&state, &session, "/ids/KDEN").await).await;
         assert!(!tag(&kden, "ids-dep-empty").contains("hidden"));
         assert!(kden.contains(">No departure runway data.</p>"));
     }
 
-    /// Without a KDEN procedure there's no panel, and the head is as it was.
+    /// Without a KDEN procedure there are no tables on the overview.
     #[tokio::test]
     async fn no_gate_panel_without_a_kden_procedure() {
         let state = state_where(|state| {
@@ -4042,8 +3981,10 @@ pub(crate) mod tests {
         assert!(data["kden_gates"].is_null());
         assert!(!data["rows"].as_array().unwrap().is_empty());
         let html = body_text(request(&state, &session, "/ids").await).await;
-        assert!(html.contains("<div class=\"ids-head\">"));
-        assert!(!html.contains("id=\"ids-kden"));
+        for id in ["ids-kden", "ids-dep-", "ids-arr-"] {
+            assert!(!html.contains(&format!("id=\"{id}")), "{id}");
+        }
+        assert!(!html.contains("Departure Corridors"));
         assert!(html.contains("id=\"ids-airports-table\""));
     }
 }

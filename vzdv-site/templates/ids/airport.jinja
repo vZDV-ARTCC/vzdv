@@ -7,26 +7,6 @@
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
-{% macro gates(gate_list) -%}
-<span data-field="gates"{% if not gate_list %} class="text-muted"{% endif %}>{{ gate_list|join(' ') if gate_list else 'No gates assigned' }}</span>
-{%- endmacro %}
-
-{% macro departure_row(row) %}
-<tr data-key="{{ row.corridor or '' }}">
-  <td data-field="direction" class="fw-bold text-center align-middle">{{ row.direction or '' }}</td>
-  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
-  <td>{{ gates(row.gates) }}</td>
-</tr>
-{% endmacro %}
-
-{% macro arrival_row(row) %}
-<tr data-key="{{ row.key or '' }}">
-  <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
-  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
-  <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>
-</tr>
-{% endmacro %}
-
 {% macro atis_card(atis) %}
 <div class="card mb-3" data-key="{{ atis.atis_type or '' }}">
   <div class="card-header d-flex flex-wrap justify-content-between column-gap-3">
@@ -74,48 +54,7 @@
           <p id="ids-metar" class="font-monospace small"{% if not detail.raw_metar %} hidden{% endif %}>{{ ids.metar_text(detail.metar_parts) }}</p>
 
           {% if detail.is_split %}
-          <div class="ids-tables mb-3">
-            <div>
-              <h4>Departure Corridors</h4>
-              <table id="ids-dep-table" class="table table-bordered table-sm align-middle"{% if not detail.dep_rows %} hidden{% endif %}>
-                <thead class="table-dark">
-                  <tr>
-                    <th style="width: 6rem;">Direction</th>
-                    <th style="width: 5rem;">Runway</th>
-                    <th>Gates</th>
-                  </tr>
-                </thead>
-                <tbody id="ids-dep-rows">
-                  {% for row in detail.dep_rows %}
-                    {{ departure_row(row) }}
-                  {% endfor %}
-                </tbody>
-              </table>
-              <p id="ids-dep-empty" class="text-muted"{% if detail.dep_rows %} hidden{% endif %}>No departure runway data.</p>
-              <template id="ids-dep-template">{{ departure_row({}) }}</template>
-            </div>
-            {# hidden, heading and all, while the arrival flow has no gates in ids.json #}
-            <div id="ids-arr-section"{% if not detail.arr_rows %} hidden{% endif %}>
-              <h4>Arrival Gates</h4>
-              {# a converging flow (its vATIS name is at the top) lands on the runways of the half that fits the weather #}
-              <p id="ids-arr-variant" class="text-muted mb-2"{% if not detail.arr_variant %} hidden{% endif %}>{% if detail.arr_variant %}Half for this weather: {{ detail.arr_variant }}{% endif %}</p>
-              <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not detail.arr_rows %} hidden{% endif %}>
-                <thead class="table-dark">
-                  <tr>
-                    <th style="width: 5rem;">Gate</th>
-                    <th style="width: 5rem;">Runway</th>
-                    <th>STARs</th>
-                  </tr>
-                </thead>
-                <tbody id="ids-arr-rows">
-                  {% for row in detail.arr_rows %}
-                    {{ arrival_row(row) }}
-                  {% endfor %}
-                </tbody>
-              </table>
-              <template id="ids-arr-template">{{ arrival_row({}) }}</template>
-            </div>
-          </div>
+          {{ ids.gate_tables(detail.dep_rows, detail.arr_rows, detail.arr_variant) }}
           {% endif %}
         </div>
 

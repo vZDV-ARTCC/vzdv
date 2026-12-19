@@ -139,21 +139,14 @@
     .ids-tools-side #ids-charts-result:not(:empty) { border-bottom: 1px solid var(--bs-border-color-translucent); }
   }
 
-  /* Overview head: the title with the filters under it, the clock, and between them the NTML panel (when
-     the feed is on) and KDEN's gates (when it has a procedure). From 1200px the panels fill the space
-     between the title and the clock, as tall as the title and filters, so the airport rows start where
-     they did; KDEN's gates beside the NTML panel from 1900px, and in a row of their own under it
-     narrower. Below 1200px everything stacks under the title. The NTML lists scroll inside their panel;
-     KDEN's gates never do. */
-  .ids-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title clock" "filters filters"; gap: .5rem 1.5rem; align-items: end; }
-  .ids-head-ntml { grid-template-areas: "title clock" "ntml ntml" "filters filters"; }
-  .ids-head-gates { grid-template-areas: "title clock" "gates gates" "filters filters"; }
-  .ids-head-ntml.ids-head-gates { grid-template-areas: "title clock" "ntml ntml" "gates gates" "filters filters"; }
-  .ids-head > .ids-head-title { grid-area: title; }
-  .ids-head > .ids-head-clock { grid-area: clock; }
-  .ids-head > #ids-ntml { grid-area: ntml; }
-  .ids-head > #ids-kden { grid-area: gates; }
-  .ids-head > #ids-filters { grid-area: filters; }
+  /* Overview with the NTML feed on: from 1200px the panel fills the space between the title (with the
+     filters under it) and the clock, as tall as they are, so the airport rows start where they did;
+     narrower, it sits under the title. Its lists scroll inside it. */
+  .ids-ntml-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title clock" "ntml ntml" "filters filters"; gap: .5rem 1.5rem; align-items: end; }
+  .ids-ntml-head > .ids-ntml-head-title { grid-area: title; }
+  .ids-ntml-head > .ids-ntml-head-clock { grid-area: clock; }
+  .ids-ntml-head > #ids-ntml { grid-area: ntml; }
+  .ids-ntml-head > #ids-filters { grid-area: filters; }
   #ids-ntml { display: flex; flex-direction: column; min-width: 0; max-height: 18rem; container-type: inline-size; }
   #ids-ntml .ids-ntml-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 0 1rem; }
   #ids-ntml .table { --bs-table-bg: transparent; width: auto; }
@@ -169,34 +162,9 @@
     #ids-ntml .table td { border-bottom-width: 0; padding: 0; }
   }
   @media (min-width: 1200px) {
-    .ids-head { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title . clock" "filters . clock"; align-items: start; }
-    .ids-head-ntml { grid-template-areas: "title ntml clock" "filters ntml clock"; }
-    .ids-head-gates { grid-template-areas: "title gates clock" "filters gates clock"; }
-    .ids-head-ntml.ids-head-gates { grid-template-areas: "title ntml clock" "filters ntml clock" "gates gates gates"; }
-    .ids-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
-    .ids-head > #ids-kden { align-self: stretch; }
-    /* in a row of its own, last in the head: apart from the list */
-    .ids-head-ntml.ids-head-gates > #ids-kden { margin-bottom: .5rem; }
+    .ids-ntml-head { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title ntml clock" "filters ntml clock"; align-items: start; }
+    .ids-ntml-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
   }
-  @media (min-width: 1900px) {
-    .ids-head-ntml.ids-head-gates { grid-template-columns: auto minmax(0, 1fr) minmax(0, 44rem) auto; grid-template-areas: "title ntml gates clock" "filters ntml gates clock"; }
-    .ids-head-ntml.ids-head-gates > #ids-kden { margin-bottom: 0; }
-  }
-
-  /* KDEN's gates: a line per departure runway with its corridors (each corridor's first gate, then the
-     rest muted), and one for the arrival gates by runway. Departures green and arrivals red, as in the
-     list. The width beside the NTML panel is the least that keeps every KDEN flow within the head. */
-  #ids-kden { min-width: 0; font-size: .75rem; line-height: 1.2; overflow-wrap: anywhere; }
-  #ids-kden .ids-kden-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .75rem; }
-  #ids-kden .ids-kden-title h5 { font-size: .8125rem; line-height: 1.2; }
-  #ids-kden .ids-kden-runway { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: .25rem; }
-  #ids-kden .ids-kden-label, #ids-kden [data-field="first"] { font-weight: 600; }
-  #ids-kden .ids-kden-dep { color: var(--bs-success-text-emphasis); }
-  #ids-kden .ids-kden-arr { color: var(--bs-danger-text-emphasis); }
-  #ids-kden #ids-kden-dep-rows .ids-kden-item { margin-right: .625rem; }
-  #ids-kden .ids-kden-arr-runway .ids-kden-item + .ids-kden-item { margin-left: .25rem; }
-  #ids-kden .ids-kden-arr-runway + .ids-kden-arr-runway::before { content: "·"; margin: 0 .5rem; color: var(--bs-secondary-color); }
-  #ids-kden #ids-kden-arr-variant { margin-left: .75rem; }
 
   /* Full NTML log: below 768px each entry is a block, its line under its time and kind */
   #ids-ntml-log .ids-ntml-raw { overflow-wrap: anywhere; }
@@ -211,8 +179,7 @@
 </style>
 {% endmacro %}
 
-{# Title, snapshot status and Zulu clock across the top of each IDS page but the overview, whose head
-   (ids/base.jinja) has the same three around its NTML panel, KDEN's gates and the list's filters. #}
+{# Title, snapshot status and Zulu clock across the top of each IDS page. #}
 {% macro header(title, updated_at, updated_z, warning) %}
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
   <div>
@@ -268,4 +235,74 @@
   {{ charts_tool(section_class, charts_icao, autoload) }}
 {%- endif %}
 </aside>
+{% endmacro %}
+
+{# A split airport's departure corridor and arrival gate tables, side by side where there's room: the
+   same on its page and, for KDEN, on the overview (vzdv-work#46). static/ids_page.js fills the same
+   ids and fields on both. On the airport page the arrival section hides, heading and all, while the
+   flow has no gates in ids.json; given `arr_empty` (the overview) it stays and says so in that line. #}
+{% macro gates(gate_list) -%}
+<span data-field="gates"{% if not gate_list %} class="text-muted"{% endif %}>{{ gate_list|join(' ') if gate_list else 'No gates assigned' }}</span>
+{%- endmacro %}
+
+{% macro departure_row(row) %}
+<tr data-key="{{ row.corridor or '' }}">
+  <td data-field="direction" class="fw-bold text-center align-middle">{{ row.direction or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td>{{ gates(row.gates) }}</td>
+</tr>
+{% endmacro %}
+
+{% macro arrival_row(row) %}
+<tr data-key="{{ row.key or '' }}">
+  <td data-field="gate" class="fw-bold text-center align-middle">{{ row.gate or '' }}</td>
+  <td data-field="rwy" class="fw-bold text-center align-middle fs-5 lh-1">{{ row.rwy or '' }}</td>
+  <td data-field="stars">{{ (row.stars or [])|join(' ') }}</td>
+</tr>
+{% endmacro %}
+
+{% macro gate_tables(dep_rows, arr_rows, arr_variant, arr_empty="") %}
+<div class="ids-tables mb-3">
+  <div>
+    <h4>Departure Corridors</h4>
+    <table id="ids-dep-table" class="table table-bordered table-sm align-middle"{% if not dep_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 6rem;">Direction</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>Gates</th>
+        </tr>
+      </thead>
+      <tbody id="ids-dep-rows">
+        {% for row in dep_rows %}
+          {{ departure_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    <p id="ids-dep-empty" class="text-muted"{% if dep_rows %} hidden{% endif %}>No departure runway data.</p>
+    <template id="ids-dep-template">{{ departure_row({}) }}</template>
+  </div>
+  {# hidden, heading and all, while the arrival flow has no gates in ids.json; or, given `arr_empty`, saying so #}
+  <div{% if not arr_empty %} id="ids-arr-section"{% if not arr_rows %} hidden{% endif %}{% endif %}>
+    <h4>Arrival Gates</h4>
+    {# a converging flow (its vATIS name is at the top) lands on the runways of the half that fits the weather #}
+    <p id="ids-arr-variant" class="text-muted mb-2"{% if not arr_variant %} hidden{% endif %}>{% if arr_variant %}Half for this weather: {{ arr_variant }}{% endif %}</p>
+    <table id="ids-arr-table" class="table table-bordered table-sm align-middle"{% if not arr_rows %} hidden{% endif %}>
+      <thead class="table-dark">
+        <tr>
+          <th style="width: 5rem;">Gate</th>
+          <th style="width: 5rem;">Runway</th>
+          <th>STARs</th>
+        </tr>
+      </thead>
+      <tbody id="ids-arr-rows">
+        {% for row in arr_rows %}
+          {{ arrival_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if arr_empty %}<p id="ids-arr-empty" class="text-muted"{% if arr_rows %} hidden{% endif %}>{{ arr_empty }}</p>{% endif %}
+    <template id="ids-arr-template">{{ arrival_row({}) }}</template>
+  </div>
+</div>
 {% endmacro %}
