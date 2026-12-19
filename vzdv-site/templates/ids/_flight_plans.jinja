@@ -7,6 +7,9 @@
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
   .ids-plans-table [data-field="side_dep"]:not([hidden]) + [data-field="side_arr"]:not([hidden])::before { content: "· "; color: var(--bs-secondary-color); }
+  /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
+  .ids-plans-table .ids-plans-hide { width: 1%; }
+  .ids-plans-table tr[data-hidden-plan="true"] > td:not(.ids-plans-hide) { opacity: .45; }
   /* Overview: closed, the list takes one line; open, it scrolls inside itself, not the page */
   #ids-plans > summary { cursor: pointer; }
   #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }
@@ -19,6 +22,7 @@
     .ids-plans-table > tbody > tr > td { border-bottom-width: 0; padding: 0; box-shadow: none; background-color: transparent; }
     .ids-plans-table td[data-field="arrival"]::before { content: "→ "; color: var(--bs-secondary-color); }
     .ids-plans-table td[data-field="route"] { order: 1; flex-basis: 100%; }
+    .ids-plans-table td.ids-plans-hide { margin-left: auto; width: auto; }
   }
 </style>
 {% endmacro %}
@@ -37,6 +41,7 @@
   <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
   <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
+  <td class="ids-plans-hide text-end text-nowrap"><button type="button" data-field="hide" class="btn btn-link btn-sm link-secondary p-0 lh-1" title="Hide flight plan" aria-label="Hide flight plan"><i data-field="hide_icon" class="bi bi-eye-slash" aria-hidden="true"></i> <span data-field="hide_text" hidden>Unhide</span></button></td>
 </tr>
 {% endmacro %}
 
@@ -49,6 +54,7 @@
       <th scope="col">Departure</th>
       <th scope="col">Route</th>
       <th scope="col">Destination</th>
+      <th scope="col" class="ids-plans-hide"><span class="visually-hidden">Hide</span></th>
     </tr>
   </thead>
   <tbody id="ids-plans-rows">
@@ -58,7 +64,9 @@
 {% endmacro %}
 
 {# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
-   defaults; static/ids_page.js restores this browser's choice, for both lists. #}
+   defaults; static/ids_page.js restores this browser's choice, for both lists. With them, the switch
+   that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
+   while none is hidden; the script sets its count. #}
 {% macro sides() %}
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
   <div class="form-check form-switch mb-0">
@@ -68,6 +76,10 @@
   <div class="form-check form-switch mb-0">
     <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-arr">
     <label class="form-check-label" for="ids-plans-arr">Arrival</label>
+  </div>
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-hidden" disabled>
+    <label class="form-check-label" for="ids-plans-hidden">Show hidden flight plans (<span id="ids-plans-hidden-count">0</span>)</label>
   </div>
 </div>
 {% endmacro %}

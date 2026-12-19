@@ -647,7 +647,8 @@
 
   // The flight plans shown, and their number beside "Show all flight plans". On the overview,
   // those departing or arriving at an airport the table shows after its filters, each once; on
-  // an airport's page, its own. On both, only the sides the switches choose.
+  // an airport's page, its own. On both, only the sides the switches choose, and not the plans
+  // hidden with their button unless "Show hidden flight plans" is on.
   function filterPlans(page) {
     const list = page.querySelector("#ids-plans");
     const body = page.querySelector("#ids-plans-rows");
@@ -663,28 +664,58 @@
     // on an airport's page, `data-dep` and `data-arr` are only set for its own side
     const at = (ident) => !!ident && (!listed || listed.has(ident));
     const sides = chosenSides(page);
+    const known = list.dataset.known !== "false";
+    const hiding = hidingStates.get(page);
+    const marks = hiding ? readHiddenPlans(hiding) : new Map();
+    const showHidden = page.querySelector("#ids-plans-hidden");
+    const now = hiding?.now();
+    let seen = false;
     let shown = 0;
     let touching = 0;
+    // listed by the switches, and of those, hidden
+    let onSide = 0;
+    let hidden = 0;
     for (const row of body.children) {
       const departs = at(row.dataset.dep);
       const arrives = at(row.dataset.arr);
-      const show = (sides.dep && departs) || (sides.arr && arrives);
+      const key = planKey(row);
+      const isHidden = marks.has(key);
+      // still in the feed: its mark is kept another day (noted once an hour, not on every poll)
+      if (isHidden && known && now - marks.get(key) >= HIDDEN_PLAN_SEEN_EVERY) {
+        marks.set(key, now);
+        seen = true;
+      }
+      const side = (sides.dep && departs) || (sides.arr && arrives);
+      const show = side && (!isHidden || !!showHidden?.checked);
       setHidden(row, !show);
+      markPlanRow(row, isHidden);
       if (departs || arrives) touching++;
+      if (side) onSide++;
+      if (side && isHidden) hidden++;
       if (show) shown++;
     }
-    const known = list.dataset.known !== "false";
+    // only on a change, so pages open side by side don't answer each other's writes forever
+    if (hiding && known && (seen || marks.size > MAX_HIDDEN_PLANS ||
+        Array.from(marks.values()).some((last) => now - last >= HIDDEN_PLAN_TTL))) {
+      writeHiddenPlans(hiding, marks);
+    }
     const off = !sides.dep && !sides.arr;
     const set = (id, update) => {
       const element = page.querySelector(`#ids-plans-${id}`);
       if (element) update(element);
     };
+    // with none hidden here, the switch is off and can't be turned on
+    if (showHidden) {
+      if (!hidden && showHidden.checked) showHidden.checked = false;
+      if (showHidden.disabled !== !hidden) showHidden.disabled = !hidden;
+    }
+    set("hidden-count", (count) => setText(count, hidden));
     set("count", (count) => setText(count, known ? shown : "?"));
     set("table", (table) => setHidden(table, !known || shown === 0));
-    // none at all, or none of the sides chosen: each says so in its own words
+    // none at all, none of the sides chosen, or all of those hidden: each says so in its own words
     set("empty", (empty) => setHidden(empty, !known || off || touching > 0));
     set("none", (none) => {
-      setText(none, sidesMessage(sides));
+      setText(none, onSide ? "Every flight plan here is hidden. Turn on Show hidden flight plans to see them." : sidesMessage(sides));
       setHidden(none, !known || shown > 0 || (!off && touching === 0));
     });
     set("unknown", (unknown) => setHidden(unknown, known));
@@ -719,6 +750,109 @@
     };
     controls.dep.addEventListener("change", changed);
     controls.arr.addEventListener("change", changed);
+    filterPlans(page);
+  }
+
+  // Hidden flight plans (vzdv-work#56): a row's button hides its flight plan from both lists in
+  // this browser, until it is unhidden; "Show hidden flight plans" lists them again, dimmed, each
+  // with Unhide. That switch is not kept: on each load, hidden plans are hidden. A plan is hidden
+  // by its callsign, departure and destination, so a new flight plan under the same callsign is
+  // not. The marks are saved as { key: when last seen }: a mark is kept while its plan is in the
+  // feed, forgotten a day after it was last seen (to the hour), and at most MAX_HIDDEN_PLANS are
+  // kept, the most recently seen.
+  const HIDDEN_PLANS_STORAGE_KEY = "vzdv.ids.hiddenPlans";
+  const HIDDEN_PLAN_TTL = 24 * 60 * 60 * 1000;
+  const HIDDEN_PLAN_SEEN_EVERY = 60 * 60 * 1000;
+  const MAX_HIDDEN_PLANS = 200;
+  const hidingStates = new WeakMap();
+
+  const planKey = (row) => ["callsign", "departure", "arrival"]
+    .map((name) => (field(row, name)?.textContent ?? "").trim()).join(" ");
+
+  // The saved marks, read each time, so two pages open in this browser don't undo each other.
+  // Without storage, or once it refused a write, they're kept in the page only.
+  function readHiddenPlans(state) {
+    let saved = state.memory;
+    if (state.storage) {
+      try {
+        saved = JSON.parse(state.storage.getItem(HIDDEN_PLANS_STORAGE_KEY));
+      } catch {
+        // unreadable: nothing hidden, and the next change replaces it
+        saved = null;
+      }
+    }
+    const marks = new Map();
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      for (const [key, seen] of Object.entries(saved)) {
+        if (key && Number.isFinite(seen)) marks.set(key, seen);
+      }
+    }
+    return marks;
+  }
+
+  // Keep the marks seen in the last day, at most MAX_HIDDEN_PLANS, the most recently seen.
+  function writeHiddenPlans(state, marks) {
+    const now = state.now();
+    const kept = Array.from(marks).filter(([, seen]) => now - seen < HIDDEN_PLAN_TTL)
+      .sort((a, b) => b[1] - a[1]).slice(0, MAX_HIDDEN_PLANS);
+    state.memory = Object.fromEntries(kept);
+    if (!state.storage) return;
+    try {
+      if (kept.length) state.storage.setItem(HIDDEN_PLANS_STORAGE_KEY, JSON.stringify(state.memory));
+      else state.storage.removeItem(HIDDEN_PLANS_STORAGE_KEY);
+    } catch {
+      // not kept across a reload, but still applied
+      state.storage = null;
+    }
+  }
+
+  // A hidden plan's row, while the switch lists it: dimmed, with Unhide instead of Hide.
+  function markPlanRow(row, hidden) {
+    const value = hidden ? "true" : "";
+    if ((row.dataset.hiddenPlan ?? "") !== value) row.dataset.hiddenPlan = value;
+    const button = field(row, "hide");
+    if (!button) return;
+    const action = hidden ? "Unhide" : "Hide";
+    setAttribute(button, "title", `${action} flight plan`);
+    setAttribute(button, "aria-label", `${action} flight plan ${(field(row, "callsign")?.textContent ?? "").trim()}`.trim());
+    const icon = field(row, "hide_icon");
+    if (icon) setClass(icon, hidden ? "bi bi-eye" : "bi bi-eye-slash");
+    const text = field(row, "hide_text");
+    if (text) setHidden(text, !hidden);
+  }
+
+  // Restore this browser's hidden plans, apply them, and keep each hide and unhide.
+  function setUpHiddenPlans(page, storage, now = () => Date.now()) {
+    const body = page.querySelector("#ids-plans-rows");
+    if (!body) return;
+    const state = { storage, memory: {}, now };
+    hidingStates.set(page, state);
+    // off on each load, also where the browser restores a form's state
+    const showHidden = page.querySelector("#ids-plans-hidden");
+    if (showHidden) showHidden.checked = false;
+    page.addEventListener("click", (event) => {
+      let row = event.target.closest?.('[data-field="hide"]');
+      while (row && row.parentNode !== body) row = row.parentNode;
+      if (!row) return;
+      const key = planKey(row);
+      const marks = readHiddenPlans(state);
+      if (marks.has(key)) marks.delete(key);
+      else marks.set(key, now());
+      writeHiddenPlans(state, marks);
+      filterPlans(page);
+      // gone from the list: keep the keyboard in it, on the next row's button, else the switch
+      if (row.hidden) {
+        const rows = Array.from(body.children);
+        const index = rows.indexOf(row);
+        const next = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()].find((other) => !other.hidden);
+        (next ? field(next, "hide") : page.querySelector("#ids-plans-hidden"))?.focus?.();
+      }
+    });
+    showHidden?.addEventListener("change", () => filterPlans(page));
+    // hidden or unhidden on another page open in this browser
+    page.ownerDocument.defaultView?.addEventListener("storage", (event) => {
+      if (event.key === HIDDEN_PLANS_STORAGE_KEY) filterPlans(page);
+    });
     filterPlans(page);
   }
 
@@ -964,6 +1098,7 @@
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
       applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
+      setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
     };
   } else {
     const page = document.querySelector("#ids-page");
@@ -980,6 +1115,7 @@
         setUpSort(page);
       }
       setUpPlanSides(page, storage);
+      setUpHiddenPlans(page, storage);
       startPolling(page);
     }
   }
