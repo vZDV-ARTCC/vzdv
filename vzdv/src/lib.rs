@@ -267,7 +267,7 @@ impl From<&str> for StaffPosition {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PermissionsGroup {
     /// Literally anyone.
     Anon,

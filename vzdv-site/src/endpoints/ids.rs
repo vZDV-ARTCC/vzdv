@@ -91,8 +91,35 @@ impl VatisUpdate {
     }
 }
 
+/// Most characters of an unconfigured facility that [`facility_for_log`] keeps.
+const FACILITY_LOG_CHARS: usize = 16;
+
+/// How the log names a vATIS update's facility that isn't in `ids.json`: at
+/// most [`FACILITY_LOG_CHARS`] characters of what was sent, each one that
+/// isn't an ASCII letter, digit, `_` or `-` shown as `?`, plus the length
+/// in bytes of what was sent if it was cut.
+fn facility_for_log(raw: &str) -> String {
+    let shown: String = raw
+        .chars()
+        .take(FACILITY_LOG_CHARS)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    if raw.chars().count() > FACILITY_LOG_CHARS {
+        format!("{shown:?} (cut from {} bytes)", raw.len())
+    } else {
+        format!("{shown:?}")
+    }
+}
+
 /// Check vATIS's token according to the configured mode, returning the status
-/// to respond with if the update is rejected.
+/// to respond with if the update is rejected. `facility` names the facility
+/// in the log: its key in `ids.json`, or [`facility_for_log`].
 async fn check_vatis_token(
     state: &AppState,
     headers: &HeaderMap,
@@ -122,17 +149,24 @@ async fn receive_vatis_post(
     headers: HeaderMap,
     JsonE(update): JsonE<VatisUpdate>,
 ) -> Result<StatusCode, AppError> {
-    if let Some(status) = check_vatis_token(&state, &headers, &update.facility).await {
+    // Only the facility's key in ids.json is logged and stored; an unconfigured
+    // facility is logged in its sanitized form.
+    let facility = state
+        .ids_config
+        .0
+        .get_key_value(&update.facility.to_uppercase())
+        .map(|(key, _)| key.as_str());
+    let label = facility.map_or_else(|| facility_for_log(&update.facility), str::to_string);
+    if let Some(status) = check_vatis_token(&state, &headers, &label).await {
         return Ok(status);
     }
-    let facility = update.facility.to_uppercase();
-    if !state.ids_config.0.contains_key(&facility) {
-        debug!("Ignoring vATIS update for unconfigured facility {facility}");
+    let Some(facility) = facility else {
+        debug!("Ignoring vATIS update for unconfigured facility {label}");
         return Ok(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    };
     if update.is_disconnect() {
         sqlx::query(sql::DELETE_ATIS_FOR)
-            .bind(&facility)
+            .bind(facility)
             .bind(update.atis_type)
             .execute(&state.db)
             .await?;
@@ -143,7 +177,7 @@ async fn receive_vatis_post(
             return Ok(StatusCode::UNPROCESSABLE_ENTITY);
         }
         sqlx::query(sql::UPSERT_ATIS_ENTRY)
-            .bind(&facility)
+            .bind(facility)
             .bind(&update.preset)
             .bind(&update.atis_letter)
             .bind(update.atis_type)
@@ -1434,6 +1468,7 @@ pub(crate) mod tests {
         vzdv::config::Config::load_from_disk(std::path::Path::new("../vzdv.example.toml")).unwrap()
     }
 
+    /// A state in `log` mode, so test updates need no token.
     pub(crate) async fn state() -> Arc<AppState> {
         state_with(VatisJwtMode::Log).await
     }
@@ -1514,6 +1549,16 @@ pub(crate) mod tests {
         changes: serde_json::Value,
         signed: bool,
     ) -> StatusCode {
+        let bearer = signed.then(|| token(json!({})));
+        post_vatis_token(state, changes, bearer.as_deref()).await
+    }
+
+    /// POST a vATIS update with this bearer token, or with none.
+    async fn post_vatis_token(
+        state: &Arc<AppState>,
+        changes: serde_json::Value,
+        bearer: Option<&str>,
+    ) -> StatusCode {
         let mut body = json!({
             "facility": "KAPA", "preset": "NORTH VMC", "atisLetter": "B", "atisType": "combined",
             "airportConditions": "VISUAL APCHS IN USE.", "notams": "TWY A CLSD.",
@@ -1525,8 +1570,8 @@ pub(crate) mod tests {
         }
         let mut builder =
             Request::post("/ids/vatis/submit").header("content-type", "application/json");
-        if signed {
-            builder = builder.header("authorization", format!("Bearer {}", token(json!({}))));
+        if let Some(bearer) = bearer {
+            builder = builder.header("authorization", format!("Bearer {bearer}"));
         }
         let request = builder.body(Body::from(body.to_string())).unwrap();
         send(state, &session(), request).await.status()
@@ -2795,6 +2840,184 @@ pub(crate) mod tests {
             assert_eq!(post_vatis(&state, json!({}), false).await, StatusCode::OK);
             assert_eq!(stored_atis(&state).await.len(), 1);
         }
+    }
+
+    /// Log lines captured by [`capture_logs`], as "[LEVEL target] message".
+    static LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    struct Capture;
+
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            LINES.lock().unwrap().push(format!(
+                "[{} {}] {}",
+                record.level(),
+                record.target(),
+                record.args()
+            ));
+        }
+
+        fn flush(&self) {}
+    }
+
+    static CAPTURE: Capture = Capture;
+
+    /// Send log lines, debug and up, to [`LINES`]; safe to call from every test.
+    fn capture_logs() {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
+            log::set_max_level(log::LevelFilter::Debug);
+        });
+    }
+
+    /// The captured log lines that mention `needle`.
+    fn logged(needle: &str) -> Vec<String> {
+        LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(needle))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn facility_for_log_keeps_only_a_short_plain_form() {
+        // a facility like the configured ones is kept whole
+        let config: ConfigIDS = serde_json::from_str(include_str!("../../../ids.json")).unwrap();
+        for key in config.0.keys() {
+            assert_eq!(facility_for_log(key), format!("{key:?}"));
+        }
+        assert_eq!(facility_for_log("kbkf_2-x"), r#""kbkf_2-x""#);
+        assert_eq!(facility_for_log(""), r#""""#);
+        // anything but ASCII letters, digits, '_' and '-' is replaced
+        assert_eq!(facility_for_log("<b>K\n</b>"), r#""?b?K???b?""#);
+        assert_eq!(facility_for_log("KÄPA \"x\""), r#""K?PA??x?""#);
+        // at most 16 characters, with the length sent in bytes when cut
+        assert_eq!(
+            facility_for_log(&"A".repeat(16)),
+            format!("{:?}", "A".repeat(16))
+        );
+        assert_eq!(
+            facility_for_log("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            r#""ABCDEFGHIJKLMNOP" (cut from 26 bytes)"#
+        );
+        assert_eq!(
+            facility_for_log(&"é".repeat(17)),
+            format!("{:?} (cut from 34 bytes)", "?".repeat(16))
+        );
+    }
+
+    /// Markup and line breaks in an unconfigured facility don't reach the log
+    /// in any token mode, and the logs page shows log lines as escaped text.
+    #[tokio::test]
+    async fn unconfigured_facility_is_logged_sanitized_and_logs_page_escapes() {
+        static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        capture_logs();
+        let mut lines = Vec::new();
+        for (marker, mode, status) in [
+            ("Q58M0", VatisJwtMode::Off, StatusCode::UNPROCESSABLE_ENTITY),
+            ("Q58M1", VatisJwtMode::Log, StatusCode::UNPROCESSABLE_ENTITY),
+            ("Q58M2", VatisJwtMode::Enforce, StatusCode::UNAUTHORIZED),
+        ] {
+            let state = state_with(mode).await;
+            let facility = format!("<b>{marker}</b>\n[ERROR] x");
+            assert_eq!(
+                post_vatis(&state, json!({ "facility": facility }), false).await,
+                status,
+                "{mode:?}"
+            );
+            assert!(stored_atis(&state).await.is_empty());
+            let marked = logged(marker);
+            assert!(!marked.is_empty(), "{mode:?}: nothing logged");
+            for line in &marked {
+                assert!(
+                    !line.contains(['<', '>', '\n']),
+                    "{mode:?}: markup or a line break logged: {line:?}"
+                );
+            }
+            lines.extend(marked);
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "vzdv-site-logs-test-{}-{}",
+            std::process::id(),
+            DIRS.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        lines.push("<b>x</b>".to_string());
+        std::fs::write(dir.join("vzdv_site.log"), lines.join("\n")).unwrap();
+        let state = state().await;
+        let admin = Some(UserInfo {
+            is_admin: true,
+            ..user(true, true)
+        });
+        let page = crate::endpoints::admin::render_logs_page(&state, &admin, &dir, 200);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let page = page.unwrap();
+        // minijinja's escape filter also escapes '/'
+        assert!(page.contains("&lt;b&gt;x&lt;&#x2f;b&gt;"), "{page}");
+        assert!(!page.contains("<b>"), "{page}");
+        for marker in ["Q58M0", "Q58M1", "Q58M2"] {
+            assert!(page.contains(marker), "{marker} not shown");
+        }
+    }
+
+    #[tokio::test]
+    async fn default_mode_needs_a_valid_token_to_change_or_clear_the_atis() {
+        // the mode of a config file that doesn't set it, and of the example config
+        let mode = vzdv::config::Config::default().ids.vatis_jwt;
+        assert_eq!(mode, VatisJwtMode::Enforce);
+        assert_eq!(example_config().ids.vatis_jwt, VatisJwtMode::Enforce);
+        let state = state_with(mode).await;
+        let now = Utc::now().timestamp();
+        let refused = [
+            None,
+            Some(token(json!({ "exp": now - 600 }))),
+            Some(token(json!({ "aud": "someone-else" }))),
+            Some("not.a.token".to_string()),
+        ];
+        for bearer in &refused {
+            assert_eq!(
+                post_vatis_token(&state, json!({}), bearer.as_deref()).await,
+                StatusCode::UNAUTHORIZED,
+                "{bearer:?}"
+            );
+        }
+        assert!(stored_atis(&state).await.is_empty());
+
+        assert_eq!(post_vatis(&state, json!({}), true).await, StatusCode::OK);
+        let shown = get_snapshot(&state).await.unwrap();
+        assert!(row(&shown, "KAPA").atis_info.starts_with("ATIS B "));
+
+        // neither a new letter nor an update without letter and preset (which
+        // clears the ATIS) gets through without a valid token, and neither
+        // marks the IDS for a rebuild
+        let disconnect = json!({
+            "preset": "", "atisLetter": "", "airportConditions": "", "notams": "", "textAtis": ""
+        });
+        for changes in [json!({ "atisLetter": "Q" }), disconnect.clone()] {
+            for bearer in &refused {
+                assert_eq!(
+                    post_vatis_token(&state, changes.clone(), bearer.as_deref()).await,
+                    StatusCode::UNAUTHORIZED,
+                    "{changes} {bearer:?}"
+                );
+            }
+        }
+        let stored = stored_atis(&state).await;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].atis_letter, "B");
+        assert!(!state.ids_cache.dirty.load(Ordering::Acquire));
+
+        // with a valid token the same update clears it
+        assert_eq!(post_vatis(&state, disconnect, true).await, StatusCode::OK);
+        assert!(stored_atis(&state).await.is_empty());
     }
 
     #[tokio::test]

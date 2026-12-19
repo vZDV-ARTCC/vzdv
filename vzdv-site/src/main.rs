@@ -230,7 +230,7 @@ fn load_router(
 ) -> Router<Arc<AppState>> {
     Router::new()
         .merge(endpoints::router(app_state))
-        .merge(endpoints::admin::router())
+        .merge(endpoints::admin::router(app_state))
         .merge(endpoints::api::router())
         .merge(endpoints::airspace::router())
         .merge(endpoints::auth::router(&app_state.config))
