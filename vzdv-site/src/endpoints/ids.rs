@@ -3424,9 +3424,11 @@ pub(crate) mod tests {
         assert!(plans.contains("<p id=\"ids-plans-none\" class=\"text-muted small mb-0\" hidden>"));
         // a hide button in each row, and the switch for hidden ones, off and disabled (vzdv-work#56)
         assert!(plans.contains("id=\"ids-plans-hidden\" disabled>"));
-        assert!(plans.contains(
-            "Show hidden flight plans (<span id=\"ids-plans-hidden-count\">0</span>)"
-        ));
+        assert!(
+            plans.contains(
+                "Show hidden flight plans (<span id=\"ids-plans-hidden-count\">0</span>)"
+            )
+        );
         let rows = &plans[..at(plans, "</details>")];
         assert_eq!(
             rows.matches("data-field=\"hide\"").count(),
