@@ -541,8 +541,10 @@
   }
 
   // The list's filter: a switch for airports with flight plans and a set of
-  // airports, combined. The choice is kept in this browser only.
+  // airports, combined. The choice is kept in this browser only; until one is
+  // saved, the switch starts on, listing only airports with flight plans.
   const FILTER_STORAGE_KEY = "vzdv.ids.filter";
+  const DEFAULT_FILTER = { traffic: true, set: "all" };
 
   function filterControls(page) {
     const filters = page.querySelector("#ids-filters");
@@ -584,9 +586,12 @@
   function savedFilter(storage) {
     try {
       const saved = JSON.parse(storage.getItem(FILTER_STORAGE_KEY));
-      return { traffic: saved?.traffic === true, set: typeof saved?.set === "string" ? saved.set : "all" };
+      return {
+        traffic: typeof saved?.traffic === "boolean" ? saved.traffic : DEFAULT_FILTER.traffic,
+        set: typeof saved?.set === "string" ? saved.set : DEFAULT_FILTER.set,
+      };
     } catch {
-      return { traffic: false, set: "all" };
+      return { ...DEFAULT_FILTER };
     }
   }
 
