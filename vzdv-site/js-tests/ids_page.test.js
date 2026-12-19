@@ -1,7 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, chooseSort, setUpSort,
+  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
+  setUpSort,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -903,12 +904,14 @@ test("a filter that matches nothing says so in one line", () => {
   assert.equal(page.querySelector("#ids-airports-empty").hidden, false);
 });
 
-test("with the switch on by default and no airport with a flight plan, the list says no airport matches (vzdv-work#49 AC5)", () => {
+// KDEN is always listed (vzdv-work#51), so it takes a set without KDEN to match nothing.
+test("with the switch on by default, no airport with a flight plan and a set without KDEN, the list says no airport matches (vzdv-work#49 AC5)", () => {
   const none = list({ KDEN: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } });
   const page = filterPage();
   applySnapshot(page, snapshot(none));
-  assert.doesNotThrow(() => setUpFilters(page, storage()));
+  assert.doesNotThrow(() => setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: true, set: "COS" }) })));
   assert.equal(controls(page).traffic.checked, true);
+  assert.equal(controls(page).set.value, "COS");
   assert.deepEqual(shown(page), []);
   assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
   assert.equal(page.querySelector("#ids-airports-table").hidden, true);
@@ -1051,6 +1054,170 @@ test("the filter is applied again after each live refresh", async () => {
   poller.stop();
   applyFilters(page);
   assert.deepEqual(shown(page), ["KDEN", "KBKF", "KLMO"]);
+});
+
+// KDEN is listed with the flight-plan switch on, flight plans or not (vzdv-work#51).
+const NO_FLIGHT_PLANS = { KDEN: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } };
+const rowOf = (page, icao) => page.querySelector("#ids-airports-rows").children.find((row) => row.dataset.key === icao);
+// every cell of a row as the controller sees it
+const cells = (row) => Object.fromEntries(OVERVIEW_FIELDS.map((name) => {
+  const element = field(row, name);
+  return [name, { text: element.textContent, className: element.className, hidden: element.hidden }];
+}));
+
+test("with the switch on, KDEN without a flight plan is listed with the airports that have one (vzdv-work#51 AC1)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list({ KDEN: { has_traffic: false } })));
+  setUpFilters(page, storage());
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KGXY"]);
+  for (const icao of ["KAPA", "KBKF", "KFLY"]) assert.equal(rowOf(page, icao).hidden, true, icao);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+
+  // its runways, flow, METAR and ATIS are filled in as for any row
+  const den = rowOf(page, "KDEN");
+  assert.equal(den.dataset.traffic, "false");
+  assert.equal(field(den, "dep_rwys").textContent, "25");
+  assert.equal(field(den, "arr_rwys").textContent, "26");
+  assert.equal(field(den, "dep_name").textContent, "DEP: WEST");
+  assert.equal(field(den, "arr_name").textContent, "ARR: WEST");
+  assert.equal(field(den, "atis_info").textContent, "DEP A 1453Z");
+  assert.equal(field(den, "raw_metar").textContent, "KDEN 27010KT");
+  assert.equal(field(den, "conditions").textContent, "VFR");
+  assert.equal(field(den, "wind").textContent, "270@10");
+  assert.equal(field(den, "altimeter").textContent, "30.01");
+  assert.equal(field(den, "total").textContent, "0");
+  // the same cells as a KDEN with flight plans: only the filter's mark differs
+  const busy = filterPage();
+  applySnapshot(busy, snapshot(list()));
+  assert.deepEqual(cells(den), cells(rowOf(busy, "KDEN")));
+});
+
+test("with the switch on, KDEN with flight plans is listed exactly once (vzdv-work#51 AC2)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list()));
+  setUpFilters(page, storage());
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
+  assert.equal(shown(page).filter((icao) => icao === "KDEN").length, 1);
+  assert.equal(page.querySelector("#ids-airports-rows").children.filter((row) => row.dataset.key === "KDEN").length, 1);
+  // and with a set that has KDEN
+  controls(page).set.change({ value: "D01" });
+  assert.deepEqual(shown(page), ["KDEN", "KGXY"]);
+});
+
+test("with the switch off, every airport is listed, KDEN included (vzdv-work#51 AC3)", () => {
+  for (const changes of [{}, { KDEN: { has_traffic: false } }, NO_FLIGHT_PLANS]) {
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+    assert.equal(controls(page).traffic.checked, false);
+    assert.deepEqual(shown(page), EVERY_AIRPORT, JSON.stringify(changes));
+  }
+});
+
+test("with the switch on and no airport with a flight plan, KDEN is the only row listed (vzdv-work#51 AC4)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list(NO_FLIGHT_PLANS)));
+  assert.doesNotThrow(() => setUpFilters(page, storage()));
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), ["KDEN"]);
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+  // and the same after a refresh
+  assert.doesNotThrow(() => applySnapshot(page, snapshot(list(NO_FLIGHT_PLANS))));
+  assert.deepEqual(shown(page), ["KDEN"]);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+});
+
+test("with the switch on, other airports without a flight plan stay hidden as before (vzdv-work#51 AC5)", () => {
+  // KAPA is towered with a procedure, KBKF towered without one, KFLY untowered
+  for (const changes of [{}, { KDEN: { has_traffic: false } }, NO_FLIGHT_PLANS]) {
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage());
+    for (const choice of ["all", "towered", "D01", "COS"]) {
+      controls(page).set.change({ value: choice });
+      for (const icao of ["KAPA", "KBKF", "KFLY"]) {
+        assert.equal(rowOf(page, icao).hidden, true, `${icao} ${choice} ${JSON.stringify(changes)}`);
+      }
+    }
+  }
+  // with a flight plan they are listed, as before
+  const page = filterPage();
+  applySnapshot(page, snapshot(list({ KAPA: { has_traffic: true }, KBKF: { has_traffic: true }, KFLY: { has_traffic: true } })));
+  setUpFilters(page, storage());
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
+});
+
+test("across refreshes, KDEN stays listed as the same row while other airports come and go (vzdv-work#51 AC6)", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  const den = rowOf(page, "KDEN");
+  const apa = rowOf(page, "KAPA");
+  for (const [changes, expected] of [
+    // KDEN's flight plans have gone, APA has one now
+    [{ KDEN: { has_traffic: false }, KAPA: { has_traffic: true } }, ["KDEN", "KAPA", "KCOS", "KGXY"]],
+    // COS's and GXY's have gone too
+    [{ KDEN: { has_traffic: false }, KAPA: { has_traffic: true }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } },
+      ["KDEN", "KAPA"]],
+    // KDEN has one again, APA's has gone, FLY has one
+    [{ KAPA: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false }, KFLY: { has_traffic: true } },
+      ["KDEN", "KFLY"]],
+    // nobody has one
+    [NO_FLIGHT_PLANS, ["KDEN"]],
+    // back to the start
+    [{}, WITH_FLIGHT_PLANS],
+  ]) {
+    applySnapshot(page, snapshot(list(changes)));
+    const label = JSON.stringify(changes);
+    assert.deepEqual(shown(page), expected, label);
+    assert.equal(rowOf(page, "KDEN"), den, label);
+    assert.equal(den.hidden, false, label);
+    assert.equal(rowOf(page, "KAPA"), apa, label);
+    assert.equal(apa.hidden, !expected.includes("KAPA"), label);
+  }
+});
+
+test("the airports always listed are KDEN only (vzdv-work#51 AC7)", () => {
+  assert.deepEqual(ALWAYS_LISTED, ["KDEN"]);
+});
+
+test("the set of airports still applies to KDEN (vzdv-work#51 AC8)", () => {
+  for (const changes of [{}, { KDEN: { has_traffic: false } }]) {
+    const label = JSON.stringify(changes);
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage());
+    const { traffic, set } = controls(page);
+    assert.equal(traffic.checked, true);
+    // a preset without KDEN hides it
+    set.change({ value: "COS" });
+    assert.deepEqual(shown(page), ["KCOS"], label);
+    assert.equal(rowOf(page, "KDEN").hidden, true, label);
+    // KDEN is towered and in D01
+    set.change({ value: "towered" });
+    assert.deepEqual(shown(page), ["KDEN", "KCOS"], label);
+    set.change({ value: "D01" });
+    assert.deepEqual(shown(page), ["KDEN", "KGXY"], label);
+    // with the switch off, each set lists its own airports as before
+    traffic.change({ checked: false });
+    for (const [choice, expected] of [
+      ["towered", ["KDEN", "KAPA", "KCOS", "KBKF"]],
+      ["D01", ["KDEN", "KAPA", "KBKF", "KGXY"]],
+      ["COS", ["KCOS", "KFLY"]],
+      ["all", EVERY_AIRPORT],
+    ]) {
+      set.change({ value: choice });
+      assert.deepEqual(shown(page), expected, `${choice} ${label}`);
+    }
+  }
 });
 
 // The page of an airport without a procedure.
