@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, chooseSort, setUpSort,
-  setUpColumns, COLUMNS_STORAGE_KEY,
+  applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
+  setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -259,10 +259,11 @@ test("unchanged snapshots retain rows, cells, selected text, and user-sorted ord
   const appends = body.appends;
   const writes = textWrites(page);
   applySnapshot(page, data);
-  assert.deepEqual(body.children, [apa, den]);
+  // KDEN is pinned to the top (vzdv-work#51), so moving it below KAPA is undone: both are re-appended
+  assert.deepEqual(body.children, [den, apa]);
   assert.equal(field(den, "raw_metar"), selected);
   assert.equal(textWrites(page), writes);
-  assert.equal(body.appends, appends);
+  assert.equal(body.appends, appends + 2);
 });
 
 test("overview switches split flow, sources, issues, conditions, and membership in place", () => {
@@ -931,12 +932,14 @@ test("a filter that matches nothing says so in one line", () => {
   assert.equal(page.querySelector("#ids-airports-empty").hidden, false);
 });
 
-test("with the switch on by default and no airport with a flight plan, the list says no airport matches (vzdv-work#49 AC5)", () => {
+// KDEN is always listed (vzdv-work#51), so it takes a set without KDEN to match nothing.
+test("with the switch on by default, no airport with a flight plan and a set without KDEN, the list says no airport matches (vzdv-work#49 AC5)", () => {
   const none = list({ KDEN: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } });
   const page = filterPage();
   applySnapshot(page, snapshot(none));
-  assert.doesNotThrow(() => setUpFilters(page, storage()));
+  assert.doesNotThrow(() => setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: true, set: "COS" }) })));
   assert.equal(controls(page).traffic.checked, true);
+  assert.equal(controls(page).set.value, "COS");
   assert.deepEqual(shown(page), []);
   assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
   assert.equal(page.querySelector("#ids-airports-table").hidden, true);
@@ -1079,6 +1082,170 @@ test("the filter is applied again after each live refresh", async () => {
   poller.stop();
   applyFilters(page);
   assert.deepEqual(shown(page), ["KDEN", "KBKF", "KLMO"]);
+});
+
+// KDEN is listed with the flight-plan switch on, flight plans or not (vzdv-work#51).
+const NO_FLIGHT_PLANS = { KDEN: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } };
+const rowOf = (page, icao) => page.querySelector("#ids-airports-rows").children.find((row) => row.dataset.key === icao);
+// every cell of a row as the controller sees it
+const cells = (row) => Object.fromEntries(OVERVIEW_FIELDS.map((name) => {
+  const element = field(row, name);
+  return [name, { text: element.textContent, className: element.className, hidden: element.hidden }];
+}));
+
+test("with the switch on, KDEN without a flight plan is listed with the airports that have one (vzdv-work#51 AC1)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list({ KDEN: { has_traffic: false } })));
+  setUpFilters(page, storage());
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), ["KDEN", "KCOS", "KGXY"]);
+  for (const icao of ["KAPA", "KBKF", "KFLY"]) assert.equal(rowOf(page, icao).hidden, true, icao);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+
+  // its runways, flow, METAR and ATIS are filled in as for any row
+  const den = rowOf(page, "KDEN");
+  assert.equal(den.dataset.traffic, "false");
+  assert.equal(field(den, "dep_rwys").textContent, "25");
+  assert.equal(field(den, "arr_rwys").textContent, "26");
+  assert.equal(field(den, "dep_name").textContent, "DEP: WEST");
+  assert.equal(field(den, "arr_name").textContent, "ARR: WEST");
+  assert.equal(field(den, "atis_info").textContent, "DEP A 1453Z");
+  assert.equal(field(den, "raw_metar").textContent, "KDEN 27010KT");
+  assert.equal(field(den, "conditions").textContent, "VFR");
+  assert.equal(field(den, "wind").textContent, "270@10");
+  assert.equal(field(den, "altimeter").textContent, "30.01");
+  assert.equal(field(den, "total").textContent, "0");
+  // the same cells as a KDEN with flight plans: only the filter's mark differs
+  const busy = filterPage();
+  applySnapshot(busy, snapshot(list()));
+  assert.deepEqual(cells(den), cells(rowOf(busy, "KDEN")));
+});
+
+test("with the switch on, KDEN with flight plans is listed exactly once (vzdv-work#51 AC2)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list()));
+  setUpFilters(page, storage());
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), WITH_FLIGHT_PLANS);
+  assert.equal(shown(page).filter((icao) => icao === "KDEN").length, 1);
+  assert.equal(page.querySelector("#ids-airports-rows").children.filter((row) => row.dataset.key === "KDEN").length, 1);
+  // and with a set that has KDEN
+  controls(page).set.change({ value: "D01" });
+  assert.deepEqual(shown(page), ["KDEN", "KGXY"]);
+});
+
+test("with the switch off, every airport is listed, KDEN included (vzdv-work#51 AC3)", () => {
+  for (const changes of [{}, { KDEN: { has_traffic: false } }, NO_FLIGHT_PLANS]) {
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+    assert.equal(controls(page).traffic.checked, false);
+    assert.deepEqual(shown(page), EVERY_AIRPORT, JSON.stringify(changes));
+  }
+});
+
+test("with the switch on and no airport with a flight plan, KDEN is the only row listed (vzdv-work#51 AC4)", () => {
+  const page = filterPage();
+  applySnapshot(page, snapshot(list(NO_FLIGHT_PLANS)));
+  assert.doesNotThrow(() => setUpFilters(page, storage()));
+  assert.equal(controls(page).traffic.checked, true);
+  assert.deepEqual(shown(page), ["KDEN"]);
+  assert.equal(page.querySelector("#ids-airports-rows").children.length, 6);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+  // and the same after a refresh
+  assert.doesNotThrow(() => applySnapshot(page, snapshot(list(NO_FLIGHT_PLANS))));
+  assert.deepEqual(shown(page), ["KDEN"]);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.equal(page.querySelector("#ids-airports-empty").hidden, true);
+});
+
+test("with the switch on, other airports without a flight plan stay hidden as before (vzdv-work#51 AC5)", () => {
+  // KAPA is towered with a procedure, KBKF towered without one, KFLY untowered
+  for (const changes of [{}, { KDEN: { has_traffic: false } }, NO_FLIGHT_PLANS]) {
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage());
+    for (const choice of ["all", "towered", "D01", "COS"]) {
+      controls(page).set.change({ value: choice });
+      for (const icao of ["KAPA", "KBKF", "KFLY"]) {
+        assert.equal(rowOf(page, icao).hidden, true, `${icao} ${choice} ${JSON.stringify(changes)}`);
+      }
+    }
+  }
+  // with a flight plan they are listed, as before
+  const page = filterPage();
+  applySnapshot(page, snapshot(list({ KAPA: { has_traffic: true }, KBKF: { has_traffic: true }, KFLY: { has_traffic: true } })));
+  setUpFilters(page, storage());
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
+});
+
+test("across refreshes, KDEN stays listed as the same row while other airports come and go (vzdv-work#51 AC6)", () => {
+  const page = filterPage();
+  setUpFilters(page, storage());
+  applySnapshot(page, snapshot(list()));
+  const den = rowOf(page, "KDEN");
+  const apa = rowOf(page, "KAPA");
+  for (const [changes, expected] of [
+    // KDEN's flight plans have gone, APA has one now
+    [{ KDEN: { has_traffic: false }, KAPA: { has_traffic: true } }, ["KDEN", "KAPA", "KCOS", "KGXY"]],
+    // COS's and GXY's have gone too
+    [{ KDEN: { has_traffic: false }, KAPA: { has_traffic: true }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false } },
+      ["KDEN", "KAPA"]],
+    // KDEN has one again, APA's has gone, FLY has one
+    [{ KAPA: { has_traffic: false }, KCOS: { has_traffic: false }, KGXY: { has_traffic: false }, KFLY: { has_traffic: true } },
+      ["KDEN", "KFLY"]],
+    // nobody has one
+    [NO_FLIGHT_PLANS, ["KDEN"]],
+    // back to the start
+    [{}, WITH_FLIGHT_PLANS],
+  ]) {
+    applySnapshot(page, snapshot(list(changes)));
+    const label = JSON.stringify(changes);
+    assert.deepEqual(shown(page), expected, label);
+    assert.equal(rowOf(page, "KDEN"), den, label);
+    assert.equal(den.hidden, false, label);
+    assert.equal(rowOf(page, "KAPA"), apa, label);
+    assert.equal(apa.hidden, !expected.includes("KAPA"), label);
+  }
+});
+
+test("the airports always listed are KDEN only (vzdv-work#51 AC7)", () => {
+  assert.deepEqual(ALWAYS_LISTED, ["KDEN"]);
+});
+
+test("the set of airports still applies to KDEN (vzdv-work#51 AC11)", () => {
+  for (const changes of [{}, { KDEN: { has_traffic: false } }]) {
+    const label = JSON.stringify(changes);
+    const page = filterPage();
+    applySnapshot(page, snapshot(list(changes)));
+    setUpFilters(page, storage());
+    const { traffic, set } = controls(page);
+    assert.equal(traffic.checked, true);
+    // a preset without KDEN hides it
+    set.change({ value: "COS" });
+    assert.deepEqual(shown(page), ["KCOS"], label);
+    assert.equal(rowOf(page, "KDEN").hidden, true, label);
+    // KDEN is towered and in D01
+    set.change({ value: "towered" });
+    assert.deepEqual(shown(page), ["KDEN", "KCOS"], label);
+    set.change({ value: "D01" });
+    assert.deepEqual(shown(page), ["KDEN", "KGXY"], label);
+    // with the switch off, each set lists its own airports as before
+    traffic.change({ checked: false });
+    for (const [choice, expected] of [
+      ["towered", ["KDEN", "KAPA", "KCOS", "KBKF"]],
+      ["D01", ["KDEN", "KAPA", "KBKF", "KGXY"]],
+      ["COS", ["KCOS", "KFLY"]],
+      ["all", EVERY_AIRPORT],
+    ]) {
+      set.change({ value: choice });
+      assert.deepEqual(shown(page), expected, `${choice} ${label}`);
+    }
+  }
 });
 
 // The page of an airport without a procedure.
@@ -1314,7 +1481,7 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
 
   // a second click reverses it; ties still go by code
   chooseSort(page, "total");
-  assert.deepEqual(order(page), ["KASE", "KGXY", "1V6", "KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KASE", "KGXY", "1V6", "KAPA", "KCOS"]);
   assert.deepEqual(ariaSort(page), { total: "ascending" });
   // another count starts with the most
   chooseSort(page, "arrivals");
@@ -1324,14 +1491,14 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
   chooseSort(page, "departures");
   assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KASE", "KCOS", "KGXY"]);
   chooseSort(page, "departures");
-  assert.deepEqual(order(page), ["KASE", "KCOS", "KGXY", "KAPA", "1V6", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KASE", "KCOS", "KGXY", "KAPA", "1V6"]);
   // text starts from A, and a second click reverses it
   chooseSort(page, "icao");
-  assert.deepEqual(order(page), ["1V6", "KAPA", "KASE", "KCOS", "KDEN", "KGXY"]);
+  assert.deepEqual(order(page), ["KDEN", "1V6", "KAPA", "KASE", "KCOS", "KGXY"]);
   assert.deepEqual(ariaSort(page), { icao: "ascending" });
   assert.deepEqual(compactSort(page), {});
   chooseSort(page, "icao");
-  assert.deepEqual(order(page), ["KGXY", "KDEN", "KCOS", "KASE", "KAPA", "1V6"]);
+  assert.deepEqual(order(page), ["KDEN", "KGXY", "KCOS", "KASE", "KAPA", "1V6"]);
   assert.deepEqual(ariaSort(page), { icao: "descending" });
   // every other heading sorts its column; empty cells go last
   applySnapshot(page, snapshot([
@@ -1340,27 +1507,27 @@ test("the table is sorted by total, highest first, ties by airport code, and a h
     airport("KCOS", { wind: "090@12", altimeter: null, atis_info: "ATIS C 1453Z" }),
   ]));
   chooseSort(page, "wind");
-  assert.deepEqual(order(page), ["KCOS", "KAPA", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA"]);
   chooseSort(page, "wind");
-  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   chooseSort(page, "altimeter");
-  assert.deepEqual(order(page), ["KAPA", "KDEN", "KCOS"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   chooseSort(page, "atis_info");
-  assert.deepEqual(order(page), ["KCOS", "KDEN", "KAPA"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA"]);
   chooseSort(page, "flow");
-  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   // an unknown column changes nothing
   chooseSort(page, "nonsense");
-  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   assert.deepEqual(ariaSort(page), { flow: "ascending" });
 });
 
 test("unknown counts sort last, then by airport code", () => {
   const page = sortedPage();
   applySnapshot(page, snapshot([airport("KDEN", UNKNOWN), airport("KAPA", counts(0, 0)), airport("KCOS", UNKNOWN)]));
-  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   chooseSort(page, "total");
-  assert.deepEqual(order(page), ["KAPA", "KCOS", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
 });
 
 test("a refresh updates the figures and the order, and keeps a chosen sort and the filter", async () => {
@@ -1389,13 +1556,13 @@ test("a refresh updates the figures and the order, and keeps a chosen sort and t
   const poller = startPolling(page, env);
   await env.tick(POLL_INTERVAL);
   await settle();
-  assert.deepEqual(order(page), ["KAPA", "KGXY", "KCOS", "KDEN", "KASE"]);
-  const apa = page.querySelector("#ids-airports-rows").children[0];
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KGXY", "KCOS", "KASE"]);
+  const apa = page.querySelector("#ids-airports-rows").children[1];
   assert.equal(field(apa, "total").textContent, "5");
 
   // a chosen sort survives the next refreshes
   chooseSort(page, "arrivals");
-  assert.deepEqual(order(page), ["KCOS", "KGXY", "KAPA", "KDEN", "KASE"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KGXY", "KAPA", "KASE"]);
   next = snapshot([
     airport("KDEN", counts(0, 6)),
     airport("KAPA", counts(4, 1)),
@@ -1428,18 +1595,19 @@ test("a click on a heading's button sorts the table, and the page starts in the 
   const listeners = {};
   head.addEventListener = (name, callback) => { listeners[name] = callback; };
   page.appendChild(head);
-  applySnapshot(page, snapshot([airport("KDEN", counts(1, 0)), airport("KAPA", counts(2, 0))]));
+  // KDEN is pinned to the top (vzdv-work#51); KCOS keeps the clicks' effect visible
+  applySnapshot(page, snapshot([airport("KDEN", counts(1, 0)), airport("KAPA", counts(2, 0)), airport("KCOS", counts(3, 0))]));
   setUpSort(page);
-  assert.deepEqual(order(page), ["KAPA", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA"]);
   const click = (target) => listeners.click({ target });
   const button = (sort) => ({ closest: (selector) => (selector === "[data-sort]" ? { dataset: { sort } } : null) });
   click(button("icao"));
-  assert.deepEqual(order(page), ["KAPA", "KDEN"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KCOS"]);
   click(button("icao"));
-  assert.deepEqual(order(page), ["KDEN", "KAPA"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA"]);
   // a click beside the buttons does nothing
   click({ closest: () => null });
-  assert.deepEqual(order(page), ["KDEN", "KAPA"]);
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA"]);
 });
 
 test("an airport's page shows its departures, arrivals and total, or that they are unknown", () => {
@@ -1685,4 +1853,225 @@ test("Show all shows every column again and clears the saved choice", () => {
   assert.deepEqual(menu(page).map(([, checked]) => checked), COLUMN_LABELS.map(() => true));
   assert.equal(page.querySelector("#ids-columns-count").textContent, "");
   assert.equal(page.querySelector("#ids-columns-show-all").disabled, true);
+});
+
+// KDEN is pinned to the top of the table, whatever the sort (vzdv-work#51 AC8 to AC10).
+
+// Six airports whose columns each sort differently, with KDEN's flight plans as given.
+function pinList(den, changes = {}) {
+  const row = (icao, values) => airport(icao, { is_split: false, ...values, metar_parts: [{ text: values.metar, conditions: null }] });
+  return [
+    row("KAPA", { ...counts(2, 1), dep_rwys: "35R", arr_rwys: "35L", dep_name: "NORTH", atis_info: "ATIS B 1453Z",
+      conditions: "MVFR", wind: "350@12", altimeter: "30.12", metar: "KAPA 35012KT" }),
+    row("KASE", { ...counts(0, 3), dep_rwys: "33", arr_rwys: "15", dep_name: "VMC", atis_info: "No ATIS",
+      conditions: "IFR", wind: "160@04", altimeter: "29.80", metar: "KASE 16004KT" }),
+    row("KBJC", { ...counts(1, 0), dep_rwys: "12L", arr_rwys: "12R", dep_name: "EAST VMC", atis_info: "ATIS K 1453Z",
+      conditions: "VFR", wind: "090@08", altimeter: "30.20", metar: "KBJC 09008KT" }),
+    row("KCOS", { ...counts(4, 0), dep_rwys: "17L", arr_rwys: "17R", dep_name: "SOUTH", atis_info: "ATIS X 1453Z",
+      conditions: "LIFR", wind: "180@15", altimeter: "29.95", metar: "KCOS 18015KT" }),
+    row("KDEN", { ...den, dep_rwys: "25", arr_rwys: "26", dep_name: "WEST", atis_info: "DEP D 1453Z",
+      conditions: "VFR", wind: "270@10", altimeter: "30.01", metar: "KDEN 27010KT" }),
+    { ...estimated("KGXY", { ...counts(0, 0), dep_rwys: "34", arr_rwys: "34", conditions: "VFR", wind: "340@06",
+      altimeter: "30.05", metar_parts: [{ text: "KGXY 34006KT", conditions: null }] }) },
+  ].map((data) => ({ ...data, ...changes[data.icao] }));
+}
+
+// The sorted overview with its heading row, sorted by clicks on its buttons, as setUpSort listens for them.
+function pinPage({ traffic = false } = {}) {
+  const page = sortedPage();
+  page.appendChild(new Element({ id: "ids-airports-head" }));
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic, set: "all" }) }));
+  return page;
+}
+function clickSort(page, key) {
+  const button = new Element({ "data-sort": key });
+  button.dataset.sort = key;
+  for (const callback of page.querySelector("#ids-airports-head").listeners.click) callback({ target: button });
+}
+
+// Run `callback` with ALWAYS_LISTED holding `airports`, then put it back as it was.
+function withAlwaysListed(airports, callback) {
+  const saved = [...ALWAYS_LISTED];
+  ALWAYS_LISTED.splice(0, ALWAYS_LISTED.length, ...airports);
+  try {
+    return callback();
+  } finally {
+    ALWAYS_LISTED.splice(0, ALWAYS_LISTED.length, ...saved);
+  }
+}
+// The order the table's sort gives without any pinned airport.
+const unpinnedOrder = (page) => withAlwaysListed([], () => {
+  sortAirports(page);
+  return order(page);
+});
+
+test("KDEN is the first row under every column's sort, both ways, with the switch on and off (vzdv-work#51 AC8)", () => {
+  let pinnedUp = 0;
+  for (const [name, den] of [["busy", counts(9, 9)], ["quiet", counts(0, 0)]]) {
+    for (const traffic of [true, false]) {
+      for (const key of SORT_KEYS) {
+        for (const clicks of [1, 2]) {
+          const label = `KDEN ${name}, switch ${traffic ? "on" : "off"}, ${key} clicked ${clicks}x`;
+          const page = pinPage({ traffic });
+          applySnapshot(page, snapshot(pinList(den)));
+          setUpSort(page);
+          for (let click = 0; click < clicks; click++) clickSort(page, key);
+          assert.equal(page.querySelector("#ids-airports-table").dataset.sortKey, key, label);
+          // the others keep exactly the column's order, below KDEN
+          const unpinned = unpinnedOrder(page);
+          if (unpinned[0] !== "KDEN") pinnedUp++;
+          sortAirports(page);
+          assert.deepEqual(order(page), ["KDEN", ...unpinned.filter((icao) => icao !== "KDEN")], label);
+          assert.equal(shown(page)[0], "KDEN", label);
+          assert.equal(page.querySelector("#ids-airports-rows").children[0].hidden, false, label);
+        }
+      }
+    }
+  }
+  // most of these sorts put KDEN elsewhere without the pin
+  assert.ok(pinnedUp >= 60, `the pin moved KDEN up in only ${pinnedUp} of 96 sorts`);
+
+  // KDEN with the most flight plans, Total lowest first: still first
+  const most = pinPage();
+  applySnapshot(most, snapshot(pinList(counts(9, 9))));
+  setUpSort(most);
+  clickSort(most, "total");
+  assert.equal(most.querySelector("#ids-airports-table").dataset.sortDir, "asc");
+  assert.deepEqual(order(most), ["KDEN", "KGXY", "KBJC", "KAPA", "KASE", "KCOS"]);
+  assert.deepEqual(ariaSort(most), { total: "ascending" });
+  // KDEN with none, Total highest first (the default), switch on: still first, and listed
+  const none = pinPage({ traffic: true });
+  applySnapshot(none, snapshot(pinList(counts(0, 0))));
+  setUpSort(none);
+  assert.deepEqual(order(none), ["KDEN", "KCOS", "KAPA", "KASE", "KBJC", "KGXY"]);
+  assert.deepEqual(shown(none), ["KDEN", "KCOS", "KAPA", "KASE", "KBJC"]);
+  // the airport's code, A to Z and Z to A
+  clickSort(none, "icao");
+  assert.deepEqual(order(none), ["KDEN", "KAPA", "KASE", "KBJC", "KCOS", "KGXY"]);
+  clickSort(none, "icao");
+  assert.deepEqual(order(none), ["KDEN", "KGXY", "KCOS", "KBJC", "KASE", "KAPA"]);
+
+  // a table without a sort still puts KDEN first and keeps the others' order
+  const unsorted = filterPage();
+  applySnapshot(unsorted, snapshot([airport("KAPA"), airport("KCOS"), airport("KDEN"), airport("KASE")]));
+  assert.deepEqual(order(unsorted), ["KDEN", "KAPA", "KCOS", "KASE"]);
+});
+
+test("KDEN stays first when the column it is sorted by, or another, is hidden, and after a refresh (vzdv-work#51 AC8)", () => {
+  const page = columnsPage();
+  const table = page.querySelector("#ids-airports-table");
+  table.dataset = { sortKey: "total", sortDir: "desc" };
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpColumns(page, storage());
+  applySnapshot(page, snapshot(pinList(counts(0, 0))));
+  chooseSort(page, "wind");
+  const byWind = ["KDEN", ...unpinnedOrder(page).filter((icao) => icao !== "KDEN")];
+  sortAirports(page);
+  assert.deepEqual(order(page), byWind);
+  assert.deepEqual(byWind, ["KDEN", "KBJC", "KASE", "KCOS", "KGXY", "KAPA"]);
+
+  // the sorted column hidden, then another one too
+  toggle(page, "wind", false);
+  assert.deepEqual(hiddenColumns(page), ["wind"]);
+  assert.deepEqual(order(page), byWind);
+  toggle(page, "altimeter", false);
+  assert.deepEqual(hiddenColumns(page), ["altimeter", "wind"]);
+  assert.deepEqual(order(page), byWind);
+  assert.equal(table.dataset.sortKey, "wind");
+
+  // a refresh: the hidden column's new values reorder the others, KDEN stays first
+  applySnapshot(page, snapshot(pinList(counts(0, 0), { KAPA: { wind: "010@03" }, KBJC: { wind: "300@20" } })));
+  const unpinned = unpinnedOrder(page);
+  sortAirports(page);
+  assert.deepEqual(unpinned, ["KAPA", "KASE", "KCOS", "KDEN", "KBJC", "KGXY"]);
+  assert.deepEqual(order(page), ["KDEN", "KAPA", "KASE", "KCOS", "KBJC", "KGXY"]);
+  assert.deepEqual(hiddenColumns(page), ["altimeter", "wind"]);
+
+  // and with a hidden column that isn't the sorted one
+  chooseSort(page, "total");
+  assert.deepEqual(order(page), ["KDEN", "KCOS", "KAPA", "KASE", "KBJC", "KGXY"]);
+});
+
+test("KDEN stays the same first row, never moved, through refreshes and sort changes while others reorder (vzdv-work#51 AC9)", async () => {
+  const page = pinPage();
+  applySnapshot(page, snapshot(pinList(counts(0, 0))));
+  setUpSort(page);
+  const body = page.querySelector("#ids-airports-rows");
+  const den = body.children[0];
+  assert.equal(den.dataset.key, "KDEN");
+
+  // count every move and removal of each row from now on
+  const moves = new Map();
+  const append = body.appendChild.bind(body);
+  body.appendChild = (child) => {
+    moves.set(child.dataset.key, (moves.get(child.dataset.key) ?? 0) + 1);
+    return append(child);
+  };
+  let removed = 0;
+  const remove = den.remove.bind(den);
+  den.remove = () => {
+    removed++;
+    return remove();
+  };
+
+  let next = null;
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  const poll = async (data) => {
+    next = data;
+    await env.tick(POLL_INTERVAL);
+    await settle();
+  };
+  let reorders = 0;
+  for (const [label, step] of [
+    ["poll: APA has the most", () => poll(snapshot(pinList(counts(0, 0), { KAPA: counts(5, 5) })))],
+    ["poll: GXY has some, COS none", () => poll(snapshot(pinList(counts(0, 0), { KAPA: counts(5, 5), KGXY: counts(7, 0), KCOS: counts(0, 0) })))],
+    ["sort: Airport A to Z", () => clickSort(page, "icao")],
+    ["sort: Airport Z to A", () => clickSort(page, "icao")],
+    ["poll: KDEN has the most", () => poll(snapshot(pinList(counts(9, 9))))],
+    ["sort: Arrivals", () => clickSort(page, "arrivals")],
+    ["sort: Total", () => clickSort(page, "total")],
+    ["sort: Total lowest first", () => clickSort(page, "total")],
+    ["poll: counts change again", () => poll(snapshot(pinList(counts(9, 9), { KBJC: counts(0, 6), KASE: counts(0, 0) })))],
+    ["poll: unchanged", () => poll(snapshot(pinList(counts(9, 9), { KBJC: counts(0, 6), KASE: counts(0, 0) })))],
+    ["sort: Wind", () => clickSort(page, "wind")],
+  ]) {
+    const before = order(page);
+    await step();
+    assert.equal(body.children[0], den, label);
+    assert.equal(den.hidden, false, label);
+    assert.equal(moves.get("KDEN") ?? 0, 0, label);
+    assert.equal(removed, 0, label);
+    if (order(page).join() !== before.join()) reorders++;
+  }
+  poller.stop();
+  // the other rows did reorder, by moves of theirs
+  assert.ok(reorders >= 8, `only ${reorders} steps reordered the rows`);
+  assert.ok([...moves.keys()].length >= 4);
+  assert.equal(body.children.length, 6);
+});
+
+test("airports always listed sit at the top in that list's order, under every sort (vzdv-work#51 AC10)", () => {
+  for (const pins of [["KDEN", "KCOS"], ["KCOS", "KDEN"]]) {
+    withAlwaysListed(pins, () => {
+      for (const key of SORT_KEYS) {
+        for (const clicks of [1, 2]) {
+          const label = `${pins.join(", ")}: ${key} clicked ${clicks}x`;
+          const page = pinPage();
+          applySnapshot(page, snapshot(pinList(counts(0, 0))));
+          setUpSort(page);
+          for (let click = 0; click < clicks; click++) clickSort(page, key);
+          const unpinned = unpinnedOrder(page);
+          sortAirports(page);
+          assert.deepEqual(order(page), [...pins, ...unpinned.filter((icao) => !pins.includes(icao))], label);
+        }
+      }
+      // and in a table without a sort, the others keep their order
+      const unsorted = filterPage();
+      applySnapshot(unsorted, snapshot([airport("KAPA"), airport("KCOS"), airport("KASE"), airport("KDEN")]));
+      assert.deepEqual(order(unsorted), [...pins, "KAPA", "KASE"]);
+    });
+  }
+  // the module's list is as it was
+  assert.deepEqual(ALWAYS_LISTED, ["KDEN"]);
 });
