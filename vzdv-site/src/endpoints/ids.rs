@@ -4,7 +4,9 @@ use crate::{
     endpoints::{
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
-        ids_traffic::{AirportMatcher, Feed, FeedRead, FlightPlanCounts, TrafficState},
+        ids_traffic::{
+            AirportMatcher, AirportPlan, Feed, FeedRead, FlightPlanCounts, ListedPlan, TrafficState,
+        },
     },
     flashed_messages,
     shared::{AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo},
@@ -396,6 +398,9 @@ struct AirportDetail {
     issue: Option<String>,
     #[serde(flatten)]
     flight_plans: FlightPlanCounts,
+    /// The flight plans the counts count, for the table at the bottom of the
+    /// page; `None` while the feed can't be read.
+    plans: Option<Vec<AirportPlan>>,
     dep_rows: Vec<DepRow>,
     /// The gates of the current arrival flow, a row per gate and runway. Empty
     /// when `ids.json` gives the flow no gates; the page then hides the table.
@@ -606,6 +611,8 @@ struct EstimateDetail {
     has_traffic: bool,
     #[serde(flatten)]
     flight_plans: FlightPlanCounts,
+    /// As on the page of an airport with a procedure.
+    plans: Option<Vec<AirportPlan>>,
     #[serde(flatten)]
     weather: WeatherSummary,
     runway: Option<RunwayEstimate>,
@@ -636,6 +643,7 @@ fn estimate(
         towered: airport.towered,
         has_traffic: traffic.has_traffic(&airport.code),
         flight_plans: traffic.counts(&airport.code),
+        plans: traffic.plans_at(&airport.code),
         weather: WeatherSummary::new(weather),
         runway: choice.as_ref().map(RunwayEstimate::new),
         estimate_note: estimate_note.to_string(),
@@ -680,6 +688,7 @@ struct AirportState<'a> {
     towered: bool,
     has_traffic: bool,
     flight_plans: FlightPlanCounts,
+    plans: Option<Vec<AirportPlan>>,
     procedure: &'a AirportProcedure,
     weather: Option<&'a AirportWeather>,
     flow: &'a ResolvedFlow,
@@ -775,6 +784,7 @@ impl AirportState<'_> {
             suggestion_differs: atis_disagrees(self.flow, &self.suggested),
             issue: self.issue(),
             flight_plans: self.flight_plans,
+            plans: self.plans.clone(),
             dep_rows,
             arr_rows,
             atis,
@@ -842,6 +852,9 @@ struct IdsSnapshot {
     airports: HashMap<String, AirportDetail>,
     /// Every config airport without a procedure, listed or not.
     estimates: HashMap<String, EstimateDetail>,
+    /// The flight plans the table's counts count, by callsign, for the list
+    /// under it; `None` while the feed can't be read.
+    plans: Option<Vec<ListedPlan>>,
     /// The NTML panel and log; `None` when the feed is off.
     ntml: Option<Arc<NtmlView>>,
 }
@@ -883,6 +896,7 @@ fn build_snapshot(
             towered: config_airport.is_some_and(|a| a.towered),
             has_traffic: traffic.has_traffic(code),
             flight_plans: traffic.counts(code),
+            plans: traffic.plans_at(code),
             procedure,
             weather,
             flow: &flows[icao],
@@ -930,6 +944,9 @@ fn build_snapshot(
         rows,
         airports,
         estimates,
+        plans: traffic
+            .flight_plans()
+            .map(|plans| plans.iter().map(ListedPlan::of).collect()),
         ntml: None,
     }
 }
@@ -1098,6 +1115,7 @@ async fn data_home(
         "updated_at": snapshot.updated_at,
         "warning": snapshot.warning,
         "rows": snapshot.rows,
+        "plans": snapshot.plans,
         "ntml": snapshot.ntml.as_ref().map(|view| &view.panel),
     }))
     .into_response())
@@ -1219,6 +1237,7 @@ async fn page_home(
     let rendered = template.render(context! {
         user_info, flashed_messages, presets, presets_json,
         rows => snapshot.rows,
+        plans => snapshot.plans,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
@@ -1387,6 +1406,7 @@ pub(crate) mod tests {
                 read_at: Utc::now(),
                 online_atis: callsigns.iter().map(|c| c.to_string()).collect(),
                 traffic: BTreeMap::new(),
+                flight_plans: Vec::new(),
                 pilots: 0,
                 prefiles: 0,
             },
@@ -3219,6 +3239,162 @@ pub(crate) mod tests {
         assert!(!snapshot.estimates["KLMO"].towered);
     }
 
+    /// The flight plans behind the counts (vzdv-work#50): a table at the bottom
+    /// of each airport's page and a closed list under the overview's table,
+    /// from the same feed read as the counts.
+    #[tokio::test]
+    async fn flight_plan_lists_on_the_pages_and_in_their_data() {
+        let state = state().await;
+        // when each was filed, as the feed tells it: a pilot's logon time, a prefile's last update
+        let plan = |callsign: &str,
+                    departure: &str,
+                    arrival: &str,
+                    route: &str,
+                    (field, time): (&str, &str)| {
+            let mut plan = json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
+                "departure": departure, "arrival": arrival, "route": route, "aircraft_short": "B738"
+            } });
+            plan[field] = json!(time);
+            plan
+        };
+        let feed = json!({
+            "pilots": [
+                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", ("logon_time", "2026-12-19T01:00:00Z")),
+                plan("AAL1", "KDEN", "KCOS", "DCT", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
+                plan("SKW3", "KAPA", "KDEN", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
+            ],
+            "prefiles": [plan("N123", "KGXY", "KGXY", "", ("last_updated", "2026-12-19T00:30:00Z"))],
+        });
+        set_feed(&state, &feed_read(&state, feed, Utc::now()));
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let sides = |plans: &Option<Vec<AirportPlan>>| {
+            plans
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|p| (p.key.clone(), p.departs, p.arrives))
+                .collect::<Vec<_>>()
+        };
+        let side = |key: &str, departs, arrives| (key.to_string(), departs, arrives);
+        // in the order they were filed, not by callsign, each with its side; the same flight plans as the counts
+        let den = &snapshot.airports["KDEN"];
+        assert_eq!(
+            sides(&den.plans),
+            [
+                side("UAL2", true, false),
+                side("SKW3", false, true),
+                side("AAL1", true, false)
+            ]
+        );
+        assert_eq!(
+            (den.flight_plans.departures, den.flight_plans.arrivals),
+            (Some(2), Some(1))
+        );
+        assert_eq!(
+            sides(&snapshot.airports["KCOS"].plans),
+            [side("AAL1", false, true)]
+        );
+        assert!(sides(&snapshot.airports["KASE"].plans).is_empty());
+        // an airport without a procedure; there and back is both sides
+        assert_eq!(
+            sides(&snapshot.estimates["KGXY"].plans),
+            [side("N123", true, true)]
+        );
+        for (icao, detail) in &snapshot.airports {
+            let plans = detail.plans.as_ref().unwrap();
+            let departing = plans.iter().filter(|p| p.departs).count() as u32;
+            let arriving = plans.iter().filter(|p| p.arrives).count() as u32;
+            assert_eq!(Some(departing), detail.flight_plans.departures, "{icao}");
+            assert_eq!(Some(arriving), detail.flight_plans.arrivals, "{icao}");
+        }
+
+        // the data the pages refresh from
+        let session = roster_session(&state).await;
+        let data = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(
+            data["plans"],
+            json!([
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "airports": ["KGXY"] },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "airports": ["KDEN"] },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "airports": ["KAPA", "KDEN"] },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "airports": ["KDEN", "KCOS"] },
+            ])
+        );
+        let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
+        assert_eq!(
+            data["detail"]["plans"][1],
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "departs": false, "arrives": true })
+        );
+        let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
+        assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
+
+        // the overview: closed, under the table and before the lookups, its text escaped
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        let at = |html: &str, needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        assert!(html.contains(
+            "<details id=\"ids-plans\" class=\"border rounded mb-2\" data-known=\"true\">"
+        ));
+        assert!(html.contains("Show all flight plans <span id=\"ids-plans-count\""));
+        assert!(html.contains("<tr data-key=\"AAL1\" data-airports=\"KDEN KCOS\">"));
+        assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
+        assert!(!html.contains("<b>OBH"));
+        assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
+        assert!(at(&html, "id=\"ids-plans\"") < at(&html, "id=\"ids-tools\""));
+
+        // KDEN's page: the table at the bottom of the main column, which side, a dash for no route
+        let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
+        let section = &html[at(&html, "<section id=\"ids-plans\"")..];
+        assert!(at(&html, "id=\"ids-atis-template\"") < at(&html, "<section id=\"ids-plans\""));
+        assert!(at(&html, "<section id=\"ids-plans\"") < at(&html, "id=\"ids-tools\""));
+        assert!(section.contains(
+            "<table id=\"ids-plans-table\" class=\"table table-sm small mb-0 ids-plans-table\">"
+        ));
+        let positions: Vec<usize> = ["UAL2", "SKW3", "AAL1"]
+            .iter()
+            .map(|key| at(section, &format!("<tr data-key=\"{key}\">")))
+            .collect();
+        assert!(positions.is_sorted());
+        let skw = &section[positions[1]..positions[2]];
+        assert!(skw.contains("<span data-field=\"side_dep\" class=\"ids-fp-dep\" title=\"Departing KDEN\" hidden>Dep</span>"));
+        assert!(skw.contains("<span data-field=\"side_arr\" class=\"ids-fp-arr\" title=\"Arriving at KDEN\">Arr</span>"));
+        assert!(
+            skw.contains("<td data-field=\"route\" class=\"font-monospace text-muted\">—</td>")
+        );
+        assert!(section.contains("<p id=\"ids-plans-empty\" class=\"text-muted mb-0\" hidden>"));
+        assert!(section.contains("id=\"ids-plans-template\""));
+        // none at KASE: said plainly, without a table
+        let html = body_text(request(&state, &session, "/ids/KASE").await).await;
+        assert!(html.contains("class=\"table table-sm small mb-0 ids-plans-table\" hidden>"));
+        assert!(html.contains(
+            "<p id=\"ids-plans-empty\" class=\"text-muted mb-0\">No flight plans or prefiles to or from KASE.</p>"
+        ));
+        // KGXY, without a procedure, has the same table
+        let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
+        assert!(html.contains("<tr data-key=\"N123\">"));
+
+        // the feed can't be read: the lists are unknown, like the counts
+        state.cache.insert(
+            FEED_CACHE_KEY.into(),
+            CacheEntry::new("invalid JSON".into()),
+        );
+        expire(&state).await;
+        let snapshot = get_snapshot(&state).await.unwrap();
+        assert!(snapshot.plans.is_none());
+        assert!(snapshot.airports["KDEN"].plans.is_none());
+        assert!(snapshot.estimates["KGXY"].plans.is_none());
+        let data = response_json(request(&state, &session, "/ids/data").await).await;
+        assert!(data["plans"].is_null());
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        assert!(html.contains("data-known=\"false\""));
+        assert!(html.contains(
+            "<span id=\"ids-plans-count\" class=\"badge rounded-pill text-bg-secondary\">?</span>"
+        ));
+        let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
+        assert!(
+            html.contains("<p id=\"ids-plans-unknown\" class=\"text-muted small mb-0\">Unknown")
+        );
+    }
+
     #[tokio::test]
     async fn airport_page_shows_weather_the_estimated_runway_and_a_charts_button() {
         let state = state().await;
@@ -3252,13 +3428,18 @@ pub(crate) mod tests {
         assert!(html.contains("Runway heading <span id=\"ids-est-heading\">285° true</span>, <span id=\"ids-est-source\">from OurAirports</span>"));
         assert!(html.contains("280@15G22 · 30.01"));
         assert!(html.contains("KGXY 121853Z 28015G22KT"));
-        // one button runs the chart lookup for it, which isn't run on load
-        assert!(html.contains("<div data-key=\"KGXY\">\n        <button type=\"button\" class=\"btn btn-outline-secondary\" data-action=\"charts\">"));
+        // one "Load Charts" button runs the chart lookup for it, which isn't run on load,
+        // without a heading or a description beside it
+        assert!(html.contains("<div data-key=\"KGXY\">\n        <button type=\"button\" class=\"btn btn-primary\" data-action=\"charts\"><i class=\"bi bi-file-earmark-text me-1\" aria-hidden=\"true\"></i>Load Charts</button>\n      </div>"));
+        assert_eq!(html.matches("data-action=\"charts\"").count(), 1);
+        assert!(!html.contains("<h4>Charts</h4>"));
+        assert!(!html.contains("in the chart lookup"));
         assert!(html.contains("name=\"icao\" value=\"KGXY\""));
         assert!(!html.contains("hx-trigger=\"submit, load\""));
-        // the procedure pages still load their charts
+        // the procedure pages still load their charts, and have no such button
         let html = body_text(request(&state, &session, "/ids/KAPA").await).await;
         assert!(html.contains("hx-trigger=\"submit, load\""));
+        assert!(!html.contains("Load Charts"));
 
         let data: serde_json::Value = serde_json::from_str(
             &body_text(request(&state, &session, "/ids/KGXY/data").await).await,
