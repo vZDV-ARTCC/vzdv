@@ -73,7 +73,7 @@
 {% endmacro %}
 
 {# There are flight plans, but none on a side the switches choose. #}
-{% macro none(classes) %}
+{% macro sides_none(classes) %}
 <p id="ids-plans-none" class="{{ classes }}" hidden>No departing flight plans. Turn on Arrival to see arriving ones.</p>
 {% endmacro %}
 
@@ -89,7 +89,7 @@
   {{ sides() }}
   {{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
-  {{ none("text-muted mb-0") }}
+  {{ sides_none("text-muted mb-0") }}
   {{ unknown(known) }}
   <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
 </section>
@@ -105,7 +105,7 @@
   <div class="ids-plans-scroll px-2 pb-2">
     {{ table(plans if known else []) }}
     <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
-    {{ none("text-muted small mb-0") }}
+    {{ sides_none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
 </details>
