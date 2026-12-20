@@ -103,16 +103,18 @@ async fn main() {
     // every 2 hours, full roster update
     {
         let db = Arc::clone(&db);
+        let config = Arc::clone(&config);
         let roster_semaphore = Arc::clone(&roster_semaphore);
         let job = move || {
             let db = Arc::clone(&db);
+            let config = Arc::clone(&config);
             let roster_semaphore = Arc::clone(&roster_semaphore);
             async move {
                 debug!("Full roster update tick");
                 // lock the semaphore while updating the whole roster
                 let _permit = roster_semaphore.acquire().await.unwrap();
                 info!("Querying roster");
-                match roster::update_roster(&db).await {
+                match roster::update_roster(&config, &db).await {
                     Ok(_) => info!("Roster update successful"),
                     Err(e) => error!("Error updating roster: {e}"),
                 }

@@ -2494,6 +2494,7 @@ pub(crate) mod tests {
             );
         }
         for ntml in [None, Some(panel)] {
+            let feed = ntml.is_some();
             let with_gates = render(
                 "ids/base.jinja",
                 context! {
@@ -2508,6 +2509,18 @@ pub(crate) mod tests {
             has(&with_gates, "id", &arr_ids[1..]);
             has(&with_gates, "data-field", &gate_fields);
             assert!(!with_gates.contains("id=\"ids-arr-section\""));
+            // in the head, where the NTML panel was until vzdv-work#69: after the clock, before
+            // the NTML panel, the filters and the airport table; one copy of /ids/KDEN's tables
+            let at = |id: &str| with_gates.find(&format!("id=\"{id}\"")).unwrap();
+            assert!(at("ids-clock") < at("ids-kden"));
+            assert!(at("ids-kden") < at("ids-filters"));
+            assert!(at("ids-filters") < at("ids-airports-table"));
+            if feed {
+                assert!(at("ids-kden") < at("ids-ntml"));
+                assert!(at("ids-ntml") < at("ids-filters"));
+            }
+            assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
+            assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
         }
         // KDEN (a split airport) and KAPA
         for detail in [
@@ -3653,20 +3666,22 @@ pub(crate) mod tests {
                     departure: &str,
                     arrival: &str,
                     route: &str,
+                    altitude: &str,
                     (field, time): (&str, &str)| {
             let mut plan = json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
-                "departure": departure, "arrival": arrival, "route": route, "aircraft_short": "B738"
+                "departure": departure, "arrival": arrival, "route": route, "altitude": altitude,
+                "aircraft_short": "B738"
             } });
             plan[field] = json!(time);
             plan
         };
         let feed = json!({
             "pilots": [
-                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", ("logon_time", "2026-12-19T01:00:00Z")),
-                plan("AAL1", "KDEN", "KCOS", "DCT", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
-                plan("SKW3", "KAPA", "KDEN", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
+                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", "35000", ("logon_time", "2026-12-19T01:00:00Z")),
+                plan("AAL1", "KDEN", "KCOS", "DCT", "F100", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
+                plan("SKW3", "KAPA", "KDEN", "", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
             ],
-            "prefiles": [plan("N123", "KGXY", "KGXY", "", ("last_updated", "2026-12-19T00:30:00Z"))],
+            "prefiles": [plan("N123", "KGXY", "KGXY", "", "", ("last_updated", "2026-12-19T00:30:00Z"))],
         });
         set_feed(&state, &feed_read(&state, feed, Utc::now()));
         let snapshot = get_snapshot(&state).await.unwrap();
@@ -3717,16 +3732,16 @@ pub(crate) mod tests {
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "dep_airport": "KGXY", "arr_airport": "KGXY" },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "dep_airport": "KDEN", "arr_airport": null },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "dep_airport": "KAPA", "arr_airport": "KDEN" },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "dep_airport": "KDEN", "arr_airport": "KCOS" },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY" },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN" },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS" },
             ])
         );
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(
             data["detail"]["plans"][1],
-            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "departs": false, "arrives": true })
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true })
         );
         let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
         assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
@@ -3761,6 +3776,59 @@ pub(crate) mod tests {
         // the box's drag handle under the list, for this controller (vzdv-work#72)
         assert!(at(rows, "id=\"ids-plans-scroll\"") < at(rows, "id=\"ids-plans-resize\""));
         assert!(rows.contains("data-plans-box=\"overview\" data-user=\"123\""));
+        // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
+        // template the page's script adds rows from
+        let headers = |table: &str| -> Vec<String> {
+            table[..at(table, "</thead>")]
+                .split("<th scope=\"col\"")
+                .skip(1)
+                .map(|th| {
+                    let th = &th[at(th, ">") + 1..at(th, "</th>")];
+                    th.replace("<span class=\"visually-hidden\">", "")
+                        .replace("</span>", "")
+                })
+                .collect()
+        };
+        let cells = |row: &str| -> Vec<String> {
+            row[..at(row, "</tr>")]
+                .split("<td ")
+                .skip(1)
+                .map(|td| {
+                    let td = &td[at(td, "data-field=\"") + 12..];
+                    td[..at(td, "\"")].to_string()
+                })
+                .collect()
+        };
+        let columns = [
+            "Callsign",
+            "Departure",
+            "Arrival",
+            "Altitude",
+            "Route",
+            "Hide",
+        ];
+        let fields = [
+            "callsign_cell",
+            "departure",
+            "arrival",
+            "altitude",
+            "route",
+            "hide",
+        ];
+        assert_eq!(headers(plans), columns);
+        assert_eq!(cells(&rows[at(rows, "<tr data-key=\"UAL2\"")..]), fields);
+        assert_eq!(
+            cells(&plans[at(plans, "<template id=\"ids-plans-template\">")..]),
+            fields
+        );
+        assert!(!rows.contains("Destination"));
+        // no airport of the page here: the callsign is not coloured and has no side
+        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\">UAL2</span></td>"));
+        assert!(!rows.contains("ids-fp-") && !rows.contains("side_text"));
+        // the filed altitude in hundreds of feet, and a dash for none
+        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
+        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
+        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3792,8 +3860,31 @@ pub(crate) mod tests {
         assert!(skw.contains(
             "aria-label=\"Hide flight plan\"><i data-field=\"hide_icon\" class=\"bi bi-eye-slash\""
         ));
-        assert!(skw.contains("<span data-field=\"side_dep\" class=\"ids-fp-dep\" title=\"Departing KDEN\" hidden>Dep</span>"));
-        assert!(skw.contains("<span data-field=\"side_arr\" class=\"ids-fp-arr\" title=\"Arriving at KDEN\">Arr</span>"));
+        // the same columns (vzdv-work#70); which side KDEN is on is no column of its own: the
+        // callsign takes the colour of the page's departing or arriving count, and says the side
+        // in its title and, hidden, to a screen reader
+        assert_eq!(headers(section), columns);
+        assert_eq!(cells(skw), fields);
+        assert_eq!(
+            cells(&section[at(section, "<template id=\"ids-plans-template\">")..]),
+            fields
+        );
+        assert!(!section.contains("Dep / Arr") && !section.contains("side_dep"));
+        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><span data-field=\"callsign\">SKW3</span><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
+        assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><span data-field=\"callsign\">UAL2</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
+        assert!(skw.contains("<td data-field=\"arrival\" class=\"text-nowrap\">KDEN</td>"));
+        assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
+        assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
+        assert!(html.contains(
+            ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }"
+        ));
+        assert!(!html.contains("> [data-field=\"departure\"] {"));
+        // a hidden plan listed again: its coloured callsign is dimmed less than the rest, so it stays readable
+        assert!(html.contains("> td.ids-fp-arr { opacity: .75; }"));
+        // the row the script adds: no side until it fills one in
+        let template = &section[at(section, "<template id=\"ids-plans-template\">")..];
+        assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\"></span><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
+        assert!(skw.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
         assert!(
             skw.contains("<td data-field=\"route\" class=\"font-monospace text-muted\">—</td>")
         );
@@ -3812,8 +3903,9 @@ pub(crate) mod tests {
         ));
         // KGXY, without a procedure, has the same table
         let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
-        // there and back: both sides
+        // there and back: both sides, coloured as departing, and its title says both
         assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
+        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing and arriving (there and back)\"><span data-field=\"callsign\">N123</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing and arriving (there and back)</span></td>"));
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(
@@ -4527,7 +4619,9 @@ pub(crate) mod tests {
         for id in ["ids-kden", "ids-dep-", "ids-arr-"] {
             assert!(!table.contains(id), "{id}");
         }
-        assert!(html.find("id=\"ids-airports-table\"") < html.find("id=\"ids-kden\""));
+        // in the page's head, above the list (vzdv-work#69)
+        let at = |id: &str| html.find(&format!("id=\"{id}\"")).unwrap();
+        assert!(at("ids-kden") < at("ids-airports-table"));
     }
 
     /// Without a flow, or without gates for it, the overview says so in a line.
