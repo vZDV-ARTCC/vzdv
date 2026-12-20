@@ -3720,9 +3720,9 @@ pub(crate) mod tests {
             data["plans"],
             json!([
                 { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY" },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "FL350", "dep_airport": "KDEN", "arr_airport": null },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null },
                 { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN" },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "10000", "dep_airport": "KDEN", "arr_airport": "KCOS" },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS" },
             ])
         );
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
@@ -3806,9 +3806,9 @@ pub(crate) mod tests {
             fields
         );
         assert!(!rows.contains("Destination"));
-        // the filed altitude, one way, and a dash for none
-        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">FL350</td>"));
-        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">10000</td>"));
+        // the filed altitude in hundreds of feet, and a dash for none
+        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
+        assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));

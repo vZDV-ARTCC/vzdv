@@ -282,11 +282,14 @@ impl AirportMatcher {
     }
 }
 
-/// A filed cruise altitude written one way, however it was filed
-/// (vzdv-work#70): a flight level from 18,000 feet up ("FL350" for "35000",
-/// "FL350", "F350" or "350"), feet below that ("9000" for "9000", "FL090",
-/// "A090" or "090"). Anything else (a metric level, "VFR") as filed, in
-/// capitals; empty for none or zero.
+/// A filed cruise altitude in hundreds of feet, three digits, however it was
+/// filed (vzdv-work#70, the owner's rule): "350" for "35000", "FL350", "F350"
+/// or "350", "095" for "9500" or "A095". It reads only the clear forms, in any
+/// case and with spaces ignored: feet as four or five digits in whole hundreds,
+/// and hundreds of feet as three digits, alone or after "FL", "F" or "A".
+/// Anything else is shown as filed, in capitals, as it isn't one clear value:
+/// "VFR/085", the block "350B370", "320000", "35050", "95", a metric level.
+/// Empty for none or zero.
 pub(crate) fn cruise_altitude(filed: &str) -> String {
     let filed = filed.split_whitespace().collect::<String>().to_uppercase();
     let number = |digits: &str| -> Option<u32> {
@@ -296,25 +299,27 @@ pub(crate) fn cruise_altitude(filed: &str) -> String {
             .then_some(digits)
             .and_then(|digits| digits.parse().ok())
     };
-    // up to three digits are hundreds of feet, as in a flight level
-    let hundreds = |digits: &str| {
-        number(digits)
-            .filter(|_| digits.len() <= 3)
-            .map(|n| n * 100)
-    };
-    let feet = match filed
+    let hundreds = match filed
         .strip_prefix("FL")
         .or_else(|| filed.strip_prefix(['F', 'A']))
     {
-        Some(level) => hundreds(level),
-        None if filed.len() <= 3 => hundreds(&filed),
-        None => number(&filed),
+        // a flight level, or an altitude in hundreds of feet
+        Some(level) if level.len() == 3 => number(level),
+        Some(_) => None,
+        // hundreds of feet
+        None if filed.len() == 3 => number(&filed),
+        // feet, in whole hundreds
+        None if (4..=5).contains(&filed.len()) => number(&filed)
+            .filter(|feet| feet % 100 == 0)
+            .map(|feet| feet / 100),
+        None => None,
     };
-    match feet {
+    match hundreds {
         Some(0) => String::new(),
-        Some(feet @ 1..18_000) => feet.to_string(),
-        Some(feet @ 18_000..100_000) => format!("FL{:03}", feet / 100),
-        _ => filed,
+        Some(hundreds) => format!("{hundreds:03}"),
+        // none, or a zero of any length
+        None if filed.bytes().all(|b| b == b'0') => String::new(),
+        None => filed,
     }
 }
 
@@ -868,7 +873,7 @@ pub(crate) mod tests {
                     "AAL1",
                     "AAL1",
                     "",
-                    "9000",
+                    "090",
                     false,
                     ("KCOS", Some("COS")),
                     ("K1V6", Some("1V6"))
@@ -888,7 +893,7 @@ pub(crate) mod tests {
                     "UAL123",
                     "UAL123",
                     "TOMSN6 TOMSN J10 OBH",
-                    "FL350",
+                    "350",
                     false,
                     ("KDEN", Some("DEN")),
                     ("KORD", None)
@@ -897,7 +902,7 @@ pub(crate) mod tests {
                     "UAL123 (2)",
                     "UAL123",
                     "DCT",
-                    "FL370",
+                    "370",
                     true,
                     ("KDEN", Some("DEN")),
                     ("KLAX", None)
@@ -915,7 +920,7 @@ pub(crate) mod tests {
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
-                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "FL350",
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "350",
                 "dep_airport": "KDEN", "arr_airport": null
             })
         );
@@ -931,35 +936,54 @@ pub(crate) mod tests {
         );
     }
 
-    /// The filed altitude, one way whichever way it was filed (vzdv-work#70).
+    /// The filed altitude in hundreds of feet whichever way it was filed, or
+    /// as filed when it isn't one clear value (vzdv-work#70, the owner's rule).
     #[test]
     fn a_filed_altitude_is_written_one_way() {
         for (filed, shown) in [
-            // a flight level from 18,000 feet up
-            ("35000", "FL350"),
-            ("FL350", "FL350"),
-            ("fl 350", "FL350"),
-            ("F350", "FL350"),
-            ("350", "FL350"),
-            ("18000", "FL180"),
-            // feet below that
-            ("17999", "17999"),
-            ("9000", "9000"),
-            ("FL090", "9000"),
-            ("A090", "9000"),
-            ("090", "9000"),
-            (" 10500 ", "10500"),
-            // none
+            // feet, in whole hundreds
+            ("35000", "350"),
+            ("37000", "370"),
+            ("18000", "180"),
+            ("17500", "175"),
+            ("10500", "105"),
+            (" 10500 ", "105"),
+            ("9500", "095"),
+            ("7000", "070"),
+            ("09500", "095"),
+            // a flight level or an altitude in hundreds of feet, any case, spaces ignored
+            ("FL350", "350"),
+            ("FL370", "370"),
+            ("fl 350", "350"),
+            ("F370", "370"),
+            ("FL070", "070"),
+            ("A090", "090"),
+            ("a095", "095"),
+            // hundreds of feet
+            ("370", "370"),
+            ("120", "120"),
+            ("090", "090"),
+            // none, or zero
             ("", ""),
             ("  ", ""),
             ("0", ""),
-            // anything else as filed
-            ("vfr", "VFR"),
-            ("S1130", "S1130"),
-            ("FL", "FL"),
+            ("000", ""),
+            ("FL000", ""),
+            // not one clear value: as filed, in capitals
+            ("VFR/085", "VFR/085"),
+            ("vfr/135", "VFR/135"),
+            ("VFR", "VFR"),
+            ("350B370", "350B370"),
+            ("320000", "320000"),
+            ("35050", "35050"),
+            ("95", "95"),
+            ("FL35", "FL35"),
+            ("FL3500", "FL3500"),
             ("A9000", "A9000"),
+            ("S1130", "S1130"),
+            ("M0840", "M0840"),
+            ("FL", "FL"),
             ("+350", "+350"),
-            ("100000", "100000"),
         ] {
             assert_eq!(cruise_altitude(filed), shown, "{filed:?}");
         }
@@ -978,7 +1002,7 @@ pub(crate) mod tests {
             .iter()
             .map(|p| p.altitude.as_str())
             .collect();
-        assert_eq!(altitudes, ["FL370", "", "", ""]);
+        assert_eq!(altitudes, ["370", "", "", ""]);
     }
 
     /// Every airport's list holds the flight plans its counts count: its

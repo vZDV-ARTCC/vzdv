@@ -1886,13 +1886,13 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 const PLAN_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
-function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "FL350") {
+function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
   return { key: callsign, callsign, departure, route, arrival, altitude, dep_airport: at(departure), arr_airport: at(arrival) };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
-function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "FL350") {
+function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350") {
   return { key: callsign, callsign, departure, route, arrival, altitude, departs, arrives };
 }
 
@@ -1931,7 +1931,7 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
   assert.equal(count(), "3");
   const [aal] = page.querySelector("#ids-plans-rows").children;
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "KCOS", "FL350", "DCT"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "KCOS", "350", "DCT"]);
   assert.deepEqual([aal.dataset.dep, aal.dataset.arr], ["KDEN", "KCOS"]);
   // an empty route is a dash
   const swa = page.querySelector("#ids-plans-rows").children[1];
@@ -2035,14 +2035,14 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   applySnapshot(page, detailSnapshot({
     ...counts(1, 3), plans: [
       planAt("BAW8", "EGLL", "KDEN", false, true), plans[0],
-      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN", "FL370"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
+      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN", "370"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
     ],
   }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["BAW8", "UAL3", "AAL1", "ZZZ7"]);
   assert.equal(body.children[1], ual);
   assert.equal(body.children[2], aal);
   assert.equal(field(aal, "route").textContent, "TOMSN");
-  assert.equal(field(aal, "altitude").textContent, "FL370");
+  assert.equal(field(aal, "altitude").textContent, "370");
 
   // none: said plainly, no empty table
   applySnapshot(page, detailSnapshot({ ...counts(0, 0), plans: [] }));
@@ -2058,7 +2058,7 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
   applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KGXY", "KCYS", true, false)] }));
   const row = estimate.querySelector("#ids-plans-rows").children[0];
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "KCYS", "FL350", "DCT"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "KCYS", "350", "DCT"]);
   assert.deepEqual(sides(row), ["true", ""]);
 });
 
