@@ -1890,7 +1890,8 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 // airport's page.
 // The columns in their order (vzdv-work#70).
 const PLAN_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
-// On an airport's page, the callsign's cell and its hidden side, which take the plan's side there.
+// The callsign's cell and its hidden side, which take the plan's side: on an airport's page there, and on the
+// overview at the airports the table shows (vzdv-work#85).
 const AIRPORT_PLAN_FIELDS = [...PLAN_FIELDS, "callsign_cell", "side_text"];
 
 // The rest of a flight plan, for its card (vzdv-work#71): none of it filed.
@@ -1924,7 +1925,7 @@ function addPlans(page) {
   details.open = false;
   page.appendChild(details);
   for (const id of ["ids-plans-count", "ids-plans-unknown"]) page.appendChild(new Element({ id }));
-  addSection(page, "plans", PLAN_FIELDS);
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
   return page;
 }
 
@@ -2288,7 +2289,7 @@ function hidingOverview(browser, clock = { now: T0 }) {
   details.dataset = { known: "true" };
   page.appendChild(details);
   for (const id of ["ids-plans-count", "ids-plans-unknown"]) page.appendChild(new Element({ id }));
-  addSection(page, "plans", [...PLAN_FIELDS, ...HIDE_FIELDS]);
+  addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
   addHiding(page);
   setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));

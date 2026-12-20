@@ -7,8 +7,9 @@
 {% macro styles() %}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
-  /* on an airport's page, the callsign takes the colour of the plan's side there, the colours of the page's
-     "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70); what the cell holds takes it too.
+  /* the callsign takes the colour of the plan's side, on an airport's page there and on the overview at the airports
+     the table shows: the colours of the "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70, #85);
+     what the cell holds takes it too.
      The cell needs its own rule: Bootstrap's `.table > :not(caption) > * > *` colour outranks the class alone. */
   .ids-plans-table td.ids-fp-dep { color: var(--bs-success-text-emphasis); }
   .ids-plans-table td.ids-fp-arr { color: var(--bs-danger-text-emphasis); }
@@ -68,15 +69,16 @@
 
 {# One flight plan. For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport
    on each side, or with `sides` (an airport's page) say whether it departs or arrives there (both for one there and
-   back). There the callsign takes the side's colour, says it in its title and, hidden, to a screen reader; one
-   there and back is coloured as departing. static/ids_page.js keeps the same in updateAirportPlanRow. #}
+   back). The callsign takes the side's colour, says it in its title and, hidden, to a screen reader; one there and
+   back is coloured as departing. Here only with `sides`: on the overview the side depends on the airports the table
+   shows, so it starts uncoloured and static/ids_page.js colours it (vzdv-work#85), in markPlanSide for both. #}
 {% macro row(plan, sides=false, icao="") %}
 {%- set side = ("Departing and arriving (there and back)" if plan.arrives else "Departing") if plan.departs else ("Arriving" if plan.arrives else "") %}
 <tr data-key="{{ plan.key or '' }}"
   {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
-  {%- if sides %}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span>{% endif %}</td>
+  {#- on both pages; empty while the plan has no side #}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span></td>
   <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>

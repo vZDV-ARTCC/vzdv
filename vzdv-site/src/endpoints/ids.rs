@@ -3847,9 +3847,20 @@ pub(crate) mod tests {
             fields
         );
         assert!(!rows.contains("Destination"));
-        // no airport of the page here: the callsign is not coloured and has no side
-        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button></td>"));
-        assert!(!rows.contains("ids-fp-") && !rows.contains("side_text"));
+        // the side depends on the airports the table shows: each callsign, and the template's, comes uncoloured,
+        // with no title and an empty hidden side, for the page's script to fill in (vzdv-work#85)
+        let uncoloured = |callsign: &str| {
+            format!(
+                "<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">{callsign}</button><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"
+            )
+        };
+        for callsign in ["N123", "UAL2", "SKW3", "AAL1"] {
+            assert!(rows.contains(&uncoloured(callsign)), "{callsign}");
+        }
+        assert!(!rows.contains("ids-fp-"));
+        assert!(
+            plans[at(plans, "<template id=\"ids-plans-template\">")..].contains(&uncoloured(""))
+        );
         // the filed altitude in hundreds of feet, and a dash for none
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
