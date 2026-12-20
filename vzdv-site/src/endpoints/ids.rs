@@ -3715,7 +3715,7 @@ pub(crate) mod tests {
         let session = roster_session(&state).await;
         let details = json!({
             "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
-            "alternate": "", "altitude": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
+            "alternate": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
             "fuel_time": "", "remarks": ""
         });
         let data = response_json(request(&state, &session, "/ids/data").await).await;
