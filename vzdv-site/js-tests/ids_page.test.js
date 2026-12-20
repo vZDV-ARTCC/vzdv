@@ -2,8 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
-  setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
-  setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
+  setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpSidebar, SIDEBAR_STORAGE_KEY, setUpPlanSides,
+  SIDES_STORAGE_KEY, setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
   setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
 } = require("../../static/ids_page.js");
 
@@ -3090,6 +3090,84 @@ function withAlwaysListed(airports, callback) {
 const unpinnedOrder = (page) => withAlwaysListed([], () => {
   sortAirports(page);
   return order(page);
+});
+
+// The NTML sidebar (vzdv-work#83): its button folds it and opens it again, kept for each controller.
+function sidebarPage(user = "990001") {
+  const page = new Element();
+  const sidebar = page.appendChild(new Element({ id: "ids-ntml", "data-user": user }));
+  sidebar.appendChild(new Element({ id: "ids-ntml-toggle", "aria-expanded": "true", title: "Fold the NTML sidebar" }));
+  sidebar.appendChild(new Element({ id: "ids-ntml-content" }));
+  return page;
+}
+
+const sidebarKey = (user = "990001") => (user ? `${SIDEBAR_STORAGE_KEY}.${user}` : SIDEBAR_STORAGE_KEY);
+
+// open or folded, as every part of the sidebar shows it
+function sidebarState(page) {
+  const folded = page.querySelector("#ids-ntml").dataset.folded === "true";
+  const toggle = page.querySelector("#ids-ntml-toggle");
+  assert.equal(toggle.getAttribute("aria-expanded"), String(!folded));
+  assert.equal(toggle.getAttribute("title"), folded ? "Open the NTML sidebar" : "Fold the NTML sidebar");
+  assert.equal(page.querySelector("#ids-ntml-content").hidden, folded);
+  return folded ? "folded" : "open";
+}
+
+test("the NTML sidebar is open at first, and its button folds it and opens it again, keeping the choice", () => {
+  const browser = storage();
+  const page = sidebarPage();
+  setUpSidebar(page, browser);
+  assert.equal(sidebarState(page), "open");
+  assert.equal(browser.map.size, 0);
+  bubble(page.querySelector("#ids-ntml-toggle"), "click");
+  assert.equal(sidebarState(page), "folded");
+  assert.deepEqual([...browser.map], [[sidebarKey(), "folded"]]);
+  // the next visit starts folded
+  const again = sidebarPage();
+  setUpSidebar(again, browser);
+  assert.equal(sidebarState(again), "folded");
+  bubble(again.querySelector("#ids-ntml-toggle"), "click");
+  assert.equal(sidebarState(again), "open");
+  assert.equal(browser.map.size, 0);
+});
+
+test("the sidebar's choice is apart for each controller, and kept without one when nobody is signed in", () => {
+  const browser = storage({ [sidebarKey("990002")]: "folded" });
+  const mine = sidebarPage("990001");
+  setUpSidebar(mine, browser);
+  assert.equal(sidebarState(mine), "open");
+  const theirs = sidebarPage("990002");
+  setUpSidebar(theirs, browser);
+  assert.equal(sidebarState(theirs), "folded");
+  const anonymous = sidebarPage("");
+  setUpSidebar(anonymous, browser);
+  assert.equal(sidebarState(anonymous), "open");
+  bubble(anonymous.querySelector("#ids-ntml-toggle"), "click");
+  assert.equal(browser.map.get(sidebarKey("")), "folded");
+  assert.equal(browser.map.get(sidebarKey("990002")), "folded");
+  assert.equal(browser.map.has(sidebarKey("990001")), false);
+});
+
+test("an unknown saved value, or no storage, leaves the sidebar open, and its button still works", () => {
+  const page = sidebarPage();
+  setUpSidebar(page, storage({ [sidebarKey()]: "sideways" }));
+  assert.equal(sidebarState(page), "open");
+  const blocked = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+    removeItem() { throw new Error("blocked"); },
+  };
+  for (const browser of [null, blocked]) {
+    const page = sidebarPage();
+    setUpSidebar(page, browser);
+    assert.equal(sidebarState(page), "open");
+    bubble(page.querySelector("#ids-ntml-toggle"), "click");
+    assert.equal(sidebarState(page), "folded");
+    bubble(page.querySelector("#ids-ntml-toggle"), "click");
+    assert.equal(sidebarState(page), "open");
+  }
+  // with the feed off there is no sidebar, and nothing to set up
+  setUpSidebar(new Element(), storage());
 });
 
 test("KDEN is the first row under every column's sort, both ways, with the switch on and off (vzdv-work#51 AC8)", () => {

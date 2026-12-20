@@ -2135,6 +2135,8 @@ pub(crate) mod tests {
         // nothing stored yet
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(html.contains("id=\"ids-ntml\""));
+        // the sidebar's folding is kept for each controller (vzdv-work#83)
+        assert!(html.contains("aria-labelledby=\"ids-ntml-title\" data-user=\"123\""));
         assert!(html.contains("No active or upcoming entries for ZDV."));
         assert!(html.contains("No message received yet"));
         let html = body_text(request(&state, &session, "/ids/ntml").await).await;
@@ -2424,9 +2426,12 @@ pub(crate) mod tests {
         assert!(overview.contains(
             "id=\"ids-sort-icao\" data-column=\"icao\" data-column-label=\"Airport\" data-column-fixed=\"true\""
         ));
-        // the NTML panel, when the feed is on
+        // the NTML sidebar, when the feed is on
         let ntml_ids = [
             "ids-ntml",
+            "ids-ntml-title",
+            "ids-ntml-toggle",
+            "ids-ntml-content",
             "ids-ntml-last",
             "ids-ntml-read-as-notes",
             "ids-ntml-legs-table",
@@ -2469,6 +2474,18 @@ pub(crate) mod tests {
         has(&with_panel, "id", &overview_ids);
         has(&with_panel, "id", &ntml_ids);
         has(&with_panel, "data-field", &ntml_fields);
+        // vzdv-work#83: a labelled landmark of its own beside the main content, after it and outside
+        // it (every `div` opened in the main content is closed before the sidebar), inside the page
+        // the script updates; its button folds it, open at first
+        let at = |id: &str| with_panel.find(&format!("id=\"{id}\"")).unwrap();
+        assert!(with_panel.contains(
+            "<aside id=\"ids-ntml\" class=\"ids-sidebar\" aria-labelledby=\"ids-ntml-title\""
+        ));
+        assert!(at("ids-page") < at("ids-main"));
+        assert!(at("ids-tools") < at("ids-ntml"));
+        let main = &with_panel[with_panel.find("<div id=\"ids-main\"").unwrap()..at("ids-ntml")];
+        assert_eq!(main.matches("<div").count(), main.matches("</div>").count());
+        assert!(with_panel.contains("aria-controls=\"ids-ntml-content\" aria-expanded=\"true\""));
         // KDEN's gates, when it has a procedure: its page's corridor and gate tables, with the same
         // ids, and the line over them; the arrival section stays (no `ids-arr-section`) and says
         // when the flow has no gates
@@ -2510,14 +2527,14 @@ pub(crate) mod tests {
             has(&with_gates, "data-field", &gate_fields);
             assert!(!with_gates.contains("id=\"ids-arr-section\""));
             // in the head, where the NTML panel was until vzdv-work#69: after the clock, before
-            // the NTML panel, the filters and the airport table; one copy of /ids/KDEN's tables
+            // the filters and the airport table; one copy of /ids/KDEN's tables. The NTML sidebar
+            // is not in the head (vzdv-work#83): it follows the whole main content
             let at = |id: &str| with_gates.find(&format!("id=\"{id}\"")).unwrap();
             assert!(at("ids-clock") < at("ids-kden"));
             assert!(at("ids-kden") < at("ids-filters"));
             assert!(at("ids-filters") < at("ids-airports-table"));
             if feed {
-                assert!(at("ids-kden") < at("ids-ntml"));
-                assert!(at("ids-ntml") < at("ids-filters"));
+                assert!(at("ids-tools") < at("ids-ntml"));
             }
             assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
             assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
