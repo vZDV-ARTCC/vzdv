@@ -7,7 +7,10 @@
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
   /* on an airport's page, the callsign takes the colour of the plan's side there, the colours of the page's
-     "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70); what the cell holds takes it too */
+     "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70); what the cell holds takes it too.
+     The cell needs its own rule: Bootstrap's `.table > :not(caption) > * > *` colour outranks the class alone. */
+  .ids-plans-table td.ids-fp-dep { color: var(--bs-success-text-emphasis); }
+  .ids-plans-table td.ids-fp-arr { color: var(--bs-danger-text-emphasis); }
   .ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }
   /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
   .ids-plans-table .ids-plans-hide { width: 1%; }
