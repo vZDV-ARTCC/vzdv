@@ -560,9 +560,10 @@ async fn page_splits(
     let splits = load_splits_from_db(&state.db, &state.sectors_config).await?;
     let split_names: Vec<String> = splits.splits.keys().cloned().collect();
     let event_split = active_event_split_name(&state.db).await?;
+    // only a saved split's name; anything else (`custom` too) shows the default
     let current_split = match query.split {
-        Some(s) => s,
-        None => {
+        Some(s) if split_names.contains(&s) => s,
+        _ => {
             if let Some(event_split) = event_split.clone() {
                 event_split
             } else {
@@ -741,4 +742,142 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/airspace/splits", get(page_splits))
         .route("/airspace/splits/save", post(post_save_split))
         .route("/airspace/splits/delete", post(post_delete_split))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Requests go through the site's whole router and session layers, on the in-memory
+    //! DB of the auth tests.
+
+    use super::*;
+    use crate::endpoints::auth::tests::TestApp;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    use tower_sessions::SessionManagerLayer;
+    use tower_sessions_sqlx_store::SqliteStore;
+
+    /// The site's router with two saved splits, `WEST` first, and its state.
+    async fn site() -> (Arc<AppState>, axum::Router) {
+        let state = TestApp::new(false).await.state;
+        for name in ["WEST", "EAST"] {
+            sqlx::query("INSERT INTO enroute_sector_split (name, config) VALUES ($1, $2)")
+                .bind(name)
+                .bind(r#"{"high":{"17":[1]},"low":{}}"#)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        let store = SqliteStore::new(state.db.clone());
+        store.migrate().await.unwrap();
+        let router =
+            crate::load_router(SessionManagerLayer::new(store), &state).with_state(state.clone());
+        (state, router)
+    }
+
+    /// GET the path as nobody; the status and body.
+    async fn get(router: &axum::Router, path: &str) -> (StatusCode, String) {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// The page's current-split block holding this name.
+    fn current_split_block(name: &str) -> String {
+        format!(r#"<script type="application/json" id="current-split">"{name}"</script>"#)
+    }
+
+    /// The page's current-split line, for failure messages.
+    fn current_split_line(body: &str) -> &str {
+        body.lines()
+            .find(|line| line.contains(r#"id="current-split""#))
+            .unwrap_or_default()
+            .trim()
+    }
+
+    const SCRIPT_SPLIT: &str =
+        "/airspace/splits?split=%3C%2Fscript%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E";
+
+    /// A `split` that names no saved split shows the default one, so the value is not
+    /// in the page at all; a saved split's name is still shown.
+    #[tokio::test]
+    async fn splits_page_shows_only_saved_split_names() {
+        let (_state, router) = site().await;
+
+        let (status, body) = get(&router, SCRIPT_SPLIT).await;
+        assert_eq!(status, StatusCode::OK);
+        let line = current_split_line(&body);
+        assert!(
+            !body.contains("<script>alert(1)"),
+            "script tag reflected: {line}"
+        );
+        assert!(
+            !body.contains("alert(1)"),
+            "the split value is in the page: {line}"
+        );
+        assert!(
+            body.contains(&current_split_block("WEST")),
+            "current split is not the default one: {line}"
+        );
+
+        let (status, body) = get(&router, "/airspace/splits?split=EAST").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains(&current_split_block("EAST")));
+
+        // `custom` is read from the URL by splits.js itself; the server shows the default
+        for path in [
+            "/airspace/splits",
+            "/airspace/splits?split=custom&config=e30=",
+        ] {
+            let (status, body) = get(&router, path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.contains(&current_split_block("WEST")), "{path}");
+        }
+    }
+
+    /// With an event on now, a `split` that names no saved split shows the event's split.
+    #[tokio::test]
+    async fn splits_page_falls_back_to_the_event_split() {
+        let (state, router) = site().await;
+        sqlx::query(
+            "INSERT INTO controller (cid, first_name, last_name, email, rating, status, \
+             home_facility, is_on_roster, roles) \
+             VALUES (1, 'Test', 'User', '', 5, 'active', 'ZDV', TRUE, '')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO event (id, created_by, published, name, start, end) \
+             VALUES (1, 1, TRUE, 'Event', '2000-01-01 00:00:00', '2999-01-01 00:00:00')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO event_enroute_sector_split_assignment (event_id, split_id) \
+             SELECT 1, id FROM enroute_sector_split WHERE name = 'EAST'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        for path in ["/airspace/splits", SCRIPT_SPLIT] {
+            let (status, body) = get(&router, path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(
+                body.contains(&current_split_block("EAST")),
+                "{path}: {}",
+                current_split_line(&body)
+            );
+        }
+        let (_, body) = get(&router, "/airspace/splits?split=WEST").await;
+        assert!(body.contains(&current_split_block("WEST")));
+    }
 }
