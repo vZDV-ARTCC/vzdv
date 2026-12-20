@@ -110,6 +110,9 @@ pub async fn get_online_facility_controllers(
 #[derive(Debug, Deserialize)]
 pub struct AuthCallback {
     pub code: String,
+    /// The `state` the sign-in was started with. Optional here so that a callback
+    /// without one reaches the site's own check instead of being a bad request.
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -166,13 +169,16 @@ pub struct IdName {
 
 /// Build the URL to redirect users to in order to start
 /// their VATSIM OAuth login flow.
-pub fn oauth_redirect_start(config: &Config) -> String {
+///
+/// `state` comes back to the callback, which checks it against the user's session.
+pub fn oauth_redirect_start(config: &Config, state: &str) -> String {
     format!(
-        "{}oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}",
+        "{}oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}",
         config.vatsim.oauth_url_base,
         config.vatsim.oauth_client_id,
         config.vatsim.oauth_client_callback_url,
-        "full_name email vatsim_details"
+        "full_name email vatsim_details",
+        state
     )
 }
 
