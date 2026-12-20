@@ -177,13 +177,12 @@
   @media (min-width: 1200px) {
     .ids-ntml-head { grid-template-columns: minmax(0, max-content) minmax(20rem, 1fr) auto; grid-template-areas: "title title clock" "kden ntml ntml" "filters filters filters"; }
     .ids-ntml-head > #ids-ntml { contain: size; min-height: 7rem; max-height: none; align-self: stretch; }
+    /* its lists take the panel's height, not their own, also when the panel is only its minimum */
+    .ids-ntml-head > #ids-ntml > .ids-ntml-body { flex-basis: 0; }
     #ids-kden .ids-tables { grid-template-columns: repeat(2, minmax(0, max-content)); }
   }
   @media (min-width: 1400px) {
     .ids-ntml-head { grid-template-columns: fit-content(18rem) minmax(0, max-content) minmax(20rem, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "title kden clock" "filters kden ntml"; align-items: start; }
-  }
-  @media (min-width: 1800px) {
-    .ids-ntml-head { grid-template-columns: fit-content(22rem) minmax(0, max-content) minmax(20rem, 1fr); }
   }
 
   /* Full NTML log: below 768px each entry is a block, its line under its time and kind */
