@@ -1,0 +1,17 @@
+{
+  "KAPA": ["APA ATCT", "D01 TRACON", "Satellite-D01", "D01-ZDV"],
+  "KASE": ["ASE ATCT/TRACAB", "ASE-ZDV"],
+  "KBJC": ["BJC ATCT", "D01 TRACON", "Satellite-D01", "D01-ZDV"],
+  "KCFO": ["CFO ATCT", "D01 TRACON", "Satellite-D01", "D01-ZDV"],
+  "KCOS": ["COS ATCT/TRACON", "COS-D01", "COS-ZDV"],
+  "KCPR": ["CPR ATCT/TRACON", "CPR-ZDV"],
+  "KCYS": ["CYS FCT/RAPCON", "CYS-D01", "CYS-ZDV"],
+  "KDEN": ["DEN ATCT", "D01 TRACON", "DEN-D01", "D01-ZDV"],
+  "KEGE": ["EGE FCT", "ZDV", "EGE-ZDV"],
+  "KFMN": ["FMN FCT", "ZDV", "FMN-ZDV"],
+  "KFNL": ["FNL ATCT", "D01 TRACON", "Satellite-D01", "D01-ZDV"],
+  "KGJT": ["GJT FCT", "D01 TRACON", "GJT-D01", "D01-ZDV (GJT Sector)"],
+  "KGUR": ["GUR ATCT", "ZDV"],
+  "KPUB": ["PUB ATCT", "D01 TRACON", "PUB-D01", "D01-ZDV (PUB Sector)"],
+  "KRAP": ["RAP/RCA ATCT/RAPCON", "RCA-ZDV"]
+}

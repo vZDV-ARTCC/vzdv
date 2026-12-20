@@ -26,6 +26,7 @@ pub mod config;
 pub mod db;
 pub mod email;
 pub mod ids;
+pub mod ids_documents;
 pub mod kden;
 pub mod ntml;
 pub mod runways;
