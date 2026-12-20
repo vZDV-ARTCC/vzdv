@@ -166,11 +166,11 @@ mod tests {
     //! of the auth tests. SQLite triggers count every write of a session row.
 
     use super::*;
-    use crate::endpoints::auth::tests::TestApp;
+    use crate::endpoints::auth::tests::{SITE, TestApp};
     use axum::{
         Router,
         body::Body,
-        http::{Request, StatusCode, header},
+        http::{Method, Request, StatusCode, header},
     };
     use sqlx::SqlitePool;
     use std::collections::HashMap;
@@ -289,7 +289,19 @@ mod tests {
         }
 
         async fn get(&self, uri: &str, session: Option<Id>) -> TestResponse {
-            let mut request = Request::builder().uri(uri);
+            self.send(Method::GET, uri, session).await
+        }
+
+        /// A POST from one of the site's pages, with its `Origin`, as the log out button sends it.
+        async fn post(&self, uri: &str, session: Option<Id>) -> TestResponse {
+            self.send(Method::POST, uri, session).await
+        }
+
+        async fn send(&self, method: Method, uri: &str, session: Option<Id>) -> TestResponse {
+            let mut request = Request::builder().method(method.clone()).uri(uri);
+            if method != Method::GET {
+                request = request.header(header::ORIGIN, SITE);
+            }
             if let Some(id) = session {
                 request = request.header(header::COOKIE, format!("id={id}"));
             }
@@ -459,7 +471,7 @@ mod tests {
     async fn test_log_out_not_written_back() {
         let app = App::new().await;
         let session = app.log_in(Some(over_an_hour_ago())).await;
-        let response = app.get("/auth/logout", Some(session)).await;
+        let response = app.post("/auth/logout", Some(session)).await;
         assert_eq!(response.location.as_deref(), Some("/"));
         let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
             .fetch_one(&app.db)
@@ -477,11 +489,22 @@ mod tests {
             let app = App::new().await;
             app.put_on_roster().await;
             let session = app.log_in(Some(last_extended)).await;
-            let response = app.get("/auth/logout", Some(session)).await;
+            let response = app.post("/auth/logout", Some(session)).await;
             assert_eq!(response.location.as_deref(), Some("/"));
             assert_eq!(app.session_rows().await, 0, "{last_extended}");
             assert!(!app.logged_in(session).await, "{last_extended}");
         }
+    }
+
+    /// Logging out is a POST: a link to it (a GET) gets 405 and leaves the user logged in.
+    #[tokio::test]
+    async fn test_log_out_link_does_nothing() {
+        let app = App::new().await;
+        let session = app.log_in(Some(Utc::now().timestamp() - 60)).await;
+        let response = app.get("/auth/logout", Some(session)).await;
+        assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+        assert!(app.logged_in(session).await);
+        assert_eq!(app.session_rows().await, 1);
     }
 
     /// The roster status is refreshed on every request, not only when the session is

@@ -37,6 +37,7 @@ use vzdv::{
     splits::SectorsConfig,
 };
 
+mod csrf;
 mod discord;
 mod endpoints;
 mod flashed_messages;
@@ -224,10 +225,15 @@ fn set_up_dev_login(config: &Config, _templates: &mut Environment<'static>) {
 ///
 /// The static files sit outside the session layers, as they need no session,
 /// but inside the timeout and logging layers like every other route.
+///
+/// Every route is behind the cross-site check (`csrf`), which refuses a request that
+/// can change something and didn't come from the site's own pages before the session
+/// is loaded or a body is read.
 fn load_router(
     sessions_layer: SessionManagerLayer<SqliteStore>,
     app_state: &Arc<AppState>,
 ) -> Router<Arc<AppState>> {
+    let site_origin = csrf::SiteOrigin::from_hosted_domain(&app_state.config.hosted_domain);
     Router::new()
         .merge(endpoints::router(app_state))
         .merge(endpoints::admin::router(app_state))
@@ -247,7 +253,11 @@ fn load_router(
         .layer(
             ServiceBuilder::new()
                 .layer(TimeoutLayer::new(Duration::from_secs(30)))
-                .layer(axum_middleware::from_fn(middleware::logging)),
+                .layer(axum_middleware::from_fn(middleware::logging))
+                .layer(axum_middleware::from_fn_with_state(
+                    site_origin,
+                    csrf::same_origin_writes,
+                )),
         )
         .fallback(endpoints::page_404)
 }

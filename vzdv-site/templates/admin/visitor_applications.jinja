@@ -30,11 +30,11 @@
         <td>{{ already_visiting[request.cid] }}</td>
         <td>{{ request.date|nice_date }}</td>
         <td>
-          <form action="/admin/visitor_applications/{{ request.id }}">
+          <form method="post" action="/admin/visitor_applications/{{ request.id }}">
             <input type="hidden" name="action" value="accept">
             <button class="btn btn-success" type="submit">Accept</button>
           </form>
-          <form action="/admin/visitor_applications/{{ request.id }}">
+          <form method="post" action="/admin/visitor_applications/{{ request.id }}">
             <input type="hidden" name="action" value="deny">
             <button class="btn btn-danger" type="submit">Deny</button>
           </form>

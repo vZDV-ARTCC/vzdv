@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(message, "Dev login as 9990001");
 
         // signing out ends the session
-        let response = app.get("/auth/logout", Some(&cookie)).await;
+        let response = app.post("/auth/logout", Some(&cookie), "").await;
         assert_eq!(response.status, StatusCode::SEE_OTHER);
         assert!(signed_in_as(&app, &cookie).await.is_none());
         assert_eq!(count(&app, "tower_sessions").await, 0);
