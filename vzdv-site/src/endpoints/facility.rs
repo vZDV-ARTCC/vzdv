@@ -11,7 +11,8 @@ use crate::{
 use axum::{
     Form, Router,
     extract::State,
-    response::{Html, Json, Redirect},
+    http::HeaderMap,
+    response::{Html, IntoResponse, Json, Redirect, Response},
     routing::get,
 };
 use chrono::{DateTime, Months, Utc};
@@ -352,16 +353,10 @@ async fn api_roster_stats(
     Ok(Json(data))
 }
 
-/// View the facility's staff.
-async fn page_staff(
-    State(state): State<Arc<AppState>>,
-    session: Session,
-) -> Result<Html<String>, AppError> {
-    let mut staff_map = generate_staff_outline(&state.config);
-    let controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS)
-        .fetch_all(&state.db)
-        .await?;
-    for controller in &controllers {
+/// Put each controller under the staff positions their roles name, positions in page order.
+fn group_staff(config: &Config, controllers: &[Controller]) -> Vec<StaffPosition> {
+    let mut staff_map = generate_staff_outline(config);
+    for controller in controllers {
         let roles = determine_staff_positions(controller);
         for role in roles {
             if let Some(staff_pos) = staff_map.get_mut(role.as_str()) {
@@ -371,11 +366,22 @@ async fn page_staff(
             }
         }
     }
-
-    let staff: Vec<_> = staff_map
-        .values()
+    staff_map
+        .into_values()
         .sorted_by(|a, b| Ord::cmp(&a.order, &b.order))
-        .collect();
+        .collect()
+}
+
+/// View the facility's staff.
+async fn page_staff(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+) -> Result<Html<String>, AppError> {
+    // Only controllers with roles can hold a staff position: skip the rest of the table.
+    let controllers: Vec<Controller> = sqlx::query_as(sql::GET_CONTROLLERS_WITH_ROLES)
+        .fetch_all(&state.db)
+        .await?;
+    let staff = group_staff(&state.config, &controllers);
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("facility/staff.jinja")?;
@@ -490,12 +496,16 @@ async fn page_resources(
                     .fetch_all(&state.db)
                     .await?;
                 let latest = latest_initials(&initials);
+                let database_config = &state.config.database;
                 resources
                     .iter()
-                    .filter(|r| categories.contains(&&r.category))
+                    .filter(|r| database_config.category_needs_initials(&r.category))
                     .map(|r| {
                         let latest = latest.get(&(controller.cid, r.id)).copied();
-                        (r.id, InitialStatus::new(latest, r.updated))
+                        (
+                            r.id,
+                            InitialStatus::new(latest, r.initials_required_since()),
+                        )
                     })
                     .collect()
             }
@@ -552,14 +562,28 @@ struct InitialResourceForm {
 
 /// Form submission handler for a roster controller initialing a resource, asserting
 /// that they've read and understood its current version.
+///
+/// The page posts this with htmx and swaps the re-rendered resource list in place, so
+/// initialing doesn't navigate or scroll. Without JavaScript, it's a plain form post
+/// that redirects back to the page.
 async fn post_page_resources_initial(
     State(state): State<Arc<AppState>>,
     session: Session,
+    headers: HeaderMap,
     Form(initial_form): Form<InitialResourceForm>,
-) -> Result<Redirect, AppError> {
+) -> Result<Response, AppError> {
+    let from_htmx = headers.contains_key("HX-Request");
+    // reload the whole page so it shows any flashed error
+    let reload = || {
+        if from_htmx {
+            [("HX-Refresh", "true")].into_response()
+        } else {
+            Redirect::to("/facility/resources").into_response()
+        }
+    };
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     if user_info.is_none() {
-        return Ok(Redirect::to("/facility/resources"));
+        return Ok(reload());
     }
     let Some(controller) = get_roster_controller(&state, &user_info).await? else {
         push_flashed_message(
@@ -568,22 +592,21 @@ async fn post_page_resources_initial(
             "Only controllers on the roster can initial resources",
         )
         .await?;
-        return Ok(Redirect::to("/facility/resources"));
+        return Ok(reload());
     };
     let resource: Option<Resource> = sqlx::query_as(sql::GET_RESOURCE_BY_ID)
         .bind(initial_form.resource_id)
         .fetch_optional(&state.db)
         .await?;
-    // resources in categories that aren't configured aren't shown on the page
-    let listed_categories = &state.config.database.resource_category_ordering;
+    // resources in categories that aren't configured aren't shown on the page, and
+    // some listed categories don't need initials
     let resource = match resource {
-        Some(r) if listed_categories.contains(&r.category) => r,
+        Some(r) if state.config.database.category_needs_initials(&r.category) => r,
         _ => {
             push_flashed_message(session, MessageLevel::Error, "Unknown resource").await?;
-            return Ok(Redirect::to("/facility/resources"));
+            return Ok(reload());
         }
     };
-    let back_to_row = Redirect::to(&format!("/facility/resources#resource-{}", resource.id));
 
     let initials: Vec<SopInitial> = sqlx::query_as(sql::GET_SOP_INITIALS_FOR_CID_AND_RESOURCE)
         .bind(controller.cid)
@@ -591,32 +614,38 @@ async fn post_page_resources_initial(
         .fetch_all(&state.db)
         .await?;
     let latest = initials.iter().map(|i| i.created_date).max();
-    if InitialStatus::new(latest, resource.updated).is_current() {
-        // double submission; they've already initialed this version
-        return Ok(back_to_row);
+    // if they've already initialed this version, it's a double submission
+    if !InitialStatus::new(latest, resource.initials_required_since()).is_current() {
+        sqlx::query(sql::INSERT_SOP_INITIALS)
+            .bind(controller.cid)
+            .bind(resource.id)
+            .bind(Utc::now())
+            .execute(&state.db)
+            .await?;
+        record_log(
+            format!(
+                "{} initialed resource {}, '{}'",
+                controller.cid, resource.id, resource.name
+            ),
+            &state.db,
+            false,
+        )
+        .await?;
     }
 
-    sqlx::query(sql::INSERT_SOP_INITIALS)
-        .bind(controller.cid)
-        .bind(resource.id)
-        .bind(Utc::now())
-        .execute(&state.db)
-        .await?;
-    record_log(
-        format!(
-            "{} initialed resource {}, '{}'",
-            controller.cid, resource.id, resource.name
-        ),
-        &state.db,
-        false,
-    )
-    .await?;
-    Ok(back_to_row)
+    if from_htmx {
+        // the page picks out the resource list, with this row and the counts updated
+        let page = page_resources(State(state), session).await?;
+        Ok(page.into_response())
+    } else {
+        let back_to_row = format!("/facility/resources#resource-{}", resource.id);
+        Ok(Redirect::to(&back_to_row).into_response())
+    }
 }
 
 pub async fn fetch_and_parse_alias_file() -> Result<ParsedAlias, reqwest::Error> {
     let url = "https://data-api.vnas.vatsim.net/Files/Aliases/ZDV.txt";
-    let response = reqwest::get(url).await?.text().await?;
+    let response = GENERAL_HTTP_CLIENT.get(url).send().await?.text().await?;
 
     let mut parsed_data: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
     let mut current_h1 = String::new();
@@ -873,4 +902,108 @@ pub fn router() -> Router<Arc<AppState>> {
             "/facility/visitor_application/form",
             get(page_visitor_application_form).post(page_visitor_application_form_submit),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+
+    /// Roles for 17 staff, production-like; FACCBT is a role without a staff position.
+    const ROLES: [&str; 17] = [
+        "ATM",
+        "DATM",
+        "TA",
+        "FE",
+        "EC",
+        "WM",
+        "ATA",
+        "AFE",
+        "AEC",
+        "AWM",
+        "INS",
+        "MTR",
+        "INS,FE",
+        "MTR,AEC",
+        "MTR",
+        "INS",
+        "MTR,FACCBT",
+    ];
+
+    /// The staff page is the same whether it reads every controller or only those with roles.
+    #[tokio::test]
+    async fn staff_page_same_from_controllers_with_roles() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(sql::CREATE_TABLES).await.unwrap();
+
+        // 2,010 controllers: 17 with roles (every 120th row), 245 with '' (every 8th), the rest NULL.
+        let mut tx = db.begin().await.unwrap();
+        for i in 0..2010_u32 {
+            let roles = if i % 120 == 7 && i / 120 < 17 {
+                Some(ROLES[(i / 120) as usize])
+            } else if i % 8 == 1 && i / 8 < 245 {
+                Some("")
+            } else {
+                None
+            };
+            let on_roster = i < 101 || roles.is_some_and(|r| !r.is_empty());
+            sqlx::query(
+                "INSERT INTO controller (id, cid, first_name, last_name, email, rating, status, \
+                 home_facility, is_on_roster, roles) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            )
+            .bind(i + 1)
+            .bind(800_000 + i)
+            .bind(format!("First{i}"))
+            .bind(format!("Last{i}"))
+            .bind(format!("user{i}@example.invalid"))
+            .bind((1 + i % 5) as i8)
+            .bind("Active")
+            .bind(if on_roster { "ZDV" } else { "ZZZ" })
+            .bind(on_roster)
+            .bind(roles)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let all: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        let with_roles: Vec<Controller> = sqlx::query_as(sql::GET_CONTROLLERS_WITH_ROLES)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2010);
+        assert_eq!(with_roles.len(), 17);
+
+        let mut env = crate::load_templates().unwrap();
+        env.set_loader(minijinja::path_loader(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/templates"
+        )));
+        let render = |controllers: &[Controller]| {
+            let staff = group_staff(&Config::default(), controllers);
+            env.get_template("facility/staff.jinja")
+                .unwrap()
+                .render(context! { user_info => None::<UserInfo>, staff })
+                .unwrap()
+        };
+        let page = render(&with_roles);
+        assert_eq!(render(&all), page);
+
+        // Not trivially empty: MTR shows its four controllers, in table order.
+        let staff = group_staff(&Config::default(), &with_roles);
+        let mtr = staff.iter().find(|p| p.short == "MTR").unwrap();
+        let names: Vec<_> = mtr.controllers.iter().map(|c| &c.first_name).collect();
+        assert_eq!(names, ["First1327", "First1567", "First1687", "First1927"]);
+        for i in [1327, 1567, 1687, 1927] {
+            assert!(page.contains(&format!(">First{i} Last{i}<")));
+        }
+    }
 }

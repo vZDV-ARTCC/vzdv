@@ -4,7 +4,7 @@ use crate::{
     flashed_messages::{MessageLevel, drain_flashed_messages, push_flashed_message},
     shared::{
         AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, js_timestamp_to_utc, post_audit,
-        record_log, reject_if_not_in, remove_controller_from_roster, strip_some_tags,
+        record_log, reject_if_not_in, remove_controller_from_roster,
     },
     vatusa::{
         self, NewTrainingRecord, TrainingDataType, TrainingRecord, get_training_records,
@@ -693,19 +693,19 @@ async fn api_delete_staff_note(
         .bind(note_id)
         .fetch_optional(&state.db)
         .await?;
-    if let Some(note) = note {
-        if note.by == user_info.cid {
-            sqlx::query(sql::DELETE_STAFF_NOTE)
-                .bind(note_id)
-                .execute(&state.db)
-                .await?;
-            record_log(
-                format!("{} removed their note #{}", user_info.cid, note_id),
-                &state.db,
-                true,
-            )
+    if let Some(note) = note
+        && note.by == user_info.cid
+    {
+        sqlx::query(sql::DELETE_STAFF_NOTE)
+            .bind(note_id)
+            .execute(&state.db)
             .await?;
-        }
+        record_log(
+            format!("{} removed their note #{}", user_info.cid, note_id),
+            &state.db,
+            true,
+        )
+        .await?;
     }
     Ok(StatusCode::OK)
 }
@@ -734,7 +734,8 @@ async fn snippet_get_training_records(
         .map(|record| {
             let record = record.clone();
             TrainingRecord {
-                notes: strip_some_tags(&record.notes).replace("\n", "<br>"),
+                // HTML from VATUSA: the template prints it through `sanitize_html`
+                notes: record.notes.replace('\n', "<br>"),
                 ..record
             }
         })

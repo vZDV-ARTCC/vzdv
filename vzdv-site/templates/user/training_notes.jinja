@@ -23,7 +23,7 @@
           </button>
         </h2>
         <div id="record-vatusa-{{ record.id }}" class="accordion-collapse collapse" data-bs-parent="#training_records_accordion">
-          <div class="accordion-body">{{ record.notes }}</div>
+          <div class="accordion-body">{{ record.notes | sanitize_html }}</div>
         </div>
       </div>
     {% else %}

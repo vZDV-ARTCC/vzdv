@@ -15,7 +15,7 @@
     crossorigin=""
   ></script>
   <script>
-    var CARTO_KEY = "{{ carto_key }}";
+    var CARTO_KEY = {{ carto_key | tojson }};
   </script>
   <style>
     #split-map {
@@ -227,9 +227,9 @@
     </div>
   {% endif %}
 
-  <script type="application/json" id="splits-config">{{ splits_json | safe }}</script>
-  <script type="text/plain" id="geojson-url">{{ geojson_url }}</script>
-  <script type="text/plain" id="current-split">{{ current_split | safe }}</script>
+  <script type="application/json" id="splits-config">{{ splits_json }}</script>
+  <script type="application/json" id="geojson-url">{{ geojson_url | tojson }}</script>
+  <script type="application/json" id="current-split">{{ current_split | tojson }}</script>
 
-  <script src="/static/splits.js" defer></script>
+  <script src="{{ static_url('splits.js') }}" defer></script>
 {% endblock %}

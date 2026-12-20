@@ -1,26 +1,30 @@
 //! Structs and data to be shared across multiple parts of the site.
 
 use crate::vatusa;
+use anyhow::{Result, bail};
 use axum::extract::rejection::FormRejection;
 use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Redirect, Response},
 };
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use itertools::Itertools;
 use log::{error, info, warn};
 use mini_moka::sync::Cache;
-use minijinja::{Environment, context};
-use regex::Regex;
+use minijinja::{AutoEscape, Environment, Value, context};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
-    sync::{LazyLock, OnceLock},
+    sync::OnceLock,
     time::Instant,
 };
 use tower_sessions_sqlx_store::sqlx::SqlitePool;
+use vzdv::aviation::{AirportWeather, parse_metar};
+use vzdv::config::ConfigIDS;
+use vzdv::runways::AirportRunways;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     config::Config,
@@ -93,6 +97,8 @@ pub enum AppError {
     HttpResponse(&'static str, u16),
     #[error(transparent)]
     VatsimApi(#[from] vatsim_utils::errors::VatsimUtilError),
+    #[error("error reading the VATSIM feed: {0}")]
+    VatsimFeed(anyhow::Error),
     #[error("error accessing VATUSA API: {0}")]
     VatusaApi(VatusaError),
     #[error(transparent)]
@@ -129,7 +135,7 @@ impl AppError {
             Self::Database(_) => "Issue accessing database",
             Self::HttpCall(_) => "Issue sending HTTP call",
             Self::HttpResponse(_, _) => "Issue processing HTTP response",
-            Self::VatsimApi(_) => "Issue accessing VATSIM API",
+            Self::VatsimApi(_) | Self::VatsimFeed(_) => "Issue accessing VATSIM API",
             Self::VatusaApi(_) => "Issue accessing VATUSA API",
             Self::ChronoParse(_) => "Issue processing time data",
             Self::ChronoTimezone(_) => "Issue processing timezone data",
@@ -150,6 +156,8 @@ impl AppError {
 /// Try to construct the error page.
 fn try_build_error_page(error: AppError) -> Result<String, AppError> {
     let mut env = Environment::new();
+    env.set_auto_escape_callback(html_auto_escape);
+    env.add_function("static_url", crate::static_files::static_url_function);
     env.add_template("_layout.jinja", include_str!("../templates/_layout.jinja"))?;
     env.add_template("_error.jinja", include_str!("../templates/_error.jinja"))?;
     let template = env.get_template("_error.jinja")?;
@@ -224,6 +232,15 @@ pub struct AppState {
     pub config: Config,
     /// Base sector configuration (frequencies and areas only; splits live in the DB).
     pub sectors_config: vzdv::splits::SectorsConfig,
+    /// IDS config
+    pub ids_config: ConfigIDS,
+    /// Runways of the config's airports, by config code; see `vzdv::runways`.
+    pub runways: BTreeMap<String, AirportRunways>,
+    pub ids_cache: crate::endpoints::ids::IdsCache,
+    /// Recent IDS weather and chart lookups
+    pub ids_lookups: crate::endpoints::ids_lookup::LookupCache,
+    /// Keys for checking vATIS IDS update tokens
+    pub vatis_keys: crate::vatis_jwt::VatisKeys,
     /// Access to the DB
     pub db: SqlitePool,
     /// Loaded templates
@@ -245,12 +262,66 @@ pub struct UserInfo {
     pub last_name: String,
 
     pub is_home: bool,
+    /// Sessions from before this field existed won't have it.
+    #[serde(default)]
+    pub on_roster: bool,
 
     pub is_some_staff: bool,
     pub is_named_staff: bool,
     pub is_training_staff: bool,
     pub is_event_staff: bool,
     pub is_admin: bool,
+}
+
+pub async fn refresh_roster_status(
+    db: &SqlitePool,
+    session: &tower_sessions::Session,
+) -> Result<(), AppError> {
+    if let Some(mut user) = session.get::<UserInfo>(SESSION_USER_INFO_KEY).await? {
+        let on_roster = sqlx::query_scalar::<_, bool>(sql::GET_CONTROLLER_ROSTER_STATUS)
+            .bind(user.cid)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(false);
+        if user.on_roster != on_roster {
+            user.on_roster = on_roster;
+            session.insert(SESSION_USER_INFO_KEY, user).await?;
+        }
+    }
+    Ok(())
+}
+
+impl UserInfo {
+    /// Session data for a user signing in, with their access from their DB row
+    /// if they have one.
+    pub fn new(
+        cid: u32,
+        first_name: String,
+        last_name: String,
+        controller: &Option<Controller>,
+    ) -> Self {
+        let roles: Vec<_> = match controller {
+            Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        Self {
+            cid,
+            first_name,
+            last_name,
+
+            is_home: controller
+                .as_ref()
+                .map(|c| c.home_facility == "ZDV")
+                .unwrap_or_default(),
+
+            on_roster: controller.as_ref().is_some_and(|c| c.is_on_roster),
+            is_some_staff: !roles.is_empty(),
+            is_named_staff: controller_can_see(controller, PermissionsGroup::NamedPosition),
+            is_training_staff: controller_can_see(controller, PermissionsGroup::TrainingTeam),
+            is_event_staff: controller_can_see(controller, PermissionsGroup::EventsTeam),
+            is_admin: controller_can_see(controller, PermissionsGroup::Admin),
+        }
+    }
 }
 
 /// Returns a response to redirect to the homepage for non-staff users.
@@ -335,25 +406,19 @@ pub fn post_audit(config: &Config, message: String) {
     });
 }
 
-static TAG_REGEX_REPLACEMENTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    vec![
-        Regex::new(r"(?i)<form").unwrap(),
-        Regex::new(r"(?i)<script").unwrap(),
-        Regex::new(r"(?i)<button").unwrap(),
-        Regex::new(r"(?i)<a").unwrap(),
-    ]
-});
+/// The site's templates are all HTML: escape every value they print.
+pub fn html_auto_escape(_template_name: &str) -> AutoEscape {
+    AutoEscape::Html
+}
 
-/// Strip some tags from the HTML string for (relatively) safe direct rendering in the DOM.
+/// Clean HTML that comes from outside the site's own templates (VATUSA training notes,
+/// event descriptions, the KDEN runway table) for direct rendering in the page.
 ///
-/// I'm not really worried about the resulting string _looking_ okay, I just don't want
-/// to render forms or scripts in people's browsers.
-pub fn strip_some_tags(s: &str) -> String {
-    let mut ret = s.to_string();
-    for re in TAG_REGEX_REPLACEMENTS.iter() {
-        ret = re.replace_all(&ret, "").to_string();
-    }
-    ret
+/// `ammonia` keeps formatting tags and drops everything that can run script: `<script>`,
+/// event handler attributes, `javascript:` links, forms and the like. The result is marked
+/// safe, so a template prints it as HTML instead of escaping it.
+pub fn sanitize_html(s: &str) -> Value {
+    Value::from_safe_string(ammonia::clean(s))
 }
 
 /// Add an audit log message to the DB.
@@ -450,11 +515,86 @@ pub async fn remove_controller_from_roster(
     Ok(())
 }
 
+/// The airports on the weather page: `[weather] all` and the airports with an
+/// IDS procedure, by FAA identifier.
+pub fn weather_page_airports(state: &AppState) -> HashSet<String> {
+    state
+        .config
+        .weather
+        .all
+        .iter()
+        .cloned()
+        .chain(
+            state
+                .ids_config
+                .0
+                .keys()
+                .map(|icao| icao.strip_prefix('K').unwrap_or(icao).to_string()),
+        )
+        .collect()
+}
+
+/// The one request for [`get_all_weather`]'s METARs.
+pub(crate) fn all_weather_url(state: &AppState) -> String {
+    let config_airports = state.config.airports.all.iter().map(|a| a.code.clone());
+    format!(
+        "https://metar.vatsim.net/{}",
+        weather_page_airports(state)
+            .into_iter()
+            .chain(config_airports)
+            .unique()
+            .map(|s| format!("K{s}"))
+            .sorted()
+            .join(",")
+    )
+}
+
+/// METARs for the weather page and every config airport, which the IDS
+/// shows, in one request cached for 5 minutes.
+pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
+    let cache_key = "METAR_FULL".to_string();
+
+    if let Some(cached) = state.cache.get(&cache_key) {
+        let elapsed = Instant::now() - cached.inserted;
+        if elapsed.as_secs() < 300 {
+            return Ok(serde_json::from_str(&cached.data)?);
+        }
+        state.cache.invalidate(&cache_key);
+    }
+
+    let resp = GENERAL_HTTP_CLIENT
+        .get(all_weather_url(state))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        error!("METAR API returned status {}", resp.status());
+        bail!("METAR API returned status {}", resp.status());
+    }
+    let text = resp.text().await?;
+    let metar_list: Vec<_> = text
+        .split_terminator('\n')
+        .flat_map(|line| {
+            parse_metar(line).map_err(|e| {
+                let airport = line.split(' ').next().unwrap_or("Unknown");
+                warn!("Metar parsing failure for {airport}: {e}");
+                anyhow::anyhow!(e)
+            })
+        })
+        .collect();
+
+    let metar_list_json = serde_json::to_string(&metar_list)?;
+    state
+        .cache
+        .insert(cache_key, CacheEntry::new(metar_list_json));
+
+    Ok(metar_list)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{InitialStatus, latest_initials, strip_some_tags};
+    use super::{InitialStatus, UserInfo, latest_initials, sanitize_html};
     use chrono::{DateTime, TimeZone, Utc};
-    use vzdv::sql::SopInitial;
+    use vzdv::sql::{Resource, SopInitial};
 
     fn day(d: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, d, 12, 0, 0).unwrap()
@@ -488,6 +628,38 @@ mod tests {
     }
 
     #[test]
+    fn test_initial_status_after_new_version_without_initials() {
+        // the version posted on the 10th needed initials; the one on the 20th didn't
+        let resource = Resource {
+            updated: day(20),
+            initials_since: Some(day(10)),
+            ..Default::default()
+        };
+        let since = resource.initials_required_since();
+        assert_eq!(
+            InitialStatus::new(Some(day(12)), since),
+            InitialStatus::Current(day(12))
+        );
+        assert_eq!(
+            InitialStatus::new(Some(day(3)), since),
+            InitialStatus::Outdated(day(3))
+        );
+        // controllers who never initialed it still need to
+        assert_eq!(InitialStatus::new(None, since), InitialStatus::Missing);
+
+        // a new version that needs initials doesn't keep earlier ones
+        let resource = Resource {
+            updated: day(20),
+            initials_since: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            InitialStatus::new(Some(day(12)), resource.initials_required_since()),
+            InitialStatus::Outdated(day(12))
+        );
+    }
+
+    #[test]
     fn test_latest_initials() {
         let latest = latest_initials(&[
             initial(1, 5, day(12)),
@@ -502,28 +674,61 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_some_tags() {
+    fn legacy_user_info_defaults_off_roster() {
+        let value = serde_json::json!({
+            "cid": 123, "first_name": "Test", "last_name": "User",
+            "is_home": true, "is_some_staff": false, "is_named_staff": false,
+            "is_training_staff": false, "is_event_staff": false, "is_admin": false
+        });
+        let user: UserInfo = serde_json::from_value(value).unwrap();
+        assert!(!user.on_roster);
+    }
+
+    #[test]
+    fn test_sanitize_html() {
+        let clean = |s: &str| sanitize_html(s).to_string();
+
+        // formatting and line breaks stay
         assert_eq!(
-            strip_some_tags(r#"foo <script src="https://example.com"></script> bar"#),
-            r#"foo  src="https://example.com"></script> bar"#
+            clean("<b>Good</b> session<br>next <i>time</i>"),
+            "<b>Good</b> session<br>next <i>time</i>"
         );
-        assert_eq!(
-            strip_some_tags(r#"foo <SCRIPT src="https://example.com"></SCRIPT> bar"#),
-            r#"foo  src="https://example.com"></SCRIPT> bar"#
+        // plain text stays as it is
+        assert_eq!(clean("Worked DEN_APP, 2 hours"), "Worked DEN_APP, 2 hours");
+
+        // what can run script is gone
+        for dirty in [
+            r#"foo <script src="https://example.com">run()</script> bar"#,
+            r#"foo <SCRIPT>run()</SCRIPT> bar"#,
+            r#"<img src="x" onerror="run()">"#,
+            r#"<a href="javascript:run()">here</a>"#,
+            r#"<svg><script>run()</script></svg>"#,
+            r#"<iframe src="https://example.com"></iframe>"#,
+        ] {
+            let html = clean(dirty).to_lowercase();
+            for bad in [
+                "<script",
+                "run()",
+                "onerror",
+                "javascript:",
+                "<iframe",
+                "<svg",
+            ] {
+                assert!(!html.contains(bad), "{dirty:?} gave {html:?}");
+            }
+        }
+
+        // forms and buttons are dropped, their text stays
+        let form = clean(
+            r#"<form method="POST" action="https://example.com"><button type="submit">Go</button></form>"#,
         );
-        assert_eq!(
-            strip_some_tags(
-                r#"foo <fORm method="POST" action="https://example.com"></SCRIPT> bar"#
-            ),
-            r#"foo  method="POST" action="https://example.com"></SCRIPT> bar"#
+        assert!(
+            !form.contains("<form") && !form.contains("<button"),
+            "{form}"
         );
-        assert_eq!(
-            strip_some_tags(r#"something <button type="submit"></button>"#),
-            r#"something  type="submit"></button>"#
-        );
-        assert_eq!(
-            strip_some_tags(r#"click <a href="https://example.com">here</a> to win"#),
-            r#"click  href="https://example.com">here</a> to win"#
-        );
+        assert!(form.contains("Go"), "{form}");
+
+        // the result is marked safe, so templates print it as HTML
+        assert!(sanitize_html("<b>x</b>").is_safe());
     }
 }

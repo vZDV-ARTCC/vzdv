@@ -1,8 +1,10 @@
 const config = JSON.parse(document.getElementById("splits-config").textContent);
-const geojsonUrl = document.getElementById("geojson-url").textContent.trim();
-const currentSplitName = document
-  .getElementById("current-split")
-  .textContent.trim();
+const geojsonUrl = JSON.parse(
+  document.getElementById("geojson-url").textContent,
+);
+const currentSplitName = JSON.parse(
+  document.getElementById("current-split").textContent,
+);
 
 const PALETTE = [
   "#1f77b4",
@@ -114,6 +116,12 @@ function getControllers(split) {
   return Array.from(ids).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 }
 
+// Text for the HTML strings below: a custom split's controllers come from the URL.
+function escapeHtml(text) {
+  const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return String(text).replace(/[&<>"']/g, (c) => entities[c]);
+}
+
 function buildLegend(controllers) {
   const legend = document.getElementById("legend");
   legend.innerHTML = "";
@@ -130,7 +138,7 @@ function buildLegend(controllers) {
       ? `${id} — ${freq.name} ${freq.freq.toFixed(3)}`
       : `Controller ${id}`;
     const item = document.createElement("div");
-    item.innerHTML = `<span class="legend-swatch" style="background-color: ${activeColorMap[id] || "#999"};"></span>${label}`;
+    item.innerHTML = `<span class="legend-swatch" style="background-color: ${activeColorMap[id] || "#999"};"></span>${escapeHtml(label)}`;
     list.appendChild(item);
   }
   legend.appendChild(list);
@@ -245,9 +253,9 @@ function render() {
         const freq = controller && config.frequencies[controller];
         let html = `<strong>Sector ${feature.properties.id}</strong>`;
         if (controller) {
-          html += `<br>Controller: ${controller}`;
+          html += `<br>Controller: ${escapeHtml(controller)}`;
           if (freq) {
-            html += `<br>${freq.name} ${freq.freq.toFixed(3)}`;
+            html += `<br>${escapeHtml(freq.name)} ${freq.freq.toFixed(3)}`;
           }
         } else {
           html += "<br><em>Not assigned</em>";
@@ -263,7 +271,7 @@ function render() {
       const controller = assignments[sectorId];
       if (!controller) return;
       const freq = config.frequencies[controller];
-      const html = `<div class="sector-label-content" style="text-align:center;line-height:1.1"><div>${controller}</div>${freq ? `<div class="sector-label-name"><small>${freq.name}</small></div><div class="sector-label-frequency"><small>${freq.freq.toFixed(3)}</small></div>` : ""}</div>`;
+      const html = `<div class="sector-label-content" style="text-align:center;line-height:1.1"><div>${escapeHtml(controller)}</div>${freq ? `<div class="sector-label-name"><small>${escapeHtml(freq.name)}</small></div><div class="sector-label-frequency"><small>${freq.freq.toFixed(3)}</small></div>` : ""}</div>`;
       const marker = L.marker(polygonLayer.getCenter(), {
         icon: L.divIcon({
           className: "sector-label",

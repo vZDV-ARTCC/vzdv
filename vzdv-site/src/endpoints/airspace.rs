@@ -4,8 +4,8 @@ use crate::{
     flashed_messages,
     flights::get_relevant_flights,
     shared::{
-        AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, is_user_member_of,
-        record_log, reject_if_not_in,
+        AppError, AppState, CacheEntry, SESSION_USER_INFO_KEY, UserInfo, get_all_weather,
+        is_user_member_of, record_log, reject_if_not_in, weather_page_airports,
     },
 };
 use axum::{
@@ -17,8 +17,7 @@ use axum::{
 use chrono::Utc;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use log::warn;
-use minijinja::context;
+use minijinja::{Value, context};
 use num_format::{Locale, ToFormattedString};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -30,13 +29,14 @@ use std::{
 };
 use tokio::task::JoinSet;
 use tower_sessions::Session;
-use vatsim_utils::{live_api::Vatsim, rest_api::get_ratings_times};
+use vatsim_utils::rest_api::get_ratings_times;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     aviation::parse_metar,
     kden::{determine_runway_config, fetch_runway_assignments, wind_components},
     splits::{ConfigSplits, SectorSplit, SectorsConfig},
     sql::EnrouteSectorSplit,
+    vatsim::{feed::feed, vatsim_call},
 };
 
 /// How far away from the selected airport to show pilots in the pilot glance page.
@@ -75,7 +75,7 @@ async fn page_flights(
         state.cache.invalidate(&cache_key);
     }
 
-    let vatsim_data = Vatsim::new().await?.get_v3_data().await?;
+    let vatsim_data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let flights = {
         let all = get_relevant_flights(&state.config, &vatsim_data.pilots);
         let mut flights = HashSet::with_capacity(all.plan_within.len()); // won't be all of them, but might save one allocation
@@ -115,34 +115,15 @@ async fn page_weather(
         state.cache.invalidate(&cache_key);
     }
 
-    let resp = GENERAL_HTTP_CLIENT
-        .get(format!(
-            "https://metar.vatsim.net/{}",
-            state
-                .config
-                .weather
-                .all
-                .iter()
-                .map(|s| format!("K{s}"))
-                .sorted()
-                .join(",")
-        ))
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        return Err(AppError::HttpResponse("METAR API", resp.status().as_u16()));
-    }
-    let text = resp.text().await?;
-    let weather: Vec<_> = text
-        .split_terminator('\n')
-        .flat_map(|line| {
-            parse_metar(line).map_err(|e| {
-                let airport = line.split(' ').next().unwrap_or("Unknown");
-                warn!("Metar parsing failure for {airport}: {e}");
-                e
-            })
-        })
-        .collect();
+    let mut weather = match get_all_weather(&state).await {
+        Ok(weather) => weather,
+        Err(_) => {
+            return Err(AppError::HttpResponse("METAR API returned an error", 500));
+        }
+    };
+    // the request also has every config airport, for the IDS
+    let shown = weather_page_airports(&state);
+    weather.retain(|airport| shown.contains(&airport.name));
 
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     let template = state.templates.get_template("airspace/weather.jinja")?;
@@ -331,7 +312,7 @@ async fn page_pilot_glance_data(
             return Ok(StatusCode::NOT_FOUND.into_response());
         }
     };
-    let data = Vatsim::new().await?.get_v3_data().await?;
+    let data = feed().v3().await.map_err(AppError::VatsimFeed)?;
     let pilots: Vec<_> = data
         .pilots
         .iter()
@@ -353,7 +334,7 @@ async fn page_pilot_glance_data(
         .collect::<HashSet<u64>>()
         .iter()
         .for_each(|&cid| {
-            futures.spawn(get_ratings_times(cid));
+            futures.spawn(vatsim_call(get_ratings_times(cid)));
         });
     while let Some(res) = futures.join_next().await {
         if let Ok(Ok(data)) = res {
@@ -465,15 +446,23 @@ async fn page_denver_data(
     let metar = metar_resp.text().await?;
     let weather =
         parse_metar(&metar).map_err(|e| AppError::GenericFallback("parsing METAR for KDEN", e))?;
-    let runway_config = determine_runway_config(&weather);
+    // the runway config needs the wind and, as in the IDS, the flight rules
+    let runway_config = weather
+        .wind
+        .zip(weather.conditions)
+        .map(|(wind, conditions)| {
+            let config = determine_runway_config(wind);
+            let (departing, landing) = config.runways(conditions, wind.0);
+            (config.name(), departing, landing)
+        });
     let real_world = get_real_world_kden_atis().await?;
-    let wind_components = wind_components(&weather);
+    let wind_components = weather.wind.map(wind_components).unwrap_or_default();
     let runway_selection = fetch_runway_assignments()
         .await
         .map_err(|e| AppError::GenericFallback("determining recommended runways", e))?;
 
-    let wind = {
-        let dir = weather.wind.0 as i16 - 10;
+    let wind = weather.wind.map(|(dir, speed, gust)| {
+        let dir = dir as i16 - 10;
         let dir = if dir < 0 {
             360 + dir
         } else if dir > 360 {
@@ -484,23 +473,23 @@ async fn page_denver_data(
         format!(
             "{} at {}{}",
             dir,
-            weather.wind.1,
-            if weather.wind.2 > 0 {
-                format!(" gust {}", weather.wind.2)
+            speed,
+            if gust > 0 {
+                format!(" gust {}", gust)
             } else {
                 String::new()
             }
         )
-    };
+    });
 
     let template = state.templates.get_template("airspace/kden_data.jinja")?;
     let rendered = template.render(context! {
         user_info,
         weather,
         wind,
-        runway_config => runway_config.name(),
-        departing => runway_config.departing(),
-        landing => runway_config.landing(),
+        runway_config => runway_config.map(|c| c.0),
+        departing => runway_config.map(|c| c.1),
+        landing => runway_config.map(|c| c.2),
         wind_components,
         runway_selection,
         real_world,
@@ -547,6 +536,18 @@ async fn active_event_split_name(db: &sqlx::SqlitePool) -> Result<Option<String>
     Ok(row.map(|r| r.0))
 }
 
+/// JSON for a `<script type="application/json">` block, marked safe for the template.
+///
+/// `<`, `>` and `&` can only occur inside JSON strings, where `\u003c`, `\u003e` and
+/// `\u0026` mean the same thing, so no value in it can end the script element.
+pub fn json_for_script_block<T: Serialize>(value: &T) -> Result<Value, serde_json::Error> {
+    let json = serde_json::to_string(value)?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    Ok(Value::from_safe_string(json))
+}
+
 /// Map view of configured sector splits.
 async fn page_splits(
     State(state): State<Arc<AppState>>,
@@ -559,9 +560,10 @@ async fn page_splits(
     let splits = load_splits_from_db(&state.db, &state.sectors_config).await?;
     let split_names: Vec<String> = splits.splits.keys().cloned().collect();
     let event_split = active_event_split_name(&state.db).await?;
+    // only a saved split's name; anything else (`custom` too) shows the default
     let current_split = match query.split {
-        Some(s) => s,
-        None => {
+        Some(s) if split_names.contains(&s) => s,
+        _ => {
             if let Some(event_split) = event_split.clone() {
                 event_split
             } else {
@@ -569,7 +571,7 @@ async fn page_splits(
             }
         }
     };
-    let splits_json = serde_json::to_string(&splits)?;
+    let splits_json = json_for_script_block(&splits)?;
     let carto_key = state.config.airspace_maps.carto_key.clone();
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let template = state.templates.get_template("airspace/splits.jinja")?;
@@ -580,7 +582,7 @@ async fn page_splits(
         event_split,
         split_names,
         splits_json,
-        geojson_url => "/static/zdv.geojson",
+        geojson_url => crate::static_files::static_url("zdv.geojson".into()),
         flashed_messages,
         carto_key,
     })?;
@@ -740,4 +742,142 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/airspace/splits", get(page_splits))
         .route("/airspace/splits/save", post(post_save_split))
         .route("/airspace/splits/delete", post(post_delete_split))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Requests go through the site's whole router and session layers, on the in-memory
+    //! DB of the auth tests.
+
+    use super::*;
+    use crate::endpoints::auth::tests::TestApp;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    use tower_sessions::SessionManagerLayer;
+    use tower_sessions_sqlx_store::SqliteStore;
+
+    /// The site's router with two saved splits, `WEST` first, and its state.
+    async fn site() -> (Arc<AppState>, axum::Router) {
+        let state = TestApp::new(false).await.state;
+        for name in ["WEST", "EAST"] {
+            sqlx::query("INSERT INTO enroute_sector_split (name, config) VALUES ($1, $2)")
+                .bind(name)
+                .bind(r#"{"high":{"17":[1]},"low":{}}"#)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        let store = SqliteStore::new(state.db.clone());
+        store.migrate().await.unwrap();
+        let router =
+            crate::load_router(SessionManagerLayer::new(store), &state).with_state(state.clone());
+        (state, router)
+    }
+
+    /// GET the path as nobody; the status and body.
+    async fn get(router: &axum::Router, path: &str) -> (StatusCode, String) {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// The page's current-split block holding this name.
+    fn current_split_block(name: &str) -> String {
+        format!(r#"<script type="application/json" id="current-split">"{name}"</script>"#)
+    }
+
+    /// The page's current-split line, for failure messages.
+    fn current_split_line(body: &str) -> &str {
+        body.lines()
+            .find(|line| line.contains(r#"id="current-split""#))
+            .unwrap_or_default()
+            .trim()
+    }
+
+    const SCRIPT_SPLIT: &str =
+        "/airspace/splits?split=%3C%2Fscript%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E";
+
+    /// A `split` that names no saved split shows the default one, so the value is not
+    /// in the page at all; a saved split's name is still shown.
+    #[tokio::test]
+    async fn splits_page_shows_only_saved_split_names() {
+        let (_state, router) = site().await;
+
+        let (status, body) = get(&router, SCRIPT_SPLIT).await;
+        assert_eq!(status, StatusCode::OK);
+        let line = current_split_line(&body);
+        assert!(
+            !body.contains("<script>alert(1)"),
+            "script tag reflected: {line}"
+        );
+        assert!(
+            !body.contains("alert(1)"),
+            "the split value is in the page: {line}"
+        );
+        assert!(
+            body.contains(&current_split_block("WEST")),
+            "current split is not the default one: {line}"
+        );
+
+        let (status, body) = get(&router, "/airspace/splits?split=EAST").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains(&current_split_block("EAST")));
+
+        // `custom` is read from the URL by splits.js itself; the server shows the default
+        for path in [
+            "/airspace/splits",
+            "/airspace/splits?split=custom&config=e30=",
+        ] {
+            let (status, body) = get(&router, path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.contains(&current_split_block("WEST")), "{path}");
+        }
+    }
+
+    /// With an event on now, a `split` that names no saved split shows the event's split.
+    #[tokio::test]
+    async fn splits_page_falls_back_to_the_event_split() {
+        let (state, router) = site().await;
+        sqlx::query(
+            "INSERT INTO controller (cid, first_name, last_name, email, rating, status, \
+             home_facility, is_on_roster, roles) \
+             VALUES (1, 'Test', 'User', '', 5, 'active', 'ZDV', TRUE, '')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO event (id, created_by, published, name, start, end) \
+             VALUES (1, 1, TRUE, 'Event', '2000-01-01 00:00:00', '2999-01-01 00:00:00')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO event_enroute_sector_split_assignment (event_id, split_id) \
+             SELECT 1, id FROM enroute_sector_split WHERE name = 'EAST'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        for path in ["/airspace/splits", SCRIPT_SPLIT] {
+            let (status, body) = get(&router, path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(
+                body.contains(&current_split_block("EAST")),
+                "{path}: {}",
+                current_split_line(&body)
+            );
+        }
+        let (_, body) = get(&router, "/airspace/splits?split=WEST").await;
+        assert!(body.contains(&current_split_block("WEST")));
+    }
 }
