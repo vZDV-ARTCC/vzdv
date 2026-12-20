@@ -3773,6 +3773,9 @@ pub(crate) mod tests {
             rows.matches("<tr data-key=").count()
         );
         assert!(rows.matches("data-field=\"hide\"").count() > 1);
+        // the box's drag handle under the list, for this controller (vzdv-work#72)
+        assert!(at(rows, "id=\"ids-plans-scroll\"") < at(rows, "id=\"ids-plans-resize\""));
+        assert!(rows.contains("data-plans-box=\"overview\" data-user=\"123\""));
         // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
         // template the page's script adds rows from
         let headers = |table: &str| -> Vec<String> {
@@ -3887,6 +3890,11 @@ pub(crate) mod tests {
         );
         assert!(section.contains("<p id=\"ids-plans-empty\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-template\""));
+        // the box and its drag handle, for this controller (vzdv-work#72)
+        assert!(section.contains("<div id=\"ids-plans-scroll\" class=\"ids-plans-scroll\">"));
+        assert!(at(section, "id=\"ids-plans-scroll\"") < at(section, "id=\"ids-plans-table\""));
+        assert!(at(section, "id=\"ids-plans-table\"") < at(section, "id=\"ids-plans-resize\""));
+        assert!(section.contains("data-plans-box=\"airport\" data-user=\"123\""));
         // none at KASE: said plainly, without a table
         let html = body_text(request(&state, &session, "/ids/KASE").await).await;
         assert!(html.contains("class=\"table table-sm small mb-0 ids-plans-table\" hidden>"));
