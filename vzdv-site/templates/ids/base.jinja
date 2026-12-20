@@ -1,6 +1,7 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
 {% import "ids/_flight_plans.jinja" as plans_list %}
+{% import "ids/_documents.jinja" as docs %}
 
 {% block title %}IDS | {{ super() }}{% endblock %}
 
@@ -48,7 +49,6 @@
   <td class="text-nowrap ids-cell-wide">
     <strong class="ids-airport-name"><a data-field="airport-link" href="/ids/{{ row.icao }}">{{ row.icao }}</a></strong>
     <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="charts" data-action="charts" title="Show {{ row.icao }} charts" aria-label="Show {{ row.icao }} charts"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
-    <button type="button" class="btn btn-link py-0 px-1 ms-1 link-body-emphasis" data-field="documents" data-action="documents" data-bs-toggle="modal" data-bs-target="#ids-documents-modal" title="Show {{ row.icao }} SOPs and LOAs" aria-label="Show {{ row.icao }} SOPs and LOAs"><i class="bi bi-journal-text" aria-hidden="true"></i></button>
     {{ count_line(row) }}
   </td>
   {{ count_cell(row, "departures") }}
@@ -103,6 +103,8 @@
         <button type="button" id="ids-columns-show-all" class="btn btn-sm btn-link px-0" disabled>Show all</button>
       </div>
     </div>
+    {#- every airport's SOPs and LOAs; only the icon on a phone, so the filters keep to one line #}
+    <button type="button" id="ids-documents-button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#ids-documents-modal" title="SOPs and LOAs" aria-label="SOPs and LOAs"><i class="bi bi-journal-text" aria-hidden="true"></i><span class="d-none d-sm-inline"> SOPs and LOAs</span></button>
   </div>
 {% endmacro %}
 
@@ -246,15 +248,24 @@
   {% if ntml %}{{ ntml_sidebar(ntml, user_info) }}{% endif %}
 </div>
 
-{# an airport's SOPs and LOAs, from the button in its row; static/ids_tools.js loads the list #}
+{# every IDS airport's SOPs and LOAs (vzdv-work#86), from the button beside the filters #}
 <div class="modal fade" id="ids-documents-modal" tabindex="-1" aria-labelledby="ids-documents-title" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-scrollable">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-sm-down">
     <div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title" id="ids-documents-title">SOPs and LOAs</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
-      <div class="modal-body" id="ids-documents-body"></div>
+      <div class="modal-body">
+        <div class="row g-4">
+          {% for airport in documents %}
+          <section id="ids-documents-{{ airport.icao }}" class="col-12 col-md-6 col-xl-4">
+            <h6><a href="/ids/{{ airport.icao }}">{{ airport.icao }}</a></h6>
+            {{ docs.list(airport.icao, airport.documents) }}
+          </section>
+          {% endfor %}
+        </div>
+      </div>
     </div>
   </div>
 </div>

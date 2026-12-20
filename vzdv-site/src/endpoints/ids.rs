@@ -1282,7 +1282,7 @@ async fn page_airport(
         ),
     };
     let documents = match page {
-        AirportPage::Procedure => airport_documents(&state, &icao).await?,
+        AirportPage::Procedure => airport_documents(&state, &icao, &resources(&state).await?),
         AirportPage::Estimate => minijinja::Value::UNDEFINED,
     };
     let template = state.templates.get_template(name)?;
@@ -1296,39 +1296,32 @@ async fn page_airport(
     Ok(Html(rendered).into_response())
 }
 
-/// The airport's SOPs and LOAs from the resources, as `ids_documents.json`
-/// lists them; a title that matches no resource is left out and logged.
-async fn airport_documents(state: &AppState, icao: &str) -> Result<minijinja::Value, AppError> {
-    let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
+/// The facility's documents, from the resources page's table.
+async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
+    Ok(sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
-        .await?;
-    let documents = state.ids_documents.documents_for(icao, &resources);
+        .await?)
+}
+
+/// The airport's SOPs and LOAs among the resources, as `ids_documents.json`
+/// lists them; a title that matches no resource is left out and logged.
+fn airport_documents(state: &AppState, icao: &str, resources: &[Resource]) -> minijinja::Value {
+    let documents = state.ids_documents.documents_for(icao, resources);
     for title in &documents.unknown {
         warn!("IDS documents for {icao}: no resource is titled \"{title}\"");
     }
-    Ok(minijinja::Value::from_serialize(&documents.found))
+    minijinja::Value::from_serialize(&documents.found)
 }
 
-/// The airport's SOPs and LOAs, for the overview page's dialog.
-async fn documents_airport(
-    State(state): State<Arc<AppState>>,
-    session: Session,
-    Path(icao): Path<String>,
-) -> Result<Response, AppError> {
-    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
-    if let Err(status) = roster_access(&user_info) {
-        return Ok(access_denied(status));
-    }
-    let icao = icao.to_uppercase();
-    if AirportPage::of(&state, &icao).is_none() {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    }
-    let documents = airport_documents(&state, &icao).await?;
-    let rendered = state
-        .templates
-        .get_template("ids/documents.jinja")?
-        .render(context! { icao, documents })?;
-    Ok(Html(rendered).into_response())
+/// Every IDS airport's SOPs and LOAs, by identifier, for the overview's dialog.
+fn all_airport_documents(state: &AppState, resources: &[Resource]) -> Vec<minijinja::Value> {
+    state
+        .ids_config
+        .0
+        .keys()
+        .sorted()
+        .map(|icao| context! { icao, documents => airport_documents(state, icao, resources) })
+        .collect()
 }
 
 /// The list's filter choices for the overview page: the TRACON presets by
@@ -1360,8 +1353,9 @@ async fn page_home(
     let template = state.templates.get_template("ids/base.jinja")?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let (presets, presets_json) = filter_presets();
+    let documents = all_airport_documents(&state, &resources(&state).await?);
     let rendered = template.render(context! {
-        user_info, flashed_messages, presets, presets_json,
+        user_info, flashed_messages, presets, presets_json, documents,
         rows => snapshot.rows,
         plans => snapshot.plans,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
@@ -1405,7 +1399,6 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/ids/ntml", get(page_ntml))
         .route("/ids/{icao}", get(page_airport))
         .route("/ids/{icao}/data", get(data_airport))
-        .route("/ids/{icao}/documents", get(documents_airport))
         .route(
             "/ids/vatis/submit",
             post(receive_vatis_post).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -3306,24 +3299,42 @@ pub(crate) mod tests {
         html.split_whitespace().join(" ")
     }
 
+    /// The `<section>` with this id, up to its end.
+    fn section_with_id<'a>(html: &'a str, id: &str) -> &'a str {
+        let start = html
+            .find(&format!("<section id=\"{id}\""))
+            .unwrap_or_else(|| panic!("no section {id}"));
+        let rest = &html[start..];
+        &rest[..rest.find("</section>").unwrap()]
+    }
+
     #[tokio::test]
-    async fn kbjc_lists_its_sops_and_loas_on_its_page_and_in_the_dialog() {
+    async fn kbjc_lists_its_sops_and_loas_on_its_page_and_on_the_overview() {
         let state = state().await;
         insert_facility_documents(&state).await;
         let session = roster_session(&state).await;
         let page = squeezed(&body_text(request(&state, &session, "/ids/KBJC").await).await);
-        let section = &page[page.find("<section id=\"ids-documents\"").unwrap()..];
-        let section = &section[..section.find("</section>").unwrap()];
+        let section = section_with_id(&page, "ids-documents");
         assert!(section.contains("<h4>SOPs and LOAs</h4>"));
         // at the top of the right-hand column, above the lookups
         assert!(
             page.find("id=\"ids-documents\"").unwrap() < page.find("id=\"ids-tools\"").unwrap()
         );
-        let response = request(&state, &session, "/ids/kbjc/documents").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.headers()["cache-control"], "private, no-store");
-        let fragment = squeezed(&body_text(response).await);
-        for html in [section, &fragment] {
+        let overview = squeezed(&body_text(request(&state, &session, "/ids").await).await);
+        let at = |needle: &str| overview.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        // one button in the filters bar opens one dialog, outside the table
+        assert_eq!(
+            overview
+                .matches("data-bs-target=\"#ids-documents-modal\"")
+                .count(),
+            1
+        );
+        assert!(at("id=\"ids-filters\"") < at("id=\"ids-documents-button\""));
+        assert!(at("id=\"ids-documents-button\"") < at("id=\"ids-airports-table\""));
+        assert!(at("</table>") < at("id=\"ids-documents-modal\""));
+        let block = section_with_id(&overview, "ids-documents-KBJC");
+        assert!(block.contains("<h6><a href=\"/ids/KBJC\">KBJC</a></h6>"));
+        for html in [section, block] {
             let mut from = 0;
             for (name, file_name, date) in [
                 (
@@ -3358,7 +3369,7 @@ pub(crate) mod tests {
                     .unwrap_or_else(|| panic!("{item}\n{html}"));
                 from += at + item.len();
             }
-            assert_eq!(html.matches("<a ").count(), 4);
+            assert_eq!(html.matches("target=\"_blank\"").count(), 4);
             assert!(!html.contains("No SOPs or LOAs"));
         }
     }
@@ -3371,30 +3382,27 @@ pub(crate) mod tests {
         .await;
         insert_facility_documents(&state).await;
         let session = roster_session(&state).await;
-        let page = body_text(request(&state, &session, "/ids/KGUR").await).await;
-        assert!(
-            page.contains("<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for KGUR.</p>")
-        );
-        // also an airport outside ids.json, which only has an estimate
-        for icao in ["KGUR", "KGXY"] {
-            let response = request(&state, &session, &format!("/ids/{icao}/documents")).await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let html = body_text(response).await;
-            assert_eq!(
-                html.trim(),
-                format!("<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for {icao}.</p>")
-            );
-        }
-        assert_eq!(
-            request(&state, &session, "/ids/ZZZZ/documents")
-                .await
-                .status(),
-            StatusCode::NOT_FOUND
-        );
+        let empty = "<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for KGUR.</p>";
+        let page = squeezed(&body_text(request(&state, &session, "/ids/KGUR").await).await);
+        assert!(section_with_id(&page, "ids-documents").contains(empty));
+        let overview = squeezed(&body_text(request(&state, &session, "/ids").await).await);
+        assert!(section_with_id(&overview, "ids-documents-KGUR").contains(empty));
+        assert_eq!(overview.matches("No SOPs or LOAs are listed").count(), 1);
+        // a block for every airport in ids.json, mapped or not, by identifier
+        let blocks: Vec<&str> = overview
+            .match_indices("<section id=\"ids-documents-")
+            .map(|(at, prefix)| {
+                let rest = &overview[at + prefix.len()..];
+                &rest[..rest.find('"').unwrap()]
+            })
+            .collect();
+        let airports: Vec<&String> = state.ids_config.0.keys().sorted().collect();
+        assert_eq!(blocks.len(), 15);
+        assert_eq!(blocks, airports);
     }
 
     #[tokio::test]
-    async fn sops_and_loas_need_roster_membership_like_the_airport_data() {
+    async fn sops_and_loas_are_shown_only_to_roster_members() {
         let state = state().await;
         insert_facility_documents(&state).await;
         for logged_in in [false, true] {
@@ -3406,20 +3414,13 @@ pub(crate) mod tests {
                     .await
                     .unwrap();
             }
-            for path in ["/ids/KBJC/data", "/ids/KBJC/documents"] {
+            for path in ["/ids", "/ids/KBJC"] {
                 let response = request(&state, &session, path).await;
-                assert_eq!(
-                    response.status(),
-                    if logged_in {
-                        StatusCode::FORBIDDEN
-                    } else {
-                        StatusCode::UNAUTHORIZED
-                    },
+                assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+                assert_eq!(response.headers()["location"], "/");
+                assert!(
+                    !body_text(response).await.contains("SOPs and LOAs"),
                     "{path}"
-                );
-                assert_eq!(
-                    response_json(response).await,
-                    json!({"error": "IDS access requires an active roster membership."})
                 );
             }
         }

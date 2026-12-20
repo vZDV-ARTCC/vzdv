@@ -99,9 +99,6 @@
     const charts = field(row, "charts");
     setAttribute(charts, "title", `Show ${data.icao} charts`);
     setAttribute(charts, "aria-label", `Show ${data.icao} charts`);
-    const documents = field(row, "documents");
-    setAttribute(documents, "title", `Show ${data.icao} SOPs and LOAs`);
-    setAttribute(documents, "aria-label", `Show ${data.icao} SOPs and LOAs`);
 
     for (const key of ["dep_rwys", "arr_rwys", "wind", "altimeter"]) {
       const element = field(row, key);

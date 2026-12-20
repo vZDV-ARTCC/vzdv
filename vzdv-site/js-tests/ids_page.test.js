@@ -120,7 +120,7 @@ class Element {
   }
 }
 
-const OVERVIEW_FIELDS = ["airport-link", "charts", "documents", "dep_rwys", "dep_source", "arr_rwys", "arr_source", "split", "dep_name",
+const OVERVIEW_FIELDS = ["airport-link", "charts", "dep_rwys", "dep_source", "arr_rwys", "arr_source", "split", "dep_name",
   "arr_name", "flow_name", "suggestion", "issue", "atis_info", "conditions", "wind", "altimeter", "raw_metar",
   "departures", "arrivals", "total", "fp_departures", "fp_arrivals", "fp_total"];
 const SECTION_FIELDS = {
@@ -289,7 +289,6 @@ test("overview switches split flow, sources, issues, conditions, and membership 
   assert.equal(field(den, "arr_source").hidden, true);
   assert.equal(field(den, "dep_source").textContent, "ATIS");
   assert.equal(field(den, "charts").getAttribute("aria-label"), "Show KDEN charts");
-  assert.equal(field(den, "documents").getAttribute("aria-label"), "Show KDEN SOPs and LOAs");
   assert.equal(split.hidden, false);
   assert.equal(field(den, "arr_name").textContent, "ARR: —");
 
@@ -2857,7 +2856,7 @@ function columnsPage({ user = "1234567" } = {}) {
   table.appendChild(page.querySelector("#ids-airports-rows"));
   const row = element({}, [
     element({}, [
-      element({ "data-field": "airport-link" }), element({ "data-field": "charts" }), element({ "data-field": "documents" }),
+      element({ "data-field": "airport-link" }), element({ "data-field": "charts" }),
       ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": `fp_${key}` })])),
     ]),
     ...COUNT_KEYS.map((key) => element({ "data-column": key }, [element({ "data-field": key })])),
