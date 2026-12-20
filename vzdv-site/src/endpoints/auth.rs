@@ -179,9 +179,29 @@ pub(crate) mod tests {
         Ok(Json(session.get(SESSION_USER_INFO_KEY).await?))
     }
 
+    /// The session's flashed messages, which this takes as a page showing them would.
+    async fn flashed(
+        session: Session,
+    ) -> Result<Json<Vec<crate::flashed_messages::FlashedMessage>>, AppError> {
+        Ok(Json(
+            crate::flashed_messages::drain_flashed_messages(session).await?,
+        ))
+    }
+
+    /// The session's pending Discord link state, as the Discord page would issue it.
+    /// That page only shows its link to a user who hasn't linked an account yet.
+    async fn discord_state(session: Session) -> Result<String, AppError> {
+        crate::oauth_state::issue_state(&session, crate::oauth_state::DISCORD_STATE_KEY).await
+    }
+
     impl TestApp {
         /// The app, with the config's `[dev_login] enabled` set as given.
         pub(crate) async fn new(dev_login_enabled: bool) -> Self {
+            Self::with_vatsim(dev_login_enabled, NO_VATSIM).await
+        }
+
+        /// The app, with VATSIM's OAuth at `vatsim_oauth_base`.
+        pub(crate) async fn with_vatsim(dev_login_enabled: bool, vatsim_oauth_base: &str) -> Self {
             let db = SqlitePoolOptions::new()
                 .max_connections(1)
                 .connect("sqlite::memory:")
@@ -192,7 +212,7 @@ pub(crate) mod tests {
             sessions.migrate().await.unwrap();
 
             let mut config = Config::default();
-            config.vatsim.oauth_url_base = NO_VATSIM.to_string();
+            config.vatsim.oauth_url_base = vatsim_oauth_base.to_string();
             config.dev_login.enabled = dev_login_enabled;
             let mut templates = crate::load_templates().unwrap();
             // tests run in the crate's directory, not the repo's
@@ -219,7 +239,10 @@ pub(crate) mod tests {
                 cache: Cache::new(30),
             });
             let router = router(&state.config)
+                .merge(crate::endpoints::user::router())
                 .route("/test/whoami", get(whoami))
+                .route("/test/flashed", get(flashed))
+                .route("/test/discord_state", get(discord_state))
                 .layer(SessionManagerLayer::new(sessions))
                 .with_state(state.clone());
             Self { state, router }
