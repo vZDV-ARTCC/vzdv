@@ -4,6 +4,7 @@ const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
   setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
   setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
+  setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -1887,25 +1888,28 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 
 // The flight plans behind the counts (vzdv-work#50): the overview's list under the table and the table on an
 // airport's page.
-const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
+// The columns in their order (vzdv-work#70).
+const PLAN_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
+// On an airport's page, the callsign's cell and its hidden side, which take the plan's side there.
+const AIRPORT_PLAN_FIELDS = [...PLAN_FIELDS, "callsign_cell", "side_text"];
 
 // The rest of a flight plan, for its card (vzdv-work#71): none of it filed.
 const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
   "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"].map((key) => [key, ""]));
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
-function listed(callsign, departure, arrival, airports, route = "DCT") {
+function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
   return {
-    key: callsign, callsign, departure, route, arrival, altitude: "", dep_airport: at(departure), arr_airport: at(arrival),
+    key: callsign, callsign, departure, route, arrival, altitude, dep_airport: at(departure), arr_airport: at(arrival),
     prefile: false, details: { ...NO_DETAILS },
   };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
-function planAt(callsign, departure, arrival, departs, arrives, route = "DCT") {
+function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350") {
   return {
-    key: callsign, callsign, departure, route, arrival, altitude: "", departs, arrives, prefile: false, details: { ...NO_DETAILS },
+    key: callsign, callsign, departure, route, arrival, altitude, departs, arrives, prefile: false, details: { ...NO_DETAILS },
   };
 }
 
@@ -1944,7 +1948,7 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
   assert.equal(count(), "3");
   const [aal] = page.querySelector("#ids-plans-rows").children;
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "DCT", "KCOS"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "KCOS", "350", "DCT"]);
   assert.deepEqual([aal.dataset.dep, aal.dataset.arr], ["KDEN", "KCOS"]);
   // an empty route is a dash
   const swa = page.querySelector("#ids-plans-rows").children[1];
@@ -2018,26 +2022,38 @@ test("the list of flight plans stays open through a poll, keeps its rows, and pu
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
   // a malformed flight plan is refused
   assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], dep_airport: 5 }] })), /Invalid IDS row/);
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...PLANS[0], altitude: 350 }] })), /Invalid IDS row/);
 });
 
 test("an airport's page lists its flight plans in the data's order, with the side, none, or unknown", () => {
   const page = fixture("airport");
-  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   const body = page.querySelector("#ids-plans-rows");
   const hidden = (id) => page.querySelector(`#ids-plans-${id}`).hidden;
-  const sides = (row) => [field(row, "side_dep").hidden, field(row, "side_arr").hidden];
+  const sides = (row) => [row.dataset.dep, row.dataset.arr];
+  // the side, no column of its own (vzdv-work#70): the callsign's colour (the counts' classes), its title,
+  // and its hidden text for a screen reader
+  const mark = (row) => [field(row, "callsign_cell").className.trim(), field(row, "callsign_cell").getAttribute("title"),
+    field(row, "side_text").textContent];
   // in the order they were filed (the server's order), not by callsign
   const plans = [
     planAt("UAL3", "KORD", "KDEN", false, true),
     planAt("AAL1", "KDEN", "KCOS", true, false),
-    // there and back: both sides
-    planAt("N123", "KDEN", "KDEN", true, true, ""),
+    // there and back: both sides; no route or altitude
+    planAt("N123", "KDEN", "KDEN", true, true, "", ""),
   ];
   applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "AAL1", "N123"]);
-  assert.deepEqual(body.children.map(sides), [[true, false], [false, true], [false, false]]);
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "—", "KDEN"]);
+  assert.deepEqual(body.children.map(sides), [["", "true"], ["true", ""], ["true", "true"]]);
+  assert.deepEqual(body.children.map(mark), [
+    ["ids-fp-arr", "Arriving", " arriving"],
+    ["ids-fp-dep", "Departing", " departing"],
+    // there and back: coloured as departing, and its title says both
+    ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"],
+  ]);
+  assert.equal(field(body.children[0], "callsign").textContent, "UAL3");
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "KDEN", "—", "—"]);
   assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [false, true, true]);
 
   // a poll: BAW8, filed before the others, lands first and ZZZ7, filed after them, last;
@@ -2046,13 +2062,14 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   applySnapshot(page, detailSnapshot({
     ...counts(1, 3), plans: [
       planAt("BAW8", "EGLL", "KDEN", false, true), plans[0],
-      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
+      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN", "370"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
     ],
   }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["BAW8", "UAL3", "AAL1", "ZZZ7"]);
   assert.equal(body.children[1], ual);
   assert.equal(body.children[2], aal);
   assert.equal(field(aal, "route").textContent, "TOMSN");
+  assert.equal(field(aal, "altitude").textContent, "370");
 
   // none: said plainly, no empty table
   applySnapshot(page, detailSnapshot({ ...counts(0, 0), plans: [] }));
@@ -2064,12 +2081,17 @@ test("an airport's page lists its flight plans in the data's order, with the sid
 
   // an airport without a procedure has the same table
   const estimate = estimatePage();
-  addSection(estimate, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  addSection(estimate, "plans", AIRPORT_PLAN_FIELDS);
   estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
   applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KGXY", "KCYS", true, false)] }));
   const row = estimate.querySelector("#ids-plans-rows").children[0];
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "DCT", "KCYS"]);
-  assert.deepEqual(sides(row), [false, true]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "KCYS", "350", "DCT"]);
+  assert.deepEqual(sides(row), ["true", ""]);
+  assert.deepEqual(mark(row), ["ids-fp-dep", "Departing", " departing"]);
+  // its side changes: the colour, title and hidden text follow, one side at a time
+  applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KCYS", "KGXY", false, true)] }));
+  assert.equal(estimate.querySelector("#ids-plans-rows").children[0], row);
+  assert.deepEqual(mark(row), ["ids-fp-arr", "Arriving", " arriving"]);
 });
 
 // The Departure and Arrival switches (vzdv-work#50), added to a page with a list of flight plans.
@@ -2202,7 +2224,7 @@ test("the saved choice is restored on load and holds through a poll; an unreadab
 
 test("an airport's page lists its departures by default, and the switches choose its sides there too", () => {
   const page = fixture("airport");
-  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr"]);
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   addSides(page);
   setUpPlanSides(page, storage());
@@ -2417,7 +2439,7 @@ test("hidden plans stay hidden after a reload and through polls; a new flight pl
 test("a plan hidden on an airport's page is hidden on the overview, and unhidden there, it is back on the airport's page (vzdv-work#56 AC9, AC11)", () => {
   const browser = storage();
   const airportPage = fixture("airport");
-  addSection(airportPage, "plans", [...PLAN_FIELDS, "side_dep", "side_arr", ...HIDE_FIELDS]);
+  addSection(airportPage, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
   airportPage.appendChild(new Element({ id: "ids-plans-unknown" }));
   addHiding(airportPage);
   setUpPlanSides(airportPage, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
@@ -2541,6 +2563,261 @@ test("an unreadable saved list hides nothing, hiding works without storage, and 
   applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
   applySnapshot(watched, snapshot(list(), { plans: SIDE_PLANS }));
   assert.equal(writes, 2);
+});
+
+// The flight plans box's height (vzdv-work#72), with a layout: a 28 px heading and 24 px for each row
+// listed. The box is as high as its list, up to its max-height: the one the script set, else the
+// stylesheet's (`cssMax`: min(24rem, 45vh) on the overview at 1920 x 1080, none on an airport's page).
+const HEAD = 28;
+const ROW = 24;
+const OVERVIEW_DEFAULT = 384;
+const CONTROLLER = "1234567";
+
+function addResize(page, { box, user = CONTROLLER, cssMax }) {
+  const rows = page.querySelector("#ids-plans-rows");
+  page.querySelector("#ids-plans-table").tHead = { offsetHeight: HEAD };
+  const scroll = new Element({ id: "ids-plans-scroll" });
+  Object.defineProperty(scroll, "scrollHeight", { get: () => HEAD + ROW * rows.children.filter((row) => !row.hidden).length });
+  Object.defineProperty(scroll, "offsetHeight", {
+    get: () => Math.min(scroll.style.maxHeight ? parseFloat(scroll.style.maxHeight) : cssMax, scroll.scrollHeight),
+  });
+  page.appendChild(scroll);
+  page.appendChild(new Element({ id: "ids-plans-resize", "data-plans-box": box, "data-user": user, "aria-valuenow": "100" }));
+  return page;
+}
+
+const departing = (count, from = 1) => Array.from({ length: count }, (_, i) => listed(`AAL${from + i}`, "KDEN", "KORD", ["KDEN"]));
+const arriving = (count) => Array.from({ length: count }, (_, i) => listed(`SKW${i + 1}`, "KORD", "KDEN", ["KDEN"]));
+
+// The overview with every airport listed and both sides on, and its list of flight plans open.
+function resizeOverview(browser, { user, plans = departing(30) } = {}) {
+  const page = hidingOverview(storage());
+  addResize(page, { box: "overview", user, cssMax: OVERVIEW_DEFAULT });
+  applySnapshot(page, snapshot(list(), { plans }));
+  setUpPlansResize(page, browser);
+  return page;
+}
+
+function resizeAirport(browser, { user, count = 10 } = {}) {
+  const page = fixture("airport");
+  addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  addHiding(page);
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(page, storage(), () => T0);
+  addResize(page, { box: "airport", user, cssMax: Infinity });
+  const plans = Array.from({ length: count }, (_, i) => planAt(`AAL${i + 1}`, "KDEN", "KORD", true, false));
+  applySnapshot(page, detailSnapshot({ ...counts(count, 0), plans }));
+  setUpPlansResize(page, browser);
+  return page;
+}
+
+const resizeBox = (page) => page.querySelector("#ids-plans-scroll");
+const resizeHandle = (page) => page.querySelector("#ids-plans-resize");
+const boxHeight = (page) => resizeBox(page).offsetHeight;
+const boxLimit = (page) => resizeBox(page).style.maxHeight;
+const savedHeights = (browser, user = CONTROLLER) => JSON.parse(browser.map.get(`${PLANS_HEIGHT_STORAGE_KEY}.${user}`) ?? "null");
+// rows laid out as the browser does before an event: a hidden row takes no room
+function onHandle(page, name, event = {}) {
+  for (const row of page.querySelector("#ids-plans-rows").children) row.offsetHeight = row.hidden ? 0 : ROW;
+  let prevented = false;
+  for (const callback of resizeHandle(page).listeners?.[name] ?? []) {
+    callback({ button: 0, pointerId: 1, pointerType: "mouse", preventDefault: () => { prevented = true; }, ...event });
+  }
+  return prevented;
+}
+function dragHandle(page, by, event = {}) {
+  const prevented = onHandle(page, "pointerdown", { clientY: 600, ...event });
+  onHandle(page, "pointermove", { clientY: 600 + by / 2, ...event });
+  onHandle(page, "pointermove", { clientY: 600 + by, ...event });
+  onHandle(page, "pointerup", { clientY: 600 + by, ...event });
+  return prevented;
+}
+const press = (page, key) => onHandle(page, "keydown", { key });
+// the heading and three rows; the whole list of 30
+const MIN_BOX = HEAD + 3 * ROW;
+const WHOLE_30 = HEAD + 30 * ROW;
+
+test("a height is kept from about three rows to the whole list, and a list shorter than that is shown whole (vzdv-work#72 AC2, AC3, AC11)", () => {
+  assert.equal(clampPlansHeight(300, 100, 748), 300);
+  assert.equal(clampPlansHeight(40, 100, 748), 100);
+  assert.equal(clampPlansHeight(5000, 100, 748), 748);
+  // two rows: the limit stays at the minimum, which is above the list, so the box shows it whole
+  assert.equal(clampPlansHeight(5000, 100, 76), 100);
+  assert.equal(clampPlansHeight(10, 100, 76), 100);
+});
+
+test("dragging the handle resizes the box, from about three rows to the whole list, without scrolling the page (vzdv-work#72 AC1 to AC3, AC8)", () => {
+  const browser = storage();
+  const page = resizeOverview(browser);
+  // the default: the stylesheet's, no height of its own
+  assert.equal(boxLimit(page), "");
+  assert.equal(boxHeight(page), OVERVIEW_DEFAULT);
+  // smaller, then larger; the rows scroll inside it
+  assert.equal(dragHandle(page, -184), true);
+  assert.equal(boxHeight(page), 200);
+  assert.ok(resizeBox(page).scrollHeight > boxHeight(page));
+  dragHandle(page, 150);
+  assert.equal(boxHeight(page), 350);
+  // never under about three rows
+  dragHandle(page, -1000);
+  assert.equal(boxLimit(page), `${MIN_BOX}px`);
+  assert.equal(resizeHandle(page).getAttribute("aria-valuenow"), "0");
+  // never taller than the whole list: no empty area under the last row
+  dragHandle(page, 5000);
+  assert.equal(boxLimit(page), `${WHOLE_30}px`);
+  assert.equal(boxHeight(page), resizeBox(page).scrollHeight);
+  assert.equal(resizeHandle(page).getAttribute("aria-valuenow"), "100");
+  // a finger: the same, and the page is told not to scroll (with the handle's touch-action: none)
+  assert.equal(dragHandle(page, -300, { pointerType: "touch", pointerId: 7 }), true);
+  assert.equal(boxHeight(page), WHOLE_30 - 300);
+  // another pointer's moves, and a right click, change nothing
+  onHandle(page, "pointerdown", { clientY: 600 });
+  onHandle(page, "pointermove", { clientY: 700, pointerId: 2 });
+  onHandle(page, "pointerup", { clientY: 700 });
+  assert.equal(boxHeight(page), WHOLE_30 - 300);
+  assert.equal(dragHandle(page, -100, { button: 2 }), false);
+  assert.equal(boxHeight(page), WHOLE_30 - 300);
+});
+
+test("the height comes back after a reload, per controller and per box, and the whole list wins over it (vzdv-work#72 AC4)", () => {
+  const browser = storage();
+  dragHandle(resizeOverview(browser), -184);
+  dragHandle(resizeAirport(browser), -100);
+  assert.deepEqual(savedHeights(browser), { overview: 200, airport: HEAD + 10 * ROW - 100 });
+  // reloaded
+  assert.equal(boxHeight(resizeOverview(browser)), 200);
+  assert.equal(boxHeight(resizeAirport(browser)), HEAD + 10 * ROW - 100);
+  // a shorter list now: shown whole, and the height is kept for when it grows
+  const short = resizeOverview(browser, { plans: departing(4) });
+  assert.equal(boxHeight(short), HEAD + 4 * ROW);
+  assert.equal(boxLimit(short), "200px");
+  // another controller in this browser has their own, here the default
+  const other = resizeOverview(browser, { user: "7654321" });
+  assert.equal(boxLimit(other), "");
+  assert.equal(boxHeight(other), OVERVIEW_DEFAULT);
+  // signed out: its own key
+  dragHandle(resizeOverview(browser, { user: "" }), -84);
+  assert.equal(browser.map.get(PLANS_HEIGHT_STORAGE_KEY), JSON.stringify({ overview: 300 }));
+  // a short list dragged: kept at the minimum, never at a height under three rows
+  const two = storage();
+  dragHandle(resizeOverview(two, { plans: departing(2) }), -50);
+  assert.deepEqual(savedHeights(two), { overview: MIN_PLANS_HEIGHT });
+  assert.equal(boxHeight(resizeOverview(two)), MIN_PLANS_HEIGHT);
+  // a click without a move keeps nothing
+  const clicked = storage();
+  const page = resizeOverview(clicked);
+  onHandle(page, "pointerdown", { clientY: 600 });
+  onHandle(page, "pointerup", { clientY: 600 });
+  assert.equal(clicked.map.size, 0);
+});
+
+test("an unreadable saved height, or no storage, gives the default; a storage that refuses writes still resizes (vzdv-work#72 AC4)", () => {
+  for (const value of ["not JSON", "[200]", "200", '{"overview":"tall"}', '{"overview":-5}', '{"overview":null}']) {
+    const page = resizeOverview(storage({ [`${PLANS_HEIGHT_STORAGE_KEY}.${CONTROLLER}`]: value }));
+    assert.equal(boxLimit(page), "", value);
+    assert.equal(boxHeight(page), OVERVIEW_DEFAULT, value);
+  }
+  for (const browser of [null, Object.assign(storage(), { setItem: () => { throw new Error("QuotaExceededError"); } })]) {
+    const page = resizeOverview(browser);
+    dragHandle(page, -184);
+    assert.equal(boxHeight(page), 200);
+    onHandle(page, "dblclick");
+    assert.equal(boxHeight(page), OVERVIEW_DEFAULT);
+  }
+});
+
+test("through the 30 s poll the box keeps the chosen height, up to the whole list, without a jump (vzdv-work#72 AC5)", async () => {
+  const browser = storage();
+  const page = resizeOverview(browser);
+  dragHandle(page, -184);
+  const polls = [departing(5), departing(40), departing(29, 2), departing(30)];
+  let next = 0;
+  const env = environment(async () => response(snapshot(list(), { plans: polls[next++] })));
+  const poller = startPolling(page, env);
+  const heights = [];
+  for (let i = 0; i < polls.length; i++) {
+    await env.tick(POLL_INTERVAL);
+    await settle();
+    heights.push(boxHeight(page));
+  }
+  poller.stop();
+  // five plans: the whole list; forty, and back to thirty: the chosen 200 each time
+  assert.deepEqual(heights, [HEAD + 5 * ROW, 200, 200, 200]);
+  assert.equal(boxLimit(page), "200px");
+  assert.deepEqual(savedHeights(browser), { overview: 200 });
+});
+
+test("the switches and hide buttons change the rows: the box stays within the whole list, measured again (vzdv-work#72 AC9)", () => {
+  const browser = storage();
+  const page = resizeOverview(browser, { plans: [...departing(6), ...arriving(6)] });
+  const whole = (rows) => HEAD + rows * ROW;
+  press(page, "End");
+  assert.equal(boxHeight(page), whole(12));
+  // Arrival off: six rows; the box follows them and End is their height now
+  sides(page).arr.change({ checked: false });
+  assert.equal(boxHeight(page), whole(6));
+  press(page, "End");
+  assert.deepEqual(savedHeights(browser), { overview: whole(6) });
+  // back on: the chosen height, the rest scroll
+  sides(page).arr.change({ checked: true });
+  assert.equal(boxHeight(page), whole(6));
+  // hidden plans leave the list: the box follows; shown again, the chosen height holds
+  dragHandle(page, 5000);
+  assert.equal(boxHeight(page), whole(12));
+  for (const key of ["AAL1", "AAL2", "SKW1"]) hidePlan(page, key);
+  assert.equal(boxHeight(page), whole(9));
+  page.querySelector("#ids-plans-hidden").change({ checked: true });
+  assert.equal(boxHeight(page), whole(12));
+});
+
+test("a double click on the handle goes back to the default height and forgets this box's saved one (vzdv-work#72 AC6, AC11)", () => {
+  const browser = storage();
+  const overview = resizeOverview(browser);
+  const airportPage = resizeAirport(browser, { count: 30 });
+  // an airport's page shows the whole list by default, as before
+  assert.equal(boxHeight(airportPage), WHOLE_30);
+  dragHandle(overview, -184);
+  dragHandle(airportPage, -300);
+  assert.equal(boxHeight(airportPage), WHOLE_30 - 300);
+  onHandle(overview, "dblclick");
+  assert.equal(boxLimit(overview), "");
+  assert.equal(boxHeight(overview), OVERVIEW_DEFAULT);
+  assert.deepEqual(savedHeights(browser), { airport: WHOLE_30 - 300 });
+  onHandle(airportPage, "dblclick");
+  assert.equal(boxHeight(airportPage), WHOLE_30);
+  assert.equal(browser.map.size, 0);
+  // and after a reload, the defaults
+  assert.equal(boxHeight(resizeOverview(browser)), OVERVIEW_DEFAULT);
+});
+
+test("with the keyboard, the arrow keys change the height in steps, Home is the minimum and End the whole list (vzdv-work#72 AC7)", () => {
+  const browser = storage();
+  const page = resizeOverview(browser);
+  assert.equal(press(page, "ArrowDown"), true);
+  assert.equal(boxHeight(page), OVERVIEW_DEFAULT + PLANS_HEIGHT_STEP);
+  press(page, "ArrowUp");
+  press(page, "ArrowUp");
+  assert.equal(boxHeight(page), OVERVIEW_DEFAULT - PLANS_HEIGHT_STEP);
+  assert.deepEqual(savedHeights(browser), { overview: OVERVIEW_DEFAULT - PLANS_HEIGHT_STEP });
+  press(page, "Home");
+  assert.equal(boxHeight(page), MIN_BOX);
+  assert.equal(resizeHandle(page).getAttribute("aria-valuenow"), "0");
+  press(page, "ArrowUp");
+  assert.equal(boxHeight(page), MIN_BOX);
+  press(page, "End");
+  assert.equal(boxHeight(page), WHOLE_30);
+  assert.equal(resizeHandle(page).getAttribute("aria-valuenow"), "100");
+  press(page, "ArrowDown");
+  assert.equal(boxHeight(page), WHOLE_30);
+  // other keys are the browser's
+  assert.equal(press(page, "Tab"), false);
+  assert.equal(press(page, "Enter"), false);
+  // the value a screen reader hears follows the list when the handle gets focus
+  onHandle(page, "dblclick");
+  onHandle(page, "focus");
+  const percent = Math.round(((OVERVIEW_DEFAULT - MIN_BOX) / (WHOLE_30 - MIN_BOX)) * 100);
+  assert.equal(resizeHandle(page).getAttribute("aria-valuenow"), String(percent));
 });
 
 // The Columns menu (#47): base.jinja's headings, each cell's column, and the menu.
@@ -3108,7 +3385,7 @@ test("Escape, a click outside the card and its close button close it, and the ca
 
 test("a field the plan has no value for shows a dash, and a prefile says so (vzdv-work#71 AC2, AC10)", () => {
   const page = hidingOverview(storage());
-  const prefile = { ...listed("N123", "KGXY", "KGXY", ["KGXY"], ""), prefile: true };
+  const prefile = { ...listed("N123", "KGXY", "KGXY", ["KGXY"], "", ""), prefile: true };
   const plans = [prefile, { ...FILED, details: { ...FILED.details, alternate: "", remarks: "" } }];
   applySnapshot(page, snapshot(list(), { plans }));
   const dialog = addCard(page, plans);
@@ -3179,7 +3456,7 @@ test("the card shows the feed's text as text, never as markup, and rejects detai
 
 test("on an airport's page, a callsign in its table opens the same card (vzdv-work#71 AC1)", () => {
   const page = fixture("airport");
-  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr", ...HIDE_FIELDS]);
+  addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   addHiding(page);
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));

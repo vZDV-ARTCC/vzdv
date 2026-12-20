@@ -2,6 +2,7 @@
 
 use crate::{
     discord, flashed_messages,
+    oauth_state::{DISCORD_STATE_KEY, issue_state, take_and_check_state},
     shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, record_log},
     vatusa::{self, TrainingDataType, TrainingRecord},
 };
@@ -96,11 +97,12 @@ async fn page_discord(
         .bind(user_info.cid)
         .fetch_one(&state.db)
         .await?;
+    let oauth_state = issue_state(&session, DISCORD_STATE_KEY).await?;
     let template = state.templates.get_template("user/discord.jinja")?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered: String = template.render(context! {
         user_info,
-        oauth_link => discord::get_oauth_link(&state.config),
+        oauth_link => discord::get_oauth_link(&state.config, &oauth_state),
         join_link => &state.config.discord.join_link,
         discord_id => controller.discord_id,
         flashed_messages
@@ -108,7 +110,13 @@ async fn page_discord(
     Ok(Html(rendered).into_response())
 }
 
+/// Shown when a Discord link callback doesn't carry the state this session was given.
+const DISCORD_STATE_ERROR: &str = "Discord account not linked: the link was not started from this page or has expired. Please try again.";
+
 /// Navigation from the Discord OAuth flow.
+///
+/// The `state` in the URL has to be the one this session was given by the Discord page;
+/// otherwise the code isn't used and nothing is linked.
 async fn page_discord_callback(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -128,10 +136,30 @@ async fn page_discord_callback(
             return Ok(Redirect::to("/"));
         }
     };
+    let given_state = params.get("state").map(String::as_str);
+    if !take_and_check_state(&session, DISCORD_STATE_KEY, given_state).await? {
+        warn!(
+            "Discord link callback for {} without the state its session was given; nothing linked",
+            user_info.cid
+        );
+        flashed_messages::push_flashed_message(
+            session,
+            flashed_messages::MessageLevel::Error,
+            DISCORD_STATE_ERROR,
+        )
+        .await?;
+        return Ok(Redirect::to("/user/discord"));
+    }
     if let Some(code) = params.get("code") {
         debug!("Getting Discord info in callback");
         let access_token = discord::code_to_token(code, &state.config).await?;
         let discord_user_id = discord::get_token_user_id(&access_token).await?;
+        let previous_id: Option<String> =
+            sqlx::query_as::<_, Controller>(sql::GET_CONTROLLER_BY_CID)
+                .bind(user_info.cid)
+                .fetch_optional(&state.db)
+                .await?
+                .and_then(|controller| controller.discord_id);
         sqlx::query(sql::SET_CONTROLLER_DISCORD_ID)
             .bind(user_info.cid)
             .bind(&discord_user_id)
@@ -145,8 +173,10 @@ async fn page_discord_callback(
         .await?;
         record_log(
             format!(
-                "Set Discord ID for controller {} to {}",
-                user_info.cid, discord_user_id,
+                "Set Discord ID for controller {} to {} (was {})",
+                user_info.cid,
+                discord_user_id,
+                previous_id.as_deref().unwrap_or("none"),
             ),
             &state.db,
             true,

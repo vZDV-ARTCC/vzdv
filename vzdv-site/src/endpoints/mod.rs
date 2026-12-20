@@ -38,6 +38,8 @@ pub mod ids_lookup;
 pub mod ids_ntml;
 pub mod ids_presets;
 pub mod ids_traffic;
+#[cfg(test)]
+mod oauth_flow_tests;
 pub mod user;
 
 /// 404 not found page, with a 404 status.

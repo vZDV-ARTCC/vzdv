@@ -1,13 +1,17 @@
 //! HTTP endpoints for logging in and out.
 
-use crate::shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, record_log};
+use crate::{
+    flashed_messages::{MessageLevel, push_flashed_message},
+    oauth_state::{VATSIM_STATE_KEY, issue_state, take_and_check_state},
+    shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, record_log},
+};
 use axum::{
     Router,
     extract::{Query, State},
-    response::{Html, Redirect},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
-use log::debug;
+use log::{debug, warn};
 use minijinja::context;
 use std::sync::Arc;
 use tower_sessions::Session;
@@ -32,19 +36,32 @@ async fn page_auth_login(
         debug!("Already logged-in user {} hit login page", user_info.cid);
         return Ok(Redirect::to("/"));
     }
-    let redirect_url = oauth_redirect_start(&state.config);
+    let oauth_state = issue_state(&session, VATSIM_STATE_KEY).await?;
+    let redirect_url = oauth_redirect_start(&state.config, &oauth_state);
     Ok(Redirect::to(&redirect_url))
 }
+
+/// Shown when a sign-in callback doesn't carry the state this session was given.
+const SIGN_IN_STATE_ERROR: &str = "Sign-in failed: the sign-in was not started from this browser or has expired. Please sign in again.";
 
 /// Auth callback.
 ///
 /// The user is redirected here from VATSIM OAuth providing, in
 /// the URL, a code to use in getting an access token for them.
+///
+/// The `state` in the URL has to be the one this session was given when its sign-in
+/// started; otherwise the code isn't used and nobody is signed in. A session that was
+/// already signed in stays as it was.
 async fn page_auth_callback(
     query: Query<AuthCallback>,
     State(state): State<Arc<AppState>>,
     session: Session,
-) -> Result<Html<String>, AppError> {
+) -> Result<Response, AppError> {
+    if !take_and_check_state(&session, VATSIM_STATE_KEY, query.state.as_deref()).await? {
+        warn!("Sign-in callback without the state its session was given; nobody signed in");
+        push_flashed_message(session, MessageLevel::Error, SIGN_IN_STATE_ERROR).await?;
+        return Ok(Redirect::to("/").into_response());
+    }
     let token_data = code_to_tokens(&query.code, &state.config)
         .await
         .map_err(|err| AppError::GenericFallback("getting auth token from code", err))?;
@@ -64,6 +81,8 @@ async fn page_auth_callback(
     session
         .insert(SESSION_USER_INFO_KEY, to_session.clone())
         .await?;
+    // a new session id at sign-in: an id handed out before it no longer opens anything
+    session.cycle_id().await?;
     sqlx::query(sql::UPSERT_USER_LOGIN)
         .bind(to_session.cid)
         .bind(&to_session.first_name)
@@ -81,7 +100,7 @@ async fn page_auth_callback(
     .await?;
     let template = state.templates.get_template("auth/login_complete.jinja")?;
     let rendered = template.render(context! { user_info => to_session })?;
-    Ok(Html(rendered))
+    Ok(Html(rendered).into_response())
 }
 
 /// Clear session and redirect to homepage.
@@ -160,9 +179,29 @@ pub(crate) mod tests {
         Ok(Json(session.get(SESSION_USER_INFO_KEY).await?))
     }
 
+    /// The session's flashed messages, which this takes as a page showing them would.
+    async fn flashed(
+        session: Session,
+    ) -> Result<Json<Vec<crate::flashed_messages::FlashedMessage>>, AppError> {
+        Ok(Json(
+            crate::flashed_messages::drain_flashed_messages(session).await?,
+        ))
+    }
+
+    /// The session's pending Discord link state, as the Discord page would issue it.
+    /// That page only shows its link to a user who hasn't linked an account yet.
+    async fn discord_state(session: Session) -> Result<String, AppError> {
+        crate::oauth_state::issue_state(&session, crate::oauth_state::DISCORD_STATE_KEY).await
+    }
+
     impl TestApp {
         /// The app, with the config's `[dev_login] enabled` set as given.
         pub(crate) async fn new(dev_login_enabled: bool) -> Self {
+            Self::with_vatsim(dev_login_enabled, NO_VATSIM).await
+        }
+
+        /// The app, with VATSIM's OAuth at `vatsim_oauth_base`.
+        pub(crate) async fn with_vatsim(dev_login_enabled: bool, vatsim_oauth_base: &str) -> Self {
             let db = SqlitePoolOptions::new()
                 .max_connections(1)
                 .connect("sqlite::memory:")
@@ -173,7 +212,7 @@ pub(crate) mod tests {
             sessions.migrate().await.unwrap();
 
             let mut config = Config::default();
-            config.vatsim.oauth_url_base = NO_VATSIM.to_string();
+            config.vatsim.oauth_url_base = vatsim_oauth_base.to_string();
             config.dev_login.enabled = dev_login_enabled;
             let mut templates = crate::load_templates().unwrap();
             // tests run in the crate's directory, not the repo's
@@ -200,7 +239,10 @@ pub(crate) mod tests {
                 cache: Cache::new(30),
             });
             let router = router(&state.config)
+                .merge(crate::endpoints::user::router())
                 .route("/test/whoami", get(whoami))
+                .route("/test/flashed", get(flashed))
+                .route("/test/discord_state", get(discord_state))
                 .layer(SessionManagerLayer::new(sessions))
                 .with_state(state.clone());
             Self { state, router }

@@ -63,7 +63,7 @@ pub(crate) struct FeedEntry {
 }
 
 /// The departure and arrival, which list airports (an alternate never does),
-/// the route the IDS shows, and the rest of the plan for its card.
+/// the route and filed cruise altitude the IDS shows, and the rest of the plan for its card.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FeedFlightPlan {
     #[serde(default)]
@@ -857,9 +857,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// Pilots and prefiles with their callsigns and routes: UAL123 twice (a
-    /// pilot and a prefile), a prefile there and back without a route, and a
-    /// flight touching no config airport.
+    /// Pilots and prefiles with their callsigns, routes and altitudes: UAL123
+    /// twice (a pilot and a prefile), a prefile there and back without a route
+    /// or an altitude, and a flight touching no config airport.
     fn named_feed() -> serde_json::Value {
         json!({
             "pilots": [
@@ -867,15 +867,16 @@ pub(crate) mod tests {
                     "cid": 1, "name": "A PILOT", "callsign": "UAL123",
                     "flight_plan": {
                         "departure": "kden", "arrival": "KORD", "alternate": "KMDW",
-                        "route": "  TOMSN6 TOMSN\n  J10   OBH ", "aircraft_short": "B738", "remarks": "/v/"
+                        "route": "  TOMSN6 TOMSN\n  J10   OBH ", "aircraft_short": "B738", "remarks": "/v/",
+                        "altitude": "35000"
                     }
                 },
-                { "cid": 2, "callsign": "AAL1", "flight_plan": { "departure": "KCOS", "arrival": "K1V6", "route": null } },
+                { "cid": 2, "callsign": "AAL1", "flight_plan": { "departure": "KCOS", "arrival": "K1V6", "route": null, "altitude": "a090" } },
                 { "cid": 3, "callsign": "SWA9", "flight_plan": { "departure": "KLAX", "arrival": "KPHX", "route": "DCT" } },
             ],
             "prefiles": [
                 { "cid": 4, "callsign": "N123", "flight_plan": { "departure": "KGXY", "arrival": "KGXY" } },
-                { "cid": 5, "callsign": "UAL123", "flight_plan": { "departure": "KDEN", "arrival": "KLAX", "route": "DCT" } },
+                { "cid": 5, "callsign": "UAL123", "flight_plan": { "departure": "KDEN", "arrival": "KLAX", "route": "DCT", "altitude": "FL370" } },
             ]
         })
     }
@@ -960,11 +961,12 @@ pub(crate) mod tests {
 
     /// Without filing times (none in this feed), by callsign.
     #[test]
-    fn flight_plans_are_listed_with_callsign_departure_route_and_destination() {
+    fn flight_plans_are_listed_with_callsign_departure_arrival_altitude_and_route() {
         let read = read(named_feed(), time(0));
         let plan = |key: &str,
                     callsign: &str,
                     route: &str,
+                    altitude: &str,
                     prefile,
                     (departure, departs): (&str, Option<&str>),
                     (arrival, arrives): (&str, Option<&str>)| FlightPlan {
@@ -973,7 +975,7 @@ pub(crate) mod tests {
             departure: departure.to_string(),
             route: route.to_string(),
             arrival: arrival.to_string(),
-            altitude: String::new(),
+            altitude: altitude.to_string(),
             prefile,
             filed: None,
             departs: departs.map(str::to_string),
@@ -987,6 +989,7 @@ pub(crate) mod tests {
                     "AAL1",
                     "AAL1",
                     "",
+                    "090",
                     false,
                     ("KCOS", Some("COS")),
                     ("K1V6", Some("1V6"))
@@ -995,11 +998,13 @@ pub(crate) mod tests {
                     "N123",
                     "N123",
                     "",
+                    "",
                     true,
                     ("KGXY", Some("GXY")),
                     ("KGXY", Some("GXY"))
                 ),
-                // the route on one line; a second flight plan under a callsign gets its own key
+                // the route on one line, the altitude one way; a second flight plan under a
+                // callsign gets its own key
                 FlightPlan {
                     details: PlanDetails {
                         aircraft_type: "B738".to_string(),
@@ -1011,6 +1016,7 @@ pub(crate) mod tests {
                         "UAL123",
                         "UAL123",
                         "TOMSN6 TOMSN J10 OBH",
+                        "350",
                         false,
                         ("KDEN", Some("DEN")),
                         ("KORD", None)
@@ -1020,6 +1026,7 @@ pub(crate) mod tests {
                     "UAL123 (2)",
                     "UAL123",
                     "DCT",
+                    "370",
                     true,
                     ("KDEN", Some("DEN")),
                     ("KLAX", None)
@@ -1037,7 +1044,7 @@ pub(crate) mod tests {
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
-                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "",
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "350",
                 "dep_airport": "KDEN", "arr_airport": null, "prefile": false,
                 "details": {
                     "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "",
