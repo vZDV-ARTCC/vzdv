@@ -1888,8 +1888,8 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 
 // The flight plans behind the counts (vzdv-work#50): the overview's list under the table and the table on an
 // airport's page.
-// The columns in their order (vzdv-work#70).
-const PLAN_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
+// The columns in their order (vzdv-work#70), the EOBT in the Departure cell (vzdv-work#84).
+const PLAN_FIELDS = ["callsign", "departure", "eobt", "arrival", "altitude", "route"];
 // On an airport's page, the callsign's cell and its hidden side, which take the plan's side there.
 const AIRPORT_PLAN_FIELDS = [...PLAN_FIELDS, "callsign_cell", "side_text"];
 
@@ -1898,18 +1898,18 @@ const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipme
   "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"].map((key) => [key, ""]));
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
-function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350") {
+function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350", eobt = "1530Z") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
   return {
-    key: callsign, callsign, departure, route, arrival, altitude, dep_airport: at(departure), arr_airport: at(arrival),
+    key: callsign, callsign, departure, eobt, route, arrival, altitude, dep_airport: at(departure), arr_airport: at(arrival),
     prefile: false, details: { ...NO_DETAILS },
   };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
-function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350") {
+function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350", eobt = "1530Z") {
   return {
-    key: callsign, callsign, departure, route, arrival, altitude, departs, arrives, prefile: false, details: { ...NO_DETAILS },
+    key: callsign, callsign, departure, eobt, route, arrival, altitude, departs, arrives, prefile: false, details: { ...NO_DETAILS },
   };
 }
 
@@ -1948,7 +1948,7 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "UAL3"]);
   assert.equal(count(), "3");
   const [aal] = page.querySelector("#ids-plans-rows").children;
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "KCOS", "350", "DCT"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(aal, name).textContent), ["AAL1", "KDEN", "1530Z", "KCOS", "350", "DCT"]);
   assert.deepEqual([aal.dataset.dep, aal.dataset.arr], ["KDEN", "KCOS"]);
   // an empty route is a dash
   const swa = page.querySelector("#ids-plans-rows").children[1];
@@ -1980,7 +1980,7 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
 });
 
-test("the list of flight plans stays open through a poll, keeps its rows, and puts new ones in their filing place", async () => {
+test("the list of flight plans stays open through a poll, keeps its rows, and puts new ones in their EOBT place", async () => {
   const page = plansPage();
   setUpFilters(page, storage());
   applySnapshot(page, snapshot(list(), { plans: PLANS }));
@@ -1988,12 +1988,12 @@ test("the list of flight plans stays open through a poll, keeps its rows, and pu
   details.open = true;
   const body = page.querySelector("#ids-plans-rows");
   const [aal, , ual] = body.children;
-  // the data comes in the order the plans were filed, not by callsign: N999 was
-  // filed before the others, DAL9 after them; SWA2 has gone; UAL3's route changed
+  // the data comes by EOBT (vzdv-work#84), not by callsign: N999 departs
+  // before the others, DAL9 after them; SWA2 has gone; UAL3's route changed
   const next = snapshot(list(), {
     plans: [
-      listed("N999", "KDEN", "KASE", ["KDEN"]), PLANS[0],
-      listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO J10"), listed("DAL9", "KATL", "KDEN", ["KDEN"]),
+      listed("N999", "KDEN", "KASE", ["KDEN"], "DCT", "350", "1400Z"), PLANS[0],
+      listed("UAL3", "KCOS", "KORD", ["KCOS"], "PSO J10"), listed("DAL9", "KATL", "KDEN", ["KDEN"], "DCT", "350", "1700Z"),
     ],
   });
   const env = environment(async () => response(next));
@@ -2036,12 +2036,12 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   // and its hidden text for a screen reader
   const mark = (row) => [field(row, "callsign_cell").className.trim(), field(row, "callsign_cell").getAttribute("title"),
     field(row, "side_text").textContent];
-  // in the order they were filed (the server's order), not by callsign
+  // by EOBT (the server's order, vzdv-work#84), not by callsign
   const plans = [
-    planAt("UAL3", "KORD", "KDEN", false, true),
+    planAt("UAL3", "KORD", "KDEN", false, true, "DCT", "350", "1400Z"),
     planAt("AAL1", "KDEN", "KCOS", true, false),
-    // there and back: both sides; no route or altitude
-    planAt("N123", "KDEN", "KDEN", true, true, "", ""),
+    // there and back: both sides; no route, altitude or EOBT
+    planAt("N123", "KDEN", "KDEN", true, true, "", "", ""),
   ];
   applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "AAL1", "N123"]);
@@ -2053,16 +2053,16 @@ test("an airport's page lists its flight plans in the data's order, with the sid
     ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"],
   ]);
   assert.equal(field(body.children[0], "callsign").textContent, "UAL3");
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "KDEN", "—", "—"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "—", "KDEN", "—", "—"]);
   assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [false, true, true]);
 
-  // a poll: BAW8, filed before the others, lands first and ZZZ7, filed after them, last;
+  // a poll: BAW8, departing before the others, lands first and ZZZ7, after them, last;
   // N123 has gone; UAL3 and AAL1 keep their rows and their order and update in place
   const [ual, aal] = body.children;
   applySnapshot(page, detailSnapshot({
     ...counts(1, 3), plans: [
-      planAt("BAW8", "EGLL", "KDEN", false, true), plans[0],
-      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN", "370"), planAt("ZZZ7", "KPHX", "KDEN", false, true),
+      planAt("BAW8", "EGLL", "KDEN", false, true, "DCT", "350", "1300Z"), plans[0],
+      planAt("AAL1", "KDEN", "KCOS", true, false, "TOMSN", "370"), planAt("ZZZ7", "KPHX", "KDEN", false, true, "DCT", "350", "1700Z"),
     ],
   }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["BAW8", "UAL3", "AAL1", "ZZZ7"]);
@@ -2085,7 +2085,7 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
   applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KGXY", "KCYS", true, false)] }));
   const row = estimate.querySelector("#ids-plans-rows").children[0];
-  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "KCYS", "350", "DCT"]);
+  assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "1530Z", "KCYS", "350", "DCT"]);
   assert.deepEqual(sides(row), ["true", ""]);
   assert.deepEqual(mark(row), ["ids-fp-dep", "Departing", " departing"]);
   // its side changes: the colour, title and hidden text follow, one side at a time
@@ -2111,11 +2111,11 @@ const sides = (page) => ({ dep: page.querySelector("#ids-plans-dep"), arr: page.
 const planMessages = (page) => ["table", "empty", "none", "unknown"]
   .filter((id) => !page.querySelector(`#ids-plans-${id}`).hidden);
 const SIDE_PLANS = [
-  listed("AAL1", "KDEN", "KCOS", ["KDEN", "KCOS"]),
-  listed("SWA2", "KLAX", "KGXY", ["KGXY"]),
+  listed("AAL1", "KDEN", "KCOS", ["KDEN", "KCOS"], "DCT", "350", "1500Z"),
+  listed("SWA2", "KLAX", "KGXY", ["KGXY"], "DCT", "350", "1510Z"),
   // there and back
-  listed("N123", "KGXY", "KGXY", ["KGXY"]),
-  listed("UAL3", "KCOS", "KORD", ["KCOS"]),
+  listed("N123", "KGXY", "KGXY", ["KGXY"], "DCT", "350", "1520Z"),
+  listed("UAL3", "KCOS", "KORD", ["KCOS"], "DCT", "350", "1530Z"),
 ];
 
 test("the overview lists departures by default; Arrival adds arrivals, a plan there and back by either, and both off says so (vzdv-work#50)", () => {
@@ -2195,9 +2195,9 @@ test("the saved choice is restored on load and holds through a poll; an unreadab
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
   const body = page.querySelector("#ids-plans-rows");
   const [aal] = body.children;
-  // a poll brings a departure filed earlier and an arrival filed later: only the arrival is shown
+  // a poll brings a departure with an earlier EOBT and an arrival with a later one: only the arrival is shown
   const next = snapshot(list(), {
-    plans: [listed("DAL9", "KDEN", "KATL", ["KDEN"]), ...SIDE_PLANS, listed("SKW7", "KPHX", "KDEN", ["KDEN"])],
+    plans: [listed("DAL9", "KDEN", "KATL", ["KDEN"], "DCT", "350", "1400Z"), ...SIDE_PLANS, listed("SKW7", "KPHX", "KDEN", ["KDEN"], "DCT", "350", "1700Z")],
   });
   const env = environment(async () => response(next));
   const poller = startPolling(page, env);
@@ -2397,6 +2397,47 @@ test("hiding combines with the side switches and the table's filters, leaves the
   assert.equal(page.querySelector("#ids-plans-none").textContent, "Departure and Arrival are both off: turn one on to list flight plans.");
   assert.deepEqual(hidingSwitch(page), { count: "0", disabled: true, checked: false });
   assert.deepEqual(tableCounts(), before);
+});
+
+test("hidden plans and the side switches hold when a poll re-sorts the list by EOBT (vzdv-work#84 AC7)", async () => {
+  const browser = storage();
+  const page = hidingOverview(browser);
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  const body = page.querySelector("#ids-plans-rows");
+  const rows = new Map(body.children.map((row) => [row.dataset.key, row]));
+  const { arr } = sides(page);
+  // AAL1 hidden, departures only: SWA2 only arrives
+  hidePlan(page, "AAL1");
+  arr.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["N123", "UAL3"]);
+  assert.deepEqual(hidingSwitch(page), { count: "1", disabled: false, checked: false });
+  // the next poll: UAL3's EOBT is now the earliest and AAL1's the latest
+  const next = snapshot(list(), {
+    plans: [{ ...SIDE_PLANS[3], eobt: "1400Z" }, SIDE_PLANS[1], SIDE_PLANS[2], { ...SIDE_PLANS[0], eobt: "1700Z" }],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  // the same rows, in the new order, AAL1 still hidden in its row
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "SWA2", "N123", "AAL1"]);
+  assert.ok(body.children.every((row) => rows.get(row.dataset.key) === row));
+  assert.equal(field(rows.get("UAL3"), "eobt").textContent, "1400Z");
+  assert.deepEqual(shownPlans(page), ["UAL3", "N123"]);
+  assert.equal(rows.get("AAL1").hidden, true);
+  assert.deepEqual(hidingSwitch(page), { count: "1", disabled: false, checked: false });
+  assert.deepEqual(savedMarks(browser), { "AAL1 KDEN KCOS": T0 });
+  // the switches still choose, in the new order
+  arr.change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["UAL3", "SWA2", "N123"]);
+  page.querySelector("#ids-plans-hidden").change({ checked: true });
+  assert.deepEqual(shownPlans(page), ["UAL3", "SWA2", "N123", "AAL1"]);
+  assert.deepEqual(hideButton(rows.get("AAL1")),
+    { label: "Unhide flight plan AAL1", title: "Unhide flight plan", icon: "bi bi-eye", unhide: true, dimmed: true });
+  hidePlan(page, "AAL1");
+  assert.deepEqual(hideButton(rows.get("AAL1")).dimmed, false);
+  assert.equal(browser.map.has(HIDDEN_PLANS_STORAGE_KEY), false);
 });
 
 test("hidden plans stay hidden after a reload and through polls; a new flight plan under the same callsign is listed (vzdv-work#56 AC5, AC6, AC8)", async () => {
@@ -3407,6 +3448,7 @@ const clickCallsign = (page, key) => bubble(field(planRow(page, key), "callsign"
 const FILED = {
   ...listed("UAL1", "KDEN", "KSFO", ["KDEN"], "TOMSN6 TOMSN/N0453F350 J10 OBH"),
   altitude: "350",
+  eobt: "1830Z",
   details: {
     flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L", equipment_codes: "M-SDE2E3FGHIRWXY/LB1",
     alternate: "KOAK", cruise_tas: "453", departure_time: "1830", enroute_time: "0215",
@@ -3509,6 +3551,50 @@ test("while the card is open, a poll updates it in place, and a plan gone from t
   assert.equal(card(dialog).altitude, "370");
 });
 
+test("a poll reorders the rows by EOBT only when their data change, and an open card stays open on its plan (vzdv-work#84 AC6)", async () => {
+  const { page, dialog } = cardOverview();
+  const body = page.querySelector("#ids-plans-rows");
+  const rows = new Map(body.children.map((row) => [row.dataset.key, row]));
+  clickCallsign(page, "UAL3");
+  assert.equal(dialog.open, true);
+  // the next poll: UAL3's EOBT is now the earliest and AAL1's the latest
+  const next = snapshot(list(), {
+    plans: [
+      { ...SIDE_PLANS[3], eobt: "1400Z", details: { ...NO_DETAILS, departure_time: "1400" } },
+      SIDE_PLANS[1], SIDE_PLANS[2], FILED,
+      { ...SIDE_PLANS[0], eobt: "1900Z", details: { ...NO_DETAILS, departure_time: "1900" } },
+    ],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  // the same rows in the new order, each with its EOBT
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "SWA2", "N123", "UAL1", "AAL1"]);
+  assert.ok(body.children.every((row) => rows.get(row.dataset.key) === row));
+  assert.deepEqual(body.children.map((row) => field(row, "eobt").textContent), ["1400Z", "1510Z", "1520Z", "1830Z", "1900Z"]);
+  // the card is still open, on UAL3, with its new data
+  assert.equal(dialog.open, true);
+  assert.equal(card(dialog).callsign, "UAL3");
+  assert.equal(card(dialog).departure_time, "1400");
+  assert.equal(field(dialog, "gone").hidden, true);
+  // the next poll, with the same data: no row moves
+  const appends = body.appends;
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  assert.equal(body.appends, appends);
+  assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "SWA2", "N123", "UAL1", "AAL1"]);
+  assert.equal(dialog.open, true);
+  // closed, the focus is back on its callsign, in the row's new place
+  DOCUMENT.activeElement = null;
+  dialog.close();
+  assert.equal(DOCUMENT.activeElement, field(body.children[0], "callsign"));
+  // a plan without its EOBT, or with one that isn't text, is refused
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...FILED, eobt: undefined }] })), /Invalid IDS row/);
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...FILED, eobt: 1830 }] })), /Invalid IDS row/);
+});
+
 test("the hide button hides the plan and does not open the card (vzdv-work#71 AC7)", () => {
   const { page, dialog } = cardOverview();
   hidePlan(page, "UAL1");
@@ -3539,7 +3625,7 @@ test("on an airport's page, a callsign in its table opens the same card (vzdv-wo
   addHiding(page);
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
   setUpHiddenPlans(page, storage(), () => T0);
-  const at = { ...planAt("UAL1", "KDEN", "KSFO", true, false, FILED.route), altitude: "350", details: FILED.details };
+  const at = { ...planAt("UAL1", "KDEN", "KSFO", true, false, FILED.route, "350", "1830Z"), details: FILED.details };
   applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [at] }));
   const dialog = addCard(page, [at]);
   clickCallsign(page, "UAL1");
