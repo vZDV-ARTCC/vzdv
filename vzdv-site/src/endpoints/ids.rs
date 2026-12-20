@@ -3716,7 +3716,7 @@ pub(crate) mod tests {
         let details = json!({
             "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
             "alternate": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
-            "fuel_time": "", "remarks": ""
+            "fuel_time": "", "remarks": "", "beacon_code": ""
         });
         let data = response_json(request(&state, &session, "/ids/data").await).await;
         assert_eq!(

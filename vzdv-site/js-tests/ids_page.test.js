@@ -1891,7 +1891,7 @@ const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
 
 // The rest of a flight plan, for its card (vzdv-work#71): none of it filed.
 const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
-  "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"].map((key) => [key, ""]));
+  "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"].map((key) => [key, ""]));
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
 function listed(callsign, departure, arrival, airports, route = "DCT") {
@@ -3029,7 +3029,7 @@ class Dialog extends Element {
 
 const CARD_FIELDS = ["callsign", "status", "flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
   "departure", "arrival", "alternate", "altitude", "cruise_tas", "departure_time", "enroute_time", "fuel_time",
-  "route", "remarks"];
+  "route", "remarks", "aid", "beacon_code"];
 
 // The card and the page's own flight plans, as the page has them before its first refresh.
 function addCard(page, plans) {
@@ -3055,7 +3055,7 @@ const FILED = {
   details: {
     flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L", equipment_codes: "M-SDE2E3FGHIRWXY/LB1",
     alternate: "KOAK", cruise_tas: "453", departure_time: "1830", enroute_time: "0215",
-    fuel_time: "0400", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
+    fuel_time: "0400", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/", beacon_code: "4521",
   },
 };
 const FILED_CARD = {
@@ -3063,6 +3063,7 @@ const FILED_CARD = {
   equipment_codes: "M-SDE2E3FGHIRWXY/LB1", departure: "KDEN", arrival: "KSFO", alternate: "KOAK", altitude: "350",
   cruise_tas: "453", departure_time: "1830", enroute_time: "0215", fuel_time: "0400",
   route: "TOMSN6 TOMSN/N0453F350 J10 OBH", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
+  aid: "UAL1", beacon_code: "4521",
 };
 const CARD_PLANS = [...SIDE_PLANS, FILED];
 
@@ -3113,7 +3114,7 @@ test("a field the plan has no value for shows a dash, and a prefile says so (vzd
   const dialog = addCard(page, plans);
   clickCallsign(page, "N123");
   const dashes = Object.fromEntries(CARD_FIELDS.map((name) => [name, "—"]));
-  assert.deepEqual(card(dialog), { ...dashes, callsign: "N123", status: "Prefile", departure: "KGXY", arrival: "KGXY" });
+  assert.deepEqual(card(dialog), { ...dashes, callsign: "N123", aid: "N123", status: "Prefile", departure: "KGXY", arrival: "KGXY" });
   dialog.close();
   // reopened on another plan, nothing of the first is left
   clickCallsign(page, "UAL1");

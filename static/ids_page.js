@@ -299,7 +299,7 @@
 
   // The rest of a flight plan, for its card (vzdv-work#71); "" where the plan has no value.
   const PLAN_DETAIL_FIELDS = ["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes", "alternate",
-    "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"];
+    "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"];
   const PLAN_DETAILS = { strings: PLAN_DETAIL_FIELDS };
 
   const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
@@ -898,6 +898,8 @@
     const text = (value) => (isString(value) && value) || "—";
     for (const key of PLAN_CARD_FIELDS) setText(field(card.dialog, key), text(plan?.[key]));
     for (const key of PLAN_DETAIL_FIELDS) setText(field(card.dialog, key), text(plan?.details?.[key]));
+    // AID, CRC's name for the callsign, in the first box of its Flight Plan Editor's layout
+    setText(field(card.dialog, "aid"), text(plan?.callsign));
     setText(field(card.dialog, "status"), !plan ? "" : plan.prefile ? "Prefile" : "Connected pilot");
   }
 

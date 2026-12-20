@@ -98,6 +98,9 @@ pub(crate) struct FeedFlightPlan {
     pub fuel_time: Lenient<String>,
     #[serde(default)]
     pub remarks: Lenient<String>,
+    /// The beacon code assigned to the plan: "4521", "0000" for none.
+    #[serde(default)]
+    pub assigned_transponder: Lenient<String>,
 }
 
 /// A flight plan or prefile departing or arriving at a config airport: what
@@ -156,6 +159,9 @@ pub(crate) struct PlanDetails {
     /// The fuel endurance.
     pub fuel_time: String,
     pub remarks: String,
+    /// The assigned beacon code, CRC's BCN; empty for none ("0000").
+    #[serde(default)]
+    pub beacon_code: String,
 }
 
 impl PlanDetails {
@@ -184,6 +190,9 @@ impl PlanDetails {
             enroute_time: text(&plan.enroute_time),
             fuel_time: text(&plan.fuel_time),
             remarks: text(&plan.remarks),
+            beacon_code: Some(text(&plan.assigned_transponder))
+                .filter(|code| code != "0000")
+                .unwrap_or_default(),
         }
     }
 }
@@ -1033,7 +1042,8 @@ pub(crate) mod tests {
                 "details": {
                     "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "",
                     "equipment_codes": "", "alternate": "KMDW", "cruise_tas": "",
-                    "departure_time": "", "enroute_time": "", "fuel_time": "", "remarks": "/v/"
+                    "departure_time": "", "enroute_time": "", "fuel_time": "", "remarks": "/v/",
+                    "beacon_code": ""
                 }
             })
         );
@@ -1072,10 +1082,11 @@ pub(crate) mod tests {
                 "logon_time": "2026-12-19T17:00:00Z"
             }],
             "prefiles": [
-                // a VFR prefile that gives only an FAA type, a field that isn't text, and no remarks
+                // a VFR prefile that gives only an FAA type, a field that isn't text, no remarks and
+                // no beacon code
                 { "cid": 7654321, "name": "Joe Prefiler", "callsign": "N123", "flight_plan": {
                     "flight_rules": "V", "aircraft_faa": "C172/G", "departure": "KGXY",
-                    "arrival": "KGXY", "altitude": 9500, "route": "" } },
+                    "arrival": "KGXY", "altitude": 9500, "route": "", "assigned_transponder": "0000" } },
             ]
         });
         let read = read(feed, time(0));
@@ -1093,6 +1104,7 @@ pub(crate) mod tests {
                 enroute_time: "0215".to_string(),
                 fuel_time: "0400".to_string(),
                 remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/".to_string(),
+                beacon_code: "4521".to_string(),
             }
         );
         // the speed and level group left as filed, and the altitude written as the table writes it
