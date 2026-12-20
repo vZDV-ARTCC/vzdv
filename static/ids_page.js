@@ -201,9 +201,9 @@
     setOptionalText(field(row, "text_atis"), data.text_atis);
   }
 
-  // A flight plan: callsign, departure, arrival, filed altitude and route, "—" where one is empty.
+  // A flight plan: callsign, departure with its EOBT ("1530Z"), arrival, filed altitude and route, "—" where one is empty.
   function updatePlanRow(row, data) {
-    for (const key of ["callsign", "departure", "arrival", "altitude", "route"]) setText(field(row, key), data[key] || "—");
+    for (const key of ["callsign", "departure", "eobt", "arrival", "altitude", "route"]) setText(field(row, key), data[key] || "—");
     setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
   }
 
@@ -345,11 +345,11 @@
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: {
-      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
+      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
       objects: { details: PLAN_DETAILS },
     },
     listedPlan: {
-      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
+      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
       booleans: ["prefile"], objects: { details: PLAN_DETAILS },
     },
   };
@@ -374,7 +374,7 @@
   ];
   const NO_GATES = { dep_rows: [], arr_rows: [] };
 
-  // The table of an airport's flight plans on its page, in the data's order (as filed).
+  // The table of an airport's flight plans on its page, in the data's order (by EOBT).
   function airportPlans(key) {
     return { name: "plans", rows: (data) => data[key].plans ?? [], key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
   }
@@ -390,7 +390,7 @@
       { name: "ntml-configs", rows: (data) => data.ntml?.configs ?? [], key: "key", shape: SHAPES.ntmlConfig, update: updateNtmlConfig },
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
       ...gateSections((data) => data.kden_gates ?? NO_GATES),
-      // every flight plan once, in the data's order (as filed); the table's filters choose which are shown
+      // every flight plan once, in the data's order (by EOBT); the table's filters choose which are shown
       { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
     ],
     airport: [
