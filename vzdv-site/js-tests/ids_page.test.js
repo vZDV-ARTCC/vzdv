@@ -2566,6 +2566,118 @@ test("an unreadable saved list hides nothing, hiding works without storage, and 
   assert.equal(writes, 2);
 });
 
+// The overview's flight plans coloured by their side, as on an airport's page (vzdv-work#85): the callsign's class,
+// its title and its hidden text, at the airports the table shows.
+const sideMark = (row) => [field(row, "callsign_cell").className.trim(), field(row, "callsign_cell").getAttribute("title") ?? "",
+  field(row, "side_text").textContent];
+const sideMarks = (page) => Object.fromEntries(page.querySelector("#ids-plans-rows").children.map((row) => [row.dataset.key, sideMark(row)]));
+const DEPARTING = ["ids-fp-dep", "Departing", " departing"];
+const ARRIVING = ["ids-fp-arr", "Arriving", " arriving"];
+const BOTH = ["ids-fp-dep", "Departing and arriving", " departing and arriving"];
+const THERE_AND_BACK = ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"];
+const NO_SIDE = ["", "", ""];
+// SIDE_PLANS, and one that touches no IDS airport
+const COLOUR_PLANS = [...SIDE_PLANS, listed("BAW8", "EGLL", "KJFK", [])];
+
+test("on the overview, a callsign takes its side at the airports shown: departing, arriving, or both as departing (vzdv-work#85 AC1, AC2, AC4, AC9)", () => {
+  const page = addSides(plansPage());
+  // every airport listed, both sides on
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  applySnapshot(page, snapshot(list(), { plans: COLOUR_PLANS }));
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123", "UAL3"]);
+  assert.deepEqual(sideMarks(page), {
+    // DEN to COS, both shown: departing, as on an airport's page, and its title says both
+    AAL1: BOTH,
+    // arrival only: LAX isn't an IDS airport
+    SWA2: ARRIVING,
+    // there and back at GXY
+    N123: THERE_AND_BACK,
+    // departure only: ORD isn't an IDS airport
+    UAL3: DEPARTING,
+    // neither: not listed, and no side
+    BAW8: NO_SIDE,
+  });
+  // the same classes as the airport page's callsigns and the counts
+  const departingRow = planRow(page, "UAL3");
+  assert.equal(field(departingRow, "callsign_cell").className, " ids-fp-dep");
+  assert.equal(field(planRow(page, "SWA2"), "callsign_cell").className, " ids-fp-arr");
+  // the side switches choose the plans listed, not their side: AAL1, listed by its arrival, still departs DEN
+  sides(page).dep.change({ checked: false });
+  assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+  assert.deepEqual(sideMark(planRow(page, "AAL1")), BOTH);
+  assert.equal(planRow(page, "UAL3"), departingRow);
+  assert.deepEqual(sideMark(departingRow), DEPARTING);
+});
+
+test("on the overview, the colours follow the table's filters: a plan is not coloured for an airport filtered out (vzdv-work#85 AC3)", () => {
+  const page = addSides(plansPage());
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  applySnapshot(page, snapshot(list(), { plans: COLOUR_PLANS }));
+  const { traffic, set } = controls(page);
+  // COS and FLY: AAL1 only arrives there, UAL3 departs it; GXY's plans have no side
+  set.change({ value: "COS" });
+  assert.deepEqual(shownPlans(page), ["AAL1", "UAL3"]);
+  assert.deepEqual(sideMarks(page), { AAL1: ARRIVING, SWA2: NO_SIDE, N123: NO_SIDE, UAL3: DEPARTING, BAW8: NO_SIDE });
+  // D01: AAL1 departs DEN, COS is out; GXY's are back
+  set.change({ value: "D01" });
+  assert.deepEqual(sideMarks(page), { AAL1: DEPARTING, SWA2: ARRIVING, N123: THERE_AND_BACK, UAL3: NO_SIDE, BAW8: NO_SIDE });
+  // the flight-plan switch on, GXY without one now: GXY's row is hidden, and its plans lose their side
+  traffic.change({ checked: true });
+  applySnapshot(page, snapshot(list({ KGXY: { has_traffic: false } }), { plans: COLOUR_PLANS }));
+  assert.deepEqual(shown(page), ["KDEN"]);
+  assert.deepEqual(sideMarks(page), { AAL1: DEPARTING, SWA2: NO_SIDE, N123: NO_SIDE, UAL3: NO_SIDE, BAW8: NO_SIDE });
+  // every airport again: each coloured as at first
+  traffic.change({ checked: false });
+  set.change({ value: "all" });
+  assert.deepEqual(sideMarks(page), { AAL1: BOTH, SWA2: ARRIVING, N123: THERE_AND_BACK, UAL3: DEPARTING, BAW8: NO_SIDE });
+});
+
+test("on the overview, a poll changes a plan's colour in its own row, and a new plan comes coloured (vzdv-work#85 AC5)", async () => {
+  const page = addSides(plansPage());
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "COS" }) }));
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  page.querySelector("#ids-plans").open = true;
+  const aal = planRow(page, "AAL1");
+  assert.deepEqual(sideMark(aal), ARRIVING);
+  // AAL1 refiled from COS to DEN; SKW7 filed to COS
+  const next = snapshot(list(), {
+    plans: [listed("AAL1", "KCOS", "KDEN", ["KDEN", "KCOS"]), ...SIDE_PLANS.slice(1), listed("SKW7", "KPHX", "KCOS", ["KCOS"])],
+  });
+  const env = environment(async () => response(next));
+  const poller = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  await settle();
+  poller.stop();
+  assert.equal(page.querySelector("#ids-plans").open, true);
+  assert.equal(planRow(page, "AAL1"), aal);
+  assert.deepEqual(sideMark(aal), DEPARTING);
+  assert.deepEqual(shownPlans(page), ["AAL1", "UAL3", "SKW7"]);
+  assert.deepEqual(sideMark(planRow(page, "SKW7")), ARRIVING);
+});
+
+test("on the overview, a hidden plan listed again keeps its colour, dimmed, and its hide button works as before (vzdv-work#85 AC6)", () => {
+  const page = hidingOverview(storage());
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  hidePlan(page, "SWA2");
+  hidePlan(page, "AAL1");
+  assert.deepEqual(shownPlans(page), ["N123", "UAL3"]);
+  page.querySelector("#ids-plans-hidden").change({ checked: true });
+  assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
+  for (const [key, mark] of [["SWA2", ARRIVING], ["AAL1", BOTH]]) {
+    const row = planRow(page, key);
+    assert.deepEqual(sideMark(row), mark);
+    assert.deepEqual(hideButton(row),
+      { label: `Unhide flight plan ${key}`, title: "Unhide flight plan", icon: "bi bi-eye", unhide: true, dimmed: true });
+  }
+  // unhidden: an ordinary row, with its colour
+  hidePlan(page, "SWA2");
+  assert.equal(hideButton(planRow(page, "SWA2")).dimmed, false);
+  assert.deepEqual(sideMark(planRow(page, "SWA2")), ARRIVING);
+});
+
 // The flight plans box's height (vzdv-work#72), with a layout: a 28 px heading and 24 px for each row
 // listed. The box is as high as its list, up to its max-height: the one the script set, else the
 // stylesheet's (`cssMax`: min(24rem, 45vh) on the overview at 1920 x 1080, none on an airport's page).
