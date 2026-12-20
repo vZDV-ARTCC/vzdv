@@ -136,6 +136,8 @@ async fn sign_in_as(
         &Some(controller),
     );
     session.insert(SESSION_USER_INFO_KEY, user_info).await?;
+    // a new session id at sign-in, as the VATSIM sign-in does
+    session.cycle_id().await?;
     record_log(format!("Dev login as {cid}"), &state.db, true).await?;
     Ok(Redirect::to("/"))
 }

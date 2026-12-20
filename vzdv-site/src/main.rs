@@ -43,6 +43,7 @@ mod endpoints;
 mod flashed_messages;
 mod flights;
 mod middleware;
+mod oauth_state;
 mod shared;
 mod static_files;
 mod vatis_jwt;

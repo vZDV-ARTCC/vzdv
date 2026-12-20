@@ -85,7 +85,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use clokwerk::{AsyncScheduler, TimeUnits};
     use std::sync::{
@@ -117,7 +117,7 @@ mod tests {
     static CAPTURE: Capture = Capture;
 
     /// Send log lines to [`LINES`]; safe to call from every test.
-    fn capture_logs() {
+    pub(crate) fn capture_logs() {
         static INSTALL: Once = Once::new();
         INSTALL.call_once(|| {
             log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
@@ -126,7 +126,7 @@ mod tests {
     }
 
     /// The captured log lines that mention `needle`.
-    fn logged(needle: &str) -> Vec<String> {
+    pub(crate) fn logged(needle: &str) -> Vec<String> {
         LINES
             .lock()
             .unwrap()

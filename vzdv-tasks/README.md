@@ -31,6 +31,14 @@ guards (one per domain). Partial jobs `try_acquire` and skip if a full job is
 running; full jobs `.acquire()` and block partials while running. Do not
 remove these — the jobs genuinely overlap.
 
+## An empty roster answer from VATUSA
+
+The full roster sync takes everyone VATUSA does not list off the roster. If
+VATUSA's answer lists no controllers at all, the sync stops before it changes
+anything: nobody is taken off the roster, and the error is logged and posted
+to the `errors` Discord webhook. The next full sync tries again. An answer that
+lists at least one controller is applied as before.
+
 ## Activity tracking
 
 Activity rows are `activity(cid, month, minutes)`, where `month` is

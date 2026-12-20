@@ -456,14 +456,21 @@ mod tests {
         assert_eq!(app.writes().await - before, 1);
     }
 
-    /// A visitor who isn't logged in gets no session row and no cookie.
+    /// A visitor who isn't logged in gets no session row and no cookie, until they start
+    /// signing in: the sign-in keeps the OAuth state it sends to VATSIM in a session.
     #[tokio::test]
     async fn test_no_session_for_visitors() {
         let app = App::new().await;
-        for uri in ["/privacy_policy", "/auth/log_in", "/static/index.css"] {
+        for uri in ["/privacy_policy", "/static/index.css"] {
             assert_eq!(app.get(uri, None).await.cookie, None, "{uri}");
         }
         assert_eq!(app.writes().await, 0);
+
+        let response = app.get("/auth/log_in", None).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER);
+        assert!(response.cookie.is_some());
+        assert_eq!(app.writes().await, 1);
+        assert_eq!(app.session_rows().await, 1);
     }
 
     /// Logging out isn't undone when the session was due for extension.

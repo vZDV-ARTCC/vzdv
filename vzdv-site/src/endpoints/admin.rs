@@ -1293,7 +1293,35 @@ async fn page_activity_report(
 
 #[derive(Debug, Deserialize)]
 struct ReportParams {
+    // none is refused with the message below, not the extractor's 400
+    #[serde(default)]
     month: Vec<String>,
+}
+
+/// The start of every activity report's cache key; the months follow.
+const ACTIVITY_REPORT_CACHE_PREFIX: &str = "ACTIVITY_REPORT:";
+
+/// What an admin sees in place of the report when a month isn't like `2026-10`.
+///
+/// It is a 200: the page's HTMX shows only 2xx answers.
+const ACTIVITY_REPORT_MONTH_REFUSAL: &str = r#"<h2>Activity report</h2>
+<div class="alert alert-danger" role="alert">
+  Each month must look like 2026-10; nothing was generated.
+  <a href="/admin/activity_report" class="alert-link">Back to the activity report</a>
+</div>
+"#;
+
+/// Whether this is a month like `2026-10`.
+fn is_report_month(month: &str) -> bool {
+    let bytes = month.as_bytes();
+    bytes.len() == 7
+        && bytes.iter().enumerate().all(|(i, b)| {
+            if i == 4 {
+                *b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
 }
 
 /// Page to render the activity report.
@@ -1323,8 +1351,13 @@ async fn page_activity_report_generate(
     }
     let user_info = user_info.unwrap();
 
-    // cache this endpoint's returned data for 3 hours
-    let cache_key = "ACTIVITY_REPORT".to_string();
+    let months: Vec<String> = months.0.month.into_iter().sorted().dedup().collect();
+    if months.is_empty() || !months.iter().all(|month| is_report_month(month)) {
+        return Ok(Html(ACTIVITY_REPORT_MONTH_REFUSAL).into_response());
+    }
+
+    // cache this endpoint's returned data for 3 hours, per set of months
+    let cache_key = format!("{ACTIVITY_REPORT_CACHE_PREFIX}{}", months.join(","));
     if let Some(cached) = state.cache.get(&cache_key) {
         let elapsed = Instant::now() - cached.inserted;
         if elapsed.as_secs() < 60 * 60 * 3 {
@@ -1341,7 +1374,6 @@ async fn page_activity_report_generate(
     .await?;
 
     debug!("Getting activity from DB");
-    let months = &months.month;
     let controllers: Vec<Controller> = sqlx::query_as(sql::GET_ALL_CONTROLLERS_ON_ROSTER)
         .fetch_all(&state.db)
         .await?;
@@ -1454,7 +1486,15 @@ async fn page_activity_report_delete(
     if let Some(redirect) = reject_if_not_in(&state, &user_info, PermissionsGroup::Admin).await {
         return Ok(redirect);
     }
-    state.cache.invalidate(&"ACTIVITY_REPORT".to_string());
+    for key in state
+        .cache
+        .iter()
+        .map(|entry| entry.key().clone())
+        .filter(|key| key.starts_with(ACTIVITY_REPORT_CACHE_PREFIX))
+        .collect::<Vec<_>>()
+    {
+        state.cache.invalidate(&key);
+    }
     record_log(
         format!("{} deleted the activity report", user_info.unwrap().cid),
         &state.db,
@@ -2677,5 +2717,146 @@ mod tests {
                 serde_json::from_value(serde_json::json!(action.as_str())).unwrap();
             assert_eq!(parsed, action);
         }
+    }
+
+    /// What an admin is told when a month is not like `2026-10`.
+    const MONTH_REFUSAL: &str = "Each month must look like 2026-10; nothing was generated.";
+
+    impl App {
+        /// Ask for the activity report with this form body as an admin, as the page's
+        /// htmx form posts it (#62).
+        async fn activity_report(&self, query: &str) -> (StatusCode, String) {
+            let response = self
+                .send(
+                    "POST",
+                    "/admin/activity_report/generate",
+                    AIR_TRAFFIC_MANAGER,
+                    "application/x-www-form-urlencoded",
+                    None,
+                    Body::from(query.to_owned()),
+                )
+                .await;
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+
+        /// The activity report keys in the cache, sorted.
+        fn report_keys(&self) -> Vec<String> {
+            self.state
+                .cache
+                .iter()
+                .map(|entry| entry.key().clone())
+                .filter(|key| key.starts_with("ACTIVITY_REPORT"))
+                .sorted()
+                .collect()
+        }
+
+        /// How many times a report was generated, by the log.
+        async fn reports_generated(&self) -> i64 {
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM log WHERE message LIKE '%generating activity report'",
+            )
+            .fetch_one(&self.state.db)
+            .await
+            .unwrap()
+        }
+    }
+
+    /// A month that isn't like `2026-10`, or none, is refused with a message the page
+    /// shows, without the value; nothing is generated, logged or cached.
+    #[tokio::test]
+    async fn activity_report_refuses_months_not_like_2026_10() {
+        let app = App::new().await;
+        for query in [
+            "month=%3Cimg%20src%3Dx%3E",
+            "month=2026-10&month=%3Cimg%20src%3Dx%3E",
+            "month=2026-1",
+            "month=2026-100",
+            "month=",
+            "",
+        ] {
+            let (status, body) = app.activity_report(query).await;
+            assert_eq!(status, StatusCode::OK, "{query}");
+            assert!(body.contains(MONTH_REFUSAL), "{query}: {body}");
+            assert!(!body.contains("img"), "{query}: the month is in the answer");
+            assert!(!body.contains("Months:"), "{query}: a report was shown");
+        }
+        assert_eq!(app.report_keys(), Vec::<String>::new());
+        assert_eq!(app.reports_generated().await, 0);
+    }
+
+    /// After a refused month, a report for 2026-10 is for 2026-10.
+    #[tokio::test]
+    async fn activity_report_after_a_refused_month_is_for_the_month_asked() {
+        let app = App::new().await;
+        app.activity_report("month=%3Cimg%20src%3Dx%3E").await;
+        let (status, body) = app.activity_report("month=2026-10").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<p>Months: 2026-10 </p>"), "{body}");
+        assert!(!body.contains("img"), "the refused month is in the report");
+    }
+
+    /// Each set of months has its own cached report, whatever their order or repeats.
+    #[tokio::test]
+    async fn activity_report_is_cached_per_months() {
+        let app = App::new().await;
+        let (_, body) = app.activity_report("month=2026-09").await;
+        assert!(body.contains("<p>Months: 2026-09 </p>"), "{body}");
+        let (_, body) = app.activity_report("month=2026-10").await;
+        assert!(body.contains("<p>Months: 2026-10 </p>"), "{body}");
+        assert!(!body.contains("2026-09"), "served the 2026-09 report");
+
+        for query in [
+            "month=2026-10&month=2026-09&month=2026-10",
+            "month=2026-09&month=2026-10",
+        ] {
+            let (_, body) = app.activity_report(query).await;
+            assert!(body.contains("<p>Months: 2026-09, 2026-10 </p>"), "{query}");
+        }
+        assert_eq!(
+            app.report_keys(),
+            [
+                "ACTIVITY_REPORT:2026-09",
+                "ACTIVITY_REPORT:2026-09,2026-10",
+                "ACTIVITY_REPORT:2026-10",
+            ]
+        );
+        assert_eq!(app.reports_generated().await, 3);
+    }
+
+    /// Deleting the activity report drops every cached report and nothing else.
+    #[tokio::test]
+    async fn activity_report_delete_clears_every_report() {
+        let app = App::new().await;
+        app.activity_report("month=2026-09").await;
+        app.activity_report("month=2026-10").await;
+        app.state
+            .cache
+            .insert("OTHER".to_owned(), CacheEntry::new("other".to_owned()));
+        assert_eq!(
+            app.report_keys(),
+            ["ACTIVITY_REPORT:2026-09", "ACTIVITY_REPORT:2026-10"]
+        );
+
+        let response = app
+            .send(
+                "POST",
+                "/admin/activity_report/delete",
+                AIR_TRAFFIC_MANAGER,
+                "text/plain",
+                None,
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            "/admin/activity_report"
+        );
+        assert_eq!(app.report_keys(), Vec::<String>::new());
+        assert!(app.state.cache.contains_key(&"OTHER".to_owned()));
     }
 }
