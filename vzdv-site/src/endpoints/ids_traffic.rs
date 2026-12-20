@@ -1027,6 +1027,215 @@ pub(crate) mod tests {
         assert!(cached.flight_plans.iter().all(|p| p.filed.is_none()));
     }
 
+    /// An EOBT is the feed's `deptime` as exactly four digits, HHMM in UTC, once
+    /// trimmed; the lists show it as "HHMMZ", and nothing for anything else.
+    #[test]
+    fn an_eobt_is_four_digits_hhmm_shown_as_hhmmz() {
+        for (deptime, minutes, shown) in [
+            ("0000", Some(0), "0000Z"),
+            ("0005", Some(5), "0005Z"),
+            ("1530", Some(930), "1530Z"),
+            (" 1530 ", Some(930), "1530Z"),
+            ("2359", Some(1439), "2359Z"),
+            ("2400", None, ""),
+            ("1563", None, ""),
+            ("930", None, ""),
+            ("", None, ""),
+            ("abcd", None, ""),
+            ("15:30", None, ""),
+            ("15301", None, ""),
+            ("+930", None, ""),
+            ("-930", None, ""),
+            ("1 30", None, ""),
+            ("\u{ff11}\u{ff15}\u{ff13}\u{ff10}", None, ""),
+        ] {
+            assert_eq!(eobt_minutes(deptime), minutes, "{deptime:?}");
+            assert_eq!(eobt_text(deptime), shown, "{deptime:?}");
+        }
+    }
+
+    /// The keys of a feed read's flight plans to KDEN, in its order: pilots
+    /// and prefiles by callsign and `deptime`, read at `read_at` ("HH:MM") UTC.
+    fn eobt_order(
+        read_at: &str,
+        pilots: &[(&str, &str)],
+        prefiles: &[(&str, &str)],
+    ) -> Vec<String> {
+        let entries = |entries: &[(&str, &str)]| -> Vec<serde_json::Value> {
+            entries
+                .iter()
+                .map(|(callsign, deptime)| {
+                    json!({ "cid": 1, "callsign": callsign, "flight_plan": {
+                        "departure": "KORD", "arrival": "KDEN", "deptime": deptime } })
+                })
+                .collect()
+        };
+        let read_at = DateTime::parse_from_rfc3339(&format!("2026-12-19T{read_at}:30Z"))
+            .unwrap()
+            .to_utc();
+        let feed = json!({ "pilots": entries(pilots), "prefiles": entries(prefiles) });
+        read(feed, read_at)
+            .flight_plans
+            .into_iter()
+            .map(|p| p.key)
+            .collect()
+    }
+
+    /// The day rule (vzdv-work#84): the feed's EOBT has no date, so it is read
+    /// as its one time in the 24 h from 6 h before the read to 18 h after.
+    #[test]
+    fn an_eobt_is_read_in_the_24_h_from_6_h_before_the_read() {
+        let at = |time: &str| {
+            DateTime::parse_from_rfc3339(&format!("2026-12-19T{time}:00Z"))
+                .unwrap()
+                .to_utc()
+        };
+        let offset =
+            |eobt: &str, read_at: &str| eobt_offset(eobt_minutes(eobt).unwrap(), at(read_at));
+        // now, ahead, and up to 6 h past
+        assert_eq!(offset("1800", "18:00"), 0);
+        assert_eq!(offset("1900", "18:00"), 60);
+        assert_eq!(offset("1600", "18:00"), -120);
+        assert_eq!(offset("1200", "18:00"), -360);
+        // more than 6 h earlier: tomorrow's, the latest there is
+        assert_eq!(offset("1159", "18:00"), 1079);
+        // across midnight both ways
+        assert_eq!(offset("2330", "01:00"), -90);
+        assert_eq!(offset("0030", "23:50"), 40);
+        assert_eq!(offset("2355", "23:50"), 5);
+        assert_eq!(offset("1800", "00:00"), -360);
+        assert_eq!(offset("1759", "00:00"), 1079);
+        // the read's seconds don't count, only its minute
+        assert_eq!(eobt_offset(0, at("23:59") + TimeDelta::seconds(59)), 1);
+    }
+
+    /// Around midnight, by the day rule: read at 2350Z, a plan for 0030Z
+    /// departs just after midnight, after those for 2355Z; read at 0100Z,
+    /// 2330Z was 90 minutes ago and goes first.
+    #[test]
+    fn flight_plans_are_listed_by_eobt_across_midnight() {
+        assert_eq!(
+            eobt_order(
+                "23:50",
+                &[
+                    ("AAL1", "0030"),
+                    ("BAW2", "2355"),
+                    ("CAL3", "2340"),
+                    ("DAL4", "0005")
+                ],
+                &[]
+            ),
+            ["CAL3", "BAW2", "DAL4", "AAL1"]
+        );
+        assert_eq!(
+            eobt_order(
+                "01:00",
+                &[
+                    ("AAL1", "0200"),
+                    ("BAW2", "2330"),
+                    ("CAL3", "0100"),
+                    ("DAL4", "0030")
+                ],
+                &[]
+            ),
+            ["BAW2", "DAL4", "CAL3", "AAL1"]
+        );
+    }
+
+    /// A plan 2 h past its EOBT goes first; one more than 6 h past is read as
+    /// tomorrow's and goes last, before those without a valid EOBT.
+    #[test]
+    fn a_late_flight_plan_goes_first_and_one_more_than_6_h_late_is_tomorrows() {
+        assert_eq!(
+            eobt_order(
+                "18:00",
+                &[("AAL1", "1900"), ("BAW2", "1600"), ("CAL3", "1800")],
+                &[]
+            ),
+            ["BAW2", "CAL3", "AAL1"]
+        );
+        assert_eq!(
+            eobt_order(
+                "18:00",
+                &[
+                    ("AAL1", "1159"),
+                    ("BAW2", "1200"),
+                    ("CAL3", "2359"),
+                    ("DAL4", "1158"),
+                    ("EAL5", "")
+                ],
+                &[]
+            ),
+            ["BAW2", "CAL3", "DAL4", "AAL1", "EAL5"]
+        );
+    }
+
+    /// Without a valid EOBT, missing or not four digits HHMM, last, by
+    /// callsign; the same EOBT, by callsign; under the same callsign and EOBT,
+    /// a pilot's before a prefile, and keys are given in the lists' order.
+    #[test]
+    fn flight_plans_without_an_eobt_go_last_and_ties_go_by_callsign() {
+        let plan = |callsign: &str, deptime: serde_json::Value| json!({ "callsign": callsign, "flight_plan": { "departure": "KDEN", "arrival": "KORD", "deptime": deptime } });
+        let feed = json!({ "pilots": [
+            plan("ZZZ9", json!("1900")),
+            plan("UAL2", json!("2400")),
+            plan("SWA5", json!("abcd")),
+            plan("FFT7", json!("930")),
+            plan("DAL3", json!(1530)),
+            plan("BAW4", json!(null)),
+            { "callsign": "AAL6", "flight_plan": { "departure": "KDEN", "arrival": "KORD" } },
+            plan("JBU8", json!("1563")),
+            plan("EAL1", json!("")),
+        ] });
+        let plans = read(feed, time(0)).flight_plans;
+        let keys: Vec<&str> = plans.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "ZZZ9", "AAL6", "BAW4", "DAL3", "EAL1", "FFT7", "JBU8", "SWA5", "UAL2"
+            ]
+        );
+        // nothing to show, a dash on the page
+        let eobts: Vec<String> = plans.iter().map(|p| ListedPlan::of(p).eobt).collect();
+        assert_eq!(eobts[0], "1900Z");
+        assert!(eobts[1..].iter().all(String::is_empty), "{eobts:?}");
+        // the same EOBT: by callsign
+        assert_eq!(
+            eobt_order(
+                "18:00",
+                &[
+                    ("UAL2", "1530"),
+                    ("AAL1", "1530"),
+                    ("DAL3", "1530"),
+                    ("BAW4", "1529")
+                ],
+                &[]
+            ),
+            ["BAW4", "AAL1", "DAL3", "UAL2"]
+        );
+        // under the same callsign and EOBT, the pilot first; the key "UAL1 (2)" goes to the
+        // second in the list, so to a prefile with an earlier EOBT, the pilot
+        for (prefile_eobt, expected) in [
+            ("1530", [("UAL1", false), ("UAL1 (2)", true)]),
+            ("1500", [("UAL1", true), ("UAL1 (2)", false)]),
+        ] {
+            let feed = json!({
+                "pilots": [plan("UAL1", json!("1530"))],
+                "prefiles": [plan("UAL1", json!(prefile_eobt))],
+            });
+            let plans: Vec<(String, bool)> = read(feed, time(0))
+                .flight_plans
+                .into_iter()
+                .map(|p| (p.key, p.prefile))
+                .collect();
+            let expected: Vec<(String, bool)> = expected
+                .iter()
+                .map(|(key, prefile)| (key.to_string(), *prefile))
+                .collect();
+            assert_eq!(plans, expected, "{prefile_eobt}");
+        }
+    }
+
     /// Without EOBTs (none in this feed), by callsign.
     #[test]
     fn flight_plans_are_listed_with_callsign_departure_arrival_altitude_and_route() {
