@@ -58,7 +58,7 @@ pub(crate) struct FeedEntry {
 }
 
 /// The departure and arrival, which list airports (an alternate never does),
-/// and the route the IDS shows.
+/// and the route and filed cruise altitude the IDS shows.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FeedFlightPlan {
     #[serde(default)]
@@ -67,11 +67,13 @@ pub(crate) struct FeedFlightPlan {
     pub arrival: Lenient<String>,
     #[serde(default)]
     pub route: Lenient<String>,
+    #[serde(default)]
+    pub altitude: Lenient<String>,
 }
 
 /// A flight plan or prefile departing or arriving at a config airport: what
 /// the IDS counts and lists. Public VATSIM data only: the callsign and the
-/// plan's departure, route and destination.
+/// plan's departure, arrival, filed altitude and route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FlightPlan {
     /// Unique in a feed read: the callsign, and "UAL1 (2)" for a second
@@ -84,6 +86,10 @@ pub(crate) struct FlightPlan {
     pub route: String,
     /// As filed, in capitals.
     pub arrival: String,
+    /// The filed cruise altitude, written one way ([`cruise_altitude`]);
+    /// empty when there is none.
+    #[serde(default)]
+    pub altitude: String,
     pub prefile: bool,
     /// When it was filed, as near as the feed tells. The feed has no filing
     /// time for a flight plan, so a prefile's `last_updated` (when it was
@@ -106,6 +112,7 @@ pub(crate) struct AirportPlan {
     pub departure: String,
     pub route: String,
     pub arrival: String,
+    pub altitude: String,
     pub departs: bool,
     pub arrives: bool,
 }
@@ -121,6 +128,7 @@ pub(crate) struct ListedPlan {
     pub departure: String,
     pub route: String,
     pub arrival: String,
+    pub altitude: String,
     pub dep_airport: Option<String>,
     pub arr_airport: Option<String>,
 }
@@ -133,6 +141,7 @@ impl ListedPlan {
             departure: plan.departure.clone(),
             route: plan.route.clone(),
             arrival: plan.arrival.clone(),
+            altitude: plan.altitude.clone(),
             dep_airport: plan.departs.as_deref().map(ids_ident),
             arr_airport: plan.arrives.as_deref().map(ids_ident),
         }
@@ -273,6 +282,42 @@ impl AirportMatcher {
     }
 }
 
+/// A filed cruise altitude written one way, however it was filed
+/// (vzdv-work#70): a flight level from 18,000 feet up ("FL350" for "35000",
+/// "FL350", "F350" or "350"), feet below that ("9000" for "9000", "FL090",
+/// "A090" or "090"). Anything else (a metric level, "VFR") as filed, in
+/// capitals; empty for none or zero.
+pub(crate) fn cruise_altitude(filed: &str) -> String {
+    let filed = filed.split_whitespace().collect::<String>().to_uppercase();
+    let number = |digits: &str| -> Option<u32> {
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then_some(digits)
+            .and_then(|digits| digits.parse().ok())
+    };
+    // up to three digits are hundreds of feet, as in a flight level
+    let hundreds = |digits: &str| {
+        number(digits)
+            .filter(|_| digits.len() <= 3)
+            .map(|n| n * 100)
+    };
+    let feet = match filed
+        .strip_prefix("FL")
+        .or_else(|| filed.strip_prefix(['F', 'A']))
+    {
+        Some(level) => hundreds(level),
+        None if filed.len() <= 3 => hundreds(&filed),
+        None => number(&filed),
+    };
+    match feet {
+        Some(0) => String::new(),
+        Some(feet @ 1..18_000) => feet.to_string(),
+        Some(feet @ 18_000..100_000) => format!("FL{:03}", feet / 100),
+        _ => filed,
+    }
+}
+
 /// The flight plans and prefiles departing or arriving at a config airport,
 /// by callsign. The one rule for the IDS's flight plans: the counts are
 /// counted from this list, and the lists show it.
@@ -313,6 +358,7 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
                     .collect::<Vec<_>>()
                     .join(" "),
                 arrival,
+                altitude: cruise_altitude(&text(&plan.altitude)),
                 prefile,
                 filed,
                 departs,
@@ -454,6 +500,7 @@ impl TrafficState {
                         departure: plan.departure.clone(),
                         route: plan.route.clone(),
                         arrival: plan.arrival.clone(),
+                        altitude: plan.altitude.clone(),
                         departs,
                         arrives,
                     })
@@ -690,9 +737,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// Pilots and prefiles with their callsigns and routes: UAL123 twice (a
-    /// pilot and a prefile), a prefile there and back without a route, and a
-    /// flight touching no config airport.
+    /// Pilots and prefiles with their callsigns, routes and altitudes: UAL123
+    /// twice (a pilot and a prefile), a prefile there and back without a route
+    /// or an altitude, and a flight touching no config airport.
     fn named_feed() -> serde_json::Value {
         json!({
             "pilots": [
@@ -700,15 +747,16 @@ pub(crate) mod tests {
                     "cid": 1, "name": "A PILOT", "callsign": "UAL123",
                     "flight_plan": {
                         "departure": "kden", "arrival": "KORD", "alternate": "KMDW",
-                        "route": "  TOMSN6 TOMSN\n  J10   OBH ", "aircraft_short": "B738", "remarks": "/v/"
+                        "route": "  TOMSN6 TOMSN\n  J10   OBH ", "aircraft_short": "B738", "remarks": "/v/",
+                        "altitude": "35000"
                     }
                 },
-                { "cid": 2, "callsign": "AAL1", "flight_plan": { "departure": "KCOS", "arrival": "K1V6", "route": null } },
+                { "cid": 2, "callsign": "AAL1", "flight_plan": { "departure": "KCOS", "arrival": "K1V6", "route": null, "altitude": "a090" } },
                 { "cid": 3, "callsign": "SWA9", "flight_plan": { "departure": "KLAX", "arrival": "KPHX", "route": "DCT" } },
             ],
             "prefiles": [
                 { "cid": 4, "callsign": "N123", "flight_plan": { "departure": "KGXY", "arrival": "KGXY" } },
-                { "cid": 5, "callsign": "UAL123", "flight_plan": { "departure": "KDEN", "arrival": "KLAX", "route": "DCT" } },
+                { "cid": 5, "callsign": "UAL123", "flight_plan": { "departure": "KDEN", "arrival": "KLAX", "route": "DCT", "altitude": "FL370" } },
             ]
         })
     }
@@ -793,11 +841,12 @@ pub(crate) mod tests {
 
     /// Without filing times (none in this feed), by callsign.
     #[test]
-    fn flight_plans_are_listed_with_callsign_departure_route_and_destination() {
+    fn flight_plans_are_listed_with_callsign_departure_arrival_altitude_and_route() {
         let read = read(named_feed(), time(0));
         let plan = |key: &str,
                     callsign: &str,
                     route: &str,
+                    altitude: &str,
                     prefile,
                     (departure, departs): (&str, Option<&str>),
                     (arrival, arrives): (&str, Option<&str>)| FlightPlan {
@@ -806,6 +855,7 @@ pub(crate) mod tests {
             departure: departure.to_string(),
             route: route.to_string(),
             arrival: arrival.to_string(),
+            altitude: altitude.to_string(),
             prefile,
             filed: None,
             departs: departs.map(str::to_string),
@@ -818,6 +868,7 @@ pub(crate) mod tests {
                     "AAL1",
                     "AAL1",
                     "",
+                    "9000",
                     false,
                     ("KCOS", Some("COS")),
                     ("K1V6", Some("1V6"))
@@ -826,15 +877,18 @@ pub(crate) mod tests {
                     "N123",
                     "N123",
                     "",
+                    "",
                     true,
                     ("KGXY", Some("GXY")),
                     ("KGXY", Some("GXY"))
                 ),
-                // the route on one line; a second flight plan under a callsign gets its own key
+                // the route on one line, the altitude one way; a second flight plan under a
+                // callsign gets its own key
                 plan(
                     "UAL123",
                     "UAL123",
                     "TOMSN6 TOMSN J10 OBH",
+                    "FL350",
                     false,
                     ("KDEN", Some("DEN")),
                     ("KORD", None)
@@ -843,6 +897,7 @@ pub(crate) mod tests {
                     "UAL123 (2)",
                     "UAL123",
                     "DCT",
+                    "FL370",
                     true,
                     ("KDEN", Some("DEN")),
                     ("KLAX", None)
@@ -860,7 +915,7 @@ pub(crate) mod tests {
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
-                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD",
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "FL350",
                 "dep_airport": "KDEN", "arr_airport": null
             })
         );
@@ -871,9 +926,59 @@ pub(crate) mod tests {
             serde_json::to_value(&gxy).unwrap(),
             json!([{
                 "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "",
-                "arrival": "KGXY", "departs": true, "arrives": true
+                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true
             }])
         );
+    }
+
+    /// The filed altitude, one way whichever way it was filed (vzdv-work#70).
+    #[test]
+    fn a_filed_altitude_is_written_one_way() {
+        for (filed, shown) in [
+            // a flight level from 18,000 feet up
+            ("35000", "FL350"),
+            ("FL350", "FL350"),
+            ("fl 350", "FL350"),
+            ("F350", "FL350"),
+            ("350", "FL350"),
+            ("18000", "FL180"),
+            // feet below that
+            ("17999", "17999"),
+            ("9000", "9000"),
+            ("FL090", "9000"),
+            ("A090", "9000"),
+            ("090", "9000"),
+            (" 10500 ", "10500"),
+            // none
+            ("", ""),
+            ("  ", ""),
+            ("0", ""),
+            // anything else as filed
+            ("vfr", "VFR"),
+            ("S1130", "S1130"),
+            ("FL", "FL"),
+            ("A9000", "A9000"),
+            ("+350", "+350"),
+            ("100000", "100000"),
+        ] {
+            assert_eq!(cruise_altitude(filed), shown, "{filed:?}");
+        }
+        // as the feed gives it: a string, or nothing
+        let read = read(
+            json!({ "pilots": [
+                { "callsign": "A1", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": "37000" } },
+                { "callsign": "A2", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": null } },
+                { "callsign": "A3", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": 37000 } },
+                { "callsign": "A4", "flight_plan": { "departure": "KDEN", "arrival": "KORD" } },
+            ] }),
+            time(0),
+        );
+        let altitudes: Vec<&str> = read
+            .flight_plans
+            .iter()
+            .map(|p| p.altitude.as_str())
+            .collect();
+        assert_eq!(altitudes, ["FL370", "", "", ""]);
     }
 
     /// Every airport's list holds the flight plans its counts count: its

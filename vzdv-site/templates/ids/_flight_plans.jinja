@@ -1,12 +1,15 @@
 {# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
-   under the overview's table. Public VATSIM data only: callsign, departure, route, destination.
+   under the overview's table. Public VATSIM data only: callsign, departure, arrival, filed altitude, route.
    static/ids_page.js renders the same rows and keeps them current. #}
 
 {# Page styles; goes in the `extra_head` block after ids.styles(). #}
 {% macro styles() %}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
-  .ids-plans-table [data-field="side_dep"]:not([hidden]) + [data-field="side_arr"]:not([hidden])::before { content: "· "; color: var(--bs-secondary-color); }
+  /* on an airport's page (only there is a row's data-dep or data-arr "true"), its own airport is marked in the
+     Departure or Arrival cell, in the colours of its "departing" and "arriving" counts (vzdv-work#70) */
+  .ids-plans-table tr[data-dep="true"] > [data-field="departure"] { color: var(--bs-success-text-emphasis); font-weight: 600; }
+  .ids-plans-table tr[data-arr="true"] > [data-field="arrival"] { color: var(--bs-danger-text-emphasis); font-weight: 600; }
   /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
   .ids-plans-table .ids-plans-hide { width: 1%; }
   .ids-plans-table tr[data-hidden-plan="true"] > td:not(.ids-plans-hide) { opacity: .45; }
@@ -14,7 +17,7 @@
   #ids-plans > summary { cursor: pointer; }
   #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }
   #ids-plans .ids-plans-scroll thead th { position: sticky; top: 0; z-index: 1; }
-  /* on a phone, each flight plan is a block: callsign, departure and destination, then the route */
+  /* on a phone, each flight plan is a block: callsign, departure, arrival and altitude, then the route */
   @media (max-width: 575.98px) {
     .ids-plans-table thead { display: none; }
     .ids-plans-table, .ids-plans-table > tbody { display: block; }
@@ -27,20 +30,18 @@
 </style>
 {% endmacro %}
 
-{# One flight plan; with `sides`, whether it departs or arrives at the page's airport (both for one there and back).
-   For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport on each side, or
-   on an airport's page say whether it departs or arrives there. #}
+{# One flight plan. For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport
+   on each side, or with `sides` (an airport's page) say whether it departs or arrives there (both for one there and
+   back), which also marks that cell. #}
 {% macro row(plan, sides=false, icao="") %}
 <tr data-key="{{ plan.key or '' }}"
   {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign" class="fw-semibold text-nowrap">{{ plan.callsign or "—" if plan.key else "" }}</td>
-  {%- if sides %}
-  <td class="text-nowrap"><span data-field="side_dep" class="ids-fp-dep" title="Departing {{ icao }}"{% if not plan.departs %} hidden{% endif %}>Dep</span> <span data-field="side_arr" class="ids-fp-arr" title="Arriving at {{ icao }}"{% if not plan.arrives %} hidden{% endif %}>Arr</span></td>
-  {%- endif %}
   <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
-  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
+  <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
+  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
   <td class="ids-plans-hide text-end text-nowrap"><button type="button" data-field="hide" class="btn btn-link btn-sm link-secondary p-0 lh-1" title="Hide flight plan" aria-label="Hide flight plan"><i data-field="hide_icon" class="bi bi-eye-slash" aria-hidden="true"></i> <span data-field="hide_text" hidden>Unhide</span></button></td>
 </tr>
 {% endmacro %}
@@ -50,10 +51,10 @@
   <thead>
     <tr>
       <th scope="col">Callsign</th>
-      {%- if sides %}<th scope="col" class="text-nowrap" title="Departing or arriving at {{ icao }}">Dep / Arr</th>{% endif %}
       <th scope="col">Departure</th>
+      <th scope="col">Arrival</th>
+      <th scope="col">Altitude</th>
       <th scope="col">Route</th>
-      <th scope="col">Destination</th>
       <th scope="col" class="ids-plans-hide"><span class="visually-hidden">Hide</span></th>
     </tr>
   </thead>

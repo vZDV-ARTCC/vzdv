@@ -201,18 +201,17 @@
     setOptionalText(field(row, "text_atis"), data.text_atis);
   }
 
-  // A flight plan: callsign, departure, route and destination, "—" where one is empty.
+  // A flight plan: callsign, departure, arrival, filed altitude and route, "—" where one is empty.
   function updatePlanRow(row, data) {
-    for (const key of ["callsign", "departure", "route", "arrival"]) setText(field(row, key), data[key] || "—");
+    for (const key of ["callsign", "departure", "arrival", "altitude", "route"]) setText(field(row, key), data[key] || "—");
     setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
   }
 
   // On an airport's page: whether it departs or arrives there, both for one there and back.
-  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches.
+  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches and
+  // the mark on its Departure or Arrival cell (the page's styles).
   function updateAirportPlanRow(row, data) {
     updatePlanRow(row, data);
-    setHidden(field(row, "side_dep"), !data.departs);
-    setHidden(field(row, "side_arr"), !data.arrives);
     row.dataset.dep = data.departs ? "true" : "";
     row.dataset.arr = data.arrives ? "true" : "";
   }
@@ -327,8 +326,8 @@
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
-    plan: { strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives"] },
-    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival"], nullable: ["dep_airport", "arr_airport"] },
+    plan: { strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], booleans: ["departs", "arrives"] },
+    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"] },
   };
 
   function matchesShape(value, shape) {
