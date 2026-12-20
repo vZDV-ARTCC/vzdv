@@ -3726,22 +3726,30 @@ pub(crate) mod tests {
             assert_eq!(Some(arriving), detail.flight_plans.arrivals, "{icao}");
         }
 
-        // the data the pages refresh from
+        // the data the pages refresh from, with the rest of each plan for its card (vzdv-work#71): here its type
         let session = roster_session(&state).await;
+        let details = json!({
+            "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
+            "alternate": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
+            "fuel_time": "", "remarks": "", "beacon_code": ""
+        });
         let data = response_json(request(&state, &session, "/ids/data").await).await;
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY" },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN" },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS" },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY", "prefile": true, "details": details },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null, "prefile": false, "details": details },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN", "prefile": false, "details": details },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS", "prefile": false, "details": details },
             ])
         );
+        // nothing about the pilot beyond the callsign
+        assert!(!data.to_string().contains("A PILOT"));
+        let overview_plans = data["plans"].clone();
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(
             data["detail"]["plans"][1],
-            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true })
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true, "prefile": false, "details": details })
         );
         let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
         assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
@@ -3823,7 +3831,7 @@ pub(crate) mod tests {
         );
         assert!(!rows.contains("Destination"));
         // no airport of the page here: the callsign is not coloured and has no side
-        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\">UAL2</span></td>"));
+        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button></td>"));
         assert!(!rows.contains("ids-fp-") && !rows.contains("side_text"));
         // the filed altitude in hundreds of feet, and a dash for none
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
@@ -3833,6 +3841,19 @@ pub(crate) mod tests {
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
         assert!(at(&html, "id=\"ids-plans\"") < at(&html, "id=\"ids-tools\""));
+        // each callsign opens the card (vzdv-work#71), which is outside the closed list, with the
+        // page's own data for it until the first refresh, escaped and nothing about the pilot
+        assert!(rows.contains("<button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">AAL1</button>"));
+        let card = &plans[at(plans, "</details>")..];
+        assert!(card.contains(
+            "<dialog id=\"ids-plan-card\" class=\"ids-plan-card p-0\" aria-labelledby=\"ids-plan-card-title\">"
+        ));
+        let script = "<script type=\"application/json\" id=\"ids-plans-data\">";
+        let own = &card[at(card, script) + script.len()..];
+        let own: serde_json::Value = serde_json::from_str(&own[..at(own, "</script>")]).unwrap();
+        assert_eq!(own, overview_plans);
+        assert!(card.contains("TOMSN6 TOMSN J10 \\u003cb\\u003eOBH"));
+        assert!(!html.contains("A PILOT"));
 
         // KDEN's page: the table at the bottom of the main column, which side, a dash for no route
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
@@ -3870,8 +3891,8 @@ pub(crate) mod tests {
             fields
         );
         assert!(!section.contains("Dep / Arr") && !section.contains("side_dep"));
-        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><span data-field=\"callsign\">SKW3</span><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
-        assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><span data-field=\"callsign\">UAL2</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
+        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">SKW3</button><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
+        assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
         assert!(skw.contains("<td data-field=\"arrival\" class=\"text-nowrap\">KDEN</td>"));
         assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
         assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
@@ -3883,13 +3904,16 @@ pub(crate) mod tests {
         assert!(html.contains("> td.ids-fp-arr { opacity: .75; }"));
         // the row the script adds: no side until it fills one in
         let template = &section[at(section, "<template id=\"ids-plans-template\">")..];
-        assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\"></span><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
+        assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\"></button><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
         assert!(skw.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
         assert!(
             skw.contains("<td data-field=\"route\" class=\"font-monospace text-muted\">—</td>")
         );
         assert!(section.contains("<p id=\"ids-plans-empty\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-template\""));
+        // the same card, with the page's own data (vzdv-work#71)
+        assert!(section.contains("<dialog id=\"ids-plan-card\""));
+        assert!(section.contains("<script type=\"application/json\" id=\"ids-plans-data\">[{"));
         // the box and its drag handle, for this controller (vzdv-work#72)
         assert!(section.contains("<div id=\"ids-plans-scroll\" class=\"ids-plans-scroll\">"));
         assert!(at(section, "id=\"ids-plans-scroll\"") < at(section, "id=\"ids-plans-table\""));
@@ -3905,7 +3929,7 @@ pub(crate) mod tests {
         let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
         // there and back: both sides, coloured as departing, and its title says both
         assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
-        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing and arriving (there and back)\"><span data-field=\"callsign\">N123</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing and arriving (there and back)</span></td>"));
+        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing and arriving (there and back)\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">N123</button><span data-field=\"side_text\" class=\"visually-hidden\"> departing and arriving (there and back)</span></td>"));
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(

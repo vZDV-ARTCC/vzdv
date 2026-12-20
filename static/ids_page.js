@@ -303,6 +303,11 @@
   const nullableCount = (value) => value === null || (Number.isInteger(value) && value >= 0);
   const COUNT_FIELDS = ["departures", "arrivals", "total"];
 
+  // The rest of a flight plan, for its card (vzdv-work#71); "" where the plan has no value.
+  const PLAN_DETAIL_FIELDS = ["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes", "alternate",
+    "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"];
+  const PLAN_DETAILS = { strings: PLAN_DETAIL_FIELDS };
+
   const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
     "conditions", "wind", "altimeter", "raw_metar", "issue"];
   const SHAPES = {
@@ -333,8 +338,14 @@
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
-    plan: { strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], booleans: ["departs", "arrives"] },
-    listedPlan: { strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"] },
+    plan: {
+      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
+      objects: { details: PLAN_DETAILS },
+    },
+    listedPlan: {
+      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
+      booleans: ["prefile"], objects: { details: PLAN_DETAILS },
+    },
   };
 
   function matchesShape(value, shape) {
@@ -344,7 +355,8 @@
       (shape.booleans || []).every((key) => typeof value[key] === "boolean") &&
       (shape.arrays || []).every((key) => stringArray(value[key])) &&
       (shape.metar || []).every((key) => metarParts(value[key])) &&
-      (shape.counts || []).every((key) => nullableCount(value[key]));
+      (shape.counts || []).every((key) => nullableCount(value[key])) &&
+      Object.entries(shape.objects || {}).every(([key, inner]) => matchesShape(value[key], inner));
   }
 
   // A split airport's corridor and gate tables: the same sections on its page (from `detail`) and,
@@ -472,6 +484,11 @@
         const notes = page.querySelector("#ids-ntml-read-as-notes");
         if (notes) setText(notes, data.ntml.read_as_notes);
       }
+    }
+    const card = planCards.get(page);
+    if (card) {
+      keepCardPlans(card, PLAN_LISTS[mode](data));
+      if (card.dialog.open) fillPlanCard(card);
     }
     const timestamp = page.querySelector("#ids-updated");
     setText(timestamp, zulu(data.updated_at));
@@ -862,6 +879,69 @@
     filterPlans(page);
   }
 
+  // The flight-plan card (vzdv-work#71): a callsign in either list of flight plans opens a dialog with
+  // the rest of its plan, as filed, and "—" for a field without a value. It shows the page's latest data
+  // for the plan: the page's own (#ids-plans-data) until the first refresh, then each refresh's, updated
+  // in place while it is open. A plan that has left the feed keeps the data last shown, and the card
+  // says so. Escape, a click outside it, or its close button closes it, and the callsign that opened it
+  // has the focus again. The dialog is modal: while it is open, the rest of the page is inert.
+  // the filed altitude as the table writes it, in hundreds of feet ("350", "095")
+  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
+  // a refresh's flight plans, null while the feed can't be read
+  const PLAN_LISTS = {
+    overview: (data) => data.plans, airport: (data) => data.detail.plans, estimate: (data) => data.estimate.plans,
+  };
+  const planCards = new WeakMap();
+
+  function keepCardPlans(card, plans) {
+    if (Array.isArray(plans)) card.plans = new Map(plans.map((plan) => [plan?.key, plan]));
+  }
+
+  function fillPlanCard(card, opening = false) {
+    const plan = card.plans.get(card.key);
+    setHidden(field(card.dialog, "gone"), !!plan);
+    if (!plan && !opening) return;
+    const text = (value) => (isString(value) && value) || "—";
+    for (const key of PLAN_CARD_FIELDS) setText(field(card.dialog, key), text(plan?.[key]));
+    for (const key of PLAN_DETAIL_FIELDS) setText(field(card.dialog, key), text(plan?.details?.[key]));
+    // AID, CRC's name for the callsign, in the first box of its Flight Plan Editor's layout
+    setText(field(card.dialog, "aid"), text(plan?.callsign));
+    setText(field(card.dialog, "status"), !plan ? "" : plan.prefile ? "Prefile" : "Connected pilot");
+  }
+
+  function setUpPlanCard(page) {
+    const dialog = page.querySelector("#ids-plan-card");
+    const body = page.querySelector("#ids-plans-rows");
+    if (!dialog || !body) return;
+    const card = { dialog, plans: new Map(), key: null, opener: null };
+    planCards.set(page, card);
+    try {
+      keepCardPlans(card, JSON.parse(page.querySelector("#ids-plans-data")?.textContent ?? "null"));
+    } catch {
+      // unreadable: the card has the plans from the first refresh on
+    }
+    page.addEventListener("click", (event) => {
+      const callsign = event.target.closest?.('[data-field="callsign"]');
+      let row = callsign;
+      while (row && row.parentNode !== body) row = row.parentNode;
+      if (!row) return;
+      card.key = row.dataset.key;
+      card.opener = callsign;
+      fillPlanCard(card, true);
+      if (!dialog.open) dialog.showModal();
+    });
+    // a click on the backdrop is a click on the dialog itself, which its content fills
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog || event.target.closest?.("[data-card-close]")) dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      const opener = card.opener;
+      card.key = null;
+      card.opener = null;
+      opener?.focus?.();
+    });
+  }
+
   // The flight plans box's height (vzdv-work#72): the handle under it is dragged, or moved with the
   // arrow keys, Home (the minimum) and End (the whole list), and a double click on it goes back to
   // the default. The height is the box's max-height, so the box is never taller than its list: when
@@ -1218,7 +1298,7 @@
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
       applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
-      setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
+      setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
       setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
     };
   } else {
@@ -1237,6 +1317,7 @@
       }
       setUpPlanSides(page, storage);
       setUpHiddenPlans(page, storage);
+      setUpPlanCard(page);
       setUpPlansResize(page, storage);
       startPolling(page);
     }

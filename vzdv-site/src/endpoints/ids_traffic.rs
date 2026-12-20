@@ -25,6 +25,11 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Lenient<T> {
     }
 }
 
+/// A feed field's text, trimmed; empty when it is missing or not text.
+fn text(field: &Lenient<String>) -> String {
+    field.0.as_deref().unwrap_or_default().trim().to_string()
+}
+
 /// The parts of the VATSIM v3 data feed the IDS reads; the rest is skipped.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Feed {
@@ -58,7 +63,7 @@ pub(crate) struct FeedEntry {
 }
 
 /// The departure and arrival, which list airports (an alternate never does),
-/// and the route and filed cruise altitude the IDS shows.
+/// the route and filed cruise altitude the IDS shows, and the rest of the plan for its card.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FeedFlightPlan {
     #[serde(default)]
@@ -69,11 +74,38 @@ pub(crate) struct FeedFlightPlan {
     pub route: Lenient<String>,
     #[serde(default)]
     pub altitude: Lenient<String>,
+    /// "I" or "V".
+    #[serde(default)]
+    pub flight_rules: Lenient<String>,
+    /// The ICAO form: "B738/M-SDE2E3FGHIRWXY/LB1".
+    #[serde(default)]
+    pub aircraft: Lenient<String>,
+    /// The FAA form: "B738/L", "H/B744/L".
+    #[serde(default)]
+    pub aircraft_faa: Lenient<String>,
+    /// The ICAO type: "B738".
+    #[serde(default)]
+    pub aircraft_short: Lenient<String>,
+    #[serde(default)]
+    pub alternate: Lenient<String>,
+    #[serde(default)]
+    pub cruise_tas: Lenient<String>,
+    #[serde(default)]
+    pub deptime: Lenient<String>,
+    #[serde(default)]
+    pub enroute_time: Lenient<String>,
+    #[serde(default)]
+    pub fuel_time: Lenient<String>,
+    #[serde(default)]
+    pub remarks: Lenient<String>,
+    /// The beacon code assigned to the plan: "4521", "0000" for none.
+    #[serde(default)]
+    pub assigned_transponder: Lenient<String>,
 }
 
 /// A flight plan or prefile departing or arriving at a config airport: what
-/// the IDS counts and lists. Public VATSIM data only: the callsign and the
-/// plan's departure, arrival, filed altitude and route.
+/// the IDS counts and lists. Public VATSIM flight-plan data only: the
+/// callsign and the plan, never the pilot's name or CID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FlightPlan {
     /// Unique in a feed read: the callsign, and "UAL1 (2)" for a second
@@ -101,6 +133,81 @@ pub(crate) struct FlightPlan {
     pub departs: Option<String>,
     /// The config airport it arrives at, by code.
     pub arrives: Option<String>,
+    #[serde(default)]
+    pub details: PlanDetails,
+}
+
+/// The rest of a flight plan, for the card a click on its callsign opens
+/// (vzdv-work#71), as filed; empty where the plan has no value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PlanDetails {
+    /// "IFR" or "VFR", else as filed.
+    pub flight_rules: String,
+    /// The ICAO type: "B738".
+    pub aircraft_type: String,
+    /// The FAA equipment suffix: "L".
+    pub equipment_suffix: String,
+    /// The ICAO form's wake category, equipment and transponder codes:
+    /// "M-SDE2E3FGHIRWXY/LB1".
+    pub equipment_codes: String,
+    pub alternate: String,
+    /// The filed true airspeed.
+    pub cruise_tas: String,
+    /// The planned departure time.
+    pub departure_time: String,
+    pub enroute_time: String,
+    /// The fuel endurance.
+    pub fuel_time: String,
+    pub remarks: String,
+    /// The assigned beacon code, CRC's BCN; empty for none ("0000").
+    #[serde(default)]
+    pub beacon_code: String,
+}
+
+impl PlanDetails {
+    fn of(plan: &FeedFlightPlan) -> Self {
+        let aircraft = text(&plan.aircraft);
+        let (icao_type, codes) = aircraft.split_once('/').unwrap_or((&aircraft, ""));
+        let (faa_type, equipment_suffix) = faa_type(&text(&plan.aircraft_faa));
+        let short = text(&plan.aircraft_short);
+        let aircraft_type = [short.as_str(), icao_type.trim(), &faa_type]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .unwrap_or_default()
+            .to_string();
+        Self {
+            flight_rules: match text(&plan.flight_rules).to_uppercase().as_str() {
+                "I" => "IFR".to_string(),
+                "V" => "VFR".to_string(),
+                other => other.to_string(),
+            },
+            aircraft_type,
+            equipment_suffix,
+            equipment_codes: codes.trim().to_string(),
+            alternate: text(&plan.alternate).to_uppercase(),
+            cruise_tas: text(&plan.cruise_tas),
+            departure_time: text(&plan.deptime),
+            enroute_time: text(&plan.enroute_time),
+            fuel_time: text(&plan.fuel_time),
+            remarks: text(&plan.remarks),
+            beacon_code: Some(text(&plan.assigned_transponder))
+                .filter(|code| code != "0000")
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// An FAA aircraft type's type and equipment suffix, the code after the type:
+/// ("B738", "L") for "B738/L", and ("B744", "L") for "H/B744/L", whose
+/// one-letter prefix is its weight class. Empty where it has none.
+fn faa_type(faa: &str) -> (String, String) {
+    let parts: Vec<&str> = faa.split('/').map(str::trim).collect();
+    let parts = match parts.as_slice() {
+        [prefix, rest @ ..] if prefix.len() == 1 && !rest.is_empty() => rest,
+        all => all,
+    };
+    let part = |i: usize| parts.get(i).copied().unwrap_or_default().to_string();
+    (part(0), part(1))
 }
 
 /// A flight plan on an airport's page, and which side of it the airport is:
@@ -115,6 +222,8 @@ pub(crate) struct AirportPlan {
     pub altitude: String,
     pub departs: bool,
     pub arrives: bool,
+    pub prefile: bool,
+    pub details: PlanDetails,
 }
 
 /// A flight plan in the overview's list, with the IDS identifiers of the
@@ -131,6 +240,8 @@ pub(crate) struct ListedPlan {
     pub altitude: String,
     pub dep_airport: Option<String>,
     pub arr_airport: Option<String>,
+    pub prefile: bool,
+    pub details: PlanDetails,
 }
 
 impl ListedPlan {
@@ -144,6 +255,8 @@ impl ListedPlan {
             altitude: plan.altitude.clone(),
             dep_airport: plan.departs.as_deref().map(ids_ident),
             arr_airport: plan.arrives.as_deref().map(ids_ident),
+            prefile: plan.prefile,
+            details: plan.details.clone(),
         }
     }
 }
@@ -332,7 +445,6 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
         .iter()
         .map(|entry| (entry, false))
         .chain(feed.prefiles.iter().map(|entry| (entry, true)));
-    let text = |field: &Lenient<String>| field.0.as_deref().unwrap_or_default().trim().to_string();
     let mut plans: Vec<FlightPlan> = entries
         .filter_map(|(entry, prefile)| {
             let entry = entry.0.as_ref()?;
@@ -368,6 +480,7 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
                 filed,
                 departs,
                 arrives,
+                details: PlanDetails::of(plan),
             })
         })
         .collect();
@@ -508,6 +621,8 @@ impl TrafficState {
                         altitude: plan.altitude.clone(),
                         departs,
                         arrives,
+                        prefile: plan.prefile,
+                        details: plan.details.clone(),
                     })
                 })
                 .collect(),
@@ -865,6 +980,7 @@ pub(crate) mod tests {
             filed: None,
             departs: departs.map(str::to_string),
             arrives: arrives.map(str::to_string),
+            details: PlanDetails::default(),
         };
         assert_eq!(
             read.flight_plans,
@@ -889,15 +1005,23 @@ pub(crate) mod tests {
                 ),
                 // the route on one line, the altitude one way; a second flight plan under a
                 // callsign gets its own key
-                plan(
-                    "UAL123",
-                    "UAL123",
-                    "TOMSN6 TOMSN J10 OBH",
-                    "350",
-                    false,
-                    ("KDEN", Some("DEN")),
-                    ("KORD", None)
-                ),
+                FlightPlan {
+                    details: PlanDetails {
+                        aircraft_type: "B738".to_string(),
+                        alternate: "KMDW".to_string(),
+                        remarks: "/v/".to_string(),
+                        ..PlanDetails::default()
+                    },
+                    ..plan(
+                        "UAL123",
+                        "UAL123",
+                        "TOMSN6 TOMSN J10 OBH",
+                        "350",
+                        false,
+                        ("KDEN", Some("DEN")),
+                        ("KORD", None)
+                    )
+                },
                 plan(
                     "UAL123 (2)",
                     "UAL123",
@@ -921,7 +1045,13 @@ pub(crate) mod tests {
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
                 "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "350",
-                "dep_airport": "KDEN", "arr_airport": null
+                "dep_airport": "KDEN", "arr_airport": null, "prefile": false,
+                "details": {
+                    "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "",
+                    "equipment_codes": "", "alternate": "KMDW", "cruise_tas": "",
+                    "departure_time": "", "enroute_time": "", "fuel_time": "", "remarks": "/v/",
+                    "beacon_code": ""
+                }
             })
         );
         let mut state = TrafficState::default();
@@ -931,9 +1061,116 @@ pub(crate) mod tests {
             serde_json::to_value(&gxy).unwrap(),
             json!([{
                 "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "",
-                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true
+                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true, "prefile": true,
+                "details": serde_json::to_value(PlanDetails::default()).unwrap()
             }])
         );
+    }
+
+    /// A flight plan's card (vzdv-work#71): the rest of the plan as filed,
+    /// empty where the plan has no value, and nothing about the pilot.
+    #[test]
+    fn flight_plans_carry_the_rest_of_the_plan_for_their_card() {
+        let feed = json!({
+            "pilots": [{
+                "cid": 1234567, "name": "Jane Pilot KDEN", "callsign": "UAL1234", "server": "USA-EAST",
+                "pilot_rating": 1, "latitude": 39.86, "longitude": -104.67, "altitude": 5434,
+                "groundspeed": 0, "transponder": "1200", "heading": 80,
+                "flight_plan": {
+                    "flight_rules": "I", "aircraft": "B738/M-SDE2E3FGHIRWXY/LB1",
+                    "aircraft_faa": "B738/L", "aircraft_short": "B738",
+                    "departure": "KDEN", "arrival": "KSFO", "alternate": " koak ",
+                    "cruise_tas": "453", "altitude": "35000", "deptime": "1830",
+                    "enroute_time": "0215", "fuel_time": "0400",
+                    "remarks": "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
+                    "route": "TOMSN6 TOMSN/N0453F350 J10 OBH",
+                    "revision_id": 3, "assigned_transponder": "4521"
+                },
+                "logon_time": "2026-12-19T17:00:00Z"
+            }],
+            "prefiles": [
+                // a VFR prefile that gives only an FAA type, a field that isn't text, no remarks and
+                // no beacon code
+                { "cid": 7654321, "name": "Joe Prefiler", "callsign": "N123", "flight_plan": {
+                    "flight_rules": "V", "aircraft_faa": "C172/G", "departure": "KGXY",
+                    "arrival": "KGXY", "altitude": 9500, "route": "", "assigned_transponder": "0000" } },
+            ]
+        });
+        let read = read(feed, time(0));
+        let plan = |key: &str| read.flight_plans.iter().find(|p| p.key == key).unwrap();
+        assert_eq!(
+            plan("UAL1234").details,
+            PlanDetails {
+                flight_rules: "IFR".to_string(),
+                aircraft_type: "B738".to_string(),
+                equipment_suffix: "L".to_string(),
+                equipment_codes: "M-SDE2E3FGHIRWXY/LB1".to_string(),
+                alternate: "KOAK".to_string(),
+                cruise_tas: "453".to_string(),
+                departure_time: "1830".to_string(),
+                enroute_time: "0215".to_string(),
+                fuel_time: "0400".to_string(),
+                remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/".to_string(),
+                beacon_code: "4521".to_string(),
+            }
+        );
+        // the speed and level group left as filed, and the altitude written as the table writes it
+        assert_eq!(plan("UAL1234").route, "TOMSN6 TOMSN/N0453F350 J10 OBH");
+        assert_eq!(plan("UAL1234").altitude, "350");
+        assert_eq!(plan("N123").altitude, "");
+        assert_eq!(
+            plan("N123").details,
+            PlanDetails {
+                flight_rules: "VFR".to_string(),
+                aircraft_type: "C172".to_string(),
+                equipment_suffix: "G".to_string(),
+                ..PlanDetails::default()
+            }
+        );
+        // the lists' data: the plan, whether it is a prefile, and nothing about the pilot
+        let mut state = TrafficState::default();
+        state.update(&read, TimeDelta::minutes(30));
+        let listed: Vec<ListedPlan> = read.flight_plans.iter().map(ListedPlan::of).collect();
+        let at_gxy = state.plans_at("GXY").unwrap();
+        assert_eq!(listed[0].details, plan("UAL1234").details);
+        assert_eq!(listed[0].altitude, "350");
+        assert_eq!((listed[0].prefile, listed[1].prefile), (false, true));
+        assert!(at_gxy[0].prefile);
+        for json in [
+            serde_json::to_string(&listed).unwrap(),
+            serde_json::to_string(&state.plans_at("DEN").unwrap()).unwrap(),
+            serde_json::to_string(&at_gxy).unwrap(),
+        ] {
+            for pilot in ["1234567", "7654321", "Jane", "Joe", "cid", "name"] {
+                assert!(!json.contains(pilot), "{pilot} in {json}");
+            }
+        }
+        // a read cached before this change has no details, and still reads
+        let mut cached = serde_json::to_value(&read).unwrap();
+        for plan in cached["flight_plans"].as_array_mut().unwrap() {
+            plan.as_object_mut().unwrap().remove("details");
+        }
+        let cached: FeedRead = serde_json::from_value(cached).unwrap();
+        assert!(
+            cached
+                .flight_plans
+                .iter()
+                .all(|p| p.details == PlanDetails::default())
+        );
+    }
+
+    #[test]
+    fn the_equipment_suffix_is_the_code_after_the_faa_type() {
+        for (faa, aircraft, suffix) in [
+            ("B738/L", "B738", "L"),
+            ("H/B744/L", "B744", "L"),
+            ("H/B744", "B744", ""),
+            ("C172", "C172", ""),
+            ("", "", ""),
+        ] {
+            let parts = (aircraft.to_string(), suffix.to_string());
+            assert_eq!(faa_type(faa), parts, "{faa}");
+        }
     }
 
     /// The filed altitude in hundreds of feet whichever way it was filed, or
