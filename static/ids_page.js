@@ -1204,6 +1204,48 @@
     applyColumns(page);
   }
 
+  // The NTML sidebar (vzdv-work#83): its button folds it to a strip at the screen's edge and opens
+  // it again. It is open by default; folded is kept in this browser, apart for each controller.
+  const SIDEBAR_STORAGE_KEY = "vzdv.ids.ntmlSidebar";
+
+  function sidebarStorageKey(sidebar) {
+    const user = sidebar.getAttribute("data-user");
+    return user ? `${SIDEBAR_STORAGE_KEY}.${user}` : SIDEBAR_STORAGE_KEY;
+  }
+
+  function foldSidebar(sidebar, toggle, content, folded) {
+    if (folded) sidebar.dataset.folded = "true";
+    else delete sidebar.dataset.folded;
+    toggle.setAttribute("aria-expanded", String(!folded));
+    toggle.setAttribute("title", folded ? "Open the NTML sidebar" : "Fold the NTML sidebar");
+    content.hidden = folded;
+  }
+
+  function setUpSidebar(page, storage) {
+    const sidebar = page.querySelector("#ids-ntml");
+    const toggle = page.querySelector("#ids-ntml-toggle");
+    const content = page.querySelector("#ids-ntml-content");
+    if (!sidebar || !toggle || !content) return;
+    const key = sidebarStorageKey(sidebar);
+    let folded = false;
+    try {
+      folded = storage?.getItem(key) === "folded";
+    } catch {
+      // storage blocked: open, as by default
+    }
+    foldSidebar(sidebar, toggle, content, folded);
+    toggle.addEventListener("click", () => {
+      folded = !folded;
+      foldSidebar(sidebar, toggle, content, folded);
+      try {
+        if (folded) storage.setItem(key, "folded");
+        else storage.removeItem(key);
+      } catch {
+        // not kept, but still applied
+      }
+    });
+  }
+
   function startPolling(page, environment = globalThis) {
     const document = page.ownerDocument;
     let timer = null;
@@ -1297,7 +1339,7 @@
     module.exports = {
       setText, updateOverviewRow, updateDepartureRow, reconcileRows, applySnapshot, startPolling, POLL_INTERVAL,
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
-      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
+      applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpSidebar, SIDEBAR_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
       setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
       setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
     };
@@ -1314,6 +1356,7 @@
         setUpFilters(page, storage);
         setUpColumns(page, storage);
         setUpSort(page);
+        setUpSidebar(page, storage);
       }
       setUpPlanSides(page, storage);
       setUpHiddenPlans(page, storage);
