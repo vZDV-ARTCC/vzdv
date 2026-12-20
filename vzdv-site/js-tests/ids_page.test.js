@@ -1884,6 +1884,8 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 // airport's page.
 // The columns in their order (vzdv-work#70).
 const PLAN_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
+// On an airport's page, the callsign's cell and its hidden side, which take the plan's side there.
+const AIRPORT_PLAN_FIELDS = [...PLAN_FIELDS, "callsign_cell", "side_text"];
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
 function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350") {
@@ -2010,12 +2012,15 @@ test("the list of flight plans stays open through a poll, keeps its rows, and pu
 
 test("an airport's page lists its flight plans in the data's order, with the side, none, or unknown", () => {
   const page = fixture("airport");
-  addSection(page, "plans", PLAN_FIELDS);
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   const body = page.querySelector("#ids-plans-rows");
   const hidden = (id) => page.querySelector(`#ids-plans-${id}`).hidden;
-  // the side, no column of its own (vzdv-work#70): it marks the Departure or Arrival cell
   const sides = (row) => [row.dataset.dep, row.dataset.arr];
+  // the side, no column of its own (vzdv-work#70): the callsign's colour (the counts' classes), its title,
+  // and its hidden text for a screen reader
+  const mark = (row) => [field(row, "callsign_cell").className.trim(), field(row, "callsign_cell").getAttribute("title"),
+    field(row, "side_text").textContent];
   // in the order they were filed (the server's order), not by callsign
   const plans = [
     planAt("UAL3", "KORD", "KDEN", false, true),
@@ -2026,6 +2031,13 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   applySnapshot(page, detailSnapshot({ ...counts(2, 2), plans }));
   assert.deepEqual(body.children.map((row) => row.dataset.key), ["UAL3", "AAL1", "N123"]);
   assert.deepEqual(body.children.map(sides), [["", "true"], ["true", ""], ["true", "true"]]);
+  assert.deepEqual(body.children.map(mark), [
+    ["ids-fp-arr", "Arriving", " arriving"],
+    ["ids-fp-dep", "Departing", " departing"],
+    // there and back: coloured as departing, and its title says both
+    ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"],
+  ]);
+  assert.equal(field(body.children[0], "callsign").textContent, "UAL3");
   assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "KDEN", "—", "—"]);
   assert.deepEqual([hidden("table"), hidden("empty"), hidden("unknown")], [false, true, true]);
 
@@ -2054,12 +2066,17 @@ test("an airport's page lists its flight plans in the data's order, with the sid
 
   // an airport without a procedure has the same table
   const estimate = estimatePage();
-  addSection(estimate, "plans", PLAN_FIELDS);
+  addSection(estimate, "plans", AIRPORT_PLAN_FIELDS);
   estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
   applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KGXY", "KCYS", true, false)] }));
   const row = estimate.querySelector("#ids-plans-rows").children[0];
   assert.deepEqual(PLAN_FIELDS.map((name) => field(row, name).textContent), ["N456", "KGXY", "KCYS", "350", "DCT"]);
   assert.deepEqual(sides(row), ["true", ""]);
+  assert.deepEqual(mark(row), ["ids-fp-dep", "Departing", " departing"]);
+  // its side changes: the colour, title and hidden text follow, one side at a time
+  applySnapshot(estimate, estimateSnapshot({ plans: [planAt("N456", "KCYS", "KGXY", false, true)] }));
+  assert.equal(estimate.querySelector("#ids-plans-rows").children[0], row);
+  assert.deepEqual(mark(row), ["ids-fp-arr", "Arriving", " arriving"]);
 });
 
 // The Departure and Arrival switches (vzdv-work#50), added to a page with a list of flight plans.
@@ -2192,7 +2209,7 @@ test("the saved choice is restored on load and holds through a poll; an unreadab
 
 test("an airport's page lists its departures by default, and the switches choose its sides there too", () => {
   const page = fixture("airport");
-  addSection(page, "plans", PLAN_FIELDS);
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
   page.appendChild(new Element({ id: "ids-plans-unknown" }));
   addSides(page);
   setUpPlanSides(page, storage());
@@ -2407,7 +2424,7 @@ test("hidden plans stay hidden after a reload and through polls; a new flight pl
 test("a plan hidden on an airport's page is hidden on the overview, and unhidden there, it is back on the airport's page (vzdv-work#56 AC9, AC11)", () => {
   const browser = storage();
   const airportPage = fixture("airport");
-  addSection(airportPage, "plans", [...PLAN_FIELDS, ...HIDE_FIELDS]);
+  addSection(airportPage, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
   airportPage.appendChild(new Element({ id: "ids-plans-unknown" }));
   addHiding(airportPage);
   setUpPlanSides(airportPage, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));

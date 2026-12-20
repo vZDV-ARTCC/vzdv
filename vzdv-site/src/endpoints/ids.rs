@@ -3792,7 +3792,7 @@ pub(crate) mod tests {
             "Hide",
         ];
         let fields = [
-            "callsign",
+            "callsign_cell",
             "departure",
             "arrival",
             "altitude",
@@ -3806,6 +3806,9 @@ pub(crate) mod tests {
             fields
         );
         assert!(!rows.contains("Destination"));
+        // no airport of the page here: the callsign is not coloured and has no side
+        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\">UAL2</span></td>"));
+        assert!(!rows.contains("ids-fp-") && !rows.contains("side_text"));
         // the filed altitude in hundreds of feet, and a dash for none
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
@@ -3841,8 +3844,9 @@ pub(crate) mod tests {
         assert!(skw.contains(
             "aria-label=\"Hide flight plan\"><i data-field=\"hide_icon\" class=\"bi bi-eye-slash\""
         ));
-        // the same columns (vzdv-work#70); which side KDEN is on is no column of its own but
-        // marks its Departure or Arrival cell, from the row's data-dep and data-arr
+        // the same columns (vzdv-work#70); which side KDEN is on is no column of its own: the
+        // callsign takes the colour of the page's departing or arriving count, and says the side
+        // in its title and, hidden, to a screen reader
         assert_eq!(headers(section), columns);
         assert_eq!(cells(skw), fields);
         assert_eq!(
@@ -3850,8 +3854,18 @@ pub(crate) mod tests {
             fields
         );
         assert!(!section.contains("Dep / Arr") && !section.contains("side_dep"));
-        assert!(html.contains(".ids-plans-table tr[data-dep=\"true\"] > [data-field=\"departure\"] { color: var(--bs-success-text-emphasis);"));
-        assert!(html.contains(".ids-plans-table tr[data-arr=\"true\"] > [data-field=\"arrival\"] { color: var(--bs-danger-text-emphasis);"));
+        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><span data-field=\"callsign\">SKW3</span><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
+        assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><span data-field=\"callsign\">UAL2</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
+        assert!(skw.contains("<td data-field=\"arrival\" class=\"text-nowrap\">KDEN</td>"));
+        assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
+        assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
+        assert!(html.contains(
+            ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }"
+        ));
+        assert!(!html.contains("> [data-field=\"departure\"] {"));
+        // the row the script adds: no side until it fills one in
+        let template = &section[at(section, "<template id=\"ids-plans-template\">")..];
+        assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\"></span><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
         assert!(skw.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
         assert!(
             skw.contains("<td data-field=\"route\" class=\"font-monospace text-muted\">—</td>")
@@ -3866,8 +3880,9 @@ pub(crate) mod tests {
         ));
         // KGXY, without a procedure, has the same table
         let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
-        // there and back: both sides
+        // there and back: both sides, coloured as departing, and its title says both
         assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
+        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing and arriving (there and back)\"><span data-field=\"callsign\">N123</span><span data-field=\"side_text\" class=\"visually-hidden\"> departing and arriving (there and back)</span></td>"));
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(

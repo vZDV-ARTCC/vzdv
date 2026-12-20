@@ -6,10 +6,9 @@
 {% macro styles() %}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
-  /* on an airport's page (only there is a row's data-dep or data-arr "true"), its own airport is marked in the
-     Departure or Arrival cell, in the colours of its "departing" and "arriving" counts (vzdv-work#70) */
-  .ids-plans-table tr[data-dep="true"] > [data-field="departure"] { color: var(--bs-success-text-emphasis); font-weight: 600; }
-  .ids-plans-table tr[data-arr="true"] > [data-field="arrival"] { color: var(--bs-danger-text-emphasis); font-weight: 600; }
+  /* on an airport's page, the callsign takes the colour of the plan's side there, the colours of the page's
+     "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70); what the cell holds takes it too */
+  .ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }
   /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
   .ids-plans-table .ids-plans-hide { width: 1%; }
   .ids-plans-table tr[data-hidden-plan="true"] > td:not(.ids-plans-hide) { opacity: .45; }
@@ -32,12 +31,15 @@
 
 {# One flight plan. For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport
    on each side, or with `sides` (an airport's page) say whether it departs or arrives there (both for one there and
-   back), which also marks that cell. #}
+   back). There the callsign takes the side's colour, says it in its title and, hidden, to a screen reader; one
+   there and back is coloured as departing. static/ids_page.js keeps the same in updateAirportPlanRow. #}
 {% macro row(plan, sides=false, icao="") %}
+{%- set side = ("Departing and arriving (there and back)" if plan.arrives else "Departing") if plan.departs else ("Arriving" if plan.arrives else "") %}
 <tr data-key="{{ plan.key or '' }}"
   {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
-  <td data-field="callsign" class="fw-semibold text-nowrap">{{ plan.callsign or "—" if plan.key else "" }}</td>
+  <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><span data-field="callsign">{{ plan.callsign or "—" if plan.key else "" }}</span>
+  {%- if sides %}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span>{% endif %}</td>
   <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
