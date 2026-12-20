@@ -2494,6 +2494,7 @@ pub(crate) mod tests {
             );
         }
         for ntml in [None, Some(panel)] {
+            let feed = ntml.is_some();
             let with_gates = render(
                 "ids/base.jinja",
                 context! {
@@ -2508,6 +2509,18 @@ pub(crate) mod tests {
             has(&with_gates, "id", &arr_ids[1..]);
             has(&with_gates, "data-field", &gate_fields);
             assert!(!with_gates.contains("id=\"ids-arr-section\""));
+            // in the head, where the NTML panel was until vzdv-work#69: after the clock, before
+            // the NTML panel, the filters and the airport table; one copy of /ids/KDEN's tables
+            let at = |id: &str| with_gates.find(&format!("id=\"{id}\"")).unwrap();
+            assert!(at("ids-clock") < at("ids-kden"));
+            assert!(at("ids-kden") < at("ids-filters"));
+            assert!(at("ids-filters") < at("ids-airports-table"));
+            if feed {
+                assert!(at("ids-kden") < at("ids-ntml"));
+                assert!(at("ids-ntml") < at("ids-filters"));
+            }
+            assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
+            assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
         }
         // KDEN (a split airport) and KAPA
         for detail in [
@@ -4519,7 +4532,9 @@ pub(crate) mod tests {
         for id in ["ids-kden", "ids-dep-", "ids-arr-"] {
             assert!(!table.contains(id), "{id}");
         }
-        assert!(html.find("id=\"ids-airports-table\"") < html.find("id=\"ids-kden\""));
+        // in the page's head, above the list (vzdv-work#69)
+        let at = |id: &str| html.find(&format!("id=\"{id}\"")).unwrap();
+        assert!(at("ids-kden") < at("ids-airports-table"));
     }
 
     /// Without a flow, or without gates for it, the overview says so in a line.
