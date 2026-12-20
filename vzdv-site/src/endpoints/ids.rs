@@ -3711,22 +3711,30 @@ pub(crate) mod tests {
             assert_eq!(Some(arriving), detail.flight_plans.arrivals, "{icao}");
         }
 
-        // the data the pages refresh from
+        // the data the pages refresh from, with the rest of each plan for its card (vzdv-work#71): here its type
         let session = roster_session(&state).await;
+        let details = json!({
+            "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
+            "alternate": "", "altitude": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
+            "fuel_time": "", "remarks": ""
+        });
         let data = response_json(request(&state, &session, "/ids/data").await).await;
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "dep_airport": "KGXY", "arr_airport": "KGXY" },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "dep_airport": "KDEN", "arr_airport": null },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "dep_airport": "KAPA", "arr_airport": "KDEN" },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "dep_airport": "KDEN", "arr_airport": "KCOS" },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "dep_airport": "KGXY", "arr_airport": "KGXY", "prefile": true, "details": details },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "dep_airport": "KDEN", "arr_airport": null, "prefile": false, "details": details },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "dep_airport": "KAPA", "arr_airport": "KDEN", "prefile": false, "details": details },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "dep_airport": "KDEN", "arr_airport": "KCOS", "prefile": false, "details": details },
             ])
         );
+        // nothing about the pilot beyond the callsign
+        assert!(!data.to_string().contains("A PILOT"));
+        let overview_plans = data["plans"].clone();
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(
             data["detail"]["plans"][1],
-            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "departs": false, "arrives": true })
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "departs": false, "arrives": true, "prefile": false, "details": details })
         );
         let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
         assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
@@ -3762,6 +3770,19 @@ pub(crate) mod tests {
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
         assert!(at(&html, "id=\"ids-plans\"") < at(&html, "id=\"ids-tools\""));
+        // each callsign opens the card (vzdv-work#71), which is outside the closed list, with the
+        // page's own data for it until the first refresh, escaped and nothing about the pilot
+        assert!(rows.contains("<button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">AAL1</button>"));
+        let card = &plans[at(plans, "</details>")..];
+        assert!(card.contains(
+            "<dialog id=\"ids-plan-card\" class=\"ids-plan-card p-0\" aria-labelledby=\"ids-plan-card-title\">"
+        ));
+        let script = "<script type=\"application/json\" id=\"ids-plans-data\">";
+        let own = &card[at(card, script) + script.len()..];
+        let own: serde_json::Value = serde_json::from_str(&own[..at(own, "</script>")]).unwrap();
+        assert_eq!(own, overview_plans);
+        assert!(card.contains("TOMSN6 TOMSN J10 \\u003cb\\u003eOBH"));
+        assert!(!html.contains("A PILOT"));
 
         // KDEN's page: the table at the bottom of the main column, which side, a dash for no route
         let html = body_text(request(&state, &session, "/ids/KDEN").await).await;
@@ -3796,6 +3817,9 @@ pub(crate) mod tests {
         );
         assert!(section.contains("<p id=\"ids-plans-empty\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-template\""));
+        // the same card, with the page's own data (vzdv-work#71)
+        assert!(section.contains("<dialog id=\"ids-plan-card\""));
+        assert!(section.contains("<script type=\"application/json\" id=\"ids-plans-data\">[{"));
         // none at KASE: said plainly, without a table
         let html = body_text(request(&state, &session, "/ids/KASE").await).await;
         assert!(html.contains("class=\"table table-sm small mb-0 ids-plans-table\" hidden>"));

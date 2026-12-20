@@ -1,5 +1,6 @@
 {# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
-   under the overview's table. Public VATSIM data only: callsign, departure, route, destination.
+   under the overview's table. Public VATSIM flight-plan data only, never the pilot's name or CID:
+   callsign, departure, route, destination, and the rest of the plan in the card a callsign opens.
    static/ids_page.js renders the same rows and keeps them current. #}
 
 {# Page styles; goes in the `extra_head` block after ids.styles(). #}
@@ -24,6 +25,17 @@
     .ids-plans-table td[data-field="route"] { order: 1; flex-basis: 100%; }
     .ids-plans-table td.ids-plans-hide { margin-left: auto; width: auto; }
   }
+  /* a callsign opens its flight plan's card (vzdv-work#71): about 480 px wide at most, the screen's
+     width on a phone, scrolling inside itself */
+  .ids-plans-table .ids-plans-callsign { font-size: inherit; line-height: inherit; vertical-align: baseline; user-select: text; }
+  .ids-plan-card { width: min(30rem, 100% - 1rem); max-width: none; max-height: none; overflow: hidden; color: var(--bs-body-color); background-color: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); }
+  .ids-plan-card::backdrop { background-color: rgb(0 0 0 / .5); }
+  .ids-plan-card-body { max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain; }
+  .ids-plan-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
+  .ids-plan-card dt { font-weight: normal; color: var(--bs-secondary-color); }
+  .ids-plan-card dd { margin: 0; overflow-wrap: anywhere; }
+  /* the route and the remarks under their names, the card's whole width */
+  .ids-plan-card .ids-plan-card-wide { grid-column: 1 / -1; }
 </style>
 {% endmacro %}
 
@@ -34,7 +46,7 @@
 <tr data-key="{{ plan.key or '' }}"
   {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
-  <td data-field="callsign" class="fw-semibold text-nowrap">{{ plan.callsign or "—" if plan.key else "" }}</td>
+  <td class="text-nowrap"><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button></td>
   {%- if sides %}
   <td class="text-nowrap"><span data-field="side_dep" class="ids-fp-dep" title="Departing {{ icao }}"{% if not plan.departs %} hidden{% endif %}>Dep</span> <span data-field="side_arr" class="ids-fp-arr" title="Arriving at {{ icao }}"{% if not plan.arrives %} hidden{% endif %}>Arr</span></td>
   {%- endif %}
@@ -89,6 +101,29 @@
 <p id="ids-plans-none" class="{{ classes }}" hidden>No departing flight plans. Turn on Arrival to see arriving ones.</p>
 {% endmacro %}
 
+{# The card a callsign opens (vzdv-work#71): the rest of that flight plan, as filed. static/ids_page.js
+   fills it from the page's latest data: `plans` here until the first refresh. #}
+{% macro card(plans) %}
+<script type="application/json" id="ids-plans-data">{{ plans|tojson }}</script>
+<dialog id="ids-plan-card" class="ids-plan-card p-0" aria-labelledby="ids-plan-card-title">
+  <div class="ids-plan-card-body p-3">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <h2 id="ids-plan-card-title" class="h5 mb-0"><span class="visually-hidden">Flight plan </span><span data-field="callsign"></span></h2>
+      <span data-field="status" class="badge text-bg-secondary"></span>
+      <button type="button" class="btn-close ms-auto" data-card-close autofocus aria-label="Close"></button>
+    </div>
+    <p data-field="gone" class="small text-warning mb-2" hidden>This flight plan has left the VATSIM data feed. Its last data is shown.</p>
+    <dl class="small mb-0">
+      {%- for key, label in [("flight_rules", "Flight rules"), ("aircraft_type", "Aircraft type"), ("equipment_suffix", "Equipment suffix"), ("equipment_codes", "ICAO equipment"), ("departure", "Departure"), ("arrival", "Arrival"), ("alternate", "Alternate"), ("altitude", "Filed altitude"), ("cruise_tas", "Filed TAS"), ("departure_time", "Planned departure (Z)"), ("enroute_time", "Enroute time"), ("fuel_time", "Fuel endurance"), ("route", "Route"), ("remarks", "Remarks")] %}
+      {%- set wide = key in ["route", "remarks"] %}
+      <dt{% if wide %} class="ids-plan-card-wide"{% endif %}>{{ label }}</dt>
+      <dd data-field="{{ key }}"{% if wide %} class="ids-plan-card-wide{% if key == 'route' %} font-monospace{% endif %}"{% endif %}>—</dd>
+      {%- endfor %}
+    </dl>
+  </div>
+</dialog>
+{% endmacro %}
+
 {% macro unknown(known) %}
 <p id="ids-plans-unknown" class="text-muted small mb-0"{% if known %} hidden{% endif %}>Unknown: the VATSIM data feed can't be read right now.</p>
 {% endmacro %}
@@ -104,6 +139,7 @@
   {{ sides_none("text-muted mb-0") }}
   {{ unknown(known) }}
   <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
+  {{ card(detail.plans if known else []) }}
 </section>
 {% endmacro %}
 
@@ -122,4 +158,5 @@
   </div>
 </details>
 <template id="ids-plans-template">{{ row({}) }}</template>
+{{ card(plans if known else []) }}
 {% endmacro %}

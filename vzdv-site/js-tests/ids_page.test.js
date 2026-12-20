@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const {
   applySnapshot, startPolling, POLL_INTERVAL, applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, chooseSort,
   setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
-  setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
+  setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -100,6 +100,11 @@ class Element {
 
   addEventListener(name, callback) {
     ((this.listeners ??= {})[name] ??= []).push(callback);
+  }
+
+  // where the keyboard is: the element focused last
+  focus() {
+    DOCUMENT.activeElement = this;
   }
 
   cloneNode() {
@@ -1884,15 +1889,22 @@ test("the list's filter leaves KDEN's tables in view, also when it hides KDEN's 
 // airport's page.
 const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
 
+// The rest of a flight plan, for its card (vzdv-work#71): none of it filed.
+const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
+  "alternate", "altitude", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"].map((key) => [key, ""]));
+
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
 function listed(callsign, departure, arrival, airports, route = "DCT") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
-  return { key: callsign, callsign, departure, route, arrival, dep_airport: at(departure), arr_airport: at(arrival) };
+  return {
+    key: callsign, callsign, departure, route, arrival, dep_airport: at(departure), arr_airport: at(arrival),
+    prefile: false, details: { ...NO_DETAILS },
+  };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
 function planAt(callsign, departure, arrival, departs, arrives, route = "DCT") {
-  return { key: callsign, callsign, departure, route, arrival, departs, arrives };
+  return { key: callsign, callsign, departure, route, arrival, departs, arrives, prefile: false, details: { ...NO_DETAILS } };
 }
 
 // The overview with its filters and the closed list of flight plans under the table.
@@ -2989,4 +3001,192 @@ test("the Columns menu and the Departure and Arrival switches leave each other a
   toggle(page, "wind", true);
   assert.deepEqual(hiddenColumns(page), ["raw_metar"]);
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
+});
+
+// The flight-plan card (vzdv-work#71): a click on a callsign (or Enter on it, which a button turns into a
+// click) opens a dialog with the rest of that flight plan.
+
+// A <dialog>; close() is also what Escape does.
+class Dialog extends Element {
+  constructor(attributes) {
+    super(attributes);
+    this.open = false;
+  }
+
+  showModal() {
+    assert.equal(this.open, false, "an open dialog can't be opened again");
+    this.open = true;
+  }
+
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    for (const callback of this.listeners?.close ?? []) callback({ target: this });
+  }
+}
+
+const CARD_FIELDS = ["callsign", "status", "flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
+  "departure", "arrival", "alternate", "altitude", "cruise_tas", "departure_time", "enroute_time", "fuel_time",
+  "route", "remarks"];
+
+// The card and the page's own flight plans, as the page has them before its first refresh.
+function addCard(page, plans) {
+  const data = new Element({ id: "ids-plans-data" });
+  data.textContent = JSON.stringify(plans);
+  page.appendChild(data);
+  const dialog = new Dialog({ id: "ids-plan-card" });
+  for (const name of [...CARD_FIELDS, "gone"]) dialog.appendChild(new Element({ "data-field": name }));
+  field(dialog, "gone").hidden = true;
+  dialog.appendChild(new Element({ "data-card-close": "" }));
+  page.appendChild(dialog);
+  setUpPlanCard(page);
+  return dialog;
+}
+
+const card = (dialog) => Object.fromEntries(CARD_FIELDS.map((name) => [name, field(dialog, name).textContent]));
+const clickCallsign = (page, key) => bubble(field(planRow(page, key), "callsign"), "click");
+
+// UAL1 with all of its flight plan filed.
+const FILED = {
+  ...listed("UAL1", "KDEN", "KSFO", ["KDEN"], "TOMSN6 TOMSN/N0453F350 J10 OBH"),
+  details: {
+    flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L", equipment_codes: "M-SDE2E3FGHIRWXY/LB1",
+    alternate: "KOAK", altitude: "35000", cruise_tas: "453", departure_time: "1830", enroute_time: "0215",
+    fuel_time: "0400", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
+  },
+};
+const FILED_CARD = {
+  callsign: "UAL1", status: "Connected pilot", flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L",
+  equipment_codes: "M-SDE2E3FGHIRWXY/LB1", departure: "KDEN", arrival: "KSFO", alternate: "KOAK", altitude: "35000",
+  cruise_tas: "453", departure_time: "1830", enroute_time: "0215", fuel_time: "0400",
+  route: "TOMSN6 TOMSN/N0453F350 J10 OBH", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
+};
+const CARD_PLANS = [...SIDE_PLANS, FILED];
+
+// The overview as it loads: its rows and its own data, before the first refresh.
+function cardOverview() {
+  const page = hidingOverview(storage());
+  applySnapshot(page, snapshot(list(), { plans: CARD_PLANS }));
+  return { page, dialog: addCard(page, CARD_PLANS) };
+}
+
+test("a callsign opens a card with all of its flight plan, from the page's own data before a refresh (vzdv-work#71 AC1, AC2, AC4)", () => {
+  const { page, dialog } = cardOverview();
+  assert.equal(dialog.open, false);
+  clickCallsign(page, "UAL1");
+  assert.equal(dialog.open, true);
+  // the route as filed, its speed and level group too
+  assert.deepEqual(card(dialog), FILED_CARD);
+  assert.equal(field(dialog, "gone").hidden, true);
+  // a click inside it leaves it open
+  bubble(field(dialog, "route"), "click");
+  assert.equal(dialog.open, true);
+});
+
+test("Escape, a click outside the card and its close button close it, and the callsign has the focus again (vzdv-work#71 AC5)", () => {
+  const { page, dialog } = cardOverview();
+  const callsign = field(planRow(page, "UAL1"), "callsign");
+  const close = dialog.children.find((child) => child.matches("[data-card-close]"));
+  for (const closeIt of [() => dialog.close(), () => bubble(dialog, "click"), () => bubble(close, "click")]) {
+    DOCUMENT.activeElement = null;
+    clickCallsign(page, "UAL1");
+    assert.equal(dialog.open, true);
+    closeIt();
+    assert.equal(dialog.open, false);
+    assert.equal(DOCUMENT.activeElement, callsign);
+  }
+  // another callsign: its own plan, and the focus back on it
+  clickCallsign(page, "AAL1");
+  assert.equal(card(dialog).callsign, "AAL1");
+  dialog.close();
+  assert.equal(DOCUMENT.activeElement, field(planRow(page, "AAL1"), "callsign"));
+});
+
+test("a field the plan has no value for shows a dash, and a prefile says so (vzdv-work#71 AC2, AC10)", () => {
+  const page = hidingOverview(storage());
+  const prefile = { ...listed("N123", "KGXY", "KGXY", ["KGXY"], ""), prefile: true };
+  const plans = [prefile, { ...FILED, details: { ...FILED.details, alternate: "", remarks: "" } }];
+  applySnapshot(page, snapshot(list(), { plans }));
+  const dialog = addCard(page, plans);
+  clickCallsign(page, "N123");
+  const dashes = Object.fromEntries(CARD_FIELDS.map((name) => [name, "—"]));
+  assert.deepEqual(card(dialog), { ...dashes, callsign: "N123", status: "Prefile", departure: "KGXY", arrival: "KGXY" });
+  dialog.close();
+  // reopened on another plan, nothing of the first is left
+  clickCallsign(page, "UAL1");
+  assert.deepEqual(card(dialog), { ...FILED_CARD, alternate: "—", remarks: "—" });
+});
+
+test("while the card is open, a poll updates it in place, and a plan gone from the feed keeps its data and says so (vzdv-work#71 AC6, AC10)", () => {
+  const { page, dialog } = cardOverview();
+  clickCallsign(page, "UAL1");
+  // the same data: nothing written, nothing moved
+  const writes = textWrites(dialog);
+  applySnapshot(page, snapshot(list(), { plans: CARD_PLANS }));
+  assert.equal(textWrites(dialog), writes);
+  // amended: the card follows, still open
+  const amended = { ...FILED, route: "PLAIN1 PLAIN J60 OBH", details: { ...FILED.details, altitude: "37000" } };
+  applySnapshot(page, snapshot(list(), { plans: [...SIDE_PLANS, amended] }));
+  assert.equal(dialog.open, true);
+  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "37000", route: "PLAIN1 PLAIN J60 OBH" });
+  assert.equal(field(dialog, "gone").hidden, true);
+  // gone from the feed: the last data stays, and the card says so until it is closed
+  applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
+  assert.equal(dialog.open, true);
+  assert.equal(field(dialog, "gone").hidden, false);
+  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "37000", route: "PLAIN1 PLAIN J60 OBH" });
+  // the feed can't be read: nothing changes
+  applySnapshot(page, snapshot(list(), { plans: null }));
+  assert.equal(field(dialog, "gone").hidden, false);
+  // back in the feed
+  applySnapshot(page, snapshot(list(), { plans: CARD_PLANS }));
+  assert.equal(field(dialog, "gone").hidden, true);
+  assert.deepEqual(card(dialog), FILED_CARD);
+  dialog.close();
+  // closed, a refresh leaves it closed, and the next card has the refresh's data
+  applySnapshot(page, snapshot(list(), { plans: [...SIDE_PLANS, amended] }));
+  assert.equal(dialog.open, false);
+  clickCallsign(page, "UAL1");
+  assert.equal(card(dialog).altitude, "37000");
+});
+
+test("the hide button hides the plan and does not open the card (vzdv-work#71 AC7)", () => {
+  const { page, dialog } = cardOverview();
+  hidePlan(page, "UAL1");
+  assert.equal(dialog.open, false);
+  assert.equal(planRow(page, "UAL1").hidden, true);
+});
+
+test("the card shows the feed's text as text, never as markup, and rejects details that aren't text (vzdv-work#71 AC9)", () => {
+  const page = hidingOverview(storage());
+  const marked = { ...FILED, details: { ...FILED.details, remarks: "<img src=x onerror=alert(1)> /V/" } };
+  applySnapshot(page, snapshot(list(), { plans: [marked] }));
+  const dialog = addCard(page, [marked]);
+  clickCallsign(page, "UAL1");
+  const remarks = field(dialog, "remarks");
+  assert.equal(remarks.textContent, "<img src=x onerror=alert(1)> /V/");
+  assert.equal(remarks.children.length, 0);
+  // a refresh whose plan has no details, or details that aren't all text, is not shown
+  for (const details of [undefined, null, { ...NO_DETAILS, remarks: 7 }]) {
+    assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...marked, details }] })), /Invalid IDS row/);
+  }
+  assert.throws(() => applySnapshot(page, snapshot(list(), { plans: [{ ...marked, prefile: "no" }] })), /Invalid IDS row/);
+});
+
+test("on an airport's page, a callsign in its table opens the same card (vzdv-work#71 AC1)", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", [...PLAN_FIELDS, "side_dep", "side_arr", ...HIDE_FIELDS]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  addHiding(page);
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(page, storage(), () => T0);
+  const at = { ...planAt("UAL1", "KDEN", "KSFO", true, false, FILED.route), details: FILED.details };
+  applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [at] }));
+  const dialog = addCard(page, [at]);
+  clickCallsign(page, "UAL1");
+  assert.equal(dialog.open, true);
+  assert.deepEqual(card(dialog), FILED_CARD);
+  // and a refresh of the page updates it
+  applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [{ ...at, details: { ...FILED.details, fuel_time: "0330" } }] }));
+  assert.equal(card(dialog).fuel_time, "0330");
 });
