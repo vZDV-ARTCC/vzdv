@@ -36,18 +36,18 @@
   .ids-plan-card dt { font-weight: normal; }
   .ids-plan-card dd { margin: 0; overflow-wrap: anywhere; }
   .ids-plan-card abbr[title] { text-decoration: none; cursor: help; }
-  .ids-fpe-fields { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .ids-fpe-fields { display: flex; justify-content: space-between; gap: .375rem; }
   .ids-fpe-fields > div { display: flex; flex-direction: column; text-align: center; }
   .ids-fpe-fields dd, .ids-fpe-lines dd { padding: .125rem .375rem; color: var(--bs-primary-text-emphasis); border: var(--bs-border-width) solid var(--bs-border-color); }
-  .ids-fpe-fields dd { min-width: calc(4ch + .75rem); }
-  .ids-fpe-fields .ids-fpe-aid dd { min-width: calc(7ch + .75rem); }
-  .ids-fpe-fields .ids-fpe-equipment_suffix dd { min-width: calc(2ch + .75rem); }
+  .ids-fpe-fields dd { min-width: calc(4ch + .5rem); padding-inline: .25rem; }
+  .ids-fpe-fields .ids-fpe-aid dd { min-width: calc(7ch + .5rem); }
+  .ids-fpe-fields .ids-fpe-equipment_suffix dd { min-width: calc(2ch + .5rem); }
   .ids-fpe-lines > div { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: .5rem; margin-bottom: .5rem; }
   .ids-fpe-lines dd { min-height: 3.5em; }
   .ids-plan-card-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
   .ids-plan-card-more dt { color: var(--bs-secondary-color); }
   @media (max-width: 575.98px) {
-    .ids-fpe-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .ids-fpe-fields { display: grid; grid-template-columns: minmax(max-content, 1fr) repeat(3, minmax(0, 1fr)); }
   }
 </style>
 {% endmacro %}
