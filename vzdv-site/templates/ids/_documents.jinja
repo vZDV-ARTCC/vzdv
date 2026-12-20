@@ -1,0 +1,32 @@
+{# An airport's SOPs and LOAs (vzdv-work#86): the resources `ids_documents.json` lists for it, linked
+   as the resources page links them. On the airport's page and in the overview's dialog; `ZDV`'s list
+   is ZDV's LOAs with the neighbouring centers. #}
+{% macro list(icao, documents) -%}
+{% if documents %}
+<ul class="list-unstyled mb-0">
+  {% for document in documents %}
+  <li class="d-flex flex-wrap justify-content-between align-items-baseline column-gap-2 mb-1">
+    <a href="{% if document.file_name %}/assets/{{ document.file_name }}{% else %}{{ document.link }}{% endif %}" target="_blank" rel="noopener">{{ document.name }}</a>
+    <span class="text-muted small text-nowrap" title="Posted on the resources page">{{ document.updated|simple_date }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-muted mb-0">No SOPs or LOAs are listed for {{ icao }}.</p>
+{% endif %}
+{%- endmacro %}
+
+{# The section at the top of an airport page's right-hand column: the airport's own documents, then
+   ZDV's LOAs with the neighbouring centers, which apply to every airport (left out while none match). #}
+{% macro section(icao, documents, external) -%}
+<section id="ids-documents" class="ids-tools-side pb-4">
+  <h4>SOPs and LOAs</h4>
+  {{ list(icao, documents) }}
+  {%- if external %}
+  <div id="ids-documents-external" class="mt-3">
+    <h6 class="text-muted mb-2">External LOAs (ZDV)</h6>
+    {{ list("ZDV", external) }}
+  </div>
+  {%- endif %}
+</section>
+{%- endmacro %}
