@@ -3678,29 +3678,31 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn flight_plan_lists_on_the_pages_and_in_their_data() {
         let state = state().await;
-        // when each was filed, as the feed tells it: a pilot's logon time, a prefile's last update
+        // each with its EOBT, the planned departure time (vzdv-work#84), as the feed gives it
         let plan = |callsign: &str,
                     departure: &str,
                     arrival: &str,
                     route: &str,
                     altitude: &str,
-                    (field, time): (&str, &str)| {
-            let mut plan = json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
+                    deptime: &str| {
+            json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
                 "departure": departure, "arrival": arrival, "route": route, "altitude": altitude,
-                "aircraft_short": "B738"
-            } });
-            plan[field] = json!(time);
-            plan
+                "aircraft_short": "B738", "deptime": deptime
+            } })
         };
         let feed = json!({
             "pilots": [
-                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", "35000", ("logon_time", "2026-12-19T01:00:00Z")),
-                plan("AAL1", "KDEN", "KCOS", "DCT", "F100", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
-                plan("SKW3", "KAPA", "KDEN", "", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
+                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", "35000", "0100"),
+                plan("AAL1", "KDEN", "KCOS", "DCT", "F100", ""),
+                plan("SKW3", "KAPA", "KDEN", "", "", "0130"),
             ],
-            "prefiles": [plan("N123", "KGXY", "KGXY", "", "", ("last_updated", "2026-12-19T00:30:00Z"))],
+            "prefiles": [plan("N123", "KGXY", "KGXY", "", "", "2350")],
         });
-        set_feed(&state, &feed_read(&state, feed, Utc::now()));
+        // read at 0045Z: N123's 2350Z was 55 minutes ago
+        let read_at = DateTime::parse_from_rfc3339("2026-12-19T00:45:00Z")
+            .unwrap()
+            .to_utc();
+        set_feed(&state, &feed_read(&state, feed, read_at));
         let snapshot = get_snapshot(&state).await.unwrap();
         let sides = |plans: &Option<Vec<AirportPlan>>| {
             plans
@@ -3711,7 +3713,7 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         };
         let side = |key: &str, departs, arrives| (key.to_string(), departs, arrives);
-        // in the order they were filed, not by callsign, each with its side; the same flight plans as the counts
+        // by EOBT, not by callsign, each with its side; the same flight plans as the counts
         let den = &snapshot.airports["KDEN"];
         assert_eq!(
             sides(&den.plans),
@@ -3745,19 +3747,22 @@ pub(crate) mod tests {
 
         // the data the pages refresh from, with the rest of each plan for its card (vzdv-work#71): here its type
         let session = roster_session(&state).await;
-        let details = json!({
-            "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
-            "alternate": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
-            "fuel_time": "", "remarks": "", "beacon_code": ""
-        });
+        let details = |departure_time: &str| {
+            json!({
+                "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
+                "alternate": "", "cruise_tas": "", "departure_time": departure_time, "enroute_time": "",
+                "fuel_time": "", "remarks": "", "beacon_code": ""
+            })
+        };
         let data = response_json(request(&state, &session, "/ids/data").await).await;
+        // with the EOBT as "HHMMZ", and empty for none
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY", "prefile": true, "details": details },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null, "prefile": false, "details": details },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN", "prefile": false, "details": details },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS", "prefile": false, "details": details },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "eobt": "2350Z", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY", "prefile": true, "details": details("2350") },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "eobt": "0100Z", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null, "prefile": false, "details": details("0100") },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "eobt": "0130Z", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN", "prefile": false, "details": details("0130") },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "eobt": "", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS", "prefile": false, "details": details("") },
             ])
         );
         // nothing about the pilot beyond the callsign
@@ -3766,7 +3771,7 @@ pub(crate) mod tests {
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(
             data["detail"]["plans"][1],
-            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true, "prefile": false, "details": details })
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "eobt": "0130Z", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true, "prefile": false, "details": details("0130") })
         );
         let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
         assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
