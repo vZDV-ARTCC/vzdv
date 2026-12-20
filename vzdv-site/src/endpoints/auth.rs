@@ -236,6 +236,7 @@ pub(crate) mod tests {
                 },
                 // these tests don't use the IDS
                 ids_config: vzdv::config::ConfigIDS::default(),
+                ids_documents: Default::default(),
                 runways: std::collections::BTreeMap::new(),
                 ids_cache: crate::endpoints::ids::IdsCache::default(),
                 ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),

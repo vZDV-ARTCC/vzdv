@@ -33,6 +33,7 @@ use vzdv::{
     ControllerRating,
     config::{Config, ConfigIDS, DEFAULT_IDS_CONFIG_FILE_NAME, DEFAULT_RUNWAYS_FILE_NAME},
     general_setup,
+    ids_documents::{DEFAULT_IDS_DOCUMENTS_FILE_NAME, IdsDocuments},
     runways::RunwayData,
     splits::SectorsConfig,
 };
@@ -352,6 +353,34 @@ async fn main() {
         return;
     }
 
+    // without it the site still runs; the IDS lists no SOPs or LOAs
+    debug!("Loading IDS documents");
+    let ids_documents_path = ids_config_path.with_file_name(DEFAULT_IDS_DOCUMENTS_FILE_NAME);
+    let ids_documents = match IdsDocuments::load_from_disk(&ids_documents_path) {
+        Ok(Some(documents)) => documents,
+        Ok(None) => {
+            warn!(
+                "No IDS documents file at \"{}\", so the IDS lists no SOPs or LOAs",
+                ids_documents_path.display()
+            );
+            IdsDocuments::default()
+        }
+        Err(e) => {
+            error!(
+                "Could not load IDS documents from \"{}\": {e}",
+                ids_documents_path.display()
+            );
+            return;
+        }
+    };
+    let gaps = ids_documents.coverage_gaps(&ids_config);
+    for icao in &gaps.not_in_ids {
+        warn!("IDS documents lists {icao}, which isn't in the IDS config");
+    }
+    for icao in &gaps.without_entry {
+        warn!("IDS documents has no entry for {icao}, so it lists no SOPs or LOAs");
+    }
+
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
@@ -370,6 +399,7 @@ async fn main() {
         config,
         sectors_config,
         ids_config,
+        ids_documents,
         runways,
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),

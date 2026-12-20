@@ -44,7 +44,7 @@ use vzdv::{
         ResolvedFlow, arrival_landings,
     },
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
-    sql::{self, Atis},
+    sql::{self, Atis, Resource},
     vatsim::feed::{self, FEED_TTL},
 };
 
@@ -1281,14 +1281,53 @@ async fn page_airport(
             minijinja::Value::from_serialize(snapshot.estimates.get(&icao)),
         ),
     };
+    let documents = match page {
+        AirportPage::Procedure => airport_documents(&state, &icao).await?,
+        AirportPage::Estimate => minijinja::Value::UNDEFINED,
+    };
     let template = state.templates.get_template(name)?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
-        user_info, flashed_messages, detail,
+        user_info, flashed_messages, detail, documents,
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
     })?;
+    Ok(Html(rendered).into_response())
+}
+
+/// The airport's SOPs and LOAs from the resources, as `ids_documents.json`
+/// lists them; a title that matches no resource is left out and logged.
+async fn airport_documents(state: &AppState, icao: &str) -> Result<minijinja::Value, AppError> {
+    let resources: Vec<Resource> = sqlx::query_as(sql::GET_ALL_RESOURCES)
+        .fetch_all(&state.db)
+        .await?;
+    let documents = state.ids_documents.documents_for(icao, &resources);
+    for title in &documents.unknown {
+        warn!("IDS documents for {icao}: no resource is titled \"{title}\"");
+    }
+    Ok(minijinja::Value::from_serialize(&documents.found))
+}
+
+/// The airport's SOPs and LOAs, for the overview page's dialog.
+async fn documents_airport(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    Path(icao): Path<String>,
+) -> Result<Response, AppError> {
+    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
+    if let Err(status) = roster_access(&user_info) {
+        return Ok(access_denied(status));
+    }
+    let icao = icao.to_uppercase();
+    if AirportPage::of(&state, &icao).is_none() {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    let documents = airport_documents(&state, &icao).await?;
+    let rendered = state
+        .templates
+        .get_template("ids/documents.jinja")?
+        .render(context! { icao, documents })?;
     Ok(Html(rendered).into_response())
 }
 
@@ -1366,6 +1405,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/ids/ntml", get(page_ntml))
         .route("/ids/{icao}", get(page_airport))
         .route("/ids/{icao}/data", get(data_airport))
+        .route("/ids/{icao}/documents", get(documents_airport))
         .route(
             "/ids/vatis/submit",
             post(receive_vatis_post).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -1452,6 +1492,8 @@ pub(crate) mod tests {
             config,
             sectors_config: serde_json::from_str(include_str!("../../../splits.json")).unwrap(),
             ids_config: serde_json::from_str(include_str!("../../../ids.json")).unwrap(),
+            ids_documents: serde_json::from_str(include_str!("../../../ids_documents.json"))
+                .unwrap(),
             runways: serde_json::from_str::<vzdv::runways::RunwayData>(include_str!(
                 "../../../runways.json"
             ))
@@ -3234,6 +3276,153 @@ pub(crate) mod tests {
             .await
             .unwrap();
         session
+    }
+
+    /// Put the facility's SOPs and LOAs (the resources page's, December 2026)
+    /// in the resource table.
+    async fn insert_facility_documents(state: &AppState) {
+        for line in include_str!("../../../vzdv/tests/data/facility_documents.tsv").lines() {
+            let [category, name, file_name, updated] =
+                line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+            let updated = chrono::NaiveDate::parse_from_str(updated, "%Y-%m-%d")
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc();
+            sqlx::query(sql::CREATE_NEW_RESOURCE)
+                .bind(category)
+                .bind(name)
+                .bind(file_name)
+                .bind(None::<String>)
+                .bind(updated)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// The page's HTML with each run of whitespace as one space.
+    fn squeezed(html: &str) -> String {
+        html.split_whitespace().join(" ")
+    }
+
+    #[tokio::test]
+    async fn kbjc_lists_its_sops_and_loas_on_its_page_and_in_the_dialog() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let session = roster_session(&state).await;
+        let page = squeezed(&body_text(request(&state, &session, "/ids/KBJC").await).await);
+        let section = &page[page.find("<section id=\"ids-documents\"").unwrap()..];
+        let section = &section[..section.find("</section>").unwrap()];
+        assert!(section.contains("<h4>SOPs and LOAs</h4>"));
+        // at the top of the right-hand column, above the lookups
+        assert!(
+            page.find("id=\"ids-documents\"").unwrap() < page.find("id=\"ids-tools\"").unwrap()
+        );
+        let response = request(&state, &session, "/ids/kbjc/documents").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let fragment = squeezed(&body_text(response).await);
+        for html in [section, &fragment] {
+            let mut from = 0;
+            for (name, file_name, date) in [
+                (
+                    "BJC ATCT - 7110.10A",
+                    "8d0f7597-9996-42f3-bdac-9f7c302b2e4a_bjc-atct-711010a.pdf",
+                    "12/26/2023",
+                ),
+                (
+                    "D01 TRACON - 7110.1E",
+                    "e2822f8b-2286-4a32-b8bc-c40343aa986a_D01 TRACON SOP - 7110.1E.pdf",
+                    "04/05/2026",
+                ),
+                (
+                    "Satellite-D01",
+                    "4442af92-a1ac-471e-8e68-4dfc950c14eb_Satellite-D01 LOA.pdf",
+                    "08/03/2026",
+                ),
+                (
+                    "D01-ZDV",
+                    "865e1fee-21b2-4fc4-855b-455056bcae93_ZDV-D01 LOA (1).pdf",
+                    "08/09/2026",
+                ),
+            ] {
+                // the template escapes the date's slashes, as on the resources page
+                let date = date.replace('/', "&#x2f;");
+                let item = format!(
+                    "<a href=\"/assets/{file_name}\" target=\"_blank\" rel=\"noopener\">{name}</a> \
+                     <span class=\"text-muted small text-nowrap\" title=\"Posted on the resources page\">{date}</span>"
+                );
+                let at = html[from..]
+                    .find(&item)
+                    .unwrap_or_else(|| panic!("{item}\n{html}"));
+                from += at + item.len();
+            }
+            assert_eq!(html.matches("<a ").count(), 4);
+            assert!(!html.contains("No SOPs or LOAs"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_airport_without_sops_or_loas_says_so() {
+        let state = state_where(|state| {
+            state.ids_documents.0.remove("KGUR");
+        })
+        .await;
+        insert_facility_documents(&state).await;
+        let session = roster_session(&state).await;
+        let page = body_text(request(&state, &session, "/ids/KGUR").await).await;
+        assert!(
+            page.contains("<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for KGUR.</p>")
+        );
+        // also an airport outside ids.json, which only has an estimate
+        for icao in ["KGUR", "KGXY"] {
+            let response = request(&state, &session, &format!("/ids/{icao}/documents")).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let html = body_text(response).await;
+            assert_eq!(
+                html.trim(),
+                format!("<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for {icao}.</p>")
+            );
+        }
+        assert_eq!(
+            request(&state, &session, "/ids/ZZZZ/documents")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn sops_and_loas_need_roster_membership_like_the_airport_data() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        for logged_in in [false, true] {
+            let session = session();
+            if logged_in {
+                // not on the roster in the DB
+                session
+                    .insert(SESSION_USER_INFO_KEY, user(true, true))
+                    .await
+                    .unwrap();
+            }
+            for path in ["/ids/KBJC/data", "/ids/KBJC/documents"] {
+                let response = request(&state, &session, path).await;
+                assert_eq!(
+                    response.status(),
+                    if logged_in {
+                        StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    },
+                    "{path}"
+                );
+                assert_eq!(
+                    response_json(response).await,
+                    json!({"error": "IDS access requires an active roster membership."})
+                );
+            }
+        }
     }
 
     #[test]

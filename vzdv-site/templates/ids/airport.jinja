@@ -1,6 +1,7 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
 {% import "ids/_flight_plans.jinja" as plans_list %}
+{% import "ids/_documents.jinja" as docs %}
 
 {% block title %}{{ detail.icao }} IDS | {{ super() }}{% endblock %}
 
@@ -74,6 +75,10 @@
       {{ plans_list.section(detail) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
+      <section id="ids-documents" class="ids-tools-side pb-4">
+        <h4>SOPs and LOAs</h4>
+        {{ docs.list(detail.icao, documents) }}
+      </section>
       {{ ids.tools(detail.icao) }}
     </div>
   </div>
