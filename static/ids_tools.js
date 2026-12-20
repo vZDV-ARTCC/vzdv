@@ -67,6 +67,22 @@
       form.requestSubmit();
       form.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
+
+    // the SOPs and LOAs button in each airport row opens this dialog with the airport's list
+    const modal = document.querySelector("#ids-documents-modal");
+    modal?.addEventListener("show.bs.modal", (event) => {
+      const icao = event.relatedTarget?.closest("[data-key]")?.dataset.key;
+      if (!icao) return;
+      modal.querySelector(".modal-title").textContent = `${icao} SOPs and LOAs`;
+      document.querySelector("#ids-documents-body").textContent = "Loading…";
+      htmx.ajax("GET", "/ids/" + encodeURIComponent(icao) + "/documents", { target: "#ids-documents-body", swap: "innerHTML" });
+    });
+    // a refused request (signed out, say) explains itself instead of loading for ever
+    document.addEventListener("htmx:responseError", (event) => {
+      if (event.detail.target?.id === "ids-documents-body") {
+        event.detail.target.textContent = "The list could not be loaded. Reload the page to try again.";
+      }
+    });
   }
 
   if (typeof module !== "undefined" && module.exports) {
