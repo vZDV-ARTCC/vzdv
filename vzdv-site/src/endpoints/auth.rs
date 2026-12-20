@@ -9,7 +9,7 @@ use axum::{
     Router,
     extract::{Query, State},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{get, post},
 };
 use log::{debug, warn};
 use minijinja::context;
@@ -105,6 +105,8 @@ async fn page_auth_callback(
 
 /// Clear session and redirect to homepage.
 ///
+/// A POST, from the button in the user menu: a link elsewhere can't sign anyone out.
+///
 /// `flush` empties the session as well as deleting its row. `delete` alone leaves the
 /// loaded data in place, so a session that something marked modified earlier in the
 /// request (the roster refresh in `extend_session`) would be saved again afterwards,
@@ -122,7 +124,7 @@ async fn page_auth_logout(session: Session) -> Result<Redirect, AppError> {
 pub fn router(config: &Config) -> Router<Arc<AppState>> {
     let router = Router::new()
         .route("/auth/log_in", get(page_auth_login))
-        .route("/auth/logout", get(page_auth_logout))
+        .route("/auth/logout", post(page_auth_logout))
         .route("/auth/callback", get(page_auth_callback));
 
     #[cfg(feature = "dev-login")]
@@ -159,6 +161,9 @@ pub(crate) mod tests {
 
     /// Where VATSIM requests go in these tests: nothing listens there, so any would fail.
     const NO_VATSIM: &str = "http://127.0.0.1:9/";
+
+    /// The site's `hosted_domain` in these tests, and the `Origin` its pages send.
+    pub(crate) const SITE: &str = "http://localhost:3000";
 
     /// The auth router on an empty in-memory DB.
     pub(crate) struct TestApp {
@@ -212,6 +217,7 @@ pub(crate) mod tests {
             sessions.migrate().await.unwrap();
 
             let mut config = Config::default();
+            config.hosted_domain = SITE.to_string();
             config.vatsim.oauth_url_base = vatsim_oauth_base.to_string();
             config.dev_login.enabled = dev_login_enabled;
             let mut templates = crate::load_templates().unwrap();

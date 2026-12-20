@@ -17,7 +17,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post},
 };
-use axum_extra::extract::Query;
+use axum_extra::extract::{Form as ExtraForm, Query};
 use chrono::{DateTime, Utc};
 use itertools::Itertools;
 use log::{debug, error, info, warn};
@@ -566,12 +566,31 @@ async fn page_visitor_applications(
     Ok(Html(rendered).into_response())
 }
 
-#[derive(Deserialize)]
-struct VisitorApplicationActionForm {
-    action: String,
+/// What an admin does with a visitor application. Any other `action` is refused before
+/// the handler runs, so nothing else reaches the audit log.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum VisitorApplicationAction {
+    Accept,
+    Deny,
 }
 
-/// Form submission for managing visitor applications.
+impl VisitorApplicationAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct VisitorApplicationActionForm {
+    action: VisitorApplicationAction,
+}
+
+/// Form submission for managing visitor applications: a POST from the Accept and Deny
+/// buttons, with `action` in the body.
 ///
 /// Admin staff members only.
 async fn post_visitor_application_action(
@@ -607,7 +626,7 @@ async fn post_visitor_application_action(
         format!(
             "{} taking action {} on visitor request {id} for {} {} ({})",
             user_info.cid,
-            action_form.action,
+            action_form.action.as_str(),
             controller_info.first_name,
             controller_info.last_name,
             request.cid
@@ -617,7 +636,7 @@ async fn post_visitor_application_action(
     )
     .await?;
 
-    if action_form.action == "accept" {
+    if action_form.action == VisitorApplicationAction::Accept {
         // add to roster in VATUSA
         add_visiting_controller(request.cid, &state.config.vatsim.vatusa_api_key).await?;
 
@@ -672,7 +691,7 @@ async fn post_visitor_application_action(
             )
             .await?;
         }
-    } else if action_form.action == "deny" {
+    } else {
         // inform if possible
         if let Some(email_address) = controller_info.email {
             send_mail(
@@ -1308,13 +1327,14 @@ fn is_report_month(month: &str) -> bool {
 /// Page to render the activity report.
 ///
 /// May take up to ~30 seconds to load, so will be loaded into the container page
-/// as part of an HTMX action. Cached.
+/// as part of an HTMX action: a POST, as it writes to the audit log and the cache.
+/// Cached.
 ///
 /// Admin staff members only.
 async fn page_activity_report_generate(
     State(state): State<Arc<AppState>>,
     session: Session,
-    months: Query<ReportParams>,
+    months: ExtraForm<ReportParams>,
 ) -> Result<Response, AppError> {
     #[derive(Serialize)]
     struct BasicInfo {
@@ -1457,7 +1477,7 @@ async fn page_activity_report_generate(
     Ok(Html(rendered).into_response())
 }
 
-/// Clear the existing activity report out of the cache.
+/// Clear the existing activity report out of the cache: a POST, from the report's button.
 async fn page_activity_report_delete(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1857,16 +1877,16 @@ pub fn router(app_state: &Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/admin/visitor_applications/{id}",
-            get(post_visitor_application_action),
+            post(post_visitor_application_action),
         )
         .route("/admin/activity_report", get(page_activity_report))
         .route(
             "/admin/activity_report/generate",
-            get(page_activity_report_generate),
+            post(page_activity_report_generate),
         )
         .route(
             "/admin/activity_report/delete",
-            get(page_activity_report_delete),
+            post(page_activity_report_delete),
         )
         .route(
             "/admin/activity_report/roster_remove",
@@ -1923,10 +1943,10 @@ mod tests {
     //! DB of the auth tests. A body records whether anything read it.
 
     use super::*;
-    use crate::endpoints::auth::tests::TestApp;
+    use crate::endpoints::auth::tests::{SITE, TestApp};
     use axum::{
         body::{Body, Bytes},
-        http::header,
+        http::{HeaderName, header},
     };
     use std::sync::atomic::{AtomicBool, Ordering};
     use time::OffsetDateTime;
@@ -1952,18 +1972,18 @@ mod tests {
             PermissionsGroup::Admin,
         ),
         (
-            "GET",
+            "POST",
             "/admin/visitor_applications/1",
             PermissionsGroup::Admin,
         ),
         ("GET", "/admin/activity_report", PermissionsGroup::Admin),
         (
-            "GET",
+            "POST",
             "/admin/activity_report/generate",
             PermissionsGroup::Admin,
         ),
         (
-            "GET",
+            "POST",
             "/admin/activity_report/delete",
             PermissionsGroup::Admin,
         ),
@@ -2124,7 +2144,8 @@ mod tests {
             Some(format!("id={}", record.id))
         }
 
-        /// Send a request as `user`, with a `Content-Length` header if `length` is given.
+        /// Send a request as `user` from one of the site's pages (with its `Origin`), with
+        /// a `Content-Length` header if `length` is given.
         async fn send(
             &self,
             method: &str,
@@ -2137,6 +2158,7 @@ mod tests {
             let mut request = axum::http::Request::builder()
                 .method(method)
                 .uri(uri)
+                .header(header::ORIGIN, SITE)
                 .header(header::CONTENT_TYPE, content_type);
             if let Some(cookie) = self.cookie(user).await {
                 request = request.header(header::COOKIE, cookie);
@@ -2147,6 +2169,66 @@ mod tests {
             self.router
                 .clone()
                 .oneshot(request.body(body).unwrap())
+                .await
+                .unwrap()
+        }
+
+        /// Send a form body with the session cookie and exactly these other headers.
+        async fn send_with(
+            &self,
+            method: &str,
+            uri: &str,
+            cookie: Option<&str>,
+            headers: &[(HeaderName, &str)],
+            body: Body,
+        ) -> Response {
+            let mut request = axum::http::Request::builder().method(method).uri(uri);
+            if !headers
+                .iter()
+                .any(|(name, _)| *name == header::CONTENT_TYPE)
+            {
+                request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            }
+            if let Some(cookie) = cookie {
+                request = request.header(header::COOKIE, cookie);
+            }
+            for (name, value) in headers {
+                request = request.header(name, *value);
+            }
+            self.router
+                .clone()
+                .oneshot(request.body(body).unwrap())
+                .await
+                .unwrap()
+        }
+
+        /// How many rows the DB has written so far. The DB has one connection, which the
+        /// site and its session store share, so this counts every write of both.
+        async fn db_writes(&self) -> i64 {
+            sqlx::query_scalar("SELECT total_changes()")
+                .fetch_one(&self.state.db)
+                .await
+                .unwrap()
+        }
+
+        /// A pending visitor application from `cid`.
+        async fn add_visitor_request(&self, id: u32, cid: u32) {
+            sqlx::query(
+                "INSERT INTO visitor_request \
+                 (id, cid, first_name, last_name, home_facility, rating, date) \
+                 VALUES ($1, $2, 'Visit', 'Or', 'ZAB', 5, $3)",
+            )
+            .bind(id)
+            .bind(cid)
+            .bind(Utc::now())
+            .execute(&self.state.db)
+            .await
+            .unwrap();
+        }
+
+        async fn count(&self, query: &str) -> i64 {
+            sqlx::query_scalar(query)
+                .fetch_one(&self.state.db)
                 .await
                 .unwrap()
         }
@@ -2389,20 +2471,269 @@ mod tests {
         );
     }
 
+    /// Every route of the site that can change something, and the method it takes.
+    const SITE_WRITES: &[(&str, &str)] = &[
+        ("POST", "/feedback"),
+        ("POST", "/auth/logout"),
+        ("POST", "/admin/feedback"),
+        ("POST", "/admin/feedback/edited"),
+        ("POST", "/admin/emails/update"),
+        ("POST", "/admin/emails/send"),
+        ("POST", "/admin/visitor_applications/1"),
+        ("POST", "/admin/activity_report/generate"),
+        ("POST", "/admin/activity_report/delete"),
+        ("POST", "/admin/activity_report/roster_remove"),
+        ("POST", "/admin/resources"),
+        ("POST", "/admin/resources/edit"),
+        ("DELETE", "/admin/resources/1"),
+        ("POST", "/admin/no_show_list"),
+        ("DELETE", "/admin/no_show_list/1"),
+        ("POST", "/airspace/staffing_request"),
+        ("POST", "/airspace/splits/save"),
+        ("POST", "/airspace/splits/delete"),
+        ("POST", "/facility/resources"),
+        ("POST", "/facility/visitor_application/form"),
+        ("POST", "/controller/1000001/discord/unlink"),
+        ("POST", "/controller/1000001/ois"),
+        ("POST", "/controller/1000001/certs"),
+        ("POST", "/controller/1000001/loa"),
+        ("POST", "/controller/1000001/certs/solo"),
+        ("DELETE", "/controller/1000001/certs/solo/1"),
+        ("POST", "/controller/1000001/certs/solo/edit"),
+        ("POST", "/controller/1000001/note"),
+        ("DELETE", "/controller/1000001/note/1"),
+        ("POST", "/controller/1000001/training_records"),
+        ("POST", "/controller/1000001/roles"),
+        ("POST", "/controller/1000001/remove"),
+        ("POST", "/controller/1000001/vatusa_sync"),
+        ("POST", "/events"),
+        ("POST", "/events/1"),
+        ("DELETE", "/events/1"),
+        ("POST", "/events/1/register"),
+        ("POST", "/events/1/unregister"),
+        ("POST", "/events/1/add_position"),
+        ("POST", "/events/1/delete_position/1"),
+        ("POST", "/events/1/set_position"),
+        ("POST", "/events/1/set_cic_position"),
+        ("POST", "/events/1/add_cic_position"),
+        ("POST", "/events/1/delete_cic_position/1"),
+        ("POST", "/events/1/no_show"),
+        ("POST", "/events/1/assign_enroute_sector_split"),
+        ("POST", "/events/1/remove_enroute_sector_split"),
+        ("POST", "/ids/vatis/submit"),
+    ];
+
+    /// #62 AC1: a link that would accept a visitor application, followed by an admin, gets
+    /// 405 and changes nothing. So do the other links that changed something.
+    #[tokio::test]
+    async fn state_changes_refuse_get() {
+        let app = App::new().await;
+        app.add_visitor_request(1, 1_000_099).await;
+        let cookie = app.cookie(AIR_TRAFFIC_MANAGER).await.unwrap();
+        for path in [
+            "/admin/visitor_applications/1?action=accept",
+            "/admin/visitor_applications/1?action=deny",
+            "/admin/activity_report/generate?month=2026-11",
+            "/admin/activity_report/delete",
+            "/auth/logout",
+        ] {
+            // a link from another site: no Origin
+            let response = app
+                .send_with("GET", path, Some(&cookie), &[], Body::empty())
+                .await;
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        }
+        assert_eq!(app.count("SELECT COUNT(*) FROM visitor_request").await, 1);
+        assert_eq!(
+            app.count("SELECT COUNT(*) FROM controller WHERE cid = 1000099")
+                .await,
+            0
+        );
+        assert_eq!(app.count("SELECT COUNT(*) FROM log").await, 0);
+        // still signed in
+        let response = app
+            .send_with("GET", "/admin/audit_log", Some(&cookie), &[], Body::empty())
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// #62 AC2: a request from another site to any route that can change something gets
+    /// 403 with an admin's valid session, before anything reads its body or writes the DB.
+    #[tokio::test]
+    async fn writes_from_another_site_are_refused() {
+        let app = App::new().await;
+        app.add_visitor_request(1, 1_000_099).await;
+        let cookie = app.cookie(AIR_TRAFFIC_MANAGER).await.unwrap();
+        let other_sites: [&[(HeaderName, &str)]; 6] = [
+            &[(header::ORIGIN, "https://evil.example")],
+            // the training site, which SameSite=Lax counts as the same site
+            &[(header::ORIGIN, "https://training.zdvartcc.org")],
+            &[(header::ORIGIN, "null")],
+            &[
+                (header::ORIGIN, "https://evil.example"),
+                (
+                    header::REFERER,
+                    "http://localhost:3000/admin/visitor_applications",
+                ),
+            ],
+            &[(header::REFERER, "https://evil.example/page")],
+            // neither header, with a session cookie
+            &[],
+        ];
+        for &(method, path) in SITE_WRITES {
+            for headers in other_sites {
+                let before = app.db_writes().await;
+                let read = Arc::new(AtomicBool::new(false));
+                let response = app
+                    .send_with(
+                        method,
+                        path,
+                        Some(&cookie),
+                        headers,
+                        watched_body(100, &read),
+                    )
+                    .await;
+                assert_eq!(
+                    response.status(),
+                    StatusCode::FORBIDDEN,
+                    "{method} {path} {headers:?}"
+                );
+                assert!(
+                    !read.load(Ordering::SeqCst),
+                    "{method} {path} {headers:?} read the body"
+                );
+                assert_eq!(
+                    app.db_writes().await,
+                    before,
+                    "{method} {path} {headers:?} wrote"
+                );
+            }
+        }
+        assert_eq!(app.count("SELECT COUNT(*) FROM visitor_request").await, 1);
+    }
+
+    /// #62 AC3: the site's own forms still work, sent with its `Origin` or, without one, its
+    /// `Referer`; and a client that isn't a browser, with neither header and no session
+    /// cookie, still reaches the vATIS endpoint.
+    #[tokio::test]
+    async fn site_forms_still_work() {
+        let app = App::new().await;
+        let response = app
+            .send(
+                "POST",
+                "/admin/activity_report/generate",
+                AIR_TRAFFIC_MANAGER,
+                "application/x-www-form-urlencoded",
+                None,
+                Body::from("month=2026-10&month=2026-11&month=2026-12"),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("Rated controller violations"), "{body}");
+        assert!(body.contains("2026-11"), "{body}");
+        assert!(
+            body.contains(r#"action="/admin/activity_report/delete""#),
+            "{body}"
+        );
+
+        let cookie = app.cookie(AIR_TRAFFIC_MANAGER).await.unwrap();
+        let from_report = [(
+            header::REFERER,
+            "http://localhost:3000/admin/activity_report",
+        )];
+        let response = app
+            .send_with(
+                "POST",
+                "/admin/activity_report/delete",
+                Some(&cookie),
+                &from_report,
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            "/admin/activity_report"
+        );
+        assert_eq!(
+            app.count("SELECT COUNT(*) FROM log WHERE message LIKE '%deleted the activity report'")
+                .await,
+            1
+        );
+
+        let response = app
+            .send_with(
+                "POST",
+                "/ids/vatis/submit",
+                None,
+                &[(header::CONTENT_TYPE, "application/json")],
+                Body::from("{}"),
+            )
+            .await;
+        assert_ne!(response.status(), StatusCode::FORBIDDEN);
+        assert!(response.status().is_client_error(), "{}", response.status());
+    }
+
+    /// #62: only `accept` and `deny` are actions on a visitor application. Anything else is
+    /// refused before the handler, so it never reaches the audit log or VATUSA.
+    #[tokio::test]
+    async fn visitor_application_action_is_accept_or_deny() {
+        let app = App::new().await;
+        app.add_visitor_request(1, 1_000_099).await;
+        for form in [
+            "action=approve",
+            "action=ACCEPT",
+            "action=accept%3Cimg%20src%3Dx%3E",
+            "action=",
+            "",
+        ] {
+            let response = app
+                .send(
+                    "POST",
+                    "/admin/visitor_applications/1",
+                    AIR_TRAFFIC_MANAGER,
+                    "application/x-www-form-urlencoded",
+                    None,
+                    Body::from(form),
+                )
+                .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{form:?}"
+            );
+        }
+        assert_eq!(app.count("SELECT COUNT(*) FROM visitor_request").await, 1);
+        assert_eq!(app.count("SELECT COUNT(*) FROM log").await, 0);
+        for action in [
+            VisitorApplicationAction::Accept,
+            VisitorApplicationAction::Deny,
+        ] {
+            let parsed: VisitorApplicationAction =
+                serde_json::from_value(serde_json::json!(action.as_str())).unwrap();
+            assert_eq!(parsed, action);
+        }
+    }
+
     /// What an admin is told when a month is not like `2026-10`.
     const MONTH_REFUSAL: &str = "Each month must look like 2026-10; nothing was generated.";
 
     impl App {
-        /// GET the activity report for this query string as an admin.
+        /// Ask for the activity report with this form body as an admin, as the page's
+        /// htmx form posts it (#62).
         async fn activity_report(&self, query: &str) -> (StatusCode, String) {
             let response = self
                 .send(
-                    "GET",
-                    &format!("/admin/activity_report/generate?{query}"),
+                    "POST",
+                    "/admin/activity_report/generate",
                     AIR_TRAFFIC_MANAGER,
-                    "text/plain",
+                    "application/x-www-form-urlencoded",
                     None,
-                    Body::empty(),
+                    Body::from(query.to_owned()),
                 )
                 .await;
             let status = response.status();
@@ -2512,7 +2843,7 @@ mod tests {
 
         let response = app
             .send(
-                "GET",
+                "POST",
                 "/admin/activity_report/delete",
                 AIR_TRAFFIC_MANAGER,
                 "text/plain",

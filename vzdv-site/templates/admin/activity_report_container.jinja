@@ -16,7 +16,7 @@
   </p>
 
   <p class="mb-1">Select 3 months from the control to use for the report. Use the Control/Command buttons to select multiple.</p>
-  <form hx-get="/admin/activity_report/generate" hx-target="#report-area" hx-indicator="#activity-report-retrieve-indicator">
+  <form hx-post="/admin/activity_report/generate" hx-target="#report-area" hx-indicator="#activity-report-retrieve-indicator">
     <div class="row mb-3">
       <div class="col">
         <select name="month" id="month" class="form-select" size="{{ months|length }}" multiple required>

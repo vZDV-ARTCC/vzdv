@@ -523,3 +523,134 @@ async fn normal_discord_link_links_the_account() {
         "Set Discord ID for controller {CID} to {SECOND_DISCORD_ID} (was {FIRST_DISCORD_ID})"
     )));
 }
+
+/// #62: the sign-in and the Discord link through the site's whole router, with its check
+/// against requests from other sites. Their callbacks are GETs that arrive from VATSIM's and
+/// Discord's pages, so they pass, and the sign-in still gives the session a new id. Logging
+/// out is a POST: it works from the site's own page and is refused from another site.
+#[tokio::test]
+async fn sign_in_and_discord_link_through_the_cross_site_check() {
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    const VATSIM_PAGE: &str = "https://auth.vatsim.net/";
+    const DISCORD_PAGE: &str = "https://discord.com/";
+
+    let stand_in = StandIn::start().await;
+    let app = TestApp::with_vatsim(false, &stand_in.vatsim_base()).await;
+    let store = tower_sessions_sqlx_store::SqliteStore::new(app.state.db.clone());
+    let site = crate::load_router(tower_sessions::SessionManagerLayer::new(store), &app.state)
+        .with_state(app.state.clone());
+    // (status, redirect, the session cookie the response set, body)
+    let send = |method: &'static str,
+                uri: String,
+                cookie: Option<String>,
+                headers: Vec<(header::HeaderName, &'static str)>| {
+        let site = site.clone();
+        async move {
+            let mut request = axum::http::Request::builder().method(method).uri(uri);
+            if let Some(cookie) = cookie {
+                request = request.header(header::COOKIE, cookie);
+            }
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let response = site
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let value = |name| {
+                response
+                    .headers()
+                    .get(name)
+                    .map(|v| v.to_str().unwrap().to_owned())
+            };
+            let location = value(header::LOCATION);
+            let cookie = value(header::SET_COOKIE).map(|c| c.split(';').next().unwrap().to_owned());
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (
+                status,
+                location,
+                cookie,
+                String::from_utf8_lossy(&body).into_owned(),
+            )
+        }
+    };
+    // the login page sends a signed-in user home, anyone else to VATSIM
+    let signed_in = |cookie: &String| {
+        let request = send(
+            "GET",
+            "/auth/log_in".to_owned(),
+            Some(cookie.clone()),
+            vec![],
+        );
+        async move { request.await.1.as_deref() == Some("/") }
+    };
+
+    // the sign-in starts from the site's own link, and VATSIM sends the browser back
+    let (status, location, started, _) = send("GET", "/auth/log_in".to_owned(), None, vec![]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let state = state_param(&location.expect("a redirect to VATSIM"));
+    let started = started.expect("a session for the sign-in");
+    let (status, _, user, body) = send(
+        "GET",
+        format!("/auth/callback?code={CID}&state={state}"),
+        Some(started.clone()),
+        vec![(header::REFERER, VATSIM_PAGE)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Login complete"));
+    let user = user.expect("a new session id");
+    assert_ne!(user, started);
+    assert!(signed_in(&user).await);
+    assert!(!signed_in(&started).await);
+
+    // linking Discord: the page's link, then Discord sends the browser back
+    let (status, _, _, page) = send(
+        "GET",
+        "/user/discord".to_owned(),
+        Some(user.clone()),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let state = state_in_discord_link(&page);
+    let (status, location, _, _) = send(
+        "GET",
+        format!("/user/discord/callback?code={FIRST_DISCORD_ID}&state={state}"),
+        Some(user.clone()),
+        vec![(header::REFERER, DISCORD_PAGE)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/user/discord"));
+    assert_eq!(
+        discord_id(&app, CID).await.as_deref(),
+        Some(FIRST_DISCORD_ID)
+    );
+
+    // logging out from another site is refused; from the site's own page it works
+    let (status, _, _, _) = send(
+        "POST",
+        "/auth/logout".to_owned(),
+        Some(user.clone()),
+        vec![(header::ORIGIN, "https://evil.example")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(signed_in(&user).await);
+    let (status, location, _, _) = send(
+        "POST",
+        "/auth/logout".to_owned(),
+        Some(user.clone()),
+        vec![(header::ORIGIN, super::auth::tests::SITE)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/"));
+    assert!(!signed_in(&user).await);
+}

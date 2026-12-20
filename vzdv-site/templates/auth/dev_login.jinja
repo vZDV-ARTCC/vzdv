@@ -8,7 +8,10 @@
 <p class="text-body-secondary">
   Sign in as any controller in this site's database, without VATSIM. Nothing here talks to VATSIM, VATUSA or Discord.
   {% if user_info %}
-    <br>Signed in as {{ user_info.first_name }} {{ user_info.last_name }} ({{ user_info.cid }}). <a href="/auth/logout">Log out</a>
+    <br>Signed in as {{ user_info.first_name }} {{ user_info.last_name }} ({{ user_info.cid }}).
+    <form method="post" action="/auth/logout" class="d-inline">
+      <button class="btn btn-link p-0 align-baseline" type="submit">Log out</button>
+    </form>
   {% endif %}
 </p>
 
