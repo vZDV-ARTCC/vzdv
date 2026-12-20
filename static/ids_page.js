@@ -856,6 +856,120 @@
     filterPlans(page);
   }
 
+  // The flight plans box's height (vzdv-work#72): the handle under it is dragged, or moved with the
+  // arrow keys, Home (the minimum) and End (the whole list), and a double click on it goes back to
+  // the default. The height is the box's max-height, so the box is never taller than its list: when
+  // plans come and go, or the switches and hide buttons change the rows, it shows the whole list up
+  // to the chosen height, and keeps that height. The choice is kept in this browser, for each
+  // controller, apart for the overview's list and an airport's page.
+  const PLANS_HEIGHT_STORAGE_KEY = "vzdv.ids.planHeight";
+  // the minimum when three rows can't be measured, and an arrow key's step
+  const MIN_PLANS_HEIGHT = 96;
+  const PLANS_HEIGHT_STEP = 32;
+
+  // A height from the minimum to the whole list. The minimum wins over a list shorter than it,
+  // which the box still shows whole: the height is only its limit.
+  function clampPlansHeight(height, min, max) {
+    return Math.max(Math.min(height, max), min);
+  }
+
+  // About three rows: the heading and the first three rows listed, as laid out now.
+  function plansMinHeight(page) {
+    const rows = Array.from(page.querySelector("#ids-plans-rows")?.children ?? []).filter((row) => !row.hidden).slice(0, 3);
+    const head = page.querySelector("#ids-plans-table")?.tHead?.offsetHeight || 0;
+    const height = rows.reduce((sum, row) => sum + (row.offsetHeight || 0), head);
+    return rows.length === 3 && height > 0 ? height : MIN_PLANS_HEIGHT;
+  }
+
+  function plansHeightKey(handle) {
+    const user = handle.getAttribute("data-user");
+    return user ? `${PLANS_HEIGHT_STORAGE_KEY}.${user}` : PLANS_HEIGHT_STORAGE_KEY;
+  }
+
+  // The saved heights, { overview, airport } in pixels; anything else is left out.
+  function savedPlansHeights(storage, key) {
+    try {
+      const saved = JSON.parse(storage.getItem(key));
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+      return Object.fromEntries(Object.entries(saved).filter(([, height]) => Number.isFinite(height) && height > 0));
+    } catch {
+      return {};
+    }
+  }
+
+  // Restore this controller's height for the box, and keep each change.
+  function setUpPlansResize(page, storage) {
+    const box = page.querySelector("#ids-plans-scroll");
+    const handle = page.querySelector("#ids-plans-resize");
+    if (!box || !handle) return;
+    const which = handle.getAttribute("data-plans-box") || page.dataset.mode;
+    const key = plansHeightKey(handle);
+    // measured on each use: the list changes with polls, switches and hide buttons
+    const limits = () => ({ min: plansMinHeight(page), max: box.scrollHeight });
+    // for screen readers: 0 at the minimum, 100 with the whole list in view
+    const describe = ({ min, max } = limits()) => {
+      const now = max > min ? Math.round(((box.offsetHeight - min) / (max - min)) * 100) : 100;
+      handle.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, now))));
+    };
+    const show = (height, bounds) => {
+      box.style.maxHeight = height === null ? "" : `${Math.round(height)}px`;
+      describe(bounds);
+    };
+    const keep = (height) => {
+      const heights = savedPlansHeights(storage, key);
+      if (height === null) delete heights[which];
+      else heights[which] = Math.round(height);
+      try {
+        if (Object.keys(heights).length) storage.setItem(key, JSON.stringify(heights));
+        else storage.removeItem(key);
+      } catch {
+        // not kept, but still applied
+      }
+    };
+    const choose = (height, bounds = limits()) => {
+      const chosen = clampPlansHeight(height, bounds.min, bounds.max);
+      show(chosen, bounds);
+      return chosen;
+    };
+
+    let drag = null;
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      // no text selection, and on a touch screen no scrolling (with touch-action: none)
+      event.preventDefault();
+      drag = { pointer: event.pointerId, y: event.clientY, height: box.offsetHeight, bounds: limits(), chosen: null };
+      handle.setPointerCapture?.(event.pointerId);
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (drag?.pointer !== event.pointerId) return;
+      drag.chosen = choose(drag.height + event.clientY - drag.y, drag.bounds);
+    });
+    const drop = (event) => {
+      if (drag?.pointer !== event.pointerId) return;
+      if (drag.chosen !== null) keep(drag.chosen);
+      drag = null;
+    };
+    handle.addEventListener("pointerup", drop);
+    handle.addEventListener("pointercancel", drop);
+    handle.addEventListener("dblclick", () => {
+      show(null);
+      keep(null);
+    });
+    handle.addEventListener("keydown", (event) => {
+      const bounds = limits();
+      const now = box.offsetHeight;
+      const steps = { ArrowUp: now - PLANS_HEIGHT_STEP, ArrowDown: now + PLANS_HEIGHT_STEP, Home: bounds.min, End: bounds.max };
+      const to = steps[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      keep(choose(to, bounds));
+    });
+    handle.addEventListener("focus", () => describe());
+
+    const saved = savedPlansHeights(storage, key)[which];
+    show(saved ?? null);
+  }
+
   function savedFilter(storage) {
     try {
       const saved = JSON.parse(storage.getItem(FILTER_STORAGE_KEY));
@@ -1099,6 +1213,7 @@
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
       applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
       setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS,
+      setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
     };
   } else {
     const page = document.querySelector("#ids-page");
@@ -1116,6 +1231,7 @@
       }
       setUpPlanSides(page, storage);
       setUpHiddenPlans(page, storage);
+      setUpPlansResize(page, storage);
       startPolling(page);
     }
   }

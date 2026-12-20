@@ -14,6 +14,13 @@
   #ids-plans > summary { cursor: pointer; }
   #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }
   #ids-plans .ids-plans-scroll thead th { position: sticky; top: 0; z-index: 1; }
+  /* An airport's page lists every plan until the controller drags the box smaller (vzdv-work#72) */
+  section#ids-plans .ids-plans-scroll { max-height: none; }
+  /* The box's drag handle (vzdv-work#72); gone with the table */
+  .ids-plans-resize { display: flex; align-items: center; justify-content: center; height: .875rem; line-height: 1; cursor: ns-resize; touch-action: none; user-select: none; color: var(--bs-secondary-color); border-top: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-plans-resize:hover, .ids-plans-resize:focus-visible { color: var(--bs-body-color); background-color: var(--bs-tertiary-bg); }
+  .ids-plans-scroll:has(> .ids-plans-table[hidden]) + .ids-plans-resize { display: none; }
+  @media (pointer: coarse) { .ids-plans-resize { height: 1.5rem; } }
   /* on a phone, each flight plan is a block: callsign, departure and destination, then the route */
   @media (max-width: 575.98px) {
     .ids-plans-table thead { display: none; }
@@ -84,6 +91,13 @@
 </div>
 {% endmacro %}
 
+{# The handle under the box (vzdv-work#72): dragging it, the arrow keys, Home and End change the list's
+   height, up to the whole list; a double click goes back to the default. static/ids_page.js keeps the
+   height in this browser, for each controller, apart for the overview and an airport's page. #}
+{% macro resize_handle(box) %}
+<div id="ids-plans-resize" class="ids-plans-resize" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Height of the flight plans list" aria-controls="ids-plans-scroll" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Drag to resize. Double-click for the default height." data-plans-box="{{ box }}" data-user="{{ user_info.cid if user_info else '' }}"><i class="bi bi-grip-horizontal" aria-hidden="true"></i></div>
+{% endmacro %}
+
 {# There are flight plans, but none on a side the switches choose. #}
 {% macro sides_none(classes) %}
 <p id="ids-plans-none" class="{{ classes }}" hidden>No departing flight plans. Turn on Arrival to see arriving ones.</p>
@@ -99,7 +113,8 @@
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">
   <h4 id="ids-plans-title">Flight plans</h4>
   {{ sides() }}
-  {{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}
+  <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}</div>
+  {{ resize_handle("airport") }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
   {{ sides_none("text-muted mb-0") }}
   {{ unknown(known) }}
@@ -114,12 +129,13 @@
 <details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
   <summary class="px-2 py-1">Show all flight plans <span id="ids-plans-count" class="badge rounded-pill text-bg-secondary">{{ plans|length if known else "?" }}</span></summary>
   <div class="px-2">{{ sides() }}</div>
-  <div class="ids-plans-scroll px-2 pb-2">
+  <div id="ids-plans-scroll" class="ids-plans-scroll px-2 pb-2">
     {{ table(plans if known else []) }}
     <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
     {{ sides_none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
+  {{ resize_handle("overview") }}
 </details>
 <template id="ids-plans-template">{{ row({}) }}</template>
 {% endmacro %}

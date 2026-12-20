@@ -3758,6 +3758,9 @@ pub(crate) mod tests {
             rows.matches("<tr data-key=").count()
         );
         assert!(rows.matches("data-field=\"hide\"").count() > 1);
+        // the box's drag handle under the list, for this controller (vzdv-work#72)
+        assert!(at(rows, "id=\"ids-plans-scroll\"") < at(rows, "id=\"ids-plans-resize\""));
+        assert!(rows.contains("data-plans-box=\"overview\" data-user=\"123\""));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3796,6 +3799,11 @@ pub(crate) mod tests {
         );
         assert!(section.contains("<p id=\"ids-plans-empty\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-template\""));
+        // the box and its drag handle, for this controller (vzdv-work#72)
+        assert!(section.contains(
+            "<div id=\"ids-plans-scroll\" class=\"ids-plans-scroll\"><table id=\"ids-plans-table\""
+        ));
+        assert!(section.contains("data-plans-box=\"airport\" data-user=\"123\""));
         // none at KASE: said plainly, without a table
         let html = body_text(request(&state, &session, "/ids/KASE").await).await;
         assert!(html.contains("class=\"table table-sm small mb-0 ids-plans-table\" hidden>"));
