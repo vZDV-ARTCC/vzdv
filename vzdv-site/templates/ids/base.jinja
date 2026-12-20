@@ -166,7 +166,8 @@
 {% endmacro %}
 
 {# KDEN's corridor and gate tables, made by the macros of /ids/KDEN's own (ids/_macros.jinja), under a
-   line naming its flows; static/ids_page.js fills them on each refresh as it does there. #}
+   line naming its flows; static/ids_page.js fills them on each refresh as it does there. In the page's
+   head, compact (vzdv-work#69). #}
 {% macro gate_panel(gates) %}
 {%- set no_flow = not gates.dep_name and not gates.arr_name %}
 <section id="ids-kden" aria-labelledby="ids-kden-title">
@@ -183,7 +184,6 @@
 {% block body %}
 
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
-  {% if ntml %}
   <div class="ids-ntml-head">
     <div class="ids-ntml-head-title">
       <h2 class="mb-1">vZDV IDS</h2>
@@ -192,14 +192,11 @@
     <div class="ids-ntml-head-clock text-end">
       {{ ids.clock() }}
     </div>
-    {{ ntml_panel(ntml) }}
+    {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
+    {% if ntml %}{{ ntml_panel(ntml) }}{% endif %}
     {{ filters(presets, presets_json, user_info) }}
   </div>
   {{ ids.warning_alert(warning) }}
-  {% else %}
-  {{ ids.header("vZDV IDS", updated_at, updated_z, warning) }}
-  {{ filters(presets, presets_json, user_info) }}
-  {% endif %}
   <div class="table-responsive">
     <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
       <thead id="ids-airports-head">
@@ -236,7 +233,6 @@
   <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
   <template id="ids-airports-template">{{ airport_row({}) }}</template>
   {{ plans_list.accordion(plans) }}
-  {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
   {{ ids.tools(layout="row") }}
 </div>
 
