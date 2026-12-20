@@ -373,14 +373,6 @@ async fn main() {
             return;
         }
     };
-    let gaps = ids_documents.coverage_gaps(&ids_config);
-    for icao in &gaps.not_in_ids {
-        warn!("IDS documents lists {icao}, which isn't in the IDS config");
-    }
-    for icao in &gaps.without_entry {
-        warn!("IDS documents has no entry for {icao}, so it lists no SOPs or LOAs");
-    }
-
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
@@ -408,6 +400,7 @@ async fn main() {
         templates,
         cache: Cache::new(30),
     });
+    endpoints::ids::warn_documents_gaps(&app_state);
     let router = load_router(session_layer, &app_state);
     let ids_updates = tokio::spawn(endpoints::ids::refresh_snapshots(app_state.clone()));
     let vatis_key_updates = tokio::spawn(vatis_jwt::refresh_keys(app_state.clone()));

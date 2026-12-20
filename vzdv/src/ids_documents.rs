@@ -1,10 +1,13 @@
 //! The SOPs and LOAs that apply to each IDS airport.
 //!
 //! `ids_documents.json` at the repository root, next to `ids.json`, lists for
-//! each IDS airport the titles of its documents as the resources page names
-//! them, without their order number: `BJC ATCT` stands for `BJC ATCT -
-//! 7110.10A`, so a new revision keeps matching. The documents themselves are
-//! the `resource` table's rows (see [`title_without_revision`]).
+//! each airport with an IDS page the titles of its documents as the resources
+//! page names them, without their order number: `BJC ATCT` stands for `BJC
+//! ATCT - 7110.10A`, so a new revision keeps matching. The documents
+//! themselves are the `resource` table's rows (see [`title_without_revision`]).
+//!
+//! The key [`EXTERNAL_KEY`] (`ZDV`) is reserved, not an airport: it lists
+//! ZDV's LOAs with the neighbouring centers, which apply to every airport.
 
 use crate::{config::ConfigIDS, sql::Resource};
 use anyhow::Result;
@@ -14,8 +17,13 @@ use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 /// Default place to look for the mapping, beside `ids.json`.
 pub const DEFAULT_IDS_DOCUMENTS_FILE_NAME: &str = "ids_documents.json";
 
-/// The contents of `ids_documents.json`: by airport, its documents' titles
-/// without their order numbers, in the order they're listed.
+/// The mapping's reserved key for ZDV's LOAs with the neighbouring centers,
+/// which apply to every airport.
+pub const EXTERNAL_KEY: &str = "ZDV";
+
+/// The contents of `ids_documents.json`: by airport (and [`EXTERNAL_KEY`]),
+/// its documents' titles without their order numbers, in the order they're
+/// listed.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct IdsDocuments(pub BTreeMap<String, Vec<String>>);
@@ -29,11 +37,11 @@ pub struct AirportDocuments<'a> {
     pub unknown: Vec<&'a str>,
 }
 
-/// Where the mapping and `ids.json` disagree.
+/// Where the mapping and the IDS disagree.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CoverageGaps {
-    /// Airports in the mapping that aren't in `ids.json`.
-    pub not_in_ids: Vec<String>,
+    /// Airports in the mapping without an IDS page.
+    pub without_page: Vec<String>,
     /// Airports in `ids.json` without an entry in the mapping.
     pub without_entry: Vec<String>,
 }
@@ -77,9 +85,17 @@ impl IdsDocuments {
         documents
     }
 
-    /// The airports that are in one of the mapping and `ids.json` but not the
-    /// other, each sorted.
-    pub fn coverage_gaps(&self, ids: &ConfigIDS) -> CoverageGaps {
+    /// ZDV's LOAs with the neighbouring centers among the resources: the
+    /// [`EXTERNAL_KEY`] entry, matched like an airport's.
+    pub fn external<'a>(&'a self, resources: &'a [Resource]) -> AirportDocuments<'a> {
+        self.documents_for(EXTERNAL_KEY, resources)
+    }
+
+    /// The airports of the mapping without an IDS page (`has_page`; every
+    /// airport in `ids.json` has one, and so do the config's other airports),
+    /// and the airports in `ids.json` without an entry; each sorted.
+    /// [`EXTERNAL_KEY`] isn't an airport.
+    pub fn coverage_gaps(&self, ids: &ConfigIDS, has_page: impl Fn(&str) -> bool) -> CoverageGaps {
         let mut without_entry: Vec<String> = ids
             .0
             .keys()
@@ -88,10 +104,12 @@ impl IdsDocuments {
             .collect();
         without_entry.sort_unstable();
         CoverageGaps {
-            not_in_ids: self
+            without_page: self
                 .0
                 .keys()
-                .filter(|icao| !ids.0.contains_key(*icao))
+                .filter(|icao| {
+                    *icao != EXTERNAL_KEY && !ids.0.contains_key(*icao) && !has_page(icao)
+                })
                 .cloned()
                 .collect(),
             without_entry,
@@ -183,30 +201,39 @@ mod tests {
         documents.found.iter().map(|r| r.name.as_str()).collect()
     }
 
+    fn ids_config() -> ConfigIDS {
+        serde_json::from_str(&fs::read_to_string("../ids.json").unwrap()).unwrap()
+    }
+
     #[test]
-    fn shipped_mapping_covers_exactly_the_ids_airports() {
-        let ids: ConfigIDS =
-            serde_json::from_str(&fs::read_to_string("../ids.json").unwrap()).unwrap();
+    fn shipped_mapping_covers_every_ids_airport() {
+        let ids = ids_config();
         let mapping = shipped();
-        assert_eq!(mapping.0.len(), 15);
-        assert_eq!(mapping.coverage_gaps(&ids), CoverageGaps::default());
+        // every airport in ids.json has an entry; the others are KRCA (an
+        // estimate page; the site's tests check it has one) and the external LOAs
+        let gaps = mapping.coverage_gaps(&ids, |_| false);
+        assert!(gaps.without_entry.is_empty(), "{gaps:?}");
+        assert_eq!(gaps.without_page, ["KRCA"]);
+        assert_eq!(mapping.0.len(), ids.0.len() + 2);
+        assert!(mapping.0.contains_key(EXTERNAL_KEY));
+        assert_eq!(mapping.0["KRCA"], mapping.0["KRAP"]);
         assert!(mapping.0.values().all(|titles| !titles.is_empty()));
     }
 
     #[test]
-    fn coverage_gaps_name_the_airports_on_one_side_only() {
-        let ids: ConfigIDS =
-            serde_json::from_str(&fs::read_to_string("../ids.json").unwrap()).unwrap();
+    fn coverage_gaps_name_airports_without_a_page_or_an_entry() {
+        let ids = ids_config();
         let mut mapping = shipped();
         mapping.0.remove("KGUR");
         mapping.0.remove("KAPA");
         mapping
             .0
-            .insert("KDRO".to_string(), vec!["DRO ATCT".to_string()]);
+            .insert("KXYZ".to_string(), vec!["XYZ ATCT".to_string()]);
+        // ZDV isn't an airport, and KRCA has a page here
         assert_eq!(
-            mapping.coverage_gaps(&ids),
+            mapping.coverage_gaps(&ids, |icao| icao == "KRCA"),
             CoverageGaps {
-                not_in_ids: vec!["KDRO".to_string()],
+                without_page: vec!["KXYZ".to_string()],
                 without_entry: vec!["KAPA".to_string(), "KGUR".to_string()],
             }
         );
@@ -289,6 +316,25 @@ mod tests {
     }
 
     #[test]
+    fn external_loas_match_like_an_airports_and_report_unknown_titles() {
+        let resources = facility_documents();
+        let mapping = IdsDocuments(BTreeMap::from([(
+            EXTERNAL_KEY.to_string(),
+            vec![
+                "ZAB-ZDV".to_string(),
+                "ZXX-ZDV".to_string(),
+                "zmp-zdv".to_string(),
+            ],
+        )]));
+        let external = mapping.external(&resources);
+        assert_eq!(names(&external), ["ZAB-ZDV", "ZMP-ZDV"]);
+        assert_eq!(external.unknown, ["ZXX-ZDV"]);
+        // without the key, none
+        let none = IdsDocuments::default();
+        assert!(none.external(&resources).found.is_empty());
+    }
+
+    #[test]
     fn an_airport_without_an_entry_has_no_documents() {
         let resources = facility_documents();
         let mapping = shipped();
@@ -319,6 +365,18 @@ mod tests {
                 "D01-ZDV"
             ]
         );
+        assert_eq!(
+            names(&mapping.documents_for("KRCA", &resources)),
+            ["RAP/RCA ATCT/RAPCON", "RCA-ZDV"]
+        );
+        // the external LOAs are exactly the five with the neighbouring centers
+        let external = mapping.external(&resources);
+        assert_eq!(
+            names(&external),
+            ["ZAB-ZDV", "ZKC-ZDV", "ZLA-ZDV", "ZLC-ZDV", "ZMP-ZDV"]
+        );
+        assert!(external.found.iter().all(|r| r.category == "LOAs"));
+        assert!(external.unknown.is_empty());
     }
 
     #[test]

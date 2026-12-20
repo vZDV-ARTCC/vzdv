@@ -13,5 +13,7 @@
   "KGJT": ["GJT FCT", "D01 TRACON", "GJT-D01", "D01-ZDV (GJT Sector)"],
   "KGUR": ["GUR ATCT", "ZDV"],
   "KPUB": ["PUB ATCT", "D01 TRACON", "PUB-D01", "D01-ZDV (PUB Sector)"],
-  "KRAP": ["RAP/RCA ATCT/RAPCON", "RCA-ZDV"]
+  "KRAP": ["RAP/RCA ATCT/RAPCON", "RCA-ZDV"],
+  "KRCA": ["RAP/RCA ATCT/RAPCON", "RCA-ZDV"],
+  "ZDV": ["ZAB-ZDV", "ZKC-ZDV", "ZLA-ZDV", "ZLC-ZDV", "ZMP-ZDV"]
 }

@@ -75,10 +75,7 @@
       {{ plans_list.section(detail) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
-      <section id="ids-documents" class="ids-tools-side pb-4">
-        <h4>SOPs and LOAs</h4>
-        {{ docs.list(detail.icao, documents) }}
-      </section>
+      {{ docs.section(detail.icao, documents, external) }}
       {{ ids.tools(detail.icao) }}
     </div>
   </div>
