@@ -299,7 +299,7 @@
 
   // The rest of a flight plan, for its card (vzdv-work#71); "" where the plan has no value.
   const PLAN_DETAIL_FIELDS = ["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes", "alternate",
-    "altitude", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"];
+    "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"];
   const PLAN_DETAILS = { strings: PLAN_DETAIL_FIELDS };
 
   const FLOW_FIELDS = ["dep_name", "arr_name", "arr_variant", "dep_source", "arr_source", "match_icao", "suggestion",
@@ -333,11 +333,11 @@
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: {
-      strings: ["key", "callsign", "departure", "route", "arrival"], booleans: ["departs", "arrives", "prefile"],
+      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
       objects: { details: PLAN_DETAILS },
     },
     listedPlan: {
-      strings: ["key", "callsign", "departure", "route", "arrival"], nullable: ["dep_airport", "arr_airport"],
+      strings: ["key", "callsign", "departure", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
       booleans: ["prefile"], objects: { details: PLAN_DETAILS },
     },
   };
@@ -879,7 +879,8 @@
   // in place while it is open. A plan that has left the feed keeps the data last shown, and the card
   // says so. Escape, a click outside it, or its close button closes it, and the callsign that opened it
   // has the focus again. The dialog is modal: while it is open, the rest of the page is inert.
-  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "route"];
+  // the filed altitude as the table writes it, in hundreds of feet ("350", "095")
+  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
   // a refresh's flight plans, null while the feed can't be read
   const PLAN_LISTS = {
     overview: (data) => data.plans, airport: (data) => data.detail.plans, estimate: (data) => data.estimate.plans,

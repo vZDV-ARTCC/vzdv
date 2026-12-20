@@ -25,6 +25,11 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Lenient<T> {
     }
 }
 
+/// A feed field's text, trimmed; empty when it is missing or not text.
+fn text(field: &Lenient<String>) -> String {
+    field.0.as_deref().unwrap_or_default().trim().to_string()
+}
+
 /// The parts of the VATSIM v3 data feed the IDS reads; the rest is skipped.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Feed {
@@ -67,6 +72,8 @@ pub(crate) struct FeedFlightPlan {
     pub arrival: Lenient<String>,
     #[serde(default)]
     pub route: Lenient<String>,
+    #[serde(default)]
+    pub altitude: Lenient<String>,
     /// "I" or "V".
     #[serde(default)]
     pub flight_rules: Lenient<String>,
@@ -81,8 +88,6 @@ pub(crate) struct FeedFlightPlan {
     pub aircraft_short: Lenient<String>,
     #[serde(default)]
     pub alternate: Lenient<String>,
-    #[serde(default)]
-    pub altitude: Lenient<String>,
     #[serde(default)]
     pub cruise_tas: Lenient<String>,
     #[serde(default)]
@@ -110,6 +115,10 @@ pub(crate) struct FlightPlan {
     pub route: String,
     /// As filed, in capitals.
     pub arrival: String,
+    /// The filed cruise altitude, written one way ([`cruise_altitude`]);
+    /// empty when there is none.
+    #[serde(default)]
+    pub altitude: String,
     pub prefile: bool,
     /// When it was filed, as near as the feed tells. The feed has no filing
     /// time for a flight plan, so a prefile's `last_updated` (when it was
@@ -139,7 +148,6 @@ pub(crate) struct PlanDetails {
     /// "M-SDE2E3FGHIRWXY/LB1".
     pub equipment_codes: String,
     pub alternate: String,
-    pub altitude: String,
     /// The filed true airspeed.
     pub cruise_tas: String,
     /// The planned departure time.
@@ -171,7 +179,6 @@ impl PlanDetails {
             equipment_suffix,
             equipment_codes: codes.trim().to_string(),
             alternate: text(&plan.alternate).to_uppercase(),
-            altitude: text(&plan.altitude),
             cruise_tas: text(&plan.cruise_tas),
             departure_time: text(&plan.deptime),
             enroute_time: text(&plan.enroute_time),
@@ -203,6 +210,7 @@ pub(crate) struct AirportPlan {
     pub departure: String,
     pub route: String,
     pub arrival: String,
+    pub altitude: String,
     pub departs: bool,
     pub arrives: bool,
     pub prefile: bool,
@@ -220,6 +228,7 @@ pub(crate) struct ListedPlan {
     pub departure: String,
     pub route: String,
     pub arrival: String,
+    pub altitude: String,
     pub dep_airport: Option<String>,
     pub arr_airport: Option<String>,
     pub prefile: bool,
@@ -234,6 +243,7 @@ impl ListedPlan {
             departure: plan.departure.clone(),
             route: plan.route.clone(),
             arrival: plan.arrival.clone(),
+            altitude: plan.altitude.clone(),
             dep_airport: plan.departs.as_deref().map(ids_ident),
             arr_airport: plan.arrives.as_deref().map(ids_ident),
             prefile: plan.prefile,
@@ -376,9 +386,45 @@ impl AirportMatcher {
     }
 }
 
-/// A feed field's text, trimmed; empty when it is missing or not text.
-fn text(field: &Lenient<String>) -> String {
-    field.0.as_deref().unwrap_or_default().trim().to_string()
+/// A filed cruise altitude in hundreds of feet, three digits, however it was
+/// filed (vzdv-work#70, the owner's rule): "350" for "35000", "FL350", "F350"
+/// or "350", "095" for "9500" or "A095". It reads only the clear forms, in any
+/// case and with spaces ignored: feet as four or five digits in whole hundreds,
+/// and hundreds of feet as three digits, alone or after "FL", "F" or "A".
+/// Anything else is shown as filed, in capitals, as it isn't one clear value:
+/// "VFR/085", the block "350B370", "320000", "35050", "95", a metric level.
+/// Empty for none or zero.
+pub(crate) fn cruise_altitude(filed: &str) -> String {
+    let filed = filed.split_whitespace().collect::<String>().to_uppercase();
+    let number = |digits: &str| -> Option<u32> {
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then_some(digits)
+            .and_then(|digits| digits.parse().ok())
+    };
+    let hundreds = match filed
+        .strip_prefix("FL")
+        .or_else(|| filed.strip_prefix(['F', 'A']))
+    {
+        // a flight level, or an altitude in hundreds of feet
+        Some(level) if level.len() == 3 => number(level),
+        Some(_) => None,
+        // hundreds of feet
+        None if filed.len() == 3 => number(&filed),
+        // feet, in whole hundreds
+        None if (4..=5).contains(&filed.len()) => number(&filed)
+            .filter(|feet| feet % 100 == 0)
+            .map(|feet| feet / 100),
+        None => None,
+    };
+    match hundreds {
+        Some(0) => String::new(),
+        Some(hundreds) => format!("{hundreds:03}"),
+        // none, or a zero of any length
+        None if filed.bytes().all(|b| b == b'0') => String::new(),
+        None => filed,
+    }
 }
 
 /// The flight plans and prefiles departing or arriving at a config airport,
@@ -420,6 +466,7 @@ pub(crate) fn flight_plans(feed: &Feed, matcher: &AirportMatcher) -> Vec<FlightP
                     .collect::<Vec<_>>()
                     .join(" "),
                 arrival,
+                altitude: cruise_altitude(&text(&plan.altitude)),
                 prefile,
                 filed,
                 departs,
@@ -562,6 +609,7 @@ impl TrafficState {
                         departure: plan.departure.clone(),
                         route: plan.route.clone(),
                         arrival: plan.arrival.clone(),
+                        altitude: plan.altitude.clone(),
                         departs,
                         arrives,
                         prefile: plan.prefile,
@@ -916,6 +964,7 @@ pub(crate) mod tests {
             departure: departure.to_string(),
             route: route.to_string(),
             arrival: arrival.to_string(),
+            altitude: String::new(),
             prefile,
             filed: None,
             departs: departs.map(str::to_string),
@@ -979,11 +1028,11 @@ pub(crate) mod tests {
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN",
-                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD",
+                "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "",
                 "dep_airport": "KDEN", "arr_airport": null, "prefile": false,
                 "details": {
                     "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "",
-                    "equipment_codes": "", "alternate": "KMDW", "altitude": "", "cruise_tas": "",
+                    "equipment_codes": "", "alternate": "KMDW", "cruise_tas": "",
                     "departure_time": "", "enroute_time": "", "fuel_time": "", "remarks": "/v/"
                 }
             })
@@ -995,7 +1044,7 @@ pub(crate) mod tests {
             serde_json::to_value(&gxy).unwrap(),
             json!([{
                 "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "",
-                "arrival": "KGXY", "departs": true, "arrives": true, "prefile": true,
+                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true, "prefile": true,
                 "details": serde_json::to_value(PlanDetails::default()).unwrap()
             }])
         );
@@ -1039,7 +1088,6 @@ pub(crate) mod tests {
                 equipment_suffix: "L".to_string(),
                 equipment_codes: "M-SDE2E3FGHIRWXY/LB1".to_string(),
                 alternate: "KOAK".to_string(),
-                altitude: "35000".to_string(),
                 cruise_tas: "453".to_string(),
                 departure_time: "1830".to_string(),
                 enroute_time: "0215".to_string(),
@@ -1047,8 +1095,10 @@ pub(crate) mod tests {
                 remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/".to_string(),
             }
         );
-        // the speed and level group left as filed
+        // the speed and level group left as filed, and the altitude written as the table writes it
         assert_eq!(plan("UAL1234").route, "TOMSN6 TOMSN/N0453F350 J10 OBH");
+        assert_eq!(plan("UAL1234").altitude, "350");
+        assert_eq!(plan("N123").altitude, "");
         assert_eq!(
             plan("N123").details,
             PlanDetails {
@@ -1064,6 +1114,7 @@ pub(crate) mod tests {
         let listed: Vec<ListedPlan> = read.flight_plans.iter().map(ListedPlan::of).collect();
         let at_gxy = state.plans_at("GXY").unwrap();
         assert_eq!(listed[0].details, plan("UAL1234").details);
+        assert_eq!(listed[0].altitude, "350");
         assert_eq!((listed[0].prefile, listed[1].prefile), (false, true));
         assert!(at_gxy[0].prefile);
         for json in [
@@ -1101,6 +1152,75 @@ pub(crate) mod tests {
             let parts = (aircraft.to_string(), suffix.to_string());
             assert_eq!(faa_type(faa), parts, "{faa}");
         }
+    }
+
+    /// The filed altitude in hundreds of feet whichever way it was filed, or
+    /// as filed when it isn't one clear value (vzdv-work#70, the owner's rule).
+    #[test]
+    fn a_filed_altitude_is_written_one_way() {
+        for (filed, shown) in [
+            // feet, in whole hundreds
+            ("35000", "350"),
+            ("37000", "370"),
+            ("18000", "180"),
+            ("17500", "175"),
+            ("10500", "105"),
+            (" 10500 ", "105"),
+            ("9500", "095"),
+            ("7000", "070"),
+            ("09500", "095"),
+            // a flight level or an altitude in hundreds of feet, any case, spaces ignored
+            ("FL350", "350"),
+            ("FL370", "370"),
+            ("fl 350", "350"),
+            ("F370", "370"),
+            ("FL070", "070"),
+            ("A090", "090"),
+            ("a095", "095"),
+            // hundreds of feet
+            ("370", "370"),
+            ("120", "120"),
+            ("090", "090"),
+            // none, or zero
+            ("", ""),
+            ("  ", ""),
+            ("0", ""),
+            ("000", ""),
+            ("FL000", ""),
+            // not one clear value: as filed, in capitals
+            ("VFR/085", "VFR/085"),
+            ("vfr/135", "VFR/135"),
+            ("VFR", "VFR"),
+            ("350B370", "350B370"),
+            ("320000", "320000"),
+            ("35050", "35050"),
+            ("95", "95"),
+            ("FL35", "FL35"),
+            ("FL3500", "FL3500"),
+            ("A9000", "A9000"),
+            ("S1130", "S1130"),
+            ("M0840", "M0840"),
+            ("FL", "FL"),
+            ("+350", "+350"),
+        ] {
+            assert_eq!(cruise_altitude(filed), shown, "{filed:?}");
+        }
+        // as the feed gives it: a string, or nothing
+        let read = read(
+            json!({ "pilots": [
+                { "callsign": "A1", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": "37000" } },
+                { "callsign": "A2", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": null } },
+                { "callsign": "A3", "flight_plan": { "departure": "KDEN", "arrival": "KORD", "altitude": 37000 } },
+                { "callsign": "A4", "flight_plan": { "departure": "KDEN", "arrival": "KORD" } },
+            ] }),
+            time(0),
+        );
+        let altitudes: Vec<&str> = read
+            .flight_plans
+            .iter()
+            .map(|p| p.altitude.as_str())
+            .collect();
+        assert_eq!(altitudes, ["370", "", "", ""]);
     }
 
     /// Every airport's list holds the flight plans its counts count: its

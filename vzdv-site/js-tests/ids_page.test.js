@@ -1891,20 +1891,22 @@ const PLAN_FIELDS = ["callsign", "departure", "route", "arrival"];
 
 // The rest of a flight plan, for its card (vzdv-work#71): none of it filed.
 const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
-  "alternate", "altitude", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"].map((key) => [key, ""]));
+  "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks"].map((key) => [key, ""]));
 
 // A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
 function listed(callsign, departure, arrival, airports, route = "DCT") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
   return {
-    key: callsign, callsign, departure, route, arrival, dep_airport: at(departure), arr_airport: at(arrival),
+    key: callsign, callsign, departure, route, arrival, altitude: "", dep_airport: at(departure), arr_airport: at(arrival),
     prefile: false, details: { ...NO_DETAILS },
   };
 }
 
 // A flight plan on an airport's page, and whether it departs or arrives there.
 function planAt(callsign, departure, arrival, departs, arrives, route = "DCT") {
-  return { key: callsign, callsign, departure, route, arrival, departs, arrives, prefile: false, details: { ...NO_DETAILS } };
+  return {
+    key: callsign, callsign, departure, route, arrival, altitude: "", departs, arrives, prefile: false, details: { ...NO_DETAILS },
+  };
 }
 
 // The overview with its filters and the closed list of flight plans under the table.
@@ -3046,18 +3048,19 @@ function addCard(page, plans) {
 const card = (dialog) => Object.fromEntries(CARD_FIELDS.map((name) => [name, field(dialog, name).textContent]));
 const clickCallsign = (page, key) => bubble(field(planRow(page, key), "callsign"), "click");
 
-// UAL1 with all of its flight plan filed.
+// UAL1 with all of its flight plan filed; its altitude as the table writes it, in hundreds of feet.
 const FILED = {
   ...listed("UAL1", "KDEN", "KSFO", ["KDEN"], "TOMSN6 TOMSN/N0453F350 J10 OBH"),
+  altitude: "350",
   details: {
     flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L", equipment_codes: "M-SDE2E3FGHIRWXY/LB1",
-    alternate: "KOAK", altitude: "35000", cruise_tas: "453", departure_time: "1830", enroute_time: "0215",
+    alternate: "KOAK", cruise_tas: "453", departure_time: "1830", enroute_time: "0215",
     fuel_time: "0400", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
   },
 };
 const FILED_CARD = {
   callsign: "UAL1", status: "Connected pilot", flight_rules: "IFR", aircraft_type: "B738", equipment_suffix: "L",
-  equipment_codes: "M-SDE2E3FGHIRWXY/LB1", departure: "KDEN", arrival: "KSFO", alternate: "KOAK", altitude: "35000",
+  equipment_codes: "M-SDE2E3FGHIRWXY/LB1", departure: "KDEN", arrival: "KSFO", alternate: "KOAK", altitude: "350",
   cruise_tas: "453", departure_time: "1830", enroute_time: "0215", fuel_time: "0400",
   route: "TOMSN6 TOMSN/N0453F350 J10 OBH", remarks: "PBN/A1B1C1D1L1O1S1 DOF/261219 RMK/TCAS /V/",
 };
@@ -3125,16 +3128,16 @@ test("while the card is open, a poll updates it in place, and a plan gone from t
   applySnapshot(page, snapshot(list(), { plans: CARD_PLANS }));
   assert.equal(textWrites(dialog), writes);
   // amended: the card follows, still open
-  const amended = { ...FILED, route: "PLAIN1 PLAIN J60 OBH", details: { ...FILED.details, altitude: "37000" } };
+  const amended = { ...FILED, route: "PLAIN1 PLAIN J60 OBH", altitude: "370" };
   applySnapshot(page, snapshot(list(), { plans: [...SIDE_PLANS, amended] }));
   assert.equal(dialog.open, true);
-  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "37000", route: "PLAIN1 PLAIN J60 OBH" });
+  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "370", route: "PLAIN1 PLAIN J60 OBH" });
   assert.equal(field(dialog, "gone").hidden, true);
   // gone from the feed: the last data stays, and the card says so until it is closed
   applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
   assert.equal(dialog.open, true);
   assert.equal(field(dialog, "gone").hidden, false);
-  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "37000", route: "PLAIN1 PLAIN J60 OBH" });
+  assert.deepEqual(card(dialog), { ...FILED_CARD, altitude: "370", route: "PLAIN1 PLAIN J60 OBH" });
   // the feed can't be read: nothing changes
   applySnapshot(page, snapshot(list(), { plans: null }));
   assert.equal(field(dialog, "gone").hidden, false);
@@ -3147,7 +3150,7 @@ test("while the card is open, a poll updates it in place, and a plan gone from t
   applySnapshot(page, snapshot(list(), { plans: [...SIDE_PLANS, amended] }));
   assert.equal(dialog.open, false);
   clickCallsign(page, "UAL1");
-  assert.equal(card(dialog).altitude, "37000");
+  assert.equal(card(dialog).altitude, "370");
 });
 
 test("the hide button hides the plan and does not open the card (vzdv-work#71 AC7)", () => {
@@ -3180,7 +3183,7 @@ test("on an airport's page, a callsign in its table opens the same card (vzdv-wo
   addHiding(page);
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
   setUpHiddenPlans(page, storage(), () => T0);
-  const at = { ...planAt("UAL1", "KDEN", "KSFO", true, false, FILED.route), details: FILED.details };
+  const at = { ...planAt("UAL1", "KDEN", "KSFO", true, false, FILED.route), altitude: "350", details: FILED.details };
   applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [at] }));
   const dialog = addCard(page, [at]);
   clickCallsign(page, "UAL1");
