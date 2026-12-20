@@ -2738,6 +2738,76 @@ test("on the overview, a hidden plan listed again keeps its colour, purple too, 
   assert.deepEqual(sideMark(planRow(page, "AAL1")), localMark(BOTH));
 });
 
+test("on an airport's page and an estimate page, a local flight is purple, the others green or red, and a refresh changes it in its own row (vzdv-work#85)", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", AIRPORT_PLAN_FIELDS);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  const marks = (on) => Object.fromEntries(on.querySelector("#ids-plans-rows").children.map((row) => [row.dataset.key, sideMark(row)]));
+  // KDEN's page: AAL1 to COS and SKW3 from APA are local, as the server says; UAL3 from ORD and DAL4 to ATL are not;
+  // N123 there and back is local
+  const plans = [
+    planAt("AAL1", "KDEN", "KCOS", true, false, "DCT", "350", "1530Z", true),
+    planAt("SKW3", "KAPA", "KDEN", false, true, "DCT", "350", "1530Z", true),
+    planAt("UAL3", "KORD", "KDEN", false, true),
+    planAt("DAL4", "KDEN", "KATL", true, false),
+    planAt("N123", "KDEN", "KDEN", true, true),
+  ];
+  applySnapshot(page, detailSnapshot({ ...counts(3, 3), plans }));
+  assert.deepEqual(marks(page), {
+    AAL1: localMark(DEPARTING), SKW3: localMark(ARRIVING), UAL3: ARRIVING, DAL4: DEPARTING, N123: localMark(THERE_AND_BACK),
+  });
+  assert.equal(field(planRow(page, "AAL1"), "callsign_cell").className, " ids-fp-local");
+  // a refresh: AAL1 refiled to ATL, no longer local; DAL4 to ASE, local now; each in its own row
+  const [aal, , , dal] = page.querySelector("#ids-plans-rows").children;
+  applySnapshot(page, detailSnapshot({
+    ...counts(3, 3),
+    plans: [planAt("AAL1", "KDEN", "KATL", true, false), ...plans.slice(1, 3),
+      planAt("DAL4", "KDEN", "KASE", true, false, "DCT", "350", "1530Z", true), plans[4]],
+  }));
+  assert.equal(planRow(page, "AAL1"), aal);
+  assert.equal(planRow(page, "DAL4"), dal);
+  assert.deepEqual(marks(page), {
+    AAL1: DEPARTING, SKW3: localMark(ARRIVING), UAL3: ARRIVING, DAL4: localMark(DEPARTING), N123: localMark(THERE_AND_BACK),
+  });
+
+  // an airport without a procedure has the same colours
+  const estimate = estimatePage();
+  addSection(estimate, "plans", AIRPORT_PLAN_FIELDS);
+  estimate.appendChild(new Element({ id: "ids-plans-unknown" }));
+  applySnapshot(estimate, estimateSnapshot({
+    plans: [planAt("N456", "KGXY", "KCYS", true, false, "DCT", "350", "1530Z", true), planAt("N789", "KLAX", "KGXY", false, true)],
+  }));
+  assert.deepEqual(marks(estimate), { N456: localMark(DEPARTING), N789: ARRIVING });
+});
+
+test("a local flight has no switch of its own: the switches and the table's filters list the same plans as before (vzdv-work#85)", () => {
+  // every combination of the sides and some sets, for the plans as sent and for the same plans none of them local
+  const listing = (plans) => {
+    const page = addSides(plansPage());
+    setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+    setUpPlanSides(page, storage());
+    applySnapshot(page, snapshot(list(), { plans }));
+    const { dep, arr } = sides(page);
+    const seen = [];
+    for (const value of ["all", "COS", "D01", "towered"]) {
+      controls(page).set.change({ value });
+      for (const [depOn, arrOn] of [[true, false], [false, true], [true, true], [false, false]]) {
+        dep.change({ checked: depOn });
+        arr.change({ checked: arrOn });
+        seen.push([value, depOn, arrOn, shownPlans(page), page.querySelector("#ids-plans-count").textContent]);
+      }
+    }
+    return seen;
+  };
+  assert.deepEqual(COLOUR_PLANS.filter((plan) => plan.local).map((plan) => plan.key), ["AAL1", "N123"]);
+  const asSent = listing(COLOUR_PLANS);
+  assert.deepEqual(asSent, listing(COLOUR_PLANS.map((plan) => ({ ...plan, local: false }))));
+  // AAL1, DEN to COS, is listed by Departure and by Arrival with every airport shown, once with both
+  const at = (value, depOn, arrOn) => asSent.find(([v, d, a]) => v === value && d === depOn && a === arrOn)[3];
+  assert.ok(at("all", true, false).includes("AAL1") && at("all", false, true).includes("AAL1"));
+  assert.equal(at("all", true, true).filter((key) => key === "AAL1").length, 1);
+});
+
 // The flight plans box's height (vzdv-work#72), with a layout: a 28 px heading and 24 px for each row
 // listed. The box is as high as its list, up to its max-height: the one the script set, else the
 // stylesheet's (`cssMax`: min(24rem, 45vh) on the overview at 1920 x 1080, none on an airport's page).
