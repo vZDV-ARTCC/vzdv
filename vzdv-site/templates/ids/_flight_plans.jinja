@@ -15,6 +15,8 @@
   /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
   .ids-plans-table .ids-plans-hide { width: 1%; }
   .ids-plans-table tr[data-hidden-plan="true"] > td:not(.ids-plans-hide) { opacity: .45; }
+  /* dimmed as much, a coloured callsign reads too faintly (2.3:1); dimmed less, as well as a plain one (4:1) */
+  .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-dep, .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-arr { opacity: .75; }
   /* Overview: closed, the list takes one line; open, it scrolls inside itself, not the page */
   #ids-plans > summary { cursor: pointer; }
   #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }

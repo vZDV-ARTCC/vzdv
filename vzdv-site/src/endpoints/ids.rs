@@ -3863,6 +3863,8 @@ pub(crate) mod tests {
             ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }"
         ));
         assert!(!html.contains("> [data-field=\"departure\"] {"));
+        // a hidden plan listed again: its coloured callsign is dimmed less than the rest, so it stays readable
+        assert!(html.contains("> td.ids-fp-arr { opacity: .75; }"));
         // the row the script adds: no side until it fills one in
         let template = &section[at(section, "<template id=\"ids-plans-template\">")..];
         assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><span data-field=\"callsign\"></span><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
