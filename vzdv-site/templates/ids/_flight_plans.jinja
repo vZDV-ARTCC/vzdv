@@ -77,7 +77,7 @@
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
   {%- if sides %}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span>{% endif %}</td>
-  <td data-field="departure" class="text-nowrap">{{ plan.departure or "—" if plan.key else "" }}</td>
+  <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
   <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
@@ -177,7 +177,7 @@
 <p id="ids-plans-unknown" class="text-muted small mb-0"{% if known %} hidden{% endif %}>Unknown: the VATSIM data feed can't be read right now.</p>
 {% endmacro %}
 
-{# An airport's page: every flight plan its counts count, in the order they were filed. #}
+{# An airport's page: every flight plan its counts count, by EOBT, earliest first. #}
 {% macro section(detail) %}
 {%- set known = detail.plans is defined and detail.plans is not none %}
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">

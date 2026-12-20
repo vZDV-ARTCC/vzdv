@@ -3859,6 +3859,10 @@ pub(crate) mod tests {
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
+        // the EOBT in the Departure cell, small and muted after the airport (vzdv-work#84), and a dash for none
+        assert!(rows.contains("<td class=\"text-nowrap\"><span data-field=\"departure\">KDEN</span> <small data-field=\"eobt\" class=\"text-body-secondary\">0100Z</small></td>"));
+        assert!(rows.contains("<td class=\"text-nowrap\"><span data-field=\"departure\">KDEN</span> <small data-field=\"eobt\" class=\"text-body-secondary\">—</small></td>"));
+        assert!(plans.contains("<td class=\"text-nowrap\"><span data-field=\"departure\"></span> <small data-field=\"eobt\" class=\"text-body-secondary\"></small></td>"));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3916,6 +3920,7 @@ pub(crate) mod tests {
         assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">SKW3</button><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
         assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
         assert!(skw.contains("<td data-field=\"arrival\" class=\"text-nowrap\">KDEN</td>"));
+        assert!(skw.contains("<span data-field=\"departure\">KAPA</span> <small data-field=\"eobt\" class=\"text-body-secondary\">0130Z</small>"));
         assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
         assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
         assert!(html.contains(
