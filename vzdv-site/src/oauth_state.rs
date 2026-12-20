@@ -10,6 +10,8 @@ use tower_sessions::Session;
 
 /// Session key for the VATSIM sign-in's pending state.
 pub const VATSIM_STATE_KEY: &str = "OAUTH_STATE_VATSIM";
+/// Session key for the Discord account link's pending state.
+pub const DISCORD_STATE_KEY: &str = "OAUTH_STATE_DISCORD";
 
 /// The session's pending state for this flow, made and stored first if there isn't one.
 ///

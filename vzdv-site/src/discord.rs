@@ -26,11 +26,38 @@ struct DiscordUserInfoUser {
     id: String,
 }
 
+/// Discord's API: the token exchange and the user lookup are under it.
+const API_BASE: &str = "https://discord.com/api";
+
+#[cfg(test)]
+thread_local! {
+    /// Where the tests' stand-in for Discord's API listens, for requests made on this
+    /// thread. Only test builds have it; `#[tokio::test]` runs each test on one thread.
+    pub(crate) static TEST_API_BASE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The base URL of Discord's API.
+#[cfg(not(test))]
+fn api_base() -> String {
+    API_BASE.to_owned()
+}
+
+/// The base URL of Discord's API, or of the test's stand-in for it.
+#[cfg(test)]
+fn api_base() -> String {
+    TEST_API_BASE
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(|| API_BASE.to_owned())
+}
+
 /// Generate the URL to navigate users to in order to start the Discord OAuth flow.
-pub fn get_oauth_link(config: &Config) -> String {
+///
+/// `state` comes back to the callback, which checks it against the user's session.
+pub fn get_oauth_link(config: &Config, state: &str) -> String {
     format!(
-        "https://discord.com/oauth2/authorize?client_id={}&response_type=code&redirect_uri={}&scope=identify",
-        &config.discord.auth.client_id, &config.discord.auth.redirect_uri,
+        "https://discord.com/oauth2/authorize?client_id={}&response_type=code&redirect_uri={}&scope=identify&state={}",
+        &config.discord.auth.client_id, &config.discord.auth.redirect_uri, state,
     )
 }
 
@@ -42,7 +69,7 @@ pub async fn code_to_token(code: &str, config: &Config) -> Result<DiscordAccessT
         ("code", code),
     ]);
     let resp = GENERAL_HTTP_CLIENT
-        .post("https://discord.com/api/v10/oauth2/token")
+        .post(format!("{}/v10/oauth2/token", api_base()))
         .basic_auth(
             &config.discord.auth.client_id,
             Some(&config.discord.auth.client_secret),
@@ -63,7 +90,7 @@ pub async fn code_to_token(code: &str, config: &Config) -> Result<DiscordAccessT
 /// Use a Discord OAuth access token to get the user ID for the user it represents.
 pub async fn get_token_user_id(access_token: &DiscordAccessToken) -> Result<String, AppError> {
     let resp = GENERAL_HTTP_CLIENT
-        .get("https://discord.com/api/oauth2/@me")
+        .get(format!("{}/oauth2/@me", api_base()))
         .header(
             reqwest::header::AUTHORIZATION,
             reqwest::header::HeaderValue::from_str(&format!(
