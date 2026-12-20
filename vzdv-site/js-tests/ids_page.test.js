@@ -1898,19 +1898,22 @@ const AIRPORT_PLAN_FIELDS = [...PLAN_FIELDS, "callsign_cell", "side_text"];
 const NO_DETAILS = Object.fromEntries(["flight_rules", "aircraft_type", "equipment_suffix", "equipment_codes",
   "alternate", "cruise_tas", "departure_time", "enroute_time", "fuel_time", "remarks", "beacon_code"].map((key) => [key, ""]));
 
-// A flight plan in the overview's list, with the airports among `airports` it departs and arrives at.
+// A flight plan in the overview's list, with the airports among `airports` it departs and arrives at;
+// local (vzdv-work#85) when both ends are among them, as the server says when both are ZDV airports.
 function listed(callsign, departure, arrival, airports, route = "DCT", altitude = "350", eobt = "1530Z") {
   const at = (icao) => (airports.includes(icao) ? icao : null);
   return {
     key: callsign, callsign, departure, eobt, route, arrival, altitude, dep_airport: at(departure), arr_airport: at(arrival),
-    prefile: false, details: { ...NO_DETAILS },
+    local: !!at(departure) && !!at(arrival), prefile: false, details: { ...NO_DETAILS },
   };
 }
 
-// A flight plan on an airport's page, and whether it departs or arrives there.
-function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350", eobt = "1530Z") {
+// A flight plan on an airport's page, and whether it departs or arrives there; local (vzdv-work#85) for
+// one there and back, else as `local` says.
+function planAt(callsign, departure, arrival, departs, arrives, route = "DCT", altitude = "350", eobt = "1530Z", local = departs && arrives) {
   return {
-    key: callsign, callsign, departure, eobt, route, arrival, altitude, departs, arrives, prefile: false, details: { ...NO_DETAILS },
+    key: callsign, callsign, departure, eobt, route, arrival, altitude, departs, arrives, local, prefile: false,
+    details: { ...NO_DETAILS },
   };
 }
 
@@ -2050,8 +2053,8 @@ test("an airport's page lists its flight plans in the data's order, with the sid
   assert.deepEqual(body.children.map(mark), [
     ["ids-fp-arr", "Arriving", " arriving"],
     ["ids-fp-dep", "Departing", " departing"],
-    // there and back: coloured as departing, and its title says both
-    ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"],
+    // there and back: a local flight (vzdv-work#85), so purple, and its title says both
+    ["ids-fp-local", "Local: departing and arriving (there and back)", " local: departing and arriving (there and back)"],
   ]);
   assert.equal(field(body.children[0], "callsign").textContent, "UAL3");
   assert.deepEqual(PLAN_FIELDS.map((name) => field(body.children[2], name).textContent), ["N123", "KDEN", "—", "KDEN", "—", "—"]);
@@ -2617,10 +2620,12 @@ const ARRIVING = ["ids-fp-arr", "Arriving", " arriving"];
 const BOTH = ["ids-fp-dep", "Departing and arriving", " departing and arriving"];
 const THERE_AND_BACK = ["ids-fp-dep", "Departing and arriving (there and back)", " departing and arriving (there and back)"];
 const NO_SIDE = ["", "", ""];
+// a local flight's (vzdv-work#85): purple, and its title and hidden text say so
+const localMark = ([, title]) => ["ids-fp-local", `Local: ${title.toLowerCase()}`, ` local: ${title.toLowerCase()}`];
 // SIDE_PLANS, and one that touches no IDS airport
 const COLOUR_PLANS = [...SIDE_PLANS, listed("BAW8", "EGLL", "KJFK", [])];
 
-test("on the overview, a callsign takes its side at the airports shown: departing, arriving, or both as departing (vzdv-work#85 AC1, AC2, AC4, AC9)", () => {
+test("on the overview, a callsign takes its side at the airports shown: departing, arriving, purple for a local flight (vzdv-work#85 AC1, AC2, AC4, AC9)", () => {
   const page = addSides(plansPage());
   // every airport listed, both sides on
   setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
@@ -2628,12 +2633,12 @@ test("on the overview, a callsign takes its side at the airports shown: departin
   applySnapshot(page, snapshot(list(), { plans: COLOUR_PLANS }));
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123", "UAL3"]);
   assert.deepEqual(sideMarks(page), {
-    // DEN to COS, both shown: departing, as on an airport's page, and its title says both
-    AAL1: BOTH,
+    // DEN to COS, both ZDV airports: a local flight, purple, and its title says both sides shown
+    AAL1: localMark(BOTH),
     // arrival only: LAX isn't an IDS airport
     SWA2: ARRIVING,
-    // there and back at GXY
-    N123: THERE_AND_BACK,
+    // there and back at GXY: local too
+    N123: localMark(THERE_AND_BACK),
     // departure only: ORD isn't an IDS airport
     UAL3: DEPARTING,
     // neither: not listed, and no side
@@ -2643,49 +2648,57 @@ test("on the overview, a callsign takes its side at the airports shown: departin
   const departingRow = planRow(page, "UAL3");
   assert.equal(field(departingRow, "callsign_cell").className, " ids-fp-dep");
   assert.equal(field(planRow(page, "SWA2"), "callsign_cell").className, " ids-fp-arr");
+  assert.equal(field(planRow(page, "AAL1"), "callsign_cell").className, " ids-fp-local");
   // the side switches choose the plans listed, not their side: AAL1, listed by its arrival, still departs DEN
   sides(page).dep.change({ checked: false });
   assert.deepEqual(shownPlans(page), ["AAL1", "SWA2", "N123"]);
-  assert.deepEqual(sideMark(planRow(page, "AAL1")), BOTH);
+  assert.deepEqual(sideMark(planRow(page, "AAL1")), localMark(BOTH));
   assert.equal(planRow(page, "UAL3"), departingRow);
   assert.deepEqual(sideMark(departingRow), DEPARTING);
 });
 
-test("on the overview, the colours follow the table's filters: a plan is not coloured for an airport filtered out (vzdv-work#85 AC3)", () => {
+test("on the overview, the colours follow the table's filters: a plan is not coloured for an airport filtered out, and a local one stays purple (vzdv-work#85 AC3)", () => {
   const page = addSides(plansPage());
   setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
   applySnapshot(page, snapshot(list(), { plans: COLOUR_PLANS }));
   const { traffic, set } = controls(page);
-  // COS and FLY: AAL1 only arrives there, UAL3 departs it; GXY's plans have no side
+  // COS and FLY: AAL1 only arrives there, still purple, UAL3 departs it; GXY's plans have no side
   set.change({ value: "COS" });
   assert.deepEqual(shownPlans(page), ["AAL1", "UAL3"]);
-  assert.deepEqual(sideMarks(page), { AAL1: ARRIVING, SWA2: NO_SIDE, N123: NO_SIDE, UAL3: DEPARTING, BAW8: NO_SIDE });
+  assert.deepEqual(sideMarks(page), { AAL1: localMark(ARRIVING), SWA2: NO_SIDE, N123: NO_SIDE, UAL3: DEPARTING, BAW8: NO_SIDE });
   // D01: AAL1 departs DEN, COS is out; GXY's are back
   set.change({ value: "D01" });
-  assert.deepEqual(sideMarks(page), { AAL1: DEPARTING, SWA2: ARRIVING, N123: THERE_AND_BACK, UAL3: NO_SIDE, BAW8: NO_SIDE });
-  // the flight-plan switch on, GXY without one now: GXY's row is hidden, and its plans lose their side
+  assert.deepEqual(sideMarks(page),
+    { AAL1: localMark(DEPARTING), SWA2: ARRIVING, N123: localMark(THERE_AND_BACK), UAL3: NO_SIDE, BAW8: NO_SIDE });
+  // the flight-plan switch on, GXY without one now: GXY's row is hidden, and its plans lose their side, local or not
   traffic.change({ checked: true });
   applySnapshot(page, snapshot(list({ KGXY: { has_traffic: false } }), { plans: COLOUR_PLANS }));
   assert.deepEqual(shown(page), ["KDEN"]);
-  assert.deepEqual(sideMarks(page), { AAL1: DEPARTING, SWA2: NO_SIDE, N123: NO_SIDE, UAL3: NO_SIDE, BAW8: NO_SIDE });
+  assert.deepEqual(sideMarks(page), { AAL1: localMark(DEPARTING), SWA2: NO_SIDE, N123: NO_SIDE, UAL3: NO_SIDE, BAW8: NO_SIDE });
   // every airport again: each coloured as at first
   traffic.change({ checked: false });
   set.change({ value: "all" });
-  assert.deepEqual(sideMarks(page), { AAL1: BOTH, SWA2: ARRIVING, N123: THERE_AND_BACK, UAL3: DEPARTING, BAW8: NO_SIDE });
+  assert.deepEqual(sideMarks(page),
+    { AAL1: localMark(BOTH), SWA2: ARRIVING, N123: localMark(THERE_AND_BACK), UAL3: DEPARTING, BAW8: NO_SIDE });
 });
 
-test("on the overview, a poll changes a plan's colour in its own row, and a new plan comes coloured (vzdv-work#85 AC5)", async () => {
+test("on the overview, a poll changes a plan's colour in its own row, local or not, and a new plan comes coloured (vzdv-work#85 AC5)", async () => {
   const page = addSides(plansPage());
   setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "COS" }) }));
   setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
   applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
   page.querySelector("#ids-plans").open = true;
   const aal = planRow(page, "AAL1");
-  assert.deepEqual(sideMark(aal), ARRIVING);
-  // AAL1 refiled from COS to DEN; SKW7 filed to COS
+  const ual = planRow(page, "UAL3");
+  assert.deepEqual(sideMark(aal), localMark(ARRIVING));
+  assert.deepEqual(sideMark(ual), DEPARTING);
+  // AAL1 refiled from COS to ORD, no longer local; UAL3 from COS to DEN, local now; SKW7 filed to COS
   const next = snapshot(list(), {
-    plans: [listed("AAL1", "KCOS", "KDEN", ["KDEN", "KCOS"]), ...SIDE_PLANS.slice(1), listed("SKW7", "KPHX", "KCOS", ["KCOS"])],
+    plans: [
+      listed("AAL1", "KCOS", "KORD", ["KCOS"]), ...SIDE_PLANS.slice(1, 3), listed("UAL3", "KCOS", "KDEN", ["KCOS", "KDEN"]),
+      listed("SKW7", "KPHX", "KCOS", ["KCOS"]),
+    ],
   });
   const env = environment(async () => response(next));
   const poller = startPolling(page, env);
@@ -2695,11 +2708,13 @@ test("on the overview, a poll changes a plan's colour in its own row, and a new 
   assert.equal(page.querySelector("#ids-plans").open, true);
   assert.equal(planRow(page, "AAL1"), aal);
   assert.deepEqual(sideMark(aal), DEPARTING);
+  assert.equal(planRow(page, "UAL3"), ual);
+  assert.deepEqual(sideMark(ual), localMark(DEPARTING));
   assert.deepEqual(shownPlans(page), ["AAL1", "UAL3", "SKW7"]);
   assert.deepEqual(sideMark(planRow(page, "SKW7")), ARRIVING);
 });
 
-test("on the overview, a hidden plan listed again keeps its colour, dimmed, and its hide button works as before (vzdv-work#85 AC6)", () => {
+test("on the overview, a hidden plan listed again keeps its colour, purple too, dimmed, and its hide button works as before (vzdv-work#85 AC6)", () => {
   const page = hidingOverview(storage());
   applySnapshot(page, snapshot(list(), { plans: SIDE_PLANS }));
   hidePlan(page, "SWA2");
@@ -2707,7 +2722,8 @@ test("on the overview, a hidden plan listed again keeps its colour, dimmed, and 
   assert.deepEqual(shownPlans(page), ["N123", "UAL3"]);
   page.querySelector("#ids-plans-hidden").change({ checked: true });
   assert.deepEqual(shownPlans(page), ALL_SIDE_PLANS);
-  for (const [key, mark] of [["SWA2", ARRIVING], ["AAL1", BOTH]]) {
+  // AAL1, DEN to COS, is local
+  for (const [key, mark] of [["SWA2", ARRIVING], ["AAL1", localMark(BOTH)]]) {
     const row = planRow(page, key);
     assert.deepEqual(sideMark(row), mark);
     assert.deepEqual(hideButton(row),
@@ -2717,6 +2733,9 @@ test("on the overview, a hidden plan listed again keeps its colour, dimmed, and 
   hidePlan(page, "SWA2");
   assert.equal(hideButton(planRow(page, "SWA2")).dimmed, false);
   assert.deepEqual(sideMark(planRow(page, "SWA2")), ARRIVING);
+  hidePlan(page, "AAL1");
+  assert.equal(hideButton(planRow(page, "AAL1")).dimmed, false);
+  assert.deepEqual(sideMark(planRow(page, "AAL1")), localMark(BOTH));
 });
 
 // The flight plans box's height (vzdv-work#72), with a layout: a 28 px heading and 24 px for each row

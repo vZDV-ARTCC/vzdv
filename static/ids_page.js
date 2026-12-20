@@ -209,13 +209,15 @@
 
   // A plan's side, on both pages (vzdv-work#70, #85): the callsign takes its colour, the counts'
   // ids-fp-dep or ids-fp-arr (one that departs and arrives is departing), and says the side in its
-  // title and, hidden, to a screen reader; neither side, none of them.
-  function markPlanSide(row, departs, arrives, thereAndBack) {
+  // title and, hidden, to a screen reader; neither side, none of them. A local flight, both ends
+  // among the ZDV airports (the server's `local`), is purple instead, ids-fp-local, "Local: departing".
+  function markPlanSide(row, departs, arrives, thereAndBack, local) {
     const both = thereAndBack ? "Departing and arriving (there and back)" : "Departing and arriving";
-    const side = departs ? (arrives ? both : "Departing") : arrives ? "Arriving" : "";
-    const sideClass = departs ? " ids-fp-dep" : arrives ? " ids-fp-arr" : "";
+    const plain = departs ? (arrives ? both : "Departing") : arrives ? "Arriving" : "";
+    const side = plain && local ? `Local: ${plain.toLowerCase()}` : plain;
+    const sideClass = !plain ? "" : local ? " ids-fp-local" : departs ? " ids-fp-dep" : " ids-fp-arr";
     const cell = field(row, "callsign_cell");
-    setClass(cell, cell.className.replace(/ ?\bids-fp-(dep|arr)\b/g, "") + sideClass);
+    setClass(cell, cell.className.replace(/ ?\bids-fp-(dep|arr|local)\b/g, "") + sideClass);
     setAttribute(cell, "title", side);
     setText(field(row, "side_text"), side && ` ${side.toLowerCase()}`);
   }
@@ -224,17 +226,19 @@
   // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches.
   function updateAirportPlanRow(row, data) {
     updatePlanRow(row, data);
-    markPlanSide(row, data.departs, data.arrives, true);
+    markPlanSide(row, data.departs, data.arrives, true, data.local);
     row.dataset.dep = data.departs ? "true" : "";
     row.dataset.arr = data.arrives ? "true" : "";
   }
 
   // In the overview's list: the IDS identifiers of the airports it departs and arrives at
-  // (empty for one that isn't an IDS airport), for the table's filters, the switches and its side.
+  // (empty for one that isn't an IDS airport), for the table's filters, the switches and its side,
+  // and whether it is local, for its colour.
   function updateListedPlanRow(row, data) {
     updatePlanRow(row, data);
     row.dataset.dep = data.dep_airport ?? "";
     row.dataset.arr = data.arr_airport ?? "";
+    row.dataset.local = data.local ? "true" : "";
   }
 
   function updateDetailSummary(page, detail) {
@@ -345,12 +349,12 @@
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: {
-      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
+      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "local", "prefile"],
       objects: { details: PLAN_DETAILS },
     },
     listedPlan: {
       strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
-      booleans: ["prefile"], objects: { details: PLAN_DETAILS },
+      booleans: ["local", "prefile"], objects: { details: PLAN_DETAILS },
     },
   };
 
@@ -709,7 +713,7 @@
     for (const row of body.children) {
       const departs = at(row.dataset.dep);
       const arrives = at(row.dataset.arr);
-      if (listed) markPlanSide(row, departs, arrives, row.dataset.dep === row.dataset.arr);
+      if (listed) markPlanSide(row, departs, arrives, row.dataset.dep === row.dataset.arr, row.dataset.local === "true");
       const key = planKey(row);
       const isHidden = marks.has(key);
       // still in the feed: its mark is kept another day (noted once an hour, not on every poll)

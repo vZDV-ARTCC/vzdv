@@ -138,6 +138,15 @@ pub(crate) struct FlightPlan {
     pub details: PlanDetails,
 }
 
+impl FlightPlan {
+    /// A local flight (vzdv-work#85): both ends are config airports, the
+    /// ZDV airports in `[airports] all`, as one from an airport back to it
+    /// is. Its callsign is purple on both lists, whatever their filters.
+    pub fn local(&self) -> bool {
+        self.departs.is_some() && self.arrives.is_some()
+    }
+}
+
 /// The rest of a flight plan, for the card a click on its callsign opens
 /// (vzdv-work#71), as filed; empty where the plan has no value.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +234,9 @@ pub(crate) struct AirportPlan {
     pub altitude: String,
     pub departs: bool,
     pub arrives: bool,
+    /// Both ends are config airports, in `[airports] all`: a local flight
+    /// ([`FlightPlan::local`]).
+    pub local: bool,
     pub prefile: bool,
     pub details: PlanDetails,
 }
@@ -245,6 +257,9 @@ pub(crate) struct ListedPlan {
     pub altitude: String,
     pub dep_airport: Option<String>,
     pub arr_airport: Option<String>,
+    /// Both ends are config airports, in `[airports] all`: a local flight
+    /// ([`FlightPlan::local`]), whatever the table's filters.
+    pub local: bool,
     pub prefile: bool,
     pub details: PlanDetails,
 }
@@ -261,6 +276,7 @@ impl ListedPlan {
             altitude: plan.altitude.clone(),
             dep_airport: plan.departs.as_deref().map(ids_ident),
             arr_airport: plan.arrives.as_deref().map(ids_ident),
+            local: plan.local(),
             prefile: plan.prefile,
             details: plan.details.clone(),
         }
@@ -674,6 +690,7 @@ impl TrafficState {
                         altitude: plan.altitude.clone(),
                         departs,
                         arrives,
+                        local: plan.local(),
                         prefile: plan.prefile,
                         details: plan.details.clone(),
                     })
@@ -1317,12 +1334,24 @@ pub(crate) mod tests {
         assert_eq!(sides(&listed[0]), (ident("KCOS"), ident("1V6")));
         // there and back: the same airport on both sides
         assert_eq!(sides(&listed[1]), (ident("KGXY"), ident("KGXY")));
+        // local (vzdv-work#85): both ends among the config airports, as COS to 1V6 and the there and back
+        // at GXY; not with one end outside them
+        let local: Vec<(&str, bool)> = listed.iter().map(|p| (p.key.as_str(), p.local)).collect();
+        assert_eq!(
+            local,
+            [
+                ("AAL1", true),
+                ("N123", true),
+                ("UAL123", false),
+                ("UAL123 (2)", false)
+            ]
+        );
         assert_eq!(
             serde_json::to_value(&listed[2]).unwrap(),
             json!({
                 "key": "UAL123", "callsign": "UAL123", "departure": "KDEN", "eobt": "",
                 "route": "TOMSN6 TOMSN J10 OBH", "arrival": "KORD", "altitude": "350",
-                "dep_airport": "KDEN", "arr_airport": null, "prefile": false,
+                "dep_airport": "KDEN", "arr_airport": null, "local": false, "prefile": false,
                 "details": {
                     "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "",
                     "equipment_codes": "", "alternate": "KMDW", "cruise_tas": "",
@@ -1333,12 +1362,26 @@ pub(crate) mod tests {
         );
         let mut state = TrafficState::default();
         state.update(&read, TimeDelta::minutes(30));
+        // the same on an airport's page, from either end
+        let local_at = |code: &str| -> Vec<(String, bool)> {
+            let plans = state.plans_at(code).unwrap();
+            plans.into_iter().map(|p| (p.key, p.local)).collect()
+        };
+        assert_eq!(local_at("COS"), [("AAL1".to_string(), true)]);
+        assert_eq!(local_at("1V6"), [("AAL1".to_string(), true)]);
+        assert_eq!(
+            local_at("DEN"),
+            [
+                ("UAL123".to_string(), false),
+                ("UAL123 (2)".to_string(), false)
+            ]
+        );
         let gxy = state.plans_at("GXY").unwrap();
         assert_eq!(
             serde_json::to_value(&gxy).unwrap(),
             json!([{
                 "key": "N123", "callsign": "N123", "departure": "KGXY", "eobt": "", "route": "",
-                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true, "prefile": true,
+                "arrival": "KGXY", "altitude": "", "departs": true, "arrives": true, "local": true, "prefile": true,
                 "details": serde_json::to_value(PlanDetails::default()).unwrap()
             }])
         );
