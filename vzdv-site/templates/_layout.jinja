@@ -145,7 +145,11 @@
                     <li><a class="dropdown-item" href="/user/discord">Discord</a></li>
                     <li><a class="dropdown-item" href="/user/training_notes">My Training Notes</a></li>
                     <li><a class="dropdown-item" href="https://training.zdvartcc.org" target="_blank">Schedule Training</a></li>
-                    <li><a class="dropdown-item" href="/auth/logout">Log out</a></li>
+                    <li>
+                      <form method="post" action="/auth/logout">
+                        <button class="dropdown-item" type="submit">Log out</button>
+                      </form>
+                    </li>
                   </ul>
                 </li>
               {% else %}

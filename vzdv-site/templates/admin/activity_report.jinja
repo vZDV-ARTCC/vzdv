@@ -4,9 +4,13 @@
 
 <p class="py-3">
   Generated at:{{ now_utc }} and cached for 3 hours afterwards
-  <br>
-  Click <a href="/admin/activity_report/delete" class="text-decoration-none">here</a> to clear that cache.
 </p>
+<form method="post" action="/admin/activity_report/delete" class="pb-3">
+  <button class="btn btn-sm btn-outline-secondary" type="submit">
+    <i class="bi bi-trash"></i>
+    Clear the cached report
+  </button>
+</form>
 
 <h3>Rated controller violations</h3>
 <table class="table table-striped table-hover">
