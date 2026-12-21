@@ -546,10 +546,11 @@ test("the keyboard: Shift + Right and Left make a panel one column wider or narr
   assert.deepEqual(place(taller.layout, "weather"), [8, 92, 8, 14]);
   assertTidy(taller.layout);
   assert.deepEqual(keyResize(taller.layout, "kden", "ArrowUp").layout, start);
-  // a panel growing beside another pushes it below, then all settle
+  // a panel growing beside another: that one gives up the column, its right edge staying put (the owner's
+  // rework of #77, 2026-12-21; before it, the weather lookup moved below at its own width)
   const charts = keyResize(start, "charts", "ArrowRight");
   assert.deepEqual(place(charts.layout, "charts"), [0, 91, 9, 14]);
-  assert.deepEqual(place(charts.layout, "weather"), [8, 105, 8, 14]);
+  assert.deepEqual(place(charts.layout, "weather"), [9, 91, 7, 14]);
   assertTidy(charts.layout);
   // the input is never changed
   assert.deepEqual(start, DEFAULT);
@@ -1644,16 +1645,23 @@ test("resize in a dock: height at the sides, width at the top and bottom, within
   // 8 and 24 columns are cut to 6 and 18 in one row of 24
   const top = pinPanel(pinPanel(DEFAULT, "charts", "top").layout, "plans", "top").layout;
   assert.deepEqual(dockPanels(top, "top").map((name) => top.panels[name].w), [6, 18]);
-  assert.equal(dockKey(top, "charts", "ArrowRight", true).limit, "largest width");
+  // wider, the panel after it gives up width (the owner's rework of #77, 2026-12-21: before it, "largest width")
+  const wider = dockKey(top, "charts", "ArrowRight", true);
+  assert.equal(wider.limit, null);
+  assert.deepEqual(dockPanels(wider.layout, "top").map((name) => wider.layout.panels[name].w), [7, 17]);
   assert.equal(dockKey(top, "charts", "ArrowLeft", true).limit, "smallest width");
   const narrower = dockKey(top, "plans", "ArrowLeft", true).layout;
   assert.equal(narrower.panels.plans.w, 17);
   assert.equal(dockKey(narrower, "charts", "ArrowRight", true).layout.panels.charts.w, 7);
+  // the last one has only the room at the end
+  assert.equal(dockKey(top, "plans", "ArrowRight", true).limit, "largest width");
+  assert.equal(dockKey(narrower, "plans", "ArrowRight", true).layout.panels.plans.w, 18);
   // by its grip
   assert.equal(dockResize(left, "charts", 30).panels.charts.h, 30);
   assert.equal(dockResize(left, "charts", 2).panels.charts.h, 10);
-  assert.equal(dockResize(top, "charts", 20).panels.charts.w, 6);
-  assert.equal(dockResize(narrower, "charts", 20).panels.charts.w, 7);
+  // the flight plans at their smallest (14) leave charts 10 columns
+  assert.deepEqual(dockPanels(dockResize(top, "charts", 20), "top").map((name) => dockResize(top, "charts", 20).panels[name].w), [10, 14]);
+  assert.equal(dockResize(narrower, "charts", 20).panels.charts.w, 10);
 });
 
 test("the top and bottom edges are one row: widths cut in proportion, and a panel that does not fit is refused", () => {
@@ -2044,4 +2052,251 @@ test("the largest document with four widgets in every layout is within the serve
   for (let k = 0; k < 10; k++) own = saveOwn(own, `${"𝄞".repeat(39)}${k}`, layout).own;
   const text = layoutText(joinDocument(layout, own));
   assert.ok(new TextEncoder().encode(text).length < 16 * 1024, String(text.length));
+});
+
+// ---- the owner's rework of vzdv-work#77 (2026-12-21): widening a panel shrinks the one beside it ----
+
+const { resizePanel, flatResize, flatLargest } = require("../../static/ids_layout.js");
+
+// `base` with the panels in `places` ({name: [x, y, w, h]}) put there, the others as they are
+function placed(base, places) {
+  const layout = normalizeLayout(base);
+  for (const [name, [x, y, w, h]] of Object.entries(places)) layout.panels[name] = { x, y, w, h };
+  return normalizeLayout(layout);
+}
+const KASE = "airport:KASE";
+// the default layout with the KASE widget in the grid at `at`
+const withKase = (at) => placed(withAdded(defaultLayout(), "KASE"), { [KASE]: at });
+
+test("rework: widened to the right, the panel beside gives up width, its right edge put, down to its smallest; then it moves down", () => {
+  const start = defaultLayout();
+  const cases = [
+    [9, [9, 91, 7, 14]],
+    [10, [10, 91, 6, 14]],
+    // weather is at its smallest (6): widened further, it moves down below at the width it had, as before
+    [11, [8, 105, 8, 14]],
+    [16, [8, 105, 8, 14]],
+  ];
+  for (const [w, weather] of cases) {
+    const result = resizePanel(start, "charts", { w });
+    assert.deepEqual(place(result, "charts"), [0, 91, w, 14], `charts ${w}`);
+    assert.deepEqual(place(result, "weather"), weather, `charts ${w}`);
+    assertTidy(result);
+  }
+  // nothing else moves
+  const result = resizePanel(start, "charts", { w: 10 });
+  for (const name of ["kden", "airports", "plans", "ntml"]) assert.deepEqual(result.panels[name], start.panels[name], name);
+  assert.deepEqual(start, DEFAULT);
+});
+
+test("rework: the mirror, widened to the left, the panel beside gives up width, its left edge put", () => {
+  const start = defaultLayout();
+  const cases = [
+    [7, [0, 91, 7, 14]],
+    [6, [0, 91, 6, 14]],
+    [5, [0, 105, 8, 14]],
+  ];
+  for (const [x, charts] of cases) {
+    const result = resizePanel(start, "weather", { x, w: 16 - x });
+    assert.deepEqual(place(result, "weather"), [x, 91, 16 - x, 14], `weather from ${x}`);
+    assert.deepEqual(place(result, "charts"), charts, `weather from ${x}`);
+    assertTidy(result);
+  }
+});
+
+test("rework: two panels stacked beside the widened edge both give up width", () => {
+  const start = withKase([8, 105, 8, 14]);
+  const tall = placed(start, { charts: [0, 91, 8, 28] });
+  assertTidy(tall, namesOf(tall));
+  const result = resizePanel(tall, "charts", { w: 10 });
+  assert.deepEqual(place(result, "weather"), [10, 91, 6, 14]);
+  assert.deepEqual(place(result, KASE), [10, 105, 6, 14]);
+  assertTidy(result, namesOf(result));
+  // only the rows beside it: a panel under the widened one is not beside it
+  const short = resizePanel(start, "charts", { w: 10 });
+  assert.deepEqual(place(short, "weather"), [10, 91, 6, 14]);
+  assert.deepEqual(place(short, KASE), [8, 105, 8, 14]);
+});
+
+test("rework: a chain, the nearest gives first, at its smallest it is pushed along and the next gives; then the nearest moves down", () => {
+  const start = withKase([16, 91, 8, 14]);
+  assertTidy(start, namesOf(start));
+  const cases = [
+    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
+    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
+    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
+    // the widget at its smallest (6, the design's "Sizes")
+    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
+    // the whole chain at its smallest: the nearest moves down at the width it had, the widget is back as it was
+    [13, [8, 105, 8, 14], [16, 91, 8, 14]],
+  ];
+  for (const [w, weather, kase] of cases) {
+    const result = resizePanel(start, "charts", { w });
+    assert.deepEqual(place(result, "weather"), weather, `charts ${w}`);
+    assert.deepEqual(place(result, KASE), kase, `charts ${w}`);
+    assertTidy(result, namesOf(result));
+  }
+  // widened past the widget's left edge too: it is then beside the widened edge itself, and gives
+  assert.deepEqual(place(resizePanel(start, "charts", { w: 17 }), KASE), [17, 91, 7, 14]);
+  assert.deepEqual(place(resizePanel(start, "charts", { w: 19 }), KASE), [16, 105, 8, 14]);
+});
+
+test("rework: an airport widget widened gives the same, and a widget beside gives down to the widget's smallest", () => {
+  const start = withKase([16, 91, 8, 14]);
+  const weather = resizePanel(start, "weather", { w: 10 });
+  assert.deepEqual(place(weather, KASE), [18, 91, 6, 14]);
+  assert.deepEqual(place(resizePanel(start, "weather", { w: 11 }), KASE), [16, 105, 8, 14]);
+  const left = withKase([0, 105, 8, 14]);
+  const widget = resizePanel(placed(left, { charts: [8, 105, 8, 14] }), KASE, { w: 10 });
+  assert.deepEqual(place(widget, "charts"), [10, 105, 6, 14]);
+});
+
+test("rework: a panel already narrower than its smallest gives up nothing", () => {
+  // a facility layout draws the weather lookup 4 wide (useFloors)
+  const narrow = { v: 1, cols: 24, panels: { ...DEFAULT.panels, weather: { x: 8, y: 91, w: 4, h: 14 } } };
+  const { floors } = facilityLayouts(presetFile([{ name: "Narrow", layout: narrow }]));
+  useFloors(floors);
+  try {
+    const start = normalizeLayout(narrow);
+    assert.equal(start.panels.weather.w, 4);
+    const result = resizePanel(start, "charts", { w: 9 });
+    assert.deepEqual(place(result, "weather"), [8, 105, 4, 14]);
+    assertTidy(result);
+  } finally {
+    useFloors(null);
+  }
+});
+
+test("rework: made narrower again from the same start, the panels beside get their width back, never more than they had", () => {
+  const start = withKase([16, 91, 8, 14]);
+  for (const w of [13, 12, 11, 10, 9]) resizePanel(start, "charts", { w });
+  assert.deepEqual(resizePanel(start, "charts", { w: 8 }), start);
+  const narrower = resizePanel(start, "charts", { w: 7 });
+  assert.deepEqual(place(narrower, "weather"), [8, 91, 8, 14]);
+  assert.deepEqual(place(narrower, KASE), [16, 91, 8, 14]);
+  // the keyboard keeps the start while one panel's presses go on
+  const names = gridPanels(start);
+  let layout = start;
+  const seen = [];
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowLeft"]) {
+    layout = keyResize(layout, "charts", key, names, start).layout;
+    seen.push([layout.panels.charts.w, place(layout, "weather"), place(layout, KASE)]);
+  }
+  assert.deepEqual(seen, [
+    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
+    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
+    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
+    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
+    [13, [8, 105, 8, 14], [16, 91, 8, 14]],
+    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
+    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
+    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
+    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
+    [8, [8, 91, 8, 14], [16, 91, 8, 14]],
+    [7, [8, 91, 8, 14], [16, 91, 8, 14]],
+  ]);
+  // cancelled (Esc): the start, every panel's size and place
+  assert.deepEqual(resizePanel(start, "charts", { w: 8, h: 14 }), start);
+});
+
+test("rework: the sizes the panels beside gave are what is saved", () => {
+  const result = resizePanel(withKase([16, 91, 8, 14]), "charts", { w: 12 });
+  const saved = parseLayout(layoutText(result));
+  assert.deepEqual(saved, result);
+  assert.deepEqual(place(saved, "weather"), [12, 91, 6, 14]);
+  assert.deepEqual(place(saved, KASE), [18, 91, 6, 14]);
+  // and the page's own copy of the grid's places keeps them (layoutWith)
+  const places = Object.fromEntries(gridPanels(result).map((name) => [name, result.panels[name]]));
+  assert.deepEqual(layoutWith(defaultLayout(), places).panels.weather, { x: 12, y: 91, w: 6, h: 14 });
+});
+
+test("rework: heights, narrowing and a panel with nothing beside it resize as before (movePanel)", () => {
+  const start = withKase([16, 91, 8, 14]);
+  const names = namesOf(start);
+  for (const name of gridPanels(start)) {
+    const p = start.panels[name];
+    for (const h of [p.h - 3, p.h - 1, p.h + 1, p.h + 9]) {
+      if (h < resizeFloor(name, p).h) continue;
+      assert.deepEqual(resizePanel(start, name, { h }, names), movePanel(start, name, { h }, names), `${name} h ${h}`);
+    }
+    for (let w = resizeFloor(name, p).w; w <= p.w; w++) assert.deepEqual(resizePanel(start, name, { w }, names), movePanel(start, name, { w }, names), `${name} w ${w}`);
+  }
+  // the airport table is the grid's width: nothing beside it
+  const wide = placed(defaultLayout(), { plans: [0, 67, 20, 24] });
+  for (const w of [21, 24]) assert.deepEqual(resizePanel(wide, "plans", { w }), movePanel(wide, "plans", { w }));
+});
+
+test("rework: any widening keeps the grid tidy, no panel beside wider than it was nor narrower than its smallest", () => {
+  let seed = 7;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (let round = 0; round < 300; round++) {
+    let layout = withAdded(defaultLayout(), "KASE", "KAPA");
+    for (const name of namesOf(layout)) if (layout.panels[name].dock) layout = unpinPanel(layout, name);
+    const names = gridPanels(layout);
+    for (let k = 0; k < 12; k++) {
+      const name = names[random(names.length)];
+      layout = (random(2) ? keyMove : keyResize)(layout, name, ARROW_KEYS[random(4)], names).layout;
+    }
+    const name = names[random(names.length)];
+    const from = layout.panels[name];
+    const w = from.w + 1 + random(Math.max(1, GRID_COLUMNS - from.x - from.w));
+    if (from.x + w > GRID_COLUMNS) continue;
+    const result = resizePanel(layout, name, { w }, names);
+    assertTidy(result, names);
+    assert.equal(result.panels[name].w, w);
+    for (const other of names.filter((n) => n !== name)) {
+      const was = layout.panels[other];
+      const now = result.panels[other];
+      assert.ok(now.w <= was.w && now.w >= resizeFloor(other, was).w, `${other} round ${round}`);
+      if (now.w < was.w) assert.equal(now.x + now.w, Math.max(was.x + was.w, now.x + now.w), `${other} right edge`);
+    }
+  }
+});
+
+test("rework: at the top and bottom edges the panels after the widened one give up width, then the room at the end", () => {
+  let top = withAdded(defaultLayout(), "KASE");
+  for (const name of ["charts", "weather", KASE]) top = pinPanel(top, name, "top").layout;
+  const widths = (layout) => dockPanels(layout, "top", namesOf(layout)).map((name) => layout.panels[name].w);
+  assert.deepEqual(widths(top), [8, 8, 8]);
+  const names = namesOf(top);
+  let layout = top;
+  const seen = [];
+  for (let k = 0; k < 5; k++) {
+    const result = dockKey(layout, "charts", "ArrowRight", true, names, top);
+    seen.push([widths(result.layout), result.limit]);
+    layout = result.layout;
+  }
+  assert.deepEqual(seen, [
+    [[9, 7, 8], null],
+    [[10, 6, 8], null],
+    [[11, 6, 7], null],
+    [[12, 6, 6], null],
+    // nothing can move down in a dock: as before, no wider
+    [[12, 6, 6], "largest width"],
+  ]);
+  // back again from the same start: their widths back, never more
+  for (let k = 0; k < 5; k++) layout = dockKey(layout, "charts", "ArrowLeft", true, names, top).layout;
+  assert.deepEqual(widths(layout), [7, 8, 8]);
+  // the room at the end goes last
+  let room = withAdded(defaultLayout(), "KASE");
+  for (const name of ["charts", "weather"]) room = pinPanel(room, name, "top").layout;
+  assert.deepEqual(widths(flatResize(room, "charts", 10)), [10, 6]);
+  assert.deepEqual(widths(flatResize(room, "charts", 13)), [13, 6]);
+  assert.deepEqual(widths(flatResize(room, "charts", 18)), [18, 6]);
+  assert.equal(flatResize(room, "charts", 19), null);
+  assert.equal(flatLargest(room, "charts"), 18);
+  assert.equal(flatLargest(room, "weather"), 16);
+  // the grip: from the start of the drag, within the room the panels after it leave
+  assert.deepEqual(widths(dockResize(top, "charts", 20, names)), [12, 6, 6]);
+  assert.deepEqual(widths(dockResize(top, "charts", 9, names)), [9, 7, 8]);
+  assert.deepEqual(widths(dockResize(top, "charts", 8, names)), [8, 8, 8]);
+  // the last one takes the room at the end only
+  assert.deepEqual(widths(dockResize(top, KASE, 12, names)), [8, 8, 8]);
+  // at the sides the panels sit one above the other, the dock's width each: no panel beside another
+  let side = defaultLayout();
+  for (const name of ["charts", "weather"]) side = pinPanel(side, name, "left").layout;
+  assert.equal(dockKey(side, "charts", "ArrowRight", true).kind, "none");
 });

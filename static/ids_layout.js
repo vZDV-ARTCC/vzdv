@@ -838,12 +838,76 @@
     ArrowUp: ["h", -1],
   });
 
+  // ---- widening into the panels beside (the owner's rework of vzdv-work#77, 2026-12-21) ----
+
+  const sharesRows = (a, b) => a.y < b.y + b.h && b.y < a.y + a.h;
+  // a place seen in a mirror: its left edge is its right one
+  const mirrored = (place) => ({ ...place, x: GRID_COLUMNS - place.x - place.w });
+
+  // `name` resized to `to` ({w}, {h} or both; its x and y as they were) from `start`, the arrangement as the
+  // resize began: a drag of a grip, or Shift and the arrow keys on one panel. Widened into the panels beside it
+  // (their rows overlap its rows, and they are past the edge it widened from), each gives up width, its far edge
+  // staying put, down to its smallest width (resizeFloor: a panel already narrower gives up nothing). At its
+  // smallest it is pushed along when that makes the panels beside it give in turn, and so on (giveWidth). When
+  // they cannot give more, the panel beside the widened edge is in the way at the width it had, and moves down
+  // below as before, the panels after it back as they were. Then all settle upward (settle, as movePanel). From
+  // the start each time, so the panels beside get their width back as it is made narrower again, never more than
+  // they had. A new layout; `start` is not changed.
+  function resizePanel(start, name, to, names = namesOf(start)) {
+    const base = normalizeLayout(start);
+    const order = flowOrder(base, names);
+    const result = normalizeLayout(base);
+    const from = base.panels[name];
+    const self = { ...from, w: to.w ?? from.w, h: to.h ?? from.h, x: to.x ?? from.x, y: to.y ?? from.y };
+    result.panels[name] = self;
+    const others = gridPanels(base, names).filter((other) => other !== name);
+    if (self.x + self.w > from.x + from.w) giveWidth(base, result, name, others, false);
+    if (self.x < from.x) giveWidth(base, result, name, others, true);
+    return settle(result, name, order, names);
+  }
+
+  // The panels of `others` beside `name`'s widened edge (the right one, or with `mirror` the left one) give up
+  // width in `result`, nearest first, each from its place in `start`. A panel is pushed past its own far edge
+  // only to press the panels beside it, which then give; the last of a chain keeps its far edge. A panel beside
+  // `name` whose chain cannot give that much stays where it was, with its whole chain.
+  function giveWidth(start, result, name, others, mirror) {
+    const view = (place) => (mirror ? mirrored(place) : place);
+    const from = view(start.panels[name]);
+    const self = view(result.panels[name]);
+    const nearest = others.map((other) => [other, view(start.panels[other])]).sort((a, b) => a[1].x - b[1].x);
+    const stay = new Set();
+    for (;;) {
+      // each panel that pushes: its rows, its place now, its far edge before, the panel beside `name` its chain
+      // starts at, and whether it presses a panel beside it
+      const pushers = [{ rows: self, edge: self.x + self.w, was: from.x + from.w, root: null, presses: false }];
+      for (const [other, place] of nearest) {
+        const pressing = pushers.filter((p) => sharesRows(p.rows, place) && p.was <= place.x && p.edge > place.x);
+        if (!pressing.length) continue;
+        const by = pressing.reduce((a, b) => (b.edge > a.edge ? b : a));
+        const root = by.root ?? other;
+        if (stay.has(root)) continue;
+        for (const p of pressing) p.presses = true;
+        const far = place.x + place.w;
+        const w = Math.max(resizeFloor(other, place).w, far - by.edge);
+        pushers.push({ name: other, rows: place, x: by.edge, w, edge: by.edge + w, was: far, root, presses: false });
+      }
+      const over = pushers.find((p) => p.root && ((p.edge > p.was && !p.presses) || p.edge > GRID_COLUMNS));
+      if (!over) {
+        for (const p of pushers.slice(1)) Object.assign(result.panels[p.name], { x: mirror ? GRID_COLUMNS - p.x - p.w : p.x, w: p.w });
+        return;
+      }
+      stay.add(over.root);
+    }
+  }
+
   // One press of Shift and an arrow key on a panel's handle in Arrange mode (the design's keyboard table):
-  // Right and Left make it one column wider or narrower, Down and Up one row taller or shorter; the panels
-  // in the way move down, then all settle upward. Gives {layout, limit}: the new layout (the same object
-  // when nothing changes), and why it did not change ("smallest width", "largest width", "right edge",
-  // "smallest height", "largest height"), else null.
-  function keyResize(layout, name, key, names = namesOf(layout)) {
+  // Right and Left make it one column wider or narrower, Down and Up one row taller or shorter. Widened, the
+  // panels beside it give up width (resizePanel); the panels in the way move down, then all settle upward.
+  // `start`: the arrangement as this panel's presses began (the page keeps it while the presses go on), so the
+  // panels beside get their width back as it is made narrower again. Gives {layout, limit}: the new layout (the
+  // same object when nothing changes), and why it did not change ("smallest width", "largest width", "right
+  // edge", "smallest height", "largest height"), else null.
+  function keyResize(layout, name, key, names = namesOf(layout), start = layout) {
     const self = layout.panels[name];
     const [side, step] = RESIZE_KEYS[key];
     if (side === "w") {
@@ -851,12 +915,12 @@
       if (w < resizeFloor(name, self).w) return { layout, limit: "smallest width" };
       if (w > GRID_COLUMNS) return { layout, limit: "largest width" };
       if (self.x + w > GRID_COLUMNS) return { layout, limit: "right edge" };
-      return { layout: movePanel(layout, name, { x: self.x, y: self.y, w }, names), limit: null };
+      return { layout: resizePanel(start, name, { w, h: self.h }, names), limit: null };
     }
     const h = self.h + step;
     if (h < resizeFloor(name, self).h) return { layout, limit: "smallest height" };
     if (h > MAX_H) return { layout, limit: "largest height" };
-    return { layout: movePanel(layout, name, { x: self.x, y: self.y, h }, names), limit: null };
+    return { layout: resizePanel(start, name, { w: self.w, h }, names), limit: null };
   }
 
   // ---- pinning to an edge (vzdv-work#105; the design docs/design/ids-layout-docks.md in vzdv-work) ----
@@ -958,7 +1022,8 @@
   // Down at the sides, Left and Right at the top and bottom), with Shift its size (height at the sides, width
   // at the top and bottom). Gives {layout, kind, limit, end}: kind "place", "size" or "none" (an arrow that
   // means nothing there); limit why a size did not change; end "first" or "last" when it cannot move further.
-  function dockKey(layout, name, key, shift, names = namesOf(layout)) {
+  // `start`: the arrangement as this panel's presses began, for a width at the top and bottom (flatResize).
+  function dockKey(layout, name, key, shift, names = namesOf(layout), start = layout) {
     const place = layout.panels[name];
     const dock = place.dock;
     const side = isSide(dock);
@@ -983,20 +1048,60 @@
       return { layout: result, kind: "size", limit: null, end: null };
     }
     const w = self.w + step;
-    const rest = dockPanels(result, dock, names)
-      .filter((other) => other !== name)
-      .reduce((sum, other) => sum + result.panels[other].w, 0);
     if (w < resizeFloor(name, self).w) return { layout, kind: "size", limit: "smallest width", end: null };
-    if (w + rest > GRID_COLUMNS) return { layout, kind: "size", limit: "largest width", end: null };
-    self.w = w;
-    self.x = Math.min(self.x, GRID_COLUMNS - w);
-    return { layout: result, kind: "size", limit: null, end: null };
+    const next = flatResize(start, name, w, names);
+    if (!next) return { layout, kind: "size", limit: "largest width", end: null };
+    return { layout: next, kind: "size", limit: null, end: null };
   }
 
-  // A panel's height at the side or width at the top or bottom, set by its grip (a drag): within its floor and
-  // the room the dock has. A new layout.
-  function dockResize(layout, name, size, names = namesOf(layout)) {
-    const result = normalizeLayout(layout);
+  // `name`, pinned to the top or bottom edge, made `w` columns wide from `start`, the dock as the resize began.
+  // The panels there sit in one row of 24, in their order, each with its own width, the room left over at the
+  // end. Widened, the panels after it give up width as in the grid (resizePanel): the next one first, its right
+  // edge staying put, down to its smallest width; then it is pushed along and the one after it gives; the room at
+  // the end is taken last. Made narrower, they get their width back, never more than they had. Gives the new
+  // layout, or null when the panels after it at their smallest widths leave no room for `w`.
+  function flatResize(start, name, w, names = namesOf(start)) {
+    const result = normalizeLayout(start);
+    const row = dockPanels(result, result.panels[name].dock, names);
+    const at = row.indexOf(name);
+    let x = 0;
+    const xs = row.map((other) => {
+      const left = x;
+      x += result.panels[other].w;
+      return left;
+    });
+    const widths = new Map([[name, w]]);
+    let edge = xs[at] + w;
+    for (let k = at + 1; k < row.length && edge > xs[k]; k++) {
+      const place = result.panels[row[k]];
+      const given = Math.max(resizeFloor(row[k], place).w, xs[k] + place.w - edge);
+      widths.set(row[k], given);
+      edge += given;
+    }
+    if (edge > GRID_COLUMNS && w > result.panels[name].w) return null;
+    for (const [other, width] of widths) {
+      const place = result.panels[other];
+      place.w = width;
+      place.x = Math.min(place.x, GRID_COLUMNS - width);
+    }
+    return result;
+  }
+
+  // The most `name`, pinned to the top or bottom edge, can be widened to: the panels after it at their smallest
+  // widths, the ones before it as they are.
+  function flatLargest(layout, name, names = namesOf(layout)) {
+    const row = dockPanels(layout, layout.panels[name].dock, names);
+    const at = row.indexOf(name);
+    const before = row.slice(0, at).reduce((sum, other) => sum + layout.panels[other].w, 0);
+    const after = row.slice(at + 1).reduce((sum, other) => sum + resizeFloor(other, layout.panels[other]).w, 0);
+    return GRID_COLUMNS - before - after;
+  }
+
+  // A panel's height at the side or width at the top or bottom, set by its grip (a drag) from `start`, the
+  // layout as the drag began: within its floor and the room the dock has; at the top and bottom the panels after
+  // it give up width (flatResize). A new layout.
+  function dockResize(start, name, size, names = namesOf(start)) {
+    const result = normalizeLayout(start);
     const self = result.panels[name];
     if (!isDocked(result, name)) return result;
     const floor = resizeFloor(name, self);
@@ -1004,12 +1109,8 @@
       self.h = clampInteger(size, floor.h, MAX_H);
       return result;
     }
-    const rest = dockPanels(result, self.dock, names)
-      .filter((other) => other !== name)
-      .reduce((sum, other) => sum + result.panels[other].w, 0);
-    self.w = clampInteger(size, floor.w, Math.max(floor.w, GRID_COLUMNS - rest));
-    self.x = Math.min(self.x, GRID_COLUMNS - self.w);
-    return result;
+    const w = clampInteger(size, floor.w, Math.max(floor.w, flatLargest(result, name, names)));
+    return flatResize(result, name, w, names) ?? result;
   }
 
   // The keys of a dock's size handle: toward the page's middle the dock grows (Right on the left edge, Left
@@ -1354,7 +1455,7 @@
     defaultLayout, normalizeLayout, parseLayout,
     storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout, clearLayout, layoutWith,
     syncKey, readSync, writeSync, accountCopy, pickLayout,
-    readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize, isRemoved, shownPanels, removePanel, bringBack,
+    readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize, resizePanel, isRemoved, shownPanels, removePanel, bringBack,
     contentRows, listHeight, fitLayout,
     plansHeightKey, readPlansHeight, forgetPlansHeight, plansRows, startLayout,
     handleLabel, focusMessage, moveMessage, resizeMessage, putBackMessage, removedMessage, backMessage,
@@ -1363,7 +1464,7 @@
     ownSavedMessage, renamedMessage, deletedMessage, chosenMessage,
     useFloors, resizeFloor, facilityLayouts, isOwnArrangement, replaceQuestion,
     DOCKS, DOCK_SIZES, MAX_DOCK_INDEX, isSide, dockLimits, isDocked, gridPanels, dockPanels, dockSize, withDockSize,
-    flatWidths, pinPanel, unpinPanel, dockKey, dockResize, dockSizeKey, drawDocks, foldKey, readFolded, writeFolded,
+    flatWidths, pinPanel, unpinPanel, dockKey, dockResize, flatResize, flatLargest, dockSizeKey, drawDocks, foldKey, readFolded, writeFolded,
     pinnedMessage, inGridMessage, dockedFocusMessage, dockMoveMessage, dockResizeMessage, pinnedArrowMessage,
     noRoomMessage, foldMessage, autoFoldMessage, dockSizeMessage, EDGE_NAMES,
     WIDGET_PREFIX, MAX_WIDGETS, WIDGET_START, WIDGET_SMALLEST, isWidget, widgetName, widgetAirport, panelTitle, isRemovable,
@@ -1539,6 +1640,13 @@
     let dragging = false;
     let focusSnapshot = null;
     let moveStart = null; // the arrangement when a drag or a resize by the mouse began
+    // a grid panel resized by its grip (the mouse, a touch): its name, the arrangement as it began, the panels in the
+    // grid then; and a pinned panel's grip being dragged ({cancel}: Esc puts the dock back as the drag began)
+    let resizing = null;
+    let gripping = null;
+    // the presses of Shift and the arrow keys on one panel: its name, the arrangement as they began, and the one
+    // they left (layoutText); another key, another panel or any other change starts again
+    let keySession = null;
     let messageTimer = null;
     let fitQueued = false;
     let start = null; // the layout this controller started arranging from, when nothing was saved
@@ -2178,7 +2286,9 @@
     function startMoving(event, element) {
       moveStart = currentLayout();
       dragging = true;
+      keySession = null;
       gridDrag = event?.type === "dragstart" ? nameOf(element) : null;
+      resizing = event?.type === "resizestart" ? { name: nameOf(element), start: moveStart, names: inGrid() } : null;
       gridElement.style.setProperty("--ids-layout-hold", `${gridElement.offsetHeight}px`);
       gridElement.classList.add("ids-layout-moving", "ids-layout-hold");
     }
@@ -2220,11 +2330,17 @@
         });
         return;
       }
-      // a removed panel's place follows the move as our own packing gives it (the library does not know it)
-      if (moveStart && items.has(name) && removedPanels(moveStart).length) {
+      // a resize: the arrangement is the one its steps gave (holdResizes), a removed panel's place too
+      if (resizing && items.has(name)) {
+        const { w, h } = placeOf(name);
+        const resized = resizePanel(resizing.start, name, { w, h }, resizing.names);
+        layout = layoutWith(resized, Object.fromEntries(inGrid().map((n) => [n, placeOf(n)])));
+      } else if (moveStart && items.has(name) && removedPanels(moveStart).length) {
+        // a removed panel's place follows the move as our own packing gives it (the library does not know it)
         const moved = movePanel(moveStart, name, placeOf(name), inGrid());
         layout = layoutWith(moved, Object.fromEntries(inGrid().map((n) => [n, placeOf(n)])));
       }
+      resizing = null;
       moveStart = null;
       holdFloors();
       const handle = element.querySelector(".ids-layout-handle");
@@ -2335,26 +2451,43 @@
       grip.setPointerCapture?.(event.pointerId);
       grip.classList.add("is-dragging");
       dragging = true;
+      keySession = null;
       const { item } = items.get(name);
       const dock = current.panels[name].dock;
+      // each size from the layout as the drag began: the panels after it at the top and bottom give up width,
+      // and get it back (dockResize)
       const move = (moved) => {
         const box = item.getBoundingClientRect();
         const width = docks[dock].panels.getBoundingClientRect().width;
         const size = axis === "s" ? Math.round((moved.clientY - box.top) / ROW_HEIGHT) : Math.round(((moved.clientX - box.left) / width) * GRID_COLUMNS);
-        const next = dockResize(layout, name, size, names);
-        if (next.panels[name].w !== layout.panels[name].w || next.panels[name].h !== layout.panels[name].h) {
+        const next = dockResize(current, name, size, names);
+        if (layoutText(next) !== layoutText(layout)) {
           layout = next;
           refreshItems();
         }
       };
-      const stop = () => {
+      const end = () => {
         grip.removeEventListener("pointermove", move);
         grip.removeEventListener("pointerup", stop);
         grip.removeEventListener("pointercancel", stop);
         grip.classList.remove("is-dragging");
+        gripping = null;
         dragging = false;
         fitNow();
+      };
+      const stop = () => {
+        end();
         say(dockResizeMessage(name, dock, layout.panels[name], null));
+      };
+      // Esc: every panel there as it was
+      gripping = {
+        cancel: () => {
+          grip.releasePointerCapture?.(event.pointerId);
+          layout = current;
+          refreshItems();
+          end();
+          say(putBackText(name));
+        },
       };
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", stop);
@@ -2455,6 +2588,7 @@
         acceptWidgets: false,
         removable: false,
       }, gridElement);
+      holdResizes(grid.engine);
       grid.on("dragstart resizestart", startMoving);
       grid.on("dragstop resizestop", stopMoving);
       // while a panel is resized its list follows its height
@@ -2475,6 +2609,9 @@
       if (!grid) return;
       if (held) endHeld();
       gridDrag = null;
+      resizing = null;
+      gripping = null;
+      keySession = null;
       cancelPress();
       clearTarget();
       observer?.disconnect();
@@ -2510,6 +2647,31 @@
       // the airport widgets went with the grid (#106): the poll asks what it asked before them
       page.dataset.url = POLL_URL;
       asked = [];
+    }
+
+    // A grid panel's grip dragged (the mouse, a touch): each size the library takes is put from the arrangement as
+    // the resize began (resizePanel), so the panels beside it give up width, its far edge put, down to their
+    // smallest widths, and get it back as it is made narrower again. The library asks its engine for each step
+    // (moveNodeCheck); this one engine's method is replaced, and does as before for anything but a resize. Esc
+    // (the library's restoreInitial) puts every panel back where the resize began.
+    function holdResizes(engine) {
+      const libraryCheck = engine.moveNodeCheck;
+      engine.moveNodeCheck = function (node, to) {
+        if (!resizing || !to.resizing || node.id !== resizing.name) return libraryCheck.call(this, node, to);
+        const from = resizing.start.panels[resizing.name];
+        const w = Math.max(node.minW || 1, Math.min(to.w ?? node.w, GRID_COLUMNS - from.x));
+        const h = Math.max(node.minH || 1, Math.min(to.h ?? node.h, MAX_H));
+        if (w === node.w && h === node.h) return false;
+        const next = resizePanel(resizing.start, resizing.name, { w, h }, resizing.names);
+        for (const other of this.nodes) {
+          const place = next.panels[other.id];
+          if (!place || samePlace(other, place)) continue;
+          Object.assign(other, { x: place.x, y: place.y, w: place.w, h: place.h });
+          other._dirty = true;
+        }
+        this._notify();
+        return true;
+      };
     }
 
     // How far the grips may make each panel narrower and shorter, from its size now (resizeFloor). The library
@@ -2979,6 +3141,7 @@
     function announceFocus(handle) {
       const name = nameOf(handle.closest(".ids-layout-item"));
       focusSnapshot = currentLayout();
+      keySession = null;
       const place = focusSnapshot.panels[name];
       if (isDocked(focusSnapshot, name)) {
         say(dockedFocusMessage(name, place.dock, dockPanels(focusSnapshot, place.dock, names), place), { hint: MESSAGES.keysDocked });
@@ -3176,6 +3339,10 @@
           event.preventDefault();
           event.stopPropagation();
           cancelHeld();
+        } else if (gripping) {
+          event.preventDefault();
+          event.stopPropagation();
+          gripping.cancel();
         } else if (dragging && target) {
           clearTarget();
           gridElement?.classList.remove("ids-layout-to-dock");
@@ -3212,11 +3379,19 @@
       if (handle && arranging && !refocusing) announceFocus(handle);
     });
     const PIN_KEYS = { l: "left", r: "right", t: "top", b: "bottom", g: "grid" };
+    // Shift and an arrow key on `name`: the presses go on from where the last one left the arrangement, or start
+    // again from it (keySession)
+    const keyStart = (name, current) => (keySession?.name === name && keySession.left === layoutText(current) ? keySession : { name, start: current });
+    const keyLeft = (session) => {
+      keySession = { ...session, left: layoutText(currentLayout()) };
+    };
     page.addEventListener("keydown", (event) => {
       const handle = event.target.closest?.(".ids-layout-handle");
       if (!handle || !arranging || dragging || held || event.altKey || event.ctrlKey || event.metaKey) return;
       const name = nameOf(handle.closest(".ids-layout-item"));
       const current = currentLayout();
+      // any other key than Shift and an arrow (Shift itself comes down first) starts the presses again
+      if (event.key !== "Shift" && !(ARROW_KEYS.includes(event.key) && event.shiftKey)) keySession = null;
       const pinTo = event.key.length === 1 ? PIN_KEYS[event.key.toLowerCase()] : undefined;
       if (pinTo) {
         event.preventDefault();
@@ -3227,7 +3402,8 @@
       } else if (ARROW_KEYS.includes(event.key) && isDocked(current, name)) {
         event.preventDefault();
         const dock = current.panels[name].dock;
-        const result = dockKey(current, name, event.key, event.shiftKey, names);
+        const session = event.shiftKey ? keyStart(name, current) : null;
+        const result = dockKey(current, name, event.key, event.shiftKey, names, session?.start ?? current);
         if (result.kind === "none") {
           say(pinnedArrowMessage(name, dock));
         } else if (result.kind === "place") {
@@ -3242,6 +3418,7 @@
             refreshItems();
             fitNow();
           }
+          keyLeft(session);
           say(dockResizeMessage(name, dock, layout.panels[name], result.limit));
         }
       } else if (ARROW_KEYS.includes(event.key)) {
@@ -3249,11 +3426,13 @@
         const shown = inGrid();
         // the arrangement is the result's: the places shown, and a removed panel's place that the move pushed
         if (event.shiftKey) {
-          const result = keyResize(current, name, event.key, shown);
+          const session = keyStart(name, current);
+          const result = keyResize(current, name, event.key, shown, session.start);
           if (result.layout !== current) {
             layout = result.layout;
             show(result.layout);
           }
+          keyLeft(session);
           say(resizeMessage(name, result, placeOf(name)));
         } else {
           const result = keyMove(current, name, event.key, shown);
