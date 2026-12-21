@@ -396,6 +396,7 @@ async fn main() {
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),
+        weather_warnings: endpoints::ids_warnings::WeatherWarnings::default(),
         db: db.clone(),
         templates,
         cache: Cache::new(30),
@@ -404,6 +405,9 @@ async fn main() {
     let router = load_router(session_layer, &app_state);
     let ids_updates = tokio::spawn(endpoints::ids::refresh_snapshots(app_state.clone()));
     let vatis_key_updates = tokio::spawn(vatis_jwt::refresh_keys(app_state.clone()));
+    let weather_warning_updates = tokio::spawn(endpoints::ids_warnings::refresh_weather_warnings(
+        app_state.clone(),
+    ));
     let app = router.with_state(app_state);
     let assets_dir = Path::new("./assets");
     if !assets_dir.exists() {
@@ -426,8 +430,10 @@ async fn main() {
         .expect("Could not serve the app");
     ids_updates.abort();
     vatis_key_updates.abort();
+    weather_warning_updates.abort();
     let _ = ids_updates.await;
     let _ = vatis_key_updates.await;
+    let _ = weather_warning_updates.await;
     db.close().await;
 }
 

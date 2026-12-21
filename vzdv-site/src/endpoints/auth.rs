@@ -241,6 +241,7 @@ pub(crate) mod tests {
                 ids_cache: crate::endpoints::ids::IdsCache::default(),
                 ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
                 vatis_keys: crate::vatis_jwt::VatisKeys::default(),
+                weather_warnings: Default::default(),
                 db,
                 templates,
                 cache: Cache::new(30),
