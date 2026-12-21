@@ -4069,3 +4069,214 @@ test("a poll leaves the Charts and Weather panels, which it does not feed, as th
   assert.deepEqual(page.children.filter((child) => child.attributes["data-panel"]).map((child) => child.attributes["data-panel"]),
     PANEL_NAMES);
 });
+
+// ---- airport widgets on the overview (vzdv-work#106; the decision record's Decision 4, option A) ----
+
+// A widget's own parts (the page's #ids-widget-template, made by static/ids_layout.js): `data-field`s, its lists
+// `data-rows`, their rows' templates `data-row`.
+const WIDGET_FIELDS = ["link", "plain", "conditions", "wind", "altimeter", "departures", "arrivals", "charts", "state", "body",
+  "dep_rwys", "dep_source", "dep_name", "arr_rwys", "arr_source", "arr_name", "issue", "suggestion", "suggested_flow",
+  "metar", "gates", "dep_table", "arr_part", "arr_variant", "arr_table", "atis_empty", "plans_empty"];
+const WIDGET_ROWS = { dep: SECTION_FIELDS.dep, arr: SECTION_FIELDS.arr, atis: SECTION_FIELDS.atis, plans: AIRPORT_PLAN_FIELDS };
+
+function addWidgetPanel(page, icao, { gone = false } = {}) {
+  const widget = new Element({ "data-widget": icao, "data-panel": `airport:${icao}` });
+  widget.dataset = { widget: icao, panel: `airport:${icao}`, state: gone ? "gone" : "loading", ...(gone ? { gone: "true" } : {}) };
+  for (const name of WIDGET_FIELDS) widget.appendChild(new Element({ "data-field": name }));
+  field(widget, "body").hidden = true;
+  for (const [section, fields] of Object.entries(WIDGET_ROWS)) {
+    widget.appendChild(new Element({ "data-rows": section }));
+    const template = new Element({ "data-row": section });
+    const prototype = new Element();
+    for (const name of fields) prototype.appendChild(new Element({ "data-field": name }));
+    template.content = templateContent(prototype);
+    widget.appendChild(template);
+  }
+  page.appendChild(widget);
+  return widget;
+}
+
+// an airport's details as `/ids/data?airports=` gives them: its page's detail without its flight plans
+function widgetDetail(icao, changes = {}) {
+  return {
+    ...airport(icao, { is_split: false }), suggestion: "D NORTH / A NORTH", suggestion_differs: false,
+    dep_rows: [], arr_rows: [], atis: [], ...changes,
+  };
+}
+
+const widgetRows = (widget, section) => widget.querySelectorAll(`[data-rows="${section}"]`)[0].children;
+const widgetPlans = (widget) => widgetRows(widget, "plans").filter((row) => !row.hidden).map((row) => row.dataset.key);
+
+// KASE and KEGE have flight plans; AAL1 flies between them
+const WIDGET_PLANS = [
+  listed("AAL1", "KASE", "KEGE", ["KASE", "KEGE"]),
+  listed("SKW2", "KDEN", "KASE", ["KDEN", "KASE"]),
+  listed("UAL3", "KEGE", "KORD", ["KEGE"]),
+  listed("SWA4", "KDEN", "KCOS", ["KDEN", "KCOS"]),
+];
+
+function widgetSnapshot(airports, changes = {}) {
+  return snapshot(list(), { plans: WIDGET_PLANS, airports, ...changes });
+}
+
+test("two widgets update in place from one answer, each with its own airport's data (vzdv-work#106 AC2)", () => {
+  const page = plansPage();
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  const first = {
+    KASE: widgetDetail("KASE", { dep_rwys: "15", arr_rwys: "15", wind: "140@08", atis: [atis("combined", { label: "ATIS", letter: "C" })] }),
+    KEGE: widgetDetail("KEGE", { dep_rwys: "25", arr_rwys: "25", wind: "260@12", is_split: false }),
+  };
+  applySnapshot(page, widgetSnapshot(first), { asked: ["KASE", "KEGE"] });
+  for (const [widget, rwys, wind] of [[kase, "15", "140@08"], [kege, "25", "260@12"]]) {
+    assert.equal(widget.dataset.state, "shown");
+    assert.equal(field(widget, "state").hidden, true);
+    assert.equal(field(widget, "body").hidden, false);
+    assert.equal(field(widget, "dep_rwys").textContent, rwys);
+    assert.equal(field(widget, "wind").textContent, wind);
+  }
+  assert.deepEqual(widgetRows(kase, "atis").map((row) => field(row, "letter").textContent), ["C"]);
+  assert.equal(field(kase, "atis_empty").hidden, true);
+  assert.equal(field(kege, "atis_empty").hidden, false);
+  // each its own flight plans, from the poll's list: those that depart or arrive there, in their side's colour
+  assert.deepEqual(widgetPlans(kase), ["AAL1", "SKW2"]);
+  assert.deepEqual(widgetPlans(kege), ["AAL1", "UAL3"]);
+  const aal1 = widgetRows(kase, "plans")[0];
+  assert.match(field(aal1, "callsign_cell").className, /ids-fp-local/);
+  assert.match(field(widgetRows(kege, "plans")[1], "callsign_cell").className, /ids-fp-dep/);
+  // the next answer changes both: the same elements, new text
+  const atisRow = widgetRows(kase, "atis")[0];
+  const body = field(kase, "body");
+  const second = {
+    KASE: widgetDetail("KASE", { dep_rwys: "33", arr_rwys: "33", wind: "320@15", atis: [atis("combined", { label: "ATIS", letter: "D" })] }),
+    KEGE: widgetDetail("KEGE", { dep_rwys: "07", arr_rwys: "07", wind: "080@05" }),
+  };
+  applySnapshot(page, widgetSnapshot(second, { plans: WIDGET_PLANS.slice(1) }), { asked: ["KASE", "KEGE"] });
+  assert.equal(field(kase, "body"), body);
+  assert.equal(widgetRows(kase, "atis")[0], atisRow);
+  assert.equal(field(atisRow, "letter").textContent, "D");
+  assert.equal(field(kase, "dep_rwys").textContent, "33");
+  assert.equal(field(kege, "dep_rwys").textContent, "07");
+  assert.deepEqual(widgetPlans(kase), ["SKW2"]);
+  assert.deepEqual(widgetPlans(kege), ["UAL3"]);
+  // an answer like the last writes nothing
+  const writes = textWrites(page);
+  applySnapshot(page, widgetSnapshot(second, { plans: WIDGET_PLANS.slice(1) }), { asked: ["KASE", "KEGE"] });
+  assert.equal(textWrites(page), writes);
+});
+
+test("a widget whose data cannot be read says so; the page and the other widgets go on (vzdv-work#106 AC7)", () => {
+  const page = plansPage();
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  const kgur = addWidgetPanel(page, "KGUR", { gone: true });
+  const kapa = addWidgetPanel(page, "KAPA");
+  const nodata = (icao) => `No data for ${icao} right now. It is asked for again with the next update.`;
+  // KEGE missing from the answer, KAPA not asked (added after the question): it waits
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }), { asked: ["KASE", "KEGE"] });
+  assert.equal(kase.dataset.state, "shown");
+  assert.equal(kege.dataset.state, "nodata");
+  assert.equal(field(kege, "state").textContent, nodata("KEGE"));
+  assert.equal(field(kege, "state").hidden, false);
+  assert.equal(field(kege, "body").hidden, true);
+  assert.equal(kapa.dataset.state, "loading");
+  // its airport no longer on the IDS list
+  assert.equal(kgur.dataset.state, "gone");
+  assert.equal(field(kgur, "state").textContent, "KGUR is no longer on the IDS list. Remove this panel in Arrange.");
+  // unreadable: another airport's detail, a row without its key, no object
+  for (const bad of [widgetDetail("KASE"), widgetDetail("KEGE", { atis: [{ letter: "A" }] }), "KEGE", null]) {
+    applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: bad }), { asked: ["KASE", "KEGE"] });
+    assert.equal(kege.dataset.state, "nodata", JSON.stringify(bad));
+    assert.equal(kase.dataset.state, "shown");
+  }
+  // back: shown again
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: widgetDetail("KEGE") }), { asked: ["KASE", "KEGE"] });
+  assert.equal(kege.dataset.state, "shown");
+  assert.equal(field(kege, "state").hidden, true);
+  // no widget: the answer without `airports` leaves the page as before
+  const plain = plansPage();
+  applySnapshot(plain, snapshot(list(), { plans: WIDGET_PLANS }));
+  assert.equal(plain.querySelectorAll("[data-widget]").length, 0);
+});
+
+test("a widget's flight plans leave out those hidden in the list, and an empty list says why (vzdv-work#106)", () => {
+  const browser = storage();
+  const page = hidingOverview(browser);
+  const kase = addWidgetPanel(page, "KASE");
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }), { asked: ["KASE"] });
+  assert.deepEqual(widgetPlans(kase), ["AAL1", "SKW2"]);
+  assert.equal(field(kase, "plans_empty").hidden, true);
+  hidePlan(page, "AAL1");
+  assert.deepEqual(widgetPlans(kase), ["SKW2"]);
+  hidePlan(page, "SKW2");
+  assert.deepEqual(widgetPlans(kase), []);
+  assert.equal(field(kase, "plans_empty").textContent, "The flight plans for KASE are hidden in the list.");
+  assert.equal(field(kase, "plans_empty").hidden, false);
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }, { plans: [] }), { asked: ["KASE"] });
+  assert.equal(field(kase, "plans_empty").textContent, "No flight plans for KASE.");
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }, { plans: null }), { asked: ["KASE"] });
+  assert.equal(field(kase, "plans_empty").textContent, "Unknown: the VATSIM data feed can't be read right now.");
+});
+
+test("the poll asks the address the layout sets, and a widget added is asked for at once (vzdv-work#106 AC6)", async () => {
+  const page = plansPage();
+  const asked = [];
+  let answer = null;
+  const env = environment(async (url) => {
+    asked.push(url);
+    await answer;
+    return response(widgetSnapshot({ KASE: widgetDetail("KASE") }));
+  });
+  const polling = startPolling(page, env);
+  // no widget: the address of the page before this story
+  await env.tick(POLL_INTERVAL);
+  assert.deepEqual(asked, ["/ids/data"]);
+  // a widget added: static/ids_layout.js sets the address and asks for a refresh, which runs at once
+  const kase = addWidgetPanel(page, "KASE");
+  page.dataset.url = "/ids/data?airports=KASE";
+  for (const listener of page.listeners["ids:refresh"]) listener();
+  await settle();
+  assert.deepEqual(asked, ["/ids/data", "/ids/data?airports=KASE"]);
+  assert.equal(kase.dataset.state, "shown");
+  // one timer, as before
+  assert.equal(env.timers.size, 1);
+  // a refresh asked for while one runs follows it, with the address as it is then
+  let release;
+  answer = new Promise((resolve) => { release = resolve; });
+  const running = env.tick(POLL_INTERVAL);
+  await settle();
+  page.dataset.url = "/ids/data?airports=KASE,KEGE";
+  addWidgetPanel(page, "KEGE");
+  for (const listener of page.listeners["ids:refresh"]) listener();
+  assert.equal(asked.length, 3);
+  release();
+  await running;
+  await settle();
+  assert.deepEqual(asked.slice(3), ["/ids/data?airports=KASE,KEGE"]);
+  assert.equal(env.timers.size, 1);
+  polling.stop();
+});
+
+test("a failed poll leaves a widget still loading with no data; one already shown keeps its data (vzdv-work#106)", async () => {
+  const page = plansPage();
+  page.dataset.url = "/ids/data?airports=KASE,KEGE";
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  let fail = false;
+  const env = environment(async () => {
+    if (fail) throw new Error("offline");
+    return response(widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: widgetDetail("KEGE") }));
+  });
+  const polling = startPolling(page, env);
+  fail = true;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "nodata");
+  fail = false;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "shown");
+  fail = true;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "shown");
+  assert.equal(kege.dataset.state, "shown");
+  polling.stop();
+});

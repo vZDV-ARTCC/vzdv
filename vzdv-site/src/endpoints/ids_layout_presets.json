@@ -1,0 +1,50 @@
+{
+  "about": "The facility layouts of /ids (vzdv-work#80; the design docs/design/ids-layout.md in vzdv-work). The Layout menu lists them by name, in this order. Each layout is in the format a controller's layout is saved in: v 1, 24 columns, and for each panel its place and size in grid units (x and y from 0 at the top left, w and h; a row is 16 px), with \"removed\": true for a panel it leaves out. A panel pinned to an edge (vzdv-work#105) also has \"dock\" (left, right, top or bottom) and \"i\", its place in that dock from 0, and keeps its place in the grid for when it is taken back; \"docks\" may set a dock's size (px at the sides, 280 to 640; rows at the top and bottom, 6 to 24). Each pins NTML on the right edge, as the page has it. Changed by pull request only; the page checks each by the layout module's rules (static/ids_layout.js), and leaves out or repairs one it cannot use.",
+  "layouts": [
+    {
+      "name": "Default",
+      "layout": {
+        "v": 1,
+        "cols": 24,
+        "panels": {
+          "kden": { "x": 0, "y": 0, "w": 24, "h": 23 },
+          "airports": { "x": 0, "y": 23, "w": 24, "h": 44 },
+          "plans": { "x": 0, "y": 67, "w": 24, "h": 24 },
+          "charts": { "x": 0, "y": 91, "w": 8, "h": 14 },
+          "weather": { "x": 8, "y": 91, "w": 8, "h": 14 },
+          "ntml": { "x": 16, "y": 0, "w": 8, "h": 30, "dock": "right", "i": 0 }
+        }
+      }
+    },
+    {
+      "name": "KDEN focus",
+      "layout": {
+        "v": 1,
+        "cols": 24,
+        "panels": {
+          "kden": { "x": 0, "y": 0, "w": 12, "h": 23 },
+          "airports": { "x": 0, "y": 23, "w": 12, "h": 20 },
+          "plans": { "x": 12, "y": 0, "w": 12, "h": 55 },
+          "charts": { "x": 0, "y": 43, "w": 6, "h": 12 },
+          "weather": { "x": 6, "y": 43, "w": 6, "h": 12 },
+          "ntml": { "x": 16, "y": 0, "w": 8, "h": 30, "dock": "right", "i": 0 }
+        }
+      }
+    },
+    {
+      "name": "Center",
+      "layout": {
+        "v": 1,
+        "cols": 24,
+        "panels": {
+          "kden": { "x": 0, "y": 52, "w": 24, "h": 23 },
+          "airports": { "x": 0, "y": 0, "w": 24, "h": 26 },
+          "plans": { "x": 0, "y": 26, "w": 15, "h": 26 },
+          "charts": { "x": 15, "y": 35, "w": 9, "h": 17 },
+          "weather": { "x": 15, "y": 26, "w": 9, "h": 9 },
+          "ntml": { "x": 16, "y": 0, "w": 8, "h": 30, "dock": "right", "i": 0 }
+        }
+      }
+    }
+  ]
+}
