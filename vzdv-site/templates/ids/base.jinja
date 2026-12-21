@@ -67,6 +67,11 @@
   .ids-layout-handle { cursor: move; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ids-layout-handle:focus-visible { box-shadow: none; }
   .ids-layout-size { margin-left: .5rem; opacity: .75; font-variant-numeric: tabular-nums; }
+  /* the right part of a panel's button group removes the panel (vzdv-work#82); the airport table has none */
+  .ids-layout-remove { flex: 0 0 auto; border-left-color: var(--bs-border-color) !important; }
+  /* the airport table's switch: on, and it cannot be turned off; still reached by Tab, so its state is heard */
+  .ids-layout-fixed { opacity: .5; cursor: default; }
+  .ids-layout-fixed + label { cursor: default; }
   @container ids-layout-item (max-width: 15rem) { .ids-layout-size { display: none; } }
   /* the resize grips (vzdv-work#78): a short bar in the middle of the right edge (width), one in the middle of the
      bottom edge (height), an angle in the bottom right corner (both); drawn with borders, not the library's
@@ -280,10 +285,30 @@
    "Done". Phrasing content only, as it sits in the title's heading; static/ids_layout.js shows it from 1200px. #}
 {% macro layout_bar() -%}
 <span id="ids-layout-bar" class="ids-layout-bar" hidden>
-  <button type="button" id="ids-layout-arrange" class="btn btn-sm btn-outline-secondary" title="Move the panels of this page">Arrange</button>
+  <button type="button" id="ids-layout-arrange" class="btn btn-sm btn-outline-secondary" title="Move, resize and remove the panels of this page">Arrange</button>
   <span id="ids-layout-menu" class="dropdown" hidden>
     <button type="button" id="ids-layout-menu-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Layout</button>
     <span class="dropdown-menu ids-layout-menu py-2">
+      {#- the panel picker (vzdv-work#82): a switch for each panel that can be removed; the airport table is always
+          shown, and the NTML sidebar, which is no panel, is not listed. static/ids_layout.js hides the switch of a
+          panel the page does not have #}
+      <span id="ids-layout-panels" class="d-block" role="group" aria-labelledby="ids-layout-panels-title">
+        <span id="ids-layout-panels-title" class="dropdown-header d-block">Panels</span>
+        <span class="d-block px-3">
+          <span class="form-check form-switch d-flex justify-content-between">
+            <input class="form-check-input me-2 flex-shrink-0 ids-layout-fixed" type="checkbox" role="switch" id="ids-layout-show-airports" checked aria-disabled="true" aria-describedby="ids-layout-always">
+            <label class="form-check-label flex-grow-1" for="ids-layout-show-airports">Airport table</label>
+            <span id="ids-layout-always" class="small text-muted">always shown</span>
+          </span>
+          {%- for name, label in [("kden", "KDEN corridors and gates"), ("plans", "Flight plans"), ("charts", "Charts lookup"), ("weather", "Weather lookup")] %}
+          <span class="form-check form-switch d-block" data-panel-switch="{{ name }}">
+            <input class="form-check-input" type="checkbox" role="switch" id="ids-layout-show-{{ name }}" data-panel-name="{{ name }}" checked>
+            <label class="form-check-label" for="ids-layout-show-{{ name }}">{{ label }}</label>
+          </span>
+          {%- endfor %}
+        </span>
+      </span>
+      <span class="dropdown-divider d-block" role="separator"></span>
       <button type="button" id="ids-layout-reset" class="dropdown-item"><i class="bi bi-arrow-counterclockwise d-inline-block me-1" aria-hidden="true"></i>Reset to default</button>
       {#- asked in place before it acts #}
       <span id="ids-layout-reset-ask" class="d-block px-3 py-1" hidden>
@@ -296,7 +321,9 @@
   {#- a save (or a reset) that did not reach the account yet (vzdv-work#79): a state, not an error #}
   <span id="ids-layout-local" class="ids-layout-local" title="Your account could not be reached. The layout is sent the next time this page loads." hidden><i class="bi bi-cloud-slash me-1" aria-hidden="true"></i>Saved on this device only<span class="visually-hidden">. Your account could not be reached. The layout is sent the next time this page loads.</span></span>
   {#- each panel's handle is described by it #}
-  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back.</span>
+  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back, Delete removes it.</span>
+  {#- the airport table's, which cannot be removed #}
+  <span id="ids-layout-keys-fixed" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back.</span>
 </span>
 {%- endmacro %}
 

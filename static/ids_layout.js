@@ -257,6 +257,8 @@
   // ---- packing, as the library does it (panels settle upward, the design's Q1) ----
 
   const sharesColumns = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w;
+  // a panel the panel picker removed (#82): hidden, its entry kept with the mark
+  const isRemoved = (layout, name) => layout.panels[name]?.removed === true;
   const overlaps = (a, b) => sharesColumns(a, b) && a.y < b.y + b.h && b.y < a.y + a.h;
   // reading order: top to bottom, then left to right
   const byPlace = (places) => (a, b) => places[a].y - places[b].y || places[a].x - places[b].x;
@@ -266,35 +268,90 @@
     return names.filter((name) => hasOwn(layout.panels, name)).sort(byPlace(layout.panels));
   }
 
-  // Each panel of `names`, in reading order, moves up until it meets the top or a panel above it. The others
-  // stay. A new layout; `layout` is not changed.
+  // The panels the panel picker removed (#82). Each keeps its room in the flow with no height: it settles
+  // with the others, right under the panel above it, and takes no room, so bringing it back opens its room
+  // where it belongs (the design's W2) even after other panels were removed, brought back or moved.
+  const removedPanels = (layout) => PANELS.filter((name) => isRemoved(layout, name));
+  const heightIn = (layout, name) => (isRemoved(layout, name) ? 0 : layout.panels[name].h);
+
+  // `names` and the removed panels in reading order, a removed panel before a panel on the same row: that panel
+  // moved up into the removed one's room, so the removed one is above it.
+  function flowOrder(layout, names) {
+    const places = layout.panels;
+    const all = [...new Set([...names, ...removedPanels(layout)])].filter((name) => hasOwn(places, name));
+    return all.sort((a, b) => places[a].y - places[b].y || isRemoved(layout, b) - isRemoved(layout, a) || places[a].x - places[b].x);
+  }
+
+  // Each panel of `names`, in reading order, moves up until it meets the top or a panel above it, and so does
+  // each removed panel, with no height. The others stay. A new layout; `layout` is not changed.
   function packLayout(layout, names = PANELS) {
     const result = normalizeLayout(layout);
     const placed = [];
-    for (const name of readingOrder(result, names)) {
+    for (const name of flowOrder(result, names)) {
       const place = result.panels[name];
       place.y = Math.max(0, ...placed.filter((other) => sharesColumns(other, place)).map((other) => other.y + other.h));
-      placed.push(place);
+      placed.push({ x: place.x, y: place.y, w: place.w, h: heightIn(result, name) });
     }
     return result;
   }
 
   // `name` put at `to` ({x, y}, and {w, h} for a new size); each panel it lands on moves down below it (and
   // so on, in reading order), then all settle upward. What the library does when a panel is moved or resized
-  // by its API (`update`).
+  // by its API (`update`). A removed panel (#82) takes no room: it moves down only when a panel now covers
+  // its place (lands across it, or at it when that panel came before it in the flow), and pushes nothing.
   function movePanel(layout, name, to, names = PANELS) {
     const result = normalizeLayout(layout);
+    const order = flowOrder(result, names);
+    result.panels[name] = { ...result.panels[name], ...to };
+    return settle(result, name, order, names);
+  }
+
+  // `name` is at its new place in `result`; `order` is the flow before the change. Each panel it lands on moves
+  // down below it, and so on, then all settle upward.
+  function settle(result, name, order, names) {
     const places = result.panels;
-    places[name] = { ...places[name], ...to };
-    const fixed = [places[name]];
-    for (const other of readingOrder(result, names.filter((n) => n !== name))) {
+    const rank = new Map(order.map((n, i) => [n, i]));
+    const fixed = [name];
+    const covers = (by, other) => {
+      const p = places[by];
       const place = places[other];
-      for (let hit = fixed.find((p) => overlaps(p, place)); hit; hit = fixed.find((p) => overlaps(p, place))) {
-        place.y = hit.y + hit.h;
-      }
-      fixed.push(place);
+      if (!sharesColumns(p, place) || place.y >= p.y + p.h) return false;
+      return p.y < place.y || (p.y === place.y && (rank.get(by) ?? -1) < (rank.get(other) ?? -1));
+    };
+    for (const other of flowOrder(result, names).filter((n) => n !== name)) {
+      const removed = isRemoved(result, other);
+      const hits = removed ? (by) => covers(by, other) : (by) => overlaps(places[by], places[other]);
+      for (let hit = fixed.find(hits); hit; hit = fixed.find(hits)) places[other].y = places[hit].y + places[hit].h;
+      if (!removed) fixed.push(other);
     }
     return packLayout(result, names);
+  }
+
+  // ---- the panel picker (vzdv-work#82): a panel removed keeps its place and size, with a mark ----
+
+  // The panels of `names` the layout shows: those it has and has not marked removed.
+  function shownPanels(layout, names = PANELS) {
+    return names.filter((name) => hasOwn(layout.panels, name) && !isRemoved(layout, name));
+  }
+
+  // `name` removed: its entry keeps its place and size and gets the mark, and the panels shown settle upward
+  // into its room (those beside it keep their columns). The airport table cannot be removed.
+  function removePanel(layout, name, names = PANELS) {
+    const result = normalizeLayout(layout);
+    if (!REMOVABLE_PANELS.includes(name) || !names.includes(name) || isRemoved(result, name)) return result;
+    result.panels[name].removed = true;
+    return packLayout(result, shownPanels(result, names));
+  }
+
+  // `name` brought back with the size it had, at the place it had: the panels that moved up into its room
+  // move down below it again (the design's W2), then all settle upward, so no two overlap.
+  function bringBack(layout, name, names = PANELS) {
+    const result = normalizeLayout(layout);
+    if (!isRemoved(result, name)) return result;
+    // the flow with it still removed: a removed panel on its row after it is under it once it is back
+    const order = flowOrder(result, shownPanels(result, names));
+    delete result.panels[name].removed;
+    return settle(result, name, order, shownPanels(result, names));
   }
 
   // The nearest panel over `name` (sharing a column, above it), or under it; null when there is none.
@@ -457,7 +514,9 @@
   const MESSAGES = Object.freeze({
     arrange: "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.",
     arrangeTouch: "Press and hold a panel or one of its grips, then drag.",
-    keys: "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.",
+    keys: "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back, Delete removes it.",
+    // the airport table's, which cannot be removed
+    keysFixed: "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.",
     saved: "Layout saved",
     savedHere: "Layout saved on this device only",
     notKept: "This browser could not keep the layout.",
@@ -492,6 +551,15 @@
     return `${panel}: ${sizeText(place)}.`;
   }
 
+  // A panel removed, and one brought back (the panel picker).
+  function removedMessage(name) {
+    return `${PANEL_NAMES[name]} removed. Bring it back from Layout, Panels.`;
+  }
+
+  function backMessage(name, place) {
+    return `${PANEL_NAMES[name]} is back: ${placeText(place)}, ${sizeText(place)}.`;
+  }
+
   // After Esc: the panel is back where it was when it got the focus.
   function putBackMessage(name, place) {
     return `${PANEL_NAMES[name]} put back: ${placeText(place)}, ${sizeText(place)}.`;
@@ -502,10 +570,10 @@
     defaultLayout, normalizeLayout, parseLayout,
     storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout, clearLayout, layoutWith,
     syncKey, readSync, writeSync, accountCopy, pickLayout,
-    readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize,
+    readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize, isRemoved, shownPanels, removePanel, bringBack,
     contentRows, listHeight, fitLayout,
     plansHeightKey, readPlansHeight, forgetPlansHeight, plansRows, startLayout,
-    handleLabel, focusMessage, moveMessage, resizeMessage, putBackMessage,
+    handleLabel, focusMessage, moveMessage, resizeMessage, putBackMessage, removedMessage, backMessage,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -613,6 +681,9 @@
     const resetItem = q("#ids-layout-reset");
     const resetAsk = q("#ids-layout-reset-ask");
     const localOnly = q("#ids-layout-local");
+    // the panel picker's switches (vzdv-work#82): one for each panel that can be removed, and the airport table's
+    const switches = [...page.querySelectorAll("input[data-panel-name]")];
+    const fixedSwitch = q("#ids-layout-show-airports");
     const live = q("#ids-layout-live");
     const errorLine = q("#ids-layout-error");
     const coarse = window.matchMedia("(pointer: coarse)");
@@ -624,6 +695,9 @@
 
     let grid = null;
     let gridElement = null;
+    // where the removed panels wait, hidden, not torn down: the page's script keeps their data current, and their
+    // content is neither reached by Tab nor read out
+    let holder = null;
     let homes = [];
     let items = new Map();
     let names = [];
@@ -631,6 +705,7 @@
     let arranging = false;
     let dragging = false;
     let focusSnapshot = null;
+    let moveStart = null; // the arrangement when a drag or a resize by the mouse began
     let messageTimer = null;
     let fitQueued = false;
     let start = null; // the layout this controller started arranging from, when nothing was saved
@@ -666,8 +741,11 @@
       return { x: node.x, y: node.y, w: node.w, h: node.h };
     };
     const samePlace = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
-    // the layout being arranged: the grid's places; locked, the saved one (the grid shows it fitted)
-    const currentLayout = () => (arranging ? layoutWith(layout, Object.fromEntries(names.map((name) => [name, placeOf(name)]))) : layout);
+    // the panels in the grid: those the layout does not mark removed
+    const inGrid = () => (layout ? shownPanels(layout, names) : []);
+    // the layout being arranged: the grid's places, and a removed panel's entry as it was removed; locked, the
+    // saved one (the grid shows it fitted)
+    const currentLayout = () => (arranging ? layoutWith(layout, Object.fromEntries(inGrid().map((name) => [name, placeOf(name)]))) : layout);
 
     // Today's page: the flight plans list as tall as #72 left it for this controller (its handle is gone from
     // /ids: the panel's height replaces it), the chart list as before.
@@ -706,7 +784,7 @@
         handle.setAttribute("aria-label", handleLabel(name, place));
         size.textContent = `${place.w} × ${place.h}`;
       }
-      const order = readingOrder(current, names).map((name) => items.get(name).item);
+      const order = readingOrder(current, inGrid()).map((name) => items.get(name).item);
       const focused = order.find((item) => item.contains(document.activeElement));
       if (!focused) {
         for (const item of order) gridElement.appendChild(item);
@@ -743,7 +821,7 @@
       handle.tabIndex = 0;
       handle.className = "btn btn-secondary ids-layout-handle";
       handle.title = PANEL_NAMES[name];
-      handle.setAttribute("aria-describedby", "ids-layout-keys");
+      handle.setAttribute("aria-describedby", REMOVABLE_PANELS.includes(name) ? "ids-layout-keys" : "ids-layout-keys-fixed");
       const icon = document.createElement("i");
       icon.className = "bi bi-arrows-move me-1";
       icon.setAttribute("aria-hidden", "true");
@@ -752,6 +830,22 @@
       size.setAttribute("aria-hidden", "true");
       handle.append(icon, PANEL_NAMES[name], size);
       tag.appendChild(handle);
+      // its right part removes the panel (vzdv-work#82); the airport table has none. A <button>, so a press on
+      // it starts no drag, and a touch on it is its own (no press-and-hold of the panel around it)
+      if (REMOVABLE_PANELS.includes(name)) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "btn btn-secondary ids-layout-remove";
+        remove.setAttribute("aria-label", `Remove ${PANEL_NAMES[name]}`);
+        remove.title = "Remove. Bring it back from Layout, Panels.";
+        const x = document.createElement("i");
+        x.className = "bi bi-x-lg";
+        x.setAttribute("aria-hidden", "true");
+        remove.appendChild(x);
+        remove.addEventListener("click", () => removeNamed(name, { focusNext: true }));
+        remove.addEventListener("touchstart", (event) => event.stopPropagation(), { passive: true });
+        tag.appendChild(remove);
+      }
       item.append(content, tag);
       items.set(name, { item, body, handle, size });
       return item;
@@ -760,6 +854,7 @@
     // While a panel is dragged or resized: the columns show, and the grid keeps its height, so a page that
     // got shorter does not scroll under the pointer and run the panel away (the decision record's finding 3).
     function startMoving() {
+      moveStart = currentLayout();
       dragging = true;
       gridElement.style.setProperty("--ids-layout-hold", `${gridElement.offsetHeight}px`);
       gridElement.classList.add("ids-layout-moving", "ids-layout-hold");
@@ -771,6 +866,13 @@
       // the grid's height follows its panels again
       grid.batchUpdate();
       grid.batchUpdate(false);
+      // a removed panel's place follows the move as our own packing gives it (the library does not know it)
+      const name = element.getAttribute("gs-id");
+      if (moveStart && items.has(name) && removedPanels(moveStart).length) {
+        const moved = movePanel(moveStart, name, placeOf(name), inGrid());
+        layout = layoutWith(moved, Object.fromEntries(inGrid().map((n) => [n, placeOf(n)])));
+      }
+      moveStart = null;
       const handle = element.querySelector(".ids-layout-handle");
       refreshItems();
       // after a drag, the keyboard is on the panel moved (its handle's focus says where it is)
@@ -786,8 +888,15 @@
       names = PANELS.filter((name) => panelElement(name));
       gridElement = document.createElement("div");
       gridElement.className = "grid-stack ids-layout-grid";
-      for (const name of readingOrder(layout, names)) gridElement.appendChild(makeItem(name, layout.panels[name]));
+      holder = document.createElement("div");
+      holder.className = "ids-layout-removed";
+      holder.hidden = true;
+      for (const name of readingOrder(layout, names)) {
+        const item = makeItem(name, layout.panels[name]);
+        (isRemoved(layout, name) ? holder : gridElement).appendChild(item);
+      }
       head.after(gridElement);
+      gridElement.after(holder);
       page.classList.add("ids-layout-on");
       grid = window.GridStack.init({
         column: GRID_COLUMNS,
@@ -825,10 +934,12 @@
       grid.destroy(false);
       for (const [element, parent, next] of homes.reverse()) parent.insertBefore(element, next);
       gridElement.remove();
+      holder.remove();
       page.classList.remove("ids-layout-on", "ids-layout-arranging");
       if (!page.classList.length) page.removeAttribute("class");
       grid = null;
       gridElement = null;
+      holder = null;
       homes = [];
       items = new Map();
       names = [];
@@ -842,15 +953,16 @@
     // nothing further; a panel the library still put elsewhere is put again (at most twice more). In Arrange
     // mode a resize stops at each panel's smallest size; locked, a panel may be shorter (the content rule).
     function show(next) {
+      const shown = shownPanels(next, names);
       for (let pass = 0; pass < 3; pass++) {
         grid.batchUpdate();
-        for (const name of readingOrder(next, names)) {
+        for (const name of readingOrder(next, shown)) {
           const { x, y, w, h } = next.panels[name];
           const smallest = arranging ? SMALLEST[name] : { w: 0, h: 0 };
           grid.update(items.get(name).item, { x, y, w, h, minW: smallest.w, minH: smallest.h });
         }
         grid.batchUpdate(false);
-        if (names.every((name) => samePlace(placeOf(name), next.panels[name]))) break;
+        if (shown.every((name) => samePlace(placeOf(name), next.panels[name]))) break;
       }
       refreshItems();
     }
@@ -875,12 +987,13 @@
     function fitNow() {
       fitQueued = false;
       if (!grid || dragging) return;
-      const saved = currentLayout();
-      for (const name of names) fitList(name, saved.panels[name].h);
+      const current = currentLayout();
+      const shown = inGrid();
+      for (const name of shown) fitList(name, current.panels[name].h);
       if (arranging) return;
-      const rows = Object.fromEntries(names.map((name) => [name, contentRows(items.get(name).body.offsetHeight, saved.panels[name].h)]));
-      const next = fitLayout(saved, rows, names);
-      if (names.some((name) => !samePlace(placeOf(name), next.panels[name]))) show(next);
+      const rows = Object.fromEntries(shown.map((name) => [name, contentRows(items.get(name).body.offsetHeight, current.panels[name].h)]));
+      const next = fitLayout(current, rows, shown);
+      if (shown.some((name) => !samePlace(placeOf(name), next.panels[name]))) show(next);
     }
 
     function setArranging(on) {
@@ -899,7 +1012,61 @@
       if (on) {
         show(layout);
         holdGripsAlone();
+        showSwitches();
       }
+      fitNow();
+    }
+
+    // The Panels list says which panels the arrangement shows; a panel the page does not have is not listed.
+    function showSwitches() {
+      const current = layout ? currentLayout() : null;
+      for (const input of switches) {
+        const name = input.dataset.panelName;
+        input.closest("[data-panel-switch]").hidden = !names.includes(name);
+        input.checked = !current || !isRemoved(current, name);
+      }
+    }
+
+    // Remove a panel while arranging (its ×, Delete on its name button, or its switch): it is hidden with its
+    // place and size kept, and the panels under it move up. From its × or Delete the keyboard goes on to the
+    // next panel's name button, or to "Layout" when none is after it.
+    function removeNamed(name, { focusNext = false } = {}) {
+      if (!arranging || dragging || !items.has(name)) return;
+      const current = currentLayout();
+      if (!REMOVABLE_PANELS.includes(name) || isRemoved(current, name)) return;
+      const order = readingOrder(current, inGrid());
+      const next = order[order.indexOf(name) + 1] ?? null;
+      const after = removePanel(current, name, names);
+      const { item } = items.get(name);
+      // the library lets go of it (its grips too); the element and the panel in it stay
+      grid.removeWidget(item, false, false);
+      holder.appendChild(item);
+      layout = after;
+      show(after);
+      showSwitches();
+      if (focusNext) (next ? items.get(next).handle : menuButton).focus({ preventScroll: !next });
+      focusSnapshot = null;
+      say(removedMessage(name));
+      fitNow();
+    }
+
+    // Bring a removed panel back while arranging (its switch): the size it had, at the place it had; the
+    // panels that moved up into its room move down again. Its data is the latest (the page kept it current).
+    function bringBackNamed(name) {
+      if (!arranging || dragging || !items.has(name)) return;
+      const current = currentLayout();
+      if (!isRemoved(current, name)) return;
+      const after = bringBack(current, name, names);
+      const { item } = items.get(name);
+      const { x, y, w, h } = after.panels[name];
+      layout = after;
+      gridElement.appendChild(item);
+      grid.makeWidget(item, { id: name, x, y, w, h, minW: SMALLEST[name].w, minH: SMALLEST[name].h });
+      show(after);
+      holdGripsAlone();
+      showSwitches();
+      focusSnapshot = null;
+      say(backMessage(name, placeOf(name)));
       fitNow();
     }
 
@@ -927,7 +1094,7 @@
     function announceFocus(handle) {
       const name = handle.closest(".ids-layout-item").getAttribute("gs-id");
       focusSnapshot = currentLayout();
-      say(focusMessage(name, focusSnapshot.panels[name]), { hint: MESSAGES.keys });
+      say(focusMessage(name, focusSnapshot.panels[name]), { hint: REMOVABLE_PANELS.includes(name) ? MESSAGES.keys : MESSAGES.keysFixed });
     }
 
     async function arrange() {
@@ -1066,6 +1233,17 @@
     });
     q("#ids-layout-reset-confirm").addEventListener("click", resetToDefault);
     menuButton.addEventListener("hidden.bs.dropdown", () => askReset(false));
+    menuButton.addEventListener("show.bs.dropdown", showSwitches);
+    for (const input of switches) {
+      input.addEventListener("change", () => {
+        const name = input.dataset.panelName;
+        if (input.checked) bringBackNamed(name);
+        else removeNamed(name);
+        showSwitches();
+      });
+    }
+    // the airport table's switch stays on
+    fixedSwitch?.addEventListener("click", (event) => event.preventDefault());
 
     // The handles: their focus says where the panel is; the arrow keys move it, Shift and the arrow keys
     // resize it, Esc puts it back.
@@ -1077,21 +1255,33 @@
       const handle = event.target.closest?.(".ids-layout-handle");
       if (!handle || !arranging || dragging || event.altKey || event.ctrlKey || event.metaKey) return;
       const name = handle.closest(".ids-layout-item").getAttribute("gs-id");
-      if (ARROW_KEYS.includes(event.key)) {
+      if (event.key === "Delete" && !event.shiftKey) {
+        event.preventDefault();
+        removeNamed(name, { focusNext: true });
+      } else if (ARROW_KEYS.includes(event.key)) {
         event.preventDefault();
         const current = currentLayout();
+        const shown = inGrid();
+        // the arrangement is the result's: the places shown, and a removed panel's place that the move pushed
         if (event.shiftKey) {
-          const result = keyResize(current, name, event.key, names);
-          if (result.layout !== current) show(result.layout);
+          const result = keyResize(current, name, event.key, shown);
+          if (result.layout !== current) {
+            layout = result.layout;
+            show(result.layout);
+          }
           say(resizeMessage(name, result, placeOf(name)));
         } else {
-          const result = keyMove(current, name, event.key, names);
-          if (result.layout !== current) show(result.layout);
+          const result = keyMove(current, name, event.key, shown);
+          if (result.layout !== current) {
+            layout = result.layout;
+            show(result.layout);
+          }
           say(moveMessage(name, event.key, result, placeOf(name)));
         }
         fitNow();
       } else if (event.key === "Escape" && focusSnapshot && !event.shiftKey) {
         event.preventDefault();
+        layout = focusSnapshot;
         show(focusSnapshot);
         fitNow();
         say(putBackMessage(name, placeOf(name)));
@@ -1130,7 +1320,8 @@
       saved,
       sync,
       unsent,
-      shown: grid ? Object.fromEntries(names.map((name) => [name, placeOf(name)])) : null,
+      shown: grid ? Object.fromEntries(inGrid().map((name) => [name, placeOf(name)])) : null,
+      removed: grid ? names.filter((name) => isRemoved(currentLayout(), name)) : null,
     });
   }
 

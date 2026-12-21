@@ -2539,8 +2539,23 @@ pub(crate) mod tests {
                 "ids-layout-error",
                 // a save the account has not got yet (vzdv-work#79)
                 "ids-layout-local",
+                // the panel picker (vzdv-work#82): the four panels that can be removed, the airport table always shown
+                "ids-layout-panels",
+                "ids-layout-panels-title",
+                "ids-layout-show-airports",
+                "ids-layout-always",
+                "ids-layout-show-kden",
+                "ids-layout-show-plans",
+                "ids-layout-show-charts",
+                "ids-layout-show-weather",
+                "ids-layout-keys-fixed",
             ],
         );
+        // the NTML sidebar is no panel: it is not in the Panels list
+        assert!(!overview.contains("ids-layout-show-ntml"));
+        assert!(overview.contains(
+            r#"id="ids-layout-show-airports" checked aria-disabled="true" aria-describedby="ids-layout-always""#
+        ));
         assert!(overview.contains("<span id=\"ids-layout-bar\" class=\"ids-layout-bar\" hidden>"));
         assert!(
             overview

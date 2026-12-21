@@ -6,7 +6,7 @@ const {
   clearLayout, layoutWith, readingOrder, packLayout, movePanel, neighbour, keyMove, handleLabel, focusMessage,
   moveMessage, putBackMessage, keyResize, resizeMessage, contentRows, listHeight, fitLayout, plansHeightKey,
   readPlansHeight, forgetPlansHeight, plansRows, startLayout, ROW_HEIGHT, PANEL_MARGIN, syncKey, readSync, writeSync,
-  accountCopy, pickLayout,
+  accountCopy, pickLayout, isRemoved, shownPanels, removePanel, bringBack, removedMessage, backMessage,
 } = require("../../static/ids_layout.js");
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
@@ -741,7 +741,9 @@ test("the take-over from #72: the Flight plans panel is as tall as the list #72 
 test("the messages name the grips and Shift + arrow keys", () => {
   assert.equal(MESSAGES.arrange, "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.");
   assert.equal(MESSAGES.arrangeTouch, "Press and hold a panel or one of its grips, then drag.");
-  assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.");
+  assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back, Delete removes it.");
+  // the airport table cannot be removed, so its hint has no Delete
+  assert.equal(MESSAGES.keysFixed, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.");
 });
 
 // ---- the account's copy (vzdv-work#79) ----
@@ -913,4 +915,190 @@ test("a layout saved on one device is found on another, and a reset on one reset
 test("the message after Done when the account could not be reached", () => {
   assert.equal(MESSAGES.saved, "Layout saved");
   assert.equal(MESSAGES.savedHere, "Layout saved on this device only");
+});
+
+// ---- the panel picker (vzdv-work#82) ----
+
+// the places of the panels a layout shows, and of the removed ones with their marks
+const shownPlaces = (layout) => Object.fromEntries(shownPanels(layout).map((name) => [name, place(layout, name)]));
+
+test("remove: the panel keeps its place and size with the mark; the panels under it move up, those beside keep their columns", () => {
+  const removed = removePanel(DEFAULT, "kden");
+  assert.deepEqual(removed.panels.kden, { x: 0, y: 0, w: 24, h: 23, removed: true });
+  assert.equal(isRemoved(removed, "kden"), true);
+  assert.deepEqual(shownPanels(removed), ["airports", "plans", "charts", "weather"]);
+  assert.deepEqual(shownPlaces(removed), {
+    airports: [0, 0, 24, 44], plans: [0, 44, 24, 24], charts: [0, 68, 8, 14], weather: [8, 68, 8, 14],
+  });
+  assertTidy(removed, shownPanels(removed));
+  // a panel beside another: the charts lookup goes, the weather lookup keeps its column and its width
+  const charts = removePanel(DEFAULT, "charts");
+  assert.deepEqual(place(charts, "weather"), [8, 91, 8, 14]);
+  // in a two-column layout, the panels under a removed one move up, the other column stays
+  const side = removePanel(arranged(), "kden");
+  assert.deepEqual(place(side, "weather"), [12, 0, 6, 10]);
+  assert.deepEqual(place(side, "airports"), [0, 0, 12, 60]);
+  assert.deepEqual(place(side, "plans"), [10, 60, 14, 30]);
+  assertTidy(side, shownPanels(side));
+  // the input is never changed
+  assert.deepEqual(DEFAULT.panels.kden, { x: 0, y: 0, w: 24, h: 23 });
+});
+
+test("remove: the airport table cannot be removed, a removed panel is not removed again, an unknown name is nothing", () => {
+  assert.deepEqual(removePanel(DEFAULT, "airports"), DEFAULT);
+  assert.deepEqual(removePanel(DEFAULT, "ntml"), DEFAULT);
+  const once = removePanel(DEFAULT, "plans");
+  assert.deepEqual(removePanel(once, "plans"), once);
+  // a panel the page does not have
+  const names = PANELS.filter((name) => name !== "kden");
+  assert.deepEqual(removePanel(DEFAULT, "kden", names), DEFAULT);
+});
+
+test("bring back to the old place: the panel has its size and place again, and the page is as before it was removed", () => {
+  for (const start of [DEFAULT, normalizeLayout(arranged())]) {
+    for (const name of REMOVABLE_PANELS) {
+      const removed = removePanel(start, name);
+      const back = bringBack(removed, name);
+      assert.deepEqual(back, start, `${name} removed and brought back`);
+      assert.equal(isRemoved(back, name), false);
+    }
+  }
+  // two removed, brought back in either order
+  const two = removePanel(removePanel(DEFAULT, "kden"), "charts");
+  assert.deepEqual(bringBack(bringBack(two, "kden"), "charts"), DEFAULT);
+  assert.deepEqual(bringBack(bringBack(two, "charts"), "kden"), DEFAULT);
+  // only one of them back: KDEN at its old place, the charts lookup still removed (the design's picture 15)
+  const kden = bringBack(two, "kden");
+  assert.deepEqual(place(kden, "kden"), [0, 0, 24, 23]);
+  assert.equal(isRemoved(kden, "charts"), true);
+  assert.deepEqual(place(kden, "weather"), [8, 91, 8, 14]);
+  assertTidy(kden, shownPanels(kden));
+});
+
+test("bring back when its place is taken: at its old place, the panel there moves down below it, no two overlap", () => {
+  // the charts lookup removed, then the weather lookup moved onto its place
+  const removed = removePanel(DEFAULT, "charts");
+  const taken = movePanel(removed, "weather", { x: 0, y: 91 }, shownPanels(removed));
+  assert.deepEqual(place(taken, "weather"), [0, 91, 8, 14]);
+  const back = bringBack(taken, "charts");
+  assert.deepEqual(place(back, "charts"), [0, 91, 8, 14]);
+  assert.deepEqual(place(back, "weather"), [0, 105, 8, 14]);
+  assertTidy(back);
+  // the airport table made wide and tall over where KDEN was: KDEN comes back above it
+  const kdenGone = removePanel(DEFAULT, "kden");
+  const grown = movePanel(kdenGone, "airports", { h: 60 }, shownPanels(kdenGone));
+  const kdenBack = bringBack(grown, "kden");
+  assert.deepEqual(place(kdenBack, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(place(kdenBack, "airports"), [0, 23, 24, 60]);
+  assertTidy(kdenBack);
+  // a place far below the others: it settles upward like any panel
+  const far = normalizeLayout(DEFAULT);
+  far.panels.weather = { x: 16, y: 400, w: 8, h: 14, removed: true };
+  assert.deepEqual(place(bringBack(far, "weather"), "weather"), [16, 91, 8, 14]);
+});
+
+test("a removed panel keeps its room in the flow: a panel moved or resized onto its place moves it down too", () => {
+  // the flight plans removed, then the airport table made taller over its place
+  const removed = removePanel(DEFAULT, "plans");
+  const taller = keyResize(removed, "airports", "ArrowDown", shownPanels(removed)).layout;
+  assert.deepEqual(place(taller, "plans"), [0, 68, 24, 24]);
+  // brought back, it is under the airport table again, above the lookups, as before
+  const back = bringBack(taller, "plans");
+  assert.deepEqual(shownPlaces(back), {
+    kden: [0, 0, 24, 23], airports: [0, 23, 24, 45], plans: [0, 68, 24, 24], charts: [0, 92, 8, 14], weather: [8, 92, 8, 14],
+  });
+  // a panel that does not reach its place leaves it where it is
+  const beside = keyMove(removed, "weather", "ArrowRight", shownPanels(removed)).layout;
+  assert.deepEqual(place(beside, "plans"), [0, 67, 24, 24]);
+});
+
+test("any run of removes, brings back, moves and resizes keeps the panels shown inside the grid, apart and settled; a panel removed and brought back at once changes nothing", () => {
+  let seed = 7;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (let run = 0; run < 200; run++) {
+    let layout = normalizeLayout(arranged());
+    for (let step = 0; step < 25; step++) {
+      const name = PANELS[random(PANELS.length)];
+      const shown = shownPanels(layout);
+      const what = random(4);
+      if (what === 0) layout = removePanel(layout, name);
+      else if (what === 1) layout = bringBack(layout, name);
+      else if (shown.includes(name)) layout = (what === 2 ? keyMove : keyResize)(layout, name, ARROW_KEYS[random(4)], shown).layout;
+      assertTidy(layout, shownPanels(layout));
+      assert.ok(shownPanels(layout).includes("airports"), "the airport table is always shown");
+      // W2: a panel removed and brought back at once leaves the page as it was (with no other panel removed;
+      // with two removed panels stacked in the same columns, see the next test)
+      const others = PANELS.filter((n) => isRemoved(layout, n));
+      for (const shown of others.length ? [] : shownPanels(layout).filter((n) => REMOVABLE_PANELS.includes(n))) {
+        assert.deepEqual(bringBack(removePanel(layout, shown), shown), layout, `${shown} removed and brought back, run ${run} step ${step}`);
+      }
+      for (const removed of PANELS.filter((n) => isRemoved(layout, n))) assert.ok(REMOVABLE_PANELS.includes(removed));
+    }
+  }
+});
+
+test("several panels removed: brought back in any order, the page is as before", () => {
+  for (const start of [DEFAULT, normalizeLayout(arranged())]) {
+    for (const first of REMOVABLE_PANELS) {
+      for (const second of REMOVABLE_PANELS.filter((n) => n !== first)) {
+        const two = removePanel(removePanel(start, first), second);
+        assertTidy(two, shownPanels(two));
+        assert.deepEqual(bringBack(bringBack(two, first), second), start, `${first}, ${second} removed; ${first} back first`);
+        assert.deepEqual(bringBack(bringBack(two, second), first), start, `${first}, ${second} removed; ${second} back first`);
+      }
+    }
+    // three removed, brought back in reverse order
+    const three = removePanel(removePanel(removePanel(start, "kden"), "plans"), "weather");
+    assert.deepEqual(shownPanels(three), ["airports", "charts"]);
+    assert.deepEqual(bringBack(bringBack(bringBack(three, "weather"), "plans"), "kden"), start);
+    assert.deepEqual(bringBack(bringBack(bringBack(three, "kden"), "plans"), "weather"), start);
+  }
+});
+
+test("saved and restored: the marks are kept in the browser with the places and sizes", () => {
+  const storage = fakeStorage();
+  const layout = removePanel(removePanel(arranged(), "charts"), "weather");
+  writeLayout(storage, "1234567", layout);
+  const back = readLayout(storage, "1234567");
+  assert.deepEqual(back, layout);
+  assert.deepEqual(shownPanels(back), ["kden", "airports", "plans"]);
+  assert.match(storage.data.get(storageKey("1234567")), /"charts":\{"x":0,"y":60,"w":6,"h":20,"removed":true\}/);
+  // another controller signed in on that browser has their own choice
+  writeLayout(storage, "7654321", DEFAULT);
+  assert.deepEqual(shownPanels(readLayout(storage, "7654321")), PANELS);
+  assert.deepEqual(shownPanels(readLayout(storage, "1234567")), ["kden", "airports", "plans"]);
+});
+
+test("reset: every panel is shown again at its default place and size", () => {
+  const storage = fakeStorage();
+  writeLayout(storage, "1234567", removePanel(removePanel(DEFAULT, "kden"), "plans"));
+  clearLayout(storage, "1234567");
+  assert.equal(readLayout(storage, "1234567"), null);
+  assert.deepEqual(shownPanels(defaultLayout()), PANELS);
+  assert.deepEqual(defaultLayout(), DEFAULT);
+});
+
+test("a damaged mark, a mark on the airport table, or an entry for ntml is ignored: every panel shown", () => {
+  for (const [what, change] of [
+    ["a mark of another value", (l) => { l.panels.kden.removed = "yes"; }],
+    ["a mark of 1", (l) => { l.panels.plans.removed = 1; }],
+    ["a mark on the airport table", (l) => { l.panels.airports.removed = true; }],
+    ["an entry for ntml", (l) => { l.panels.ntml = { x: 0, y: 0, w: 6, h: 10, removed: true }; }],
+  ]) {
+    const layout = arranged();
+    change(layout);
+    const read = savedLayout(JSON.stringify(layout));
+    assert.deepEqual(shownPanels(read), PANELS, what);
+    assert.equal(hasNtml(read), false, what);
+  }
+});
+const hasNtml = (layout) => Object.prototype.hasOwnProperty.call(layout.panels, "ntml");
+
+test("what the message line says when a panel is removed and brought back", () => {
+  assert.equal(removedMessage("kden"), "KDEN corridors and gates removed. Bring it back from Layout, Panels.");
+  assert.equal(backMessage("kden", { x: 0, y: 0, w: 24, h: 23 }), "KDEN corridors and gates is back: column 1, row 1, 24 wide, 23 tall.");
+  assert.equal(removedMessage("weather"), "Weather lookup removed. Bring it back from Layout, Panels.");
 });
