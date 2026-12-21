@@ -7,6 +7,9 @@ const {
   moveMessage, putBackMessage, keyResize, resizeMessage, contentRows, listHeight, fitLayout, plansHeightKey,
   readPlansHeight, forgetPlansHeight, plansRows, startLayout, ROW_HEIGHT, PANEL_MARGIN, syncKey, readSync, writeSync,
   accountCopy, pickLayout, isRemoved, shownPanels, removePanel, bringBack, removedMessage, backMessage,
+  MAX_OWN, MAX_NAME, NAME_MESSAGES, nameProblem, normalizeOwn, normalizeDocument, splitDocument, joinDocument, ownLayout,
+  saveOwn, renameOwn, deleteOwn, shownLayout, shownKey, readShown, writeShown, ownSavedMessage, renamedMessage,
+  deletedMessage, chosenMessage,
 } = require("../../static/ids_layout.js");
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
@@ -1101,4 +1104,218 @@ test("what the message line says when a panel is removed and brought back", () =
   assert.equal(removedMessage("kden"), "KDEN corridors and gates removed. Bring it back from Layout, Panels.");
   assert.equal(backMessage("kden", { x: 0, y: 0, w: 24, h: 23 }), "KDEN corridors and gates is back: column 1, row 1, 24 wide, 23 tall.");
   assert.equal(removedMessage("weather"), "Weather lookup removed. Bring it back from Layout, Panels.");
+});
+
+// ---- vzdv-work#81: the controller's own named layouts ----
+
+// `count` own layouts named "Layout 1" and on, each the arrangement above with KDEN a row lower than the last
+function ownLayouts(count) {
+  let own = [];
+  for (let i = 1; i <= count; i++) {
+    const layout = arranged();
+    layout.panels.kden.y = i;
+    own = saveOwn(own, `Layout ${i}`, layout).own;
+  }
+  return own;
+}
+
+test("save as: the arrangement is listed under its name, after the others (AC1)", () => {
+  const first = saveOwn([], "Tower", arranged());
+  assert.equal(first.problem, null);
+  assert.deepEqual(first.own, [{ name: "Tower", panels: normalizeLayout(arranged()).panels }]);
+  const second = saveOwn(first.own, "  Center session  ", DEFAULT);
+  assert.equal(second.problem, null);
+  assert.deepEqual(second.own.map((item) => item.name), ["Tower", "Center session"]);
+  // the list before the save is not changed
+  assert.deepEqual(first.own.map((item) => item.name), ["Tower"]);
+  assert.equal(ownSavedMessage("Tower"), "“Tower” is saved in My layouts.");
+});
+
+test("choose: a named layout gives its places and sizes, and is marked; a panel moved by hand marks none (AC2)", () => {
+  const own = saveOwn(saveOwn([], "Tower", arranged()).own, "Center", DEFAULT).own;
+  assert.deepEqual(ownLayout(own, "Tower"), normalizeLayout(arranged()));
+  assert.deepEqual(ownLayout(own, "Center"), normalizeLayout(DEFAULT));
+  assert.equal(ownLayout(own, "None"), null);
+  assert.deepEqual(shownLayout(arranged(), { own }), { kind: "own", name: "Tower" });
+  const moved = arranged();
+  moved.panels.weather.y += 1;
+  assert.equal(shownLayout(moved, { own }), null);
+  assert.equal(shownLayout(null, { own }), null);
+  assert.equal(chosenMessage("Tower"), "“Tower” is on the page. Done keeps it.");
+});
+
+test("two listed layouts alike: the one this browser chose is marked, else the first listed", () => {
+  const own = saveOwn(saveOwn([], "A", arranged()).own, "B", arranged()).own;
+  const facility = [{ name: "Default", layout: normalizeLayout(DEFAULT) }];
+  assert.deepEqual(shownLayout(arranged(), { facility, own }), { kind: "own", name: "A" });
+  assert.deepEqual(shownLayout(arranged(), { facility, own, chosen: { kind: "own", name: "B" } }), { kind: "own", name: "B" });
+  const withDefault = saveOwn(own, "Mine", DEFAULT).own;
+  assert.deepEqual(shownLayout(DEFAULT, { facility, own: withDefault }), { kind: "facility", name: "Default" });
+  assert.deepEqual(shownLayout(DEFAULT, { facility, own: withDefault, chosen: { kind: "own", name: "Mine" } }), { kind: "own", name: "Mine" });
+  // a remembered choice that is no longer alike is not marked
+  assert.deepEqual(shownLayout(DEFAULT, { facility, own: withDefault, chosen: { kind: "own", name: "A" } }), { kind: "facility", name: "Default" });
+});
+
+test("which listed layout this browser shows is kept for each controller, and forgotten", () => {
+  const storage = fakeStorage();
+  assert.equal(shownKey("1234567"), "vzdv.ids.layout.shown.v1.1234567");
+  assert.equal(readShown(storage, "1234567"), null);
+  writeShown(storage, "1234567", { kind: "own", name: "Tower" });
+  assert.deepEqual(readShown(storage, "1234567"), { kind: "own", name: "Tower" });
+  assert.equal(readShown(storage, "7654321"), null);
+  writeShown(storage, "1234567", null);
+  assert.equal(readShown(storage, "1234567"), null);
+  for (const text of ["{", "[]", '{"kind":"other","name":"x"}', '{"kind":"own","name":3}']) {
+    storage.setItem(shownKey("1"), text);
+    assert.equal(readShown(storage, "1"), null, text);
+  }
+  const blocked = fakeStorage({}, { blocked: true });
+  assert.equal(readShown(blocked, "1"), null);
+  assert.doesNotThrow(() => writeShown(blocked, "1", { kind: "own", name: "x" }));
+});
+
+test("rename: the layout keeps its places under the new name; delete removes it alone (AC3)", () => {
+  const own = saveOwn(saveOwn([], "Tower", arranged()).own, "Center", DEFAULT).own;
+  const renamed = renameOwn(own, "Tower", "Local");
+  assert.equal(renamed.problem, null);
+  assert.deepEqual(renamed.own.map((item) => item.name), ["Local", "Center"]);
+  assert.deepEqual(ownLayout(renamed.own, "Local"), normalizeLayout(arranged()));
+  // its own name in another case is allowed
+  assert.deepEqual(renameOwn(own, "Tower", "TOWER").own.map((item) => item.name), ["TOWER", "Center"]);
+  // to another's name: refused, nothing changes
+  const taken = renameOwn(own, "Tower", "center");
+  assert.equal(taken.problem, "You already have a layout named “Center”.");
+  assert.equal(taken.own, own);
+  assert.deepEqual(deleteOwn(own, "Tower").own.map((item) => item.name), ["Center"]);
+  assert.deepEqual(deleteOwn(own, "None").own, own);
+  assert.equal(renamedMessage("Tower", "Local"), "“Tower” is now “Local”.");
+  assert.equal(deletedMessage("Tower"), "“Tower” deleted.");
+});
+
+test("a name is refused when empty, longer than 40 characters, already used, or with a control character (AC4)", () => {
+  const own = saveOwn([], "Tower", arranged()).own;
+  assert.equal(MAX_NAME, 40);
+  assert.equal(nameProblem("", own), "Give the layout a name.");
+  assert.equal(nameProblem("   ", own), "Give the layout a name.");
+  assert.equal(nameProblem(undefined, own), "Give the layout a name.");
+  assert.equal(nameProblem("x".repeat(40), own), null);
+  assert.equal(nameProblem(`  ${"x".repeat(40)}  `, own), null, "the spaces around it do not count");
+  assert.equal(nameProblem("x".repeat(41), own), "A name has at most 40 characters.");
+  // characters as the server counts them (code points): a four-byte character is one
+  assert.equal(nameProblem("🛫".repeat(40), own), null);
+  assert.equal(nameProblem("🛫".repeat(41), own), "A name has at most 40 characters.");
+  assert.equal(nameProblem("Tower", own), "You already have a layout named “Tower”.");
+  assert.equal(nameProblem("tower ", own), "You already have a layout named “Tower”.");
+  for (const bad of ["a\tb", "a\nb", "a\u0000b", "a\u007fb", "a\u0085b"]) {
+    assert.equal(nameProblem(bad, own), "A name cannot hold a tab, a line break or another control character.", JSON.stringify(bad));
+  }
+  const refused = saveOwn(own, "x".repeat(41), DEFAULT);
+  assert.equal(refused.problem, NAME_MESSAGES.long);
+  assert.equal(refused.own, own);
+});
+
+test("a name is kept as text: markup in it stays as it was typed (AC4)", () => {
+  const name = `<img src=x onerror=alert(1)>&<b>"'</b>`;
+  const own = saveOwn([], name, arranged()).own;
+  assert.equal(own[0].name, name);
+  const document = joinDocument(null, own);
+  assert.equal(savedLayout(layoutText(document)).layouts[0].name, name);
+  assert.equal(ownSavedMessage(name), `“${name}” is saved in My layouts.`);
+});
+
+test("the eleventh layout is refused with a message, whatever its name (AC5)", () => {
+  assert.equal(MAX_OWN, 10);
+  const nine = ownLayouts(9);
+  const ten = saveOwn(nine, "Ten", DEFAULT);
+  assert.equal(ten.problem, null);
+  assert.equal(ten.own.length, 10);
+  const eleven = saveOwn(ten.own, "Eleven", DEFAULT);
+  assert.equal(eleven.problem, "You have 10 layouts. Delete one to save another.");
+  assert.equal(eleven.own, ten.own);
+  // a name that would be refused anyway still gets the limit's message
+  assert.equal(saveOwn(ten.own, "", DEFAULT).problem, NAME_MESSAGES.limit);
+  // one deleted: one more can be saved
+  assert.equal(saveOwn(deleteOwn(ten.own, "Ten").own, "Eleven", DEFAULT).problem, null);
+});
+
+test("the named layouts are in the same document as the layout, and come back from its text (AC6)", () => {
+  const own = ownLayouts(3);
+  const document = joinDocument(arranged(), own);
+  assert.deepEqual(Object.keys(document), ["v", "cols", "panels", "layouts"]);
+  assert.deepEqual(document.layouts.map((item) => Object.keys(item)), [["name", "panels"], ["name", "panels"], ["name", "panels"]]);
+  // the text another device reads gives the same layout and the same named layouts
+  const read = savedLayout(layoutText(document));
+  assert.deepEqual(splitDocument(read), { arrangement: normalizeLayout(arranged()), own });
+  // the account's copy gives them too
+  const account = accountCopy({ account: "ok", accountLayout: layoutText(document), accountTime: "2026-12-20 10:00:00" });
+  assert.deepEqual(splitDocument(pickLayout({ local: null, sync: null, account }).layout).own, own);
+  // without named layouts the document is the layout as before
+  assert.deepEqual(joinDocument(arranged(), []), normalizeLayout(arranged()));
+  assert.equal(layoutText(joinDocument(arranged(), [])), layoutText(arranged()));
+});
+
+test("named layouts and today's page: the document keeps the default for it, and gives it back", () => {
+  const own = ownLayouts(2);
+  // nothing at all: no document
+  assert.equal(joinDocument(null, []), null);
+  assert.deepEqual(splitDocument(null), { arrangement: null, own: [] });
+  // today's page with named layouts: the default panels and the layouts
+  const document = joinDocument(null, own);
+  assert.deepEqual(normalizeLayout(document), normalizeLayout(DEFAULT));
+  assert.deepEqual(splitDocument(document), { arrangement: null, own });
+  // a default arrangement without named layouts stays a saved layout (as before #81)
+  assert.deepEqual(splitDocument(normalizeLayout(DEFAULT)), { arrangement: normalizeLayout(DEFAULT), own: [] });
+});
+
+test("a damaged list of named layouts: the entries that are no layout, a bad name, a second name or past ten are left out", () => {
+  const good = { name: "Good", panels: arranged().panels };
+  const list = [
+    good,
+    "text",
+    null,
+    { name: "No panels" },
+    { name: "", panels: DEFAULT.panels },
+    { name: "x".repeat(41), panels: DEFAULT.panels },
+    { name: 7, panels: DEFAULT.panels },
+    { name: "good", panels: DEFAULT.panels },
+    { name: "Line\nbreak", panels: DEFAULT.panels },
+    { name: " Spaced ", panels: { kden: { x: 0, y: 0, w: 99, h: 23 }, ntml: { x: 0, y: 0, w: 1, h: 1 } }, extra: 1 },
+  ];
+  const own = normalizeOwn(list);
+  assert.deepEqual(own.map((item) => item.name), ["Good", "Spaced"]);
+  // the panels are repaired by the layout's rules: the unknown one dropped, a missing one at its default place
+  assert.deepEqual(own[1].panels, normalizeLayout({ v: 1, cols: 24, panels: list[9].panels }).panels);
+  assert.deepEqual(normalizeOwn("text"), []);
+  assert.deepEqual(normalizeOwn(undefined), []);
+  // past ten: the first ten are kept
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ name: `L${i}`, panels: DEFAULT.panels }));
+  assert.deepEqual(normalizeOwn(twelve).map((item) => item.name), twelve.slice(0, 10).map((item) => item.name));
+  // a document with a damaged list still gives its layout
+  const document = savedLayout(JSON.stringify({ ...arranged(), layouts: "text" }));
+  assert.deepEqual(document, normalizeLayout(arranged()));
+  assert.deepEqual(normalizeDocument({ ...arranged(), layouts: [] }), normalizeLayout(arranged()));
+});
+
+test("a named layout saved with a panel removed removes it again; one saved with every panel shows every panel (AC8)", () => {
+  const without = removePanel(removePanel(arranged(), "charts"), "kden");
+  const own = saveOwn(saveOwn([], "Without", without).own, "All", arranged()).own;
+  const read = splitDocument(savedLayout(layoutText(joinDocument(null, own)))).own;
+  const chosen = ownLayout(read, "Without");
+  assert.deepEqual(chosen, normalizeLayout(without));
+  assert.deepEqual(PANELS.filter((name) => isRemoved(chosen, name)), ["kden", "charts"]);
+  // the removed panels keep their places and sizes, to come back to
+  assert.deepEqual(chosen.panels.charts, { ...normalizeLayout(without).panels.charts, removed: true });
+  const all = ownLayout(read, "All");
+  assert.deepEqual(PANELS.filter((name) => isRemoved(all, name)), []);
+  assert.deepEqual(shownPanels(all), PANELS);
+});
+
+test("the largest document the page keeps (ten layouts, names of 40 four-byte characters, every mark) fits the 16 KB limit", () => {
+  const removedAll = REMOVABLE_PANELS.reduce((layout, name) => removePanel(layout, name), arranged());
+  for (const name of PANELS) Object.assign(removedAll.panels[name], { x: 0, y: 1999, w: 24, h: 500 });
+  let own = [];
+  for (let i = 0; i < MAX_OWN; i++) own = saveOwn(own, `${String.fromCodePoint(0x1f6eb + i)}`.repeat(MAX_NAME), removedAll).own;
+  assert.equal(own.length, 10);
+  const bytes = Buffer.byteLength(layoutText(joinDocument(removedAll, own)));
+  assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
 });

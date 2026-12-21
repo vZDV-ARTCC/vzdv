@@ -2549,8 +2549,27 @@ pub(crate) mod tests {
                 "ids-layout-show-charts",
                 "ids-layout-show-weather",
                 "ids-layout-keys-fixed",
+                // the controller's own layouts (vzdv-work#81): the list, "Save this arrangement as a layout",
+                // the limit's line, the name field and the question before a delete
+                "ids-layout-own",
+                "ids-layout-own-title",
+                "ids-layout-own-list",
+                "ids-layout-save-as",
+                "ids-layout-limit",
+                "ids-layout-name",
+                "ids-layout-name-input",
+                "ids-layout-name-save",
+                "ids-layout-name-cancel",
+                "ids-layout-name-error",
+                "ids-layout-delete-ask",
+                "ids-layout-delete-text",
+                "ids-layout-delete-confirm",
+                "ids-layout-delete-keep",
+                "ids-layout-reset-own",
             ],
         );
+        // the limit's line says it as the design does
+        assert!(overview.contains(">You have 10 layouts. Delete one to save another.<"));
         // the NTML sidebar is no panel: it is not in the Panels list
         assert!(!overview.contains("ids-layout-show-ntml"));
         assert!(overview.contains(

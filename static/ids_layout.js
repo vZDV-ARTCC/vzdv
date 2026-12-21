@@ -11,7 +11,10 @@
 //   {"v": 1, "cols": 24, "panels": {"kden": {"x": 0, "y": 0, "w": 24, "h": 23}, ...}}
 // x and w in columns, y and h in rows, all whole numbers. A removable panel's entry may carry
 // "removed": true (the panel picker, #82); the airport table can never be removed. A panel's height is the
-// most it may take: locked, a panel with less content is shorter, and the panels under it move up.
+// most it may take: locked, a panel with less content is shorter, and the panels under it move up. The
+// document kept (in the browser and in the account) may also hold the controller's own named layouts
+// (#81), in the order they were saved: "layouts": [{"name": "Tower", "panels": {...}}, ...], at most 10,
+// each name 1 to 40 characters and only ever shown as text.
 //
 // The functions on plain data (the layout, the browser's copy, packing, the keyboard, the content rule, the
 // messages) are what `node --test` checks; the page's own part, at the end, runs only in a browser. This file
@@ -140,12 +143,13 @@
     } catch {
       return null;
     }
-    return isLayout(value) && isObject(value.panels) ? normalizeLayout(value) : null;
+    return isLayout(value) && isObject(value.panels) ? normalizeDocument(value) : null;
   }
 
-  // The text a layout is kept as: always the same for the same layout, panels in the page's order.
+  // The text a layout is kept as: always the same for the same layout, panels in the page's order, and the
+  // controller's own layouts after them when there are any (#81).
   function layoutText(layout) {
-    return JSON.stringify(normalizeLayout(layout));
+    return JSON.stringify(normalizeDocument(layout));
   }
 
   function isDefaultLayout(layout) {
@@ -239,6 +243,145 @@
     if (local && !sync) return { layout: local, send: "save", sync: { pending: "save" } };
     // it had one this browser knew, and was reset on another device: reset here too
     return { layout: null, send: null, sync: null };
+  }
+
+  // ---- the controller's own named layouts (vzdv-work#81): in the same document, the same row ----
+
+  const MAX_OWN = 10;
+  const MAX_NAME = 40;
+  // a tab, a line break and the other control characters (Unicode's Cc, as the server's check)
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+  const NAME_MESSAGES = Object.freeze({
+    empty: "Give the layout a name.",
+    long: "A name has at most 40 characters.",
+    control: "A name cannot hold a tab, a line break or another control character.",
+    used: (name) => `You already have a layout named “${name}”.`,
+    limit: "You have 10 layouts. Delete one to save another.",
+  });
+
+  // A name as it is kept: without the spaces around it.
+  const cleanName = (name) => (typeof name === "string" ? name.trim() : "");
+  // its length in characters, as a person counts them (an emoji is one)
+  const nameLength = (name) => [...name].length;
+  // two names are the same whatever their case
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+  // Why `name` cannot name one of the layouts in `own` (as entered: spaces around it do not count), or null.
+  // `except`: the name of the layout being renamed, which may keep its own name.
+  function nameProblem(name, own, except = null) {
+    const clean = cleanName(name);
+    if (!clean) return NAME_MESSAGES.empty;
+    if (nameLength(clean) > MAX_NAME) return NAME_MESSAGES.long;
+    if (CONTROL.test(clean)) return NAME_MESSAGES.control;
+    const used = own.find((entry) => entry.name !== except && sameName(entry.name, clean));
+    return used ? NAME_MESSAGES.used(used.name) : null;
+  }
+
+  // The own layouts kept in a document: each a name and five panels, checked as a layout's are; an entry
+  // that is no layout, has a name that cannot be kept or one already used, or comes after the tenth, is left
+  // out. Never changes `list`.
+  function normalizeOwn(list) {
+    if (!Array.isArray(list)) return [];
+    const own = [];
+    for (const entry of list) {
+      if (own.length === MAX_OWN) break;
+      if (!isObject(entry) || !isObject(entry.panels) || nameProblem(entry.name, own)) continue;
+      const { panels } = normalizeLayout({ v: LAYOUT_VERSION, cols: GRID_COLUMNS, panels: entry.panels });
+      own.push({ name: cleanName(entry.name), panels });
+    }
+    return own;
+  }
+
+  // A document as it may be kept: the layout (normalizeLayout) and, when there are any, the own layouts.
+  function normalizeDocument(value) {
+    const layout = normalizeLayout(value);
+    const own = isLayout(value) ? normalizeOwn(value.layouts) : [];
+    return own.length ? { ...layout, layouts: own } : layout;
+  }
+
+  // A document's two parts: the arrangement the page shows (null: today's page) and the own layouts. A
+  // document that keeps own layouts and the default arrangement is today's page with those layouts.
+  function splitDocument(document) {
+    if (!document) return { arrangement: null, own: [] };
+    const own = normalizeOwn(document.layouts);
+    const arrangement = normalizeLayout(document);
+    return { arrangement: own.length && isDefaultLayout(arrangement) ? null : arrangement, own };
+  }
+
+  // The document to keep for an arrangement (null: today's page) and own layouts; null when there is nothing.
+  function joinDocument(arrangement, own) {
+    if (!arrangement && !own.length) return null;
+    return normalizeDocument({ ...(arrangement ? normalizeLayout(arrangement) : defaultLayout()), layouts: own });
+  }
+
+  // The arrangement an own layout holds, or null when there is none of that name.
+  function ownLayout(own, name) {
+    const entry = own.find((item) => item.name === name);
+    return entry ? normalizeLayout({ v: LAYOUT_VERSION, cols: GRID_COLUMNS, panels: entry.panels }) : null;
+  }
+
+  // "Save this arrangement as a layout": `own` with `layout` added under `name` (last), or why not. Each
+  // returns {own, problem}: the list as it is now, and null or the message that refused the change.
+  function saveOwn(own, name, layout) {
+    if (own.length >= MAX_OWN) return { own, problem: NAME_MESSAGES.limit };
+    const problem = nameProblem(name, own);
+    if (problem) return { own, problem };
+    return { own: [...own, { name: cleanName(name), panels: normalizeLayout(layout).panels }], problem: null };
+  }
+
+  function renameOwn(own, from, to) {
+    if (!own.some((item) => item.name === from)) return { own, problem: null };
+    const problem = nameProblem(to, own, from);
+    if (problem) return { own, problem };
+    return { own: own.map((item) => (item.name === from ? { ...item, name: cleanName(to) } : item)), problem: null };
+  }
+
+  function deleteOwn(own, name) {
+    return { own: own.filter((item) => item.name !== name), problem: null };
+  }
+
+  // Which of the layouts the menu lists the page shows, to mark it: {kind: "facility" | "own", name}, or
+  // null when the arrangement is none of them (a panel was moved by hand). Two alike: the one this browser
+  // chose (`chosen`), or else the first listed.
+  function shownLayout(current, { facility = [], own = [], chosen = null } = {}) {
+    if (!current) return null;
+    const text = layoutText(normalizeLayout(current));
+    const listed = [
+      ...facility.map((item) => ({ kind: "facility", name: item.name, layout: item.layout })),
+      ...own.map((item) => ({ kind: "own", name: item.name, layout: ownLayout(own, item.name) })),
+    ];
+    const alike = listed.filter((item) => layoutText(item.layout) === text);
+    const pick = alike.find((item) => item.kind === chosen?.kind && item.name === chosen?.name) ?? alike[0];
+    return pick ? { kind: pick.kind, name: pick.name } : null;
+  }
+
+  // Which listed layout this browser last showed, for each controller (the decision record's 2d: each browser
+  // remembers which one it shows): {kind, name}, or null.
+  const SHOWN_KEY = "vzdv.ids.layout.shown";
+
+  function shownKey(user) {
+    return `${SHOWN_KEY}.v${LAYOUT_VERSION}.${user}`;
+  }
+
+  function readShown(storage, user) {
+    try {
+      const value = JSON.parse(storage?.getItem(shownKey(user)) ?? "null");
+      return isObject(value) && (value.kind === "facility" || value.kind === "own") && typeof value.name === "string"
+        ? { kind: value.kind, name: value.name }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeShown(storage, user, shown) {
+    try {
+      if (shown) storage.setItem(shownKey(user), JSON.stringify({ kind: shown.kind, name: shown.name }));
+      else storage?.removeItem(shownKey(user));
+    } catch {
+      // nothing is kept
+    }
   }
 
   // `base` with the places of the panels in `places` ({name: {x, y, w, h}}), normalized. A panel the
@@ -565,6 +708,12 @@
     return `${PANEL_NAMES[name]} put back: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
+  // The controller's own layouts (#81) and a listed layout chosen.
+  const ownSavedMessage = (name) => `“${name}” is saved in My layouts.`;
+  const renamedMessage = (from, to) => `“${from}” is now “${to}”.`;
+  const deletedMessage = (name) => `“${name}” deleted.`;
+  const chosenMessage = (name) => `“${name}” is on the page. Done keeps it.`;
+
   const api = {
     PANELS, REMOVABLE_PANELS, PANEL_NAMES, SMALLEST, LAYOUT_VERSION, GRID_COLUMNS, ROW_HEIGHT, PANEL_MARGIN, ARROW_KEYS, MESSAGES,
     defaultLayout, normalizeLayout, parseLayout,
@@ -574,6 +723,9 @@
     contentRows, listHeight, fitLayout,
     plansHeightKey, readPlansHeight, forgetPlansHeight, plansRows, startLayout,
     handleLabel, focusMessage, moveMessage, resizeMessage, putBackMessage, removedMessage, backMessage,
+    MAX_OWN, MAX_NAME, NAME_MESSAGES, nameProblem, normalizeOwn, normalizeDocument, splitDocument, joinDocument,
+    ownLayout, saveOwn, renameOwn, deleteOwn, shownLayout, shownKey, readShown, writeShown,
+    ownSavedMessage, renamedMessage, deletedMessage, chosenMessage,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -602,24 +754,28 @@
   }
   const wide = window.matchMedia(WIDE);
 
-  // The layout this page keeps (null: today's page), chosen on load from the browser's copy and the
-  // account's (vzdv-work#79), then changed by "Done" and "Reset to default". The browser keeps it too, where
-  // it can; with the browser keeping nothing, the account's copy still lays out the page.
+  // The layout this page keeps (null: today's page) and the controller's own named layouts (#81), one
+  // document chosen on load from the browser's copy and the account's (vzdv-work#79), then changed by "Done",
+  // "Reset to default" and the own layouts' save, rename and delete. The browser keeps it too, where it can;
+  // with the browser keeping nothing, the account's copy still lays out the page.
   const account = accountCopy(script?.dataset);
   let saved = null;
+  let own = [];
   let sync = null;
   let firstSend = null;
   if (user) {
     const choice = pickLayout({ local: readLayout(storage, user), sync: readSync(storage, user), account });
-    saved = choice.layout;
+    ({ arrangement: saved, own } = splitDocument(choice.layout));
     sync = choice.sync;
     firstSend = choice.send;
-    if (saved) writeLayout(storage, user, saved);
+    if (choice.layout) writeLayout(storage, user, choice.layout);
     else clearLayout(storage, user);
     writeSync(storage, user, sync);
   } else {
-    saved = readLayout(storage, user);
+    ({ arrangement: saved, own } = splitDocument(readLayout(storage, user)));
   }
+  // the facility's layouts (#80): none yet
+  const facility = [];
 
   // Before the first paint: with a saved layout, the main content's panels stay hidden until the grid is
   // on (CSS on the class), at most PENDING_MS, so the page does not jump from today's layout to the grid.
@@ -681,6 +837,16 @@
     const resetItem = q("#ids-layout-reset");
     const resetAsk = q("#ids-layout-reset-ask");
     const localOnly = q("#ids-layout-local");
+    // the controller's own layouts in the menu (vzdv-work#81)
+    const ownList = q("#ids-layout-own-list");
+    const saveAsItem = q("#ids-layout-save-as");
+    const limitLine = q("#ids-layout-limit");
+    const nameBox = q("#ids-layout-name");
+    const nameInput = q("#ids-layout-name-input");
+    const nameError = q("#ids-layout-name-error");
+    const deleteAsk = q("#ids-layout-delete-ask");
+    const deleteText = q("#ids-layout-delete-text");
+    const resetOwn = q("#ids-layout-reset-own");
     // the panel picker's switches (vzdv-work#82): one for each panel that can be removed, and the airport table's
     const switches = [...page.querySelectorAll("input[data-panel-name]")];
     const fixedSwitch = q("#ids-layout-show-airports");
@@ -720,6 +886,11 @@
     let unsent = account.state !== "ok" && !!sync?.pending;
     let sends = Promise.resolve();
     let lastSend = 0;
+    // the listed layout this browser shows, as it last chose it (the menu marks it when two are alike)
+    let chosen = readShown(storage, user);
+    // the name field open: {mode: "save"}, or {mode: "rename", name, button}; the layout asked about deleting
+    let naming = null;
+    let deleting = null;
 
     // The message line: shown while the page is a grid, spoken always (role="status").
     function say(text, { hint = "", forMs = 0 } = {}) {
@@ -1070,6 +1241,37 @@
       fitNow();
     }
 
+    // A listed layout chosen while arranging (#81): the grid shows `next`. Panels it removes leave the grid
+    // with their places kept, panels it shows come back, each at its place and size.
+    function applyArrangement(next) {
+      const target = normalizeLayout(next);
+      // first: the library sends its change event when the batch ends, and the page then reads the panels of
+      // the arrangement chosen, none of which has left the grid
+      layout = target;
+      grid.batchUpdate();
+      for (const name of names) {
+        const { item } = items.get(name);
+        if (isRemoved(target, name) && item.parentNode !== holder) {
+          grid.removeWidget(item, false, false);
+          holder.appendChild(item);
+        }
+      }
+      for (const name of names) {
+        const { item } = items.get(name);
+        if (!isRemoved(target, name) && item.parentNode === holder) {
+          const { x, y, w, h } = target.panels[name];
+          gridElement.appendChild(item);
+          grid.makeWidget(item, { id: name, x, y, w, h, minW: SMALLEST[name].w, minH: SMALLEST[name].h });
+        }
+      }
+      grid.batchUpdate(false);
+      show(target);
+      holdGripsAlone();
+      showSwitches();
+      focusSnapshot = null;
+      fitNow();
+    }
+
     // A touch on a grip is the grip's alone. The panel around it is the drag handle too, so each would start
     // the library's press-and-hold of its own, and the library cancels only one of the two on a swipe: the
     // other would start a resize 0.3 s into it. The grips are made anew each time Arrange mode starts.
@@ -1082,13 +1284,204 @@
     }
 
     function closeMenu() {
-      askReset(false);
+      stopAsking();
       if (menuButton.classList.contains("show")) window.bootstrap?.Dropdown.getOrCreateInstance(menuButton).hide();
     }
 
     function askReset(asking) {
       resetItem.hidden = asking;
       resetAsk.hidden = !asking;
+      // a reset keeps the controller's own layouts (#81), and says so when there are any
+      resetOwn.hidden = !own.length;
+    }
+
+    // Every question and field of the menu closed: the reset's, a delete's, the name field.
+    function stopAsking() {
+      askReset(false);
+      stopDeleting();
+      stopNaming();
+    }
+
+    // ---- the controller's own layouts in the menu (vzdv-work#81) ----
+
+    // A listed layout's menu item: its name, as text only, and a check when the page shows it.
+    function listItem(kind, name) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = kind === "own" ? "dropdown-item flex-grow-1" : "dropdown-item";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", "false");
+      item.dataset.layoutKind = kind;
+      item.dataset.layoutName = name;
+      item.title = name;
+      const check = document.createElement("i");
+      check.className = "bi d-inline-block me-1";
+      check.setAttribute("aria-hidden", "true");
+      item.append(check, name);
+      item.addEventListener("click", () => choose(kind, name));
+      return item;
+    }
+
+    function iconButton(icon, label, title, onClick) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm btn-link link-secondary px-1";
+      button.setAttribute("aria-label", label);
+      button.title = title;
+      const i = document.createElement("i");
+      i.className = `bi ${icon}`;
+      i.setAttribute("aria-hidden", "true");
+      button.appendChild(i);
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    // The own layouts listed again, each with rename and delete; "Save this arrangement as a layout" under
+    // them, or at 10 the line that says why not.
+    function renderOwn() {
+      // the field and the question live in the list only while they are open
+      if (ownList.contains(nameBox)) limitLine.after(nameBox);
+      if (ownList.contains(deleteAsk)) nameBox.after(deleteAsk);
+      ownList.replaceChildren(
+        ...own.map(({ name }) => {
+          const row = document.createElement("span");
+          row.className = "d-flex align-items-center pe-2 ids-layout-own-row";
+          const rename = iconButton("bi-pencil", `Rename ${name}`, "Rename", () => startNaming({ mode: "rename", name, button: rename }, row));
+          const remove = iconButton("bi-trash", `Delete ${name}`, "Delete", () => askDelete(name, row, remove));
+          row.append(listItem("own", name), rename, remove);
+          return row;
+        }),
+      );
+      const full = own.length >= MAX_OWN;
+      saveAsItem.hidden = full || naming?.mode === "save";
+      limitLine.hidden = !full;
+      renderMarks();
+    }
+
+    // The check on the listed layout the page shows while arranging: none once a panel was moved by hand.
+    function renderMarks() {
+      const shown = grid && arranging ? shownLayout(currentLayout(), { facility, own, chosen }) : null;
+      for (const item of menu.querySelectorAll("[data-layout-kind]")) {
+        const on = !!shown && item.dataset.layoutKind === shown.kind && item.dataset.layoutName === shown.name;
+        item.setAttribute("aria-checked", String(on));
+        item.querySelector(".bi").classList.toggle("bi-check-lg", on);
+      }
+    }
+
+    function showNameError(message) {
+      nameError.textContent = message ?? "";
+      nameError.hidden = !message;
+      nameInput.classList.toggle("is-invalid", !!message);
+      if (message) {
+        nameInput.setAttribute("aria-invalid", "true");
+        nameInput.setAttribute("aria-describedby", nameError.id);
+      } else {
+        nameInput.removeAttribute("aria-invalid");
+        nameInput.removeAttribute("aria-describedby");
+      }
+    }
+
+    // The name field, open under "Save this arrangement as a layout" or under the layout being renamed.
+    function startNaming(mode, after) {
+      stopAsking();
+      naming = mode;
+      after.after(nameBox);
+      nameBox.hidden = false;
+      saveAsItem.hidden = own.length >= MAX_OWN || mode.mode === "save";
+      nameInput.value = mode.mode === "rename" ? mode.name : "";
+      nameInput.setAttribute("aria-label", mode.mode === "rename" ? `New name of ${mode.name}` : "Name of the layout");
+      showNameError(null);
+      nameInput.focus();
+      nameInput.select();
+    }
+
+    // The name field closed; with `focus`, the keyboard goes back to what opened it.
+    function stopNaming({ focus = false } = {}) {
+      if (!naming) return;
+      const was = naming;
+      naming = null;
+      nameBox.hidden = true;
+      showNameError(null);
+      limitLine.after(nameBox);
+      saveAsItem.hidden = own.length >= MAX_OWN;
+      if (focus) (was.mode === "rename" && was.button.isConnected ? was.button : saveAsItem.hidden ? menuButton : saveAsItem).focus();
+    }
+
+    // The own layouts changed: kept in the browser and sent to the account at once, with the arrangement
+    // last saved (an arrangement being made is saved by "Done").
+    function keepOwn(before) {
+      own = before.own;
+      renderOwn();
+      keepDocument(before.hadStored);
+    }
+
+    function saveName() {
+      if (!naming) return;
+      const was = naming;
+      const result = was.mode === "save" ? saveOwn(own, nameInput.value, currentLayout()) : renameOwn(own, was.name, nameInput.value);
+      if (result.problem) {
+        showNameError(result.problem);
+        say(result.problem);
+        nameInput.focus();
+        return;
+      }
+      const name = nameInput.value.trim();
+      const hadStored = !!joinDocument(saved, own);
+      if (was.mode === "save") {
+        chosen = { kind: "own", name };
+      } else if (chosen?.kind === "own" && chosen.name === was.name) {
+        chosen = { kind: "own", name };
+        // this browser shows it: it remembers it by its new name
+        if (readShown(storage, user)?.name === was.name) writeShown(storage, user, chosen);
+      }
+      stopNaming();
+      keepOwn({ own: result.own, hadStored });
+      say(was.mode === "save" ? ownSavedMessage(name) : renamedMessage(was.name, name));
+      menu.querySelector(`[data-layout-kind="own"][data-layout-name="${CSS.escape(name)}"]`)?.focus();
+    }
+
+    // A delete asks first, in place under the layout.
+    function askDelete(name, row, button) {
+      stopAsking();
+      deleting = { name, button };
+      deleteText.textContent = `Delete “${name}”? It goes from every device you sign in on.`;
+      row.after(deleteAsk);
+      deleteAsk.hidden = false;
+      q("#ids-layout-delete-keep").focus();
+    }
+
+    function stopDeleting({ focus = false } = {}) {
+      if (!deleting) return;
+      const was = deleting;
+      deleting = null;
+      deleteAsk.hidden = true;
+      nameBox.after(deleteAsk);
+      if (focus && was.button.isConnected) was.button.focus();
+    }
+
+    // The layout on the page stays as it is: only the list changes.
+    function deleteNamed() {
+      if (!deleting) return;
+      const { name } = deleting;
+      const hadStored = !!joinDocument(saved, own);
+      if (chosen?.kind === "own" && chosen.name === name) chosen = null;
+      if (readShown(storage, user)?.kind === "own" && readShown(storage, user).name === name) writeShown(storage, user, null);
+      stopDeleting();
+      keepOwn({ own: deleteOwn(own, name).own, hadStored });
+      say(deletedMessage(name));
+      (saveAsItem.hidden ? menuButton : saveAsItem).focus();
+    }
+
+    // A listed layout chosen while arranging: shown at once, kept with "Done" (the design: four clicks).
+    function choose(kind, name) {
+      if (!arranging || dragging) return;
+      const next = kind === "own" ? ownLayout(own, name) : facility.find((item) => item.name === name)?.layout;
+      if (!next) return;
+      stopAsking();
+      chosen = { kind, name };
+      applyArrangement(next);
+      renderMarks();
+      say(chosenMessage(name));
     }
 
     function announceFocus(handle) {
@@ -1123,7 +1516,7 @@
       // no account (no one signed in): the browser's copy is all there is
       if (!user) return Promise.resolve(true);
       const id = ++lastSend;
-      const body = what === "save" ? layoutText(saved) : undefined;
+      const body = what === "save" ? layoutText(joinDocument(saved, own)) : undefined;
       sync = { pending: what };
       writeSync(storage, user, sync);
       const send = async () => {
@@ -1160,28 +1553,36 @@
       if (localOnly) localOnly.hidden = !unsent;
     }
 
+    // Keep the document as it is now, the saved arrangement and the own layouts, in the browser and in the
+    // account; with nothing left in it, remove it (from the account too when it held something before).
+    function keepDocument(hadStored) {
+      const kept = joinDocument(saved, own);
+      if (kept) return { kept: writeLayout(storage, user, kept), sent: sendToAccount("save") };
+      clearLayout(storage, user);
+      return { kept: true, sent: hadStored ? sendToAccount("reset") : Promise.resolve(true) };
+    }
+
     async function done() {
       if (!arranging) return;
       const next = currentLayout();
-      // the layout this controller starts from, unchanged, is today's page, not a grid
-      const unchanged = layoutText(next) === layoutText(start ?? startFor());
-      const hadSaved = !!saved;
+      // the layout this controller starts from, unchanged, is today's page, not a grid; so is the default
+      // when own layouts are kept (their document holds the default for today's page)
+      const unchanged = layoutText(next) === layoutText(start ?? startFor()) || (own.length > 0 && isDefaultLayout(next));
+      const hadStored = !!joinDocument(saved, own);
       layout = next;
+      // this browser remembers which listed layout it shows, if any
+      chosen = shownLayout(next, { facility, own, chosen });
+      writeShown(storage, user, chosen);
       setArranging(false);
       arrangeButton.focus();
-      let kept = true;
-      let sent;
       if (unchanged) {
         saved = null;
-        clearLayout(storage, user);
         teardown();
-        // a layout the account kept goes, as with "Reset to default"
-        sent = hadSaved ? sendToAccount("reset") : Promise.resolve(true);
       } else {
         saved = next;
-        kept = writeLayout(storage, user, next);
-        sent = sendToAccount("save");
       }
+      // a layout the account kept goes when nothing is left, as with "Reset to default"
+      const { kept, sent } = keepDocument(hadStored);
       const reached = await sent;
       // arranging again meanwhile: its own message stands
       if (arranging) return;
@@ -1192,7 +1593,8 @@
 
     function resetToDefault() {
       saved = null;
-      clearLayout(storage, user);
+      chosen = null;
+      writeShown(storage, user, null);
       // the list's height from #72 goes too: the default sizes, on today's page as in the grid
       forgetPlansHeight(storage, user);
       if (arranging) setArranging(false);
@@ -1201,8 +1603,8 @@
       start = null;
       say(MESSAGES.reset);
       arrangeButton.focus();
-      // every device: the account forgets the layout too
-      sendToAccount("reset");
+      // every device: the account forgets the layout too, and keeps the own layouts (#81)
+      keepDocument(true);
     }
 
     // A saved layout, on load or when the window is wide again: the grid, locked.
@@ -1232,8 +1634,35 @@
       resetItem.focus();
     });
     q("#ids-layout-reset-confirm").addEventListener("click", resetToDefault);
-    menuButton.addEventListener("hidden.bs.dropdown", () => askReset(false));
-    menuButton.addEventListener("show.bs.dropdown", showSwitches);
+    menuButton.addEventListener("hidden.bs.dropdown", stopAsking);
+    menuButton.addEventListener("show.bs.dropdown", () => {
+      showSwitches();
+      renderOwn();
+    });
+    // the controller's own layouts (#81)
+    saveAsItem.addEventListener("click", () => startNaming({ mode: "save" }, saveAsItem));
+    q("#ids-layout-name-save").addEventListener("click", saveName);
+    q("#ids-layout-name-cancel").addEventListener("click", () => stopNaming({ focus: true }));
+    nameInput.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      saveName();
+    });
+    // Escape in the name field closes the field, not the menu. Bootstrap takes the dropdown's keys on the
+    // document as they come down (capture), before the field sees them, so this listens above it: the window.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || event.target !== nameInput || !naming) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stopNaming({ focus: true });
+      },
+      true,
+    );
+    nameInput.addEventListener("input", () => showNameError(null));
+    q("#ids-layout-delete-confirm").addEventListener("click", deleteNamed);
+    q("#ids-layout-delete-keep").addEventListener("click", () => stopDeleting({ focus: true }));
     for (const input of switches) {
       input.addEventListener("change", () => {
         const name = input.dataset.panelName;
@@ -1322,6 +1751,9 @@
       unsent,
       shown: grid ? Object.fromEntries(inGrid().map((name) => [name, placeOf(name)])) : null,
       removed: grid ? names.filter((name) => isRemoved(currentLayout(), name)) : null,
+      own: own.map((item) => item.name),
+      marked: grid && arranging ? shownLayout(currentLayout(), { facility, own, chosen }) : null,
+      chosen,
     });
   }
 

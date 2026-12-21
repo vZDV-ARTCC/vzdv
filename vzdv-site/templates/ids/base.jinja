@@ -19,6 +19,9 @@
   @media (min-width: 1200px) { .ids-layout-bar { display: inline-flex; } }
   .ids-layout-menu { width: 19.5rem; max-height: 75vh; overflow-y: auto; white-space: normal; }
   .ids-layout-menu .dropdown-item > .bi { width: 1.25rem; }
+  /* a listed layout's name: cut with an ellipsis when long, the whole name in its title (vzdv-work#81) */
+  .ids-layout-menu [data-layout-kind] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ids-layout-menu .ids-layout-own-row > .btn-link { flex: 0 0 auto; }
   /* a layout kept in this browser only, until a save reaches the account (vzdv-work#79): muted, a state, not a warning */
   .ids-layout-local { color: var(--bs-secondary-color); }
   /* the message line after "Snapshot updated": seen only while the page is a grid (on today's page KDEN's tables
@@ -289,6 +292,29 @@
   <span id="ids-layout-menu" class="dropdown" hidden>
     <button type="button" id="ids-layout-menu-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Layout</button>
     <span class="dropdown-menu ids-layout-menu py-2">
+      {#- the controller's own layouts (vzdv-work#81): static/ids_layout.js lists them, each a name (shown as text
+          only) to choose it, with rename and delete; under them "Save this arrangement as a layout", which turns
+          into a name field. At 10 the line says so instead #}
+      <span id="ids-layout-own" class="d-block" role="group" aria-labelledby="ids-layout-own-title">
+        <span id="ids-layout-own-title" class="dropdown-header d-block">My layouts</span>
+        <span id="ids-layout-own-list" class="d-block"></span>
+        <button type="button" id="ids-layout-save-as" class="dropdown-item text-wrap"><i class="bi bi-plus-lg d-inline-block me-1" aria-hidden="true"></i>Save this arrangement as a layout</button>
+        <span id="ids-layout-limit" class="d-block px-3 py-1 small text-muted" hidden>You have 10 layouts. Delete one to save another.</span>
+        {#- a new name, or a layout's new name: Enter saves, Escape cancels #}
+        <span id="ids-layout-name" class="d-block px-3 py-1" hidden>
+          <span class="input-group input-group-sm">
+            <input type="text" id="ids-layout-name-input" class="form-control" aria-label="Name of the layout" autocomplete="off" spellcheck="false">
+            <button type="button" id="ids-layout-name-save" class="btn btn-primary">Save</button>
+            <button type="button" id="ids-layout-name-cancel" class="btn btn-outline-secondary">Cancel</button>
+          </span>
+          <span id="ids-layout-name-error" class="invalid-feedback d-block" hidden></span>
+        </span>
+        {#- asked in place before a layout is deleted #}
+        <span id="ids-layout-delete-ask" class="d-block px-3 py-1" hidden>
+          <span id="ids-layout-delete-text" class="d-block small mb-2"></span>
+          <button type="button" id="ids-layout-delete-confirm" class="btn btn-sm btn-danger me-2">Delete</button><button type="button" id="ids-layout-delete-keep" class="btn btn-sm btn-outline-secondary">Keep it</button>
+        </span>
+      </span>
       {#- the panel picker (vzdv-work#82): a switch for each panel that can be removed; the airport table is always
           shown, and the NTML sidebar, which is no panel, is not listed. static/ids_layout.js hides the switch of a
           panel the page does not have #}
@@ -312,7 +338,7 @@
       <button type="button" id="ids-layout-reset" class="dropdown-item"><i class="bi bi-arrow-counterclockwise d-inline-block me-1" aria-hidden="true"></i>Reset to default</button>
       {#- asked in place before it acts #}
       <span id="ids-layout-reset-ask" class="d-block px-3 py-1" hidden>
-        <span class="d-block small mb-2">The page goes back to the one the facility set, on every device you sign in on.</span>
+        <span class="d-block small mb-2">The page goes back to the one the facility set, on every device you sign in on.<span id="ids-layout-reset-own" hidden> Your own layouts are kept.</span></span>
         <button type="button" id="ids-layout-reset-confirm" class="btn btn-sm btn-danger me-2">Reset to default</button><button type="button" id="ids-layout-reset-keep" class="btn btn-sm btn-outline-secondary">Keep my arrangement</button>
       </span>
     </span>

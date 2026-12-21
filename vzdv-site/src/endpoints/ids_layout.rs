@@ -2,7 +2,9 @@
 //! (vzdv-work#79; the decision record `docs/adr/ids-layout.md`, Decision 2, in vzdv-work).
 //!
 //! `/ids` reads the layout when the page loads and puts it into the page; `PUT /ids/layout`
-//! saves it ("Done") and `DELETE /ids/layout` removes it ("Reset to default"). The poll
+//! saves it ("Done"), and with it the controller's own named layouts (vzdv-work#81: the same
+//! document, the same row), and `DELETE /ids/layout` removes it ("Reset to default" with no
+//! named layout kept; with one, the page saves the default layout and its named ones). The poll
 //! (`/ids/data`) never touches it. The controller is the session's, never one named in the
 //! request. A write from another site is refused by the site-wide check (`csrf`) before it
 //! gets here; these routes also take only a JSON body.
@@ -35,7 +37,8 @@ use std::sync::{
 use tower_sessions::Session;
 use vzdv::sql;
 
-/// The largest body a save may have (a layout is about 400 bytes).
+/// The largest body a save may have (a layout is about 400 bytes; the largest document the
+/// check allows, with ten named layouts, is 4,755 bytes).
 const MAX_BODY: usize = 16 * 1024;
 /// The layout format the page writes (`static/ids_layout.js`), and its limits.
 const LAYOUT_VERSION: u32 = 1;
@@ -43,14 +46,31 @@ const GRID_COLUMNS: u32 = 24;
 const MAX_Y: u32 = 2000;
 const MAX_H: u32 = 500;
 
+/// The most named layouts a controller keeps (#81), and the longest name, in characters.
+const MAX_NAMED: usize = 10;
+const MAX_NAME_CHARS: usize = 40;
+
 /// A layout, format version 1, as `static/ids_layout.js` writes it: the five panels of
-/// `/ids` in the page's order, each placed in whole grid units. Anything not in this
-/// structure is refused: another field, another panel (`ntml` too), a panel twice.
+/// `/ids` in the page's order, each placed in whole grid units, and the controller's own
+/// named layouts (#81), in the order they were saved. Anything not in this structure is
+/// refused: another field, another panel (`ntml` too), a panel twice.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     v: u32,
     cols: u32,
+    panels: Panels,
+    /// Written only when there is one, as the page writes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    layouts: Vec<Named>,
+}
+
+/// One of the controller's own layouts: the name they gave it, and its panels. The name is
+/// only ever shown as text.
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Named {
+    name: String,
     panels: Panels,
 }
 
@@ -115,17 +135,64 @@ impl Layout {
         if self.cols != GRID_COLUMNS {
             return Some(format!("{} columns is not {GRID_COLUMNS}", self.cols));
         }
-        let p = &self.panels;
+        if let Some(name) = self.panels.outside_grid() {
+            return Some(format!("panel {name} is not within the grid"));
+        }
+        if self.layouts.len() > MAX_NAMED {
+            return Some(format!(
+                "{} named layouts is more than {MAX_NAMED}",
+                self.layouts.len()
+            ));
+        }
+        for (i, named) in self.layouts.iter().enumerate() {
+            if let Some(problem) = name_problem(&named.name) {
+                return Some(format!("named layout {}: {problem}", i + 1));
+            }
+            if self.layouts[..i]
+                .iter()
+                .any(|other| other.name == named.name)
+            {
+                return Some(format!("named layout {}: the name is used twice", i + 1));
+            }
+            if let Some(name) = named.panels.outside_grid() {
+                return Some(format!(
+                    "named layout {}: panel {name} is not within the grid",
+                    i + 1
+                ));
+            }
+        }
+        None
+    }
+}
+
+impl Panels {
+    /// The first panel that is not within the grid, if any.
+    fn outside_grid(&self) -> Option<&'static str> {
         [
-            ("kden", p.kden.fits()),
-            ("airports", p.airports.fits()),
-            ("plans", p.plans.fits()),
-            ("charts", p.charts.fits()),
-            ("weather", p.weather.fits()),
+            ("kden", self.kden.fits()),
+            ("airports", self.airports.fits()),
+            ("plans", self.plans.fits()),
+            ("charts", self.charts.fits()),
+            ("weather", self.weather.fits()),
         ]
         .into_iter()
         .find(|(_, fits)| !fits)
-        .map(|(name, _)| format!("panel {name} is not within the grid"))
+        .map(|(name, _)| name)
+    }
+}
+
+/// Why a named layout's name cannot be kept, if it cannot: it is blank, longer than 40
+/// characters, or holds a control character. (The page also refuses a name already used in
+/// another case; the server only refuses the same name twice.)
+fn name_problem(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("the name is empty")
+    } else if name.chars().count() > MAX_NAME_CHARS {
+        Some("the name is longer than 40 characters")
+    } else if name.chars().any(char::is_control) {
+        Some("the name holds a control character")
+    } else {
+        None
     }
 }
 
@@ -1050,5 +1117,266 @@ mod tests {
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{mark}");
         }
         assert_eq!(site.stored(CID).await.unwrap().0, removed);
+    }
+
+    // ---- vzdv-work#81: the controller's own named layouts, in the same document ----
+
+    /// Five panels as the page writes them, `removed` marking the panels it names.
+    fn panels(removed: &[&str]) -> serde_json::Value {
+        let mut panels = json!({
+            "kden": {"x": 0, "y": 0, "w": 24, "h": 23},
+            "airports": {"x": 0, "y": 23, "w": 24, "h": 44},
+            "plans": {"x": 0, "y": 67, "w": 24, "h": 24},
+            "charts": {"x": 0, "y": 91, "w": 8, "h": 14},
+            "weather": {"x": 8, "y": 91, "w": 8, "h": 14},
+        });
+        for name in removed {
+            panels[*name]["removed"] = json!(true);
+        }
+        panels
+    }
+
+    /// A document: the layout of `PAGE_TEXT` and the named layouts given.
+    fn with_named(named: serde_json::Value) -> String {
+        let mut document: serde_json::Value = serde_json::from_str(PAGE_TEXT).unwrap();
+        document["layouts"] = named;
+        document.to_string()
+    }
+
+    /// AC1, AC6, AC8: named layouts are kept in the same document, removed marks and all, in
+    /// the order they were saved, and given to the page on any device; none, none written.
+    #[tokio::test]
+    async fn named_layouts_are_kept_in_the_same_document_and_read_back() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let body = with_named(json!([
+            {"name": "Tower, evening", "panels": panels(&["kden", "charts"])},
+            {"name": "Center, wide screen", "panels": panels(&[])},
+        ]));
+        let response = site.put(Some(&cookie), body.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let (text, _) = site.stored(CID).await.unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        );
+        assert_eq!(
+            stored["layouts"][0]["panels"]["kden"]["removed"],
+            json!(true)
+        );
+        assert!(
+            stored["layouts"][1]["panels"]["kden"]
+                .get("removed")
+                .is_none()
+        );
+        // the panels first, then the named layouts, as the page writes them
+        assert!(
+            text.starts_with(&PAGE_TEXT[..PAGE_TEXT.len() - 1]),
+            "{text}"
+        );
+
+        let page = site
+            .send(
+                "GET",
+                "/ids",
+                Some(&site.controller().await),
+                &[],
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(account_attributes(&body_text(page).await).1, text);
+
+        // the last one deleted: the document is the layout alone again
+        assert_eq!(
+            site.put(Some(&cookie), with_named(json!([])))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT);
+        site.assert_other_untouched().await;
+    }
+
+    /// AC4: a name that is blank, longer than 40 characters, holds a control character or is
+    /// used twice is refused, and nothing is stored; 40 characters of any kind are fine.
+    #[tokio::test]
+    async fn a_name_is_refused_when_blank_too_long_used_twice_or_with_a_control_character() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        assert_eq!(
+            site.put(Some(&cookie), PAGE_TEXT).await.status(),
+            StatusCode::OK
+        );
+        let one = |name: &str| with_named(json!([{"name": name, "panels": panels(&[])}]));
+        for name in [
+            "",
+            "   ",
+            "\u{a0}\t",
+            &"a".repeat(41),
+            &"\u{1F6EB}".repeat(41),
+            "Tower\tnight",
+            "Tower\n",
+            "\u{7f}",
+            "\u{85}x",
+        ] {
+            let response = site.put(Some(&cookie), one(name)).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{name:?}");
+            assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT, "{name:?}");
+        }
+        let twice = with_named(json!([
+            {"name": "Tower", "panels": panels(&[])},
+            {"name": "Tower", "panels": panels(&["plans"])},
+        ]));
+        assert_eq!(
+            site.put(Some(&cookie), twice).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        // a name that is not a string, a named layout without panels or with a field more
+        for named in [
+            json!([{"name": 5, "panels": panels(&[])}]),
+            json!([{"name": "Tower"}]),
+            json!([{"name": "Tower", "panels": panels(&[]), "at": 1}]),
+            json!({"Tower": panels(&[])}),
+        ] {
+            let response = site.put(Some(&cookie), with_named(named.clone())).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{named}");
+        }
+        assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT);
+
+        // 40 characters, four bytes each; and names the page tells apart only by case
+        for name in [
+            "a".repeat(40),
+            "\u{1F6EB}".repeat(40),
+            "Tower <b>&amp; \"night\" 'é'".to_owned(),
+        ] {
+            let response = site.put(Some(&cookie), one(&name)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{name:?}");
+        }
+        let cases = with_named(json!([
+            {"name": "Tower", "panels": panels(&[])},
+            {"name": "tower", "panels": panels(&[])},
+        ]));
+        assert_eq!(
+            site.put(Some(&cookie), cases).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    /// A named layout's panels are checked as the layout's are.
+    #[tokio::test]
+    async fn a_named_layouts_panels_are_checked_like_the_layouts() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let mut outside = panels(&[]);
+        outside["weather"]["x"] = json!(20);
+        let mut airports_removed = panels(&[]);
+        airports_removed["airports"]["removed"] = json!(true);
+        let mut ntml = panels(&[]);
+        ntml["ntml"] = json!({"x": 0, "y": 0, "w": 6, "h": 10});
+        let mut missing = panels(&[]);
+        missing.as_object_mut().unwrap().remove("plans");
+        for panels in [outside, airports_removed, ntml, missing] {
+            let body = with_named(json!([{"name": "Tower", "panels": panels}]));
+            assert_eq!(
+                site.put(Some(&cookie), body).await.status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert!(site.stored(CID).await.is_none());
+    }
+
+    /// AC5: at most ten named layouts.
+    #[tokio::test]
+    async fn an_eleventh_named_layout_is_refused() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let named = |n: usize| {
+            with_named(serde_json::Value::Array(
+                (1..=n)
+                    .map(|i| json!({"name": format!("Layout {i}"), "panels": panels(&[])}))
+                    .collect(),
+            ))
+        };
+        assert_eq!(
+            site.put(Some(&cookie), named(10)).await.status(),
+            StatusCode::OK
+        );
+        let ten = site.stored(CID).await.unwrap().0;
+        let response = site.put(Some(&cookie), named(11)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            json_body(response).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("more than 10")
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0, ten);
+    }
+
+    /// AC6: the largest document the check allows (ten named layouts with 40 four-byte
+    /// characters each, every removable panel removed, the largest numbers) is well within
+    /// the 16 KB a save may have.
+    #[tokio::test]
+    async fn the_largest_document_fits_the_limit() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let largest = || {
+            let mut panels = panels(&["kden", "plans", "charts", "weather"]);
+            for name in ["kden", "airports", "plans", "charts", "weather"] {
+                panels[name] = json!({"x": 0, "y": MAX_Y, "w": GRID_COLUMNS, "h": MAX_H});
+                if name != "airports" {
+                    panels[name]["removed"] = json!(true);
+                }
+            }
+            panels
+        };
+        let mut document = json!({"v": 1, "cols": 24, "panels": largest()});
+        document["layouts"] = serde_json::Value::Array(
+            (0..10)
+                .map(|i| json!({"name": format!("{}{}", "\u{1F6EB}".repeat(39), char::from(b'0' + i)), "panels": largest()}))
+                .collect(),
+        );
+        let text = document.to_string();
+        assert_eq!(text.len(), 4755);
+        assert!(text.len() < MAX_BODY / 3);
+        assert_eq!(
+            site.put(Some(&cookie), text.clone()).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0.len(), text.len());
+    }
+
+    /// AC4: a name is only ever text: the page gets it escaped, inside an attribute.
+    #[tokio::test]
+    async fn markup_in_a_name_reaches_the_page_as_text() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let name = r#"<img src=x onerror=alert(1)>&<b>"'</b>"#;
+        assert_eq!(name.chars().count(), 38);
+        let body = with_named(json!([{"name": name, "panels": panels(&[])}]));
+        assert_eq!(site.put(Some(&cookie), body).await.status(), StatusCode::OK);
+        let page = site
+            .send("GET", "/ids", Some(&cookie), &[], Body::empty())
+            .await;
+        let html = body_text(page).await;
+        assert!(
+            !html.contains("<img src=x"),
+            "the name's markup is in the page"
+        );
+        assert!(!html.contains("<b>\"'"), "the name's markup is in the page");
+        assert!(
+            html.contains("&lt;img src=x onerror="),
+            "the name is not in the page"
+        );
+        let layout = account_attributes(&html).1;
+        let unescaped = layout
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&#x27;", "'")
+            .replace("&#x2f;", "/");
+        let document: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
+        assert_eq!(document["layouts"][0]["name"], json!(name));
     }
 }
