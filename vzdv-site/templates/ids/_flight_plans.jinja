@@ -34,8 +34,13 @@
   .ids-plans-resize:hover, .ids-plans-resize:focus-visible { color: var(--bs-body-color); background-color: var(--bs-tertiary-bg); }
   .ids-plans-scroll:has(> .ids-plans-table[hidden]) + .ids-plans-resize { display: none; }
   @media (pointer: coarse) { .ids-plans-resize { height: 1.5rem; } }
-  /* on a phone, each flight plan is a block: callsign, departure, arrival and altitude, then the route */
-  @media (max-width: 575.98px) {
+  /* The list's fit rules follow the width of its box, not the screen's (vzdv-work#76): the container `ids-plans`,
+     the overview's panel `plans` (ids.styles()) and the section on an airport's page */
+  section#ids-plans { container: ids-plans / inline-size; }
+  [data-panel="plans"] { container-name: ids-plans; }
+  /* where it is narrow (below 552px: a 576px phone's screen less the page's padding), each flight plan is a block:
+     callsign, departure, arrival and altitude, then the route */
+  @container ids-plans (max-width: 551.98px) {
     .ids-plans-table thead { display: none; }
     .ids-plans-table, .ids-plans-table > tbody { display: block; }
     .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .5rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
@@ -65,6 +70,7 @@
   .ids-fpe-lines dd { min-height: 3.5em; }
   .ids-plan-card-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
   .ids-plan-card-more dt { color: var(--bs-secondary-color); }
+  /* the card is the screen's, not the list's: a window query */
   @media (max-width: 575.98px) {
     .ids-fpe-fields { display: grid; grid-template-columns: minmax(max-content, 1fr) repeat(3, minmax(0, 1fr)); }
   }
