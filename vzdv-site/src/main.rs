@@ -86,6 +86,12 @@ struct Cli {
     /// Port to run on
     #[arg(long, default_value_t = 3000)]
     port: u16,
+
+    /// Read the IDS weather warnings (SIGMETs, CWAs) from the `airsigmet` and
+    /// `cwa` endpoints under this URL instead of the Aviation Weather
+    /// Center's: for tests and demos only
+    #[arg(long, default_value = endpoints::ids_warnings::DEFAULT_SOURCE)]
+    weather_warnings_source: String,
 }
 
 /// The seasonal theme to show on a date, if any. Each theme is a
@@ -396,7 +402,10 @@ async fn main() {
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),
-        weather_warnings: endpoints::ids_warnings::WeatherWarnings::default(),
+        weather_warnings: endpoints::ids_warnings::WeatherWarnings::new(
+            cli.weather_warnings_source,
+            endpoints::ids_warnings::WarningLimits::default(),
+        ),
         db: db.clone(),
         templates,
         cache: Cache::new(30),
