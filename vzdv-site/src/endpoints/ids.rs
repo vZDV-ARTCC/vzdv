@@ -43,8 +43,9 @@ use vzdv::{
         AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, NO_RULE,
         ResolvedFlow, arrival_landings,
     },
+    ids_documents::EXTERNAL_KEY,
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
-    sql::{self, Atis},
+    sql::{self, Atis, Resource},
     vatsim::feed::{self, FEED_TTL},
 };
 
@@ -1281,15 +1282,79 @@ async fn page_airport(
             minijinja::Value::from_serialize(snapshot.estimates.get(&icao)),
         ),
     };
+    // an IDS airport's page always has the section; another airport's only with an entry
+    let (documents, external) =
+        if matches!(page, AirportPage::Procedure) || state.ids_documents.0.contains_key(&icao) {
+            let resources = resources(&state).await?;
+            (
+                airport_documents(&state, &icao, &resources),
+                airport_documents(&state, EXTERNAL_KEY, &resources),
+            )
+        } else {
+            (minijinja::Value::UNDEFINED, minijinja::Value::UNDEFINED)
+        };
     let template = state.templates.get_template(name)?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
-        user_info, flashed_messages, detail,
+        user_info, flashed_messages, detail, documents, external,
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
     })?;
     Ok(Html(rendered).into_response())
+}
+
+/// The facility's documents, from the resources page's table.
+async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
+    Ok(sqlx::query_as(sql::GET_ALL_RESOURCES)
+        .fetch_all(&state.db)
+        .await?)
+}
+
+/// The airport's SOPs and LOAs among the resources, as `ids_documents.json`
+/// lists them (or, for [`EXTERNAL_KEY`], ZDV's LOAs with the neighbouring
+/// centers); a title that matches no resource is left out and logged.
+fn airport_documents(state: &AppState, icao: &str, resources: &[Resource]) -> minijinja::Value {
+    let documents = state.ids_documents.documents_for(icao, resources);
+    for title in &documents.unknown {
+        warn!("IDS documents for {icao}: no resource is titled \"{title}\"");
+    }
+    minijinja::Value::from_serialize(&documents.found)
+}
+
+/// Each airport's own SOPs and LOAs, by identifier, for the overview's dialog:
+/// every airport in `ids.json`, and the mapping's other airports with a page.
+fn all_airport_documents(state: &AppState, resources: &[Resource]) -> Vec<minijinja::Value> {
+    let mapped = state
+        .ids_documents
+        .0
+        .keys()
+        .filter(|icao| AirportPage::of(state, icao).is_some());
+    state
+        .ids_config
+        .0
+        .keys()
+        .chain(mapped)
+        .unique()
+        .sorted()
+        .map(|icao| context! { icao, documents => airport_documents(state, icao, resources) })
+        .collect()
+}
+
+/// Log, at start-up, the airports of `ids_documents.json` without an IDS page,
+/// and the airports of `ids.json` without an entry in it.
+pub fn warn_documents_gaps(state: &AppState) {
+    let gaps = state
+        .ids_documents
+        .coverage_gaps(&state.ids_config, |icao| {
+            AirportPage::of(state, icao).is_some()
+        });
+    for icao in &gaps.without_page {
+        warn!("IDS documents lists {icao}, which has no IDS page");
+    }
+    for icao in &gaps.without_entry {
+        warn!("IDS documents has no entry for {icao}, so it lists no SOPs or LOAs of its own");
+    }
 }
 
 /// The list's filter choices for the overview page: the TRACON presets by
@@ -1321,8 +1386,11 @@ async fn page_home(
     let template = state.templates.get_template("ids/base.jinja")?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let (presets, presets_json) = filter_presets();
+    let resources = resources(&state).await?;
+    let documents = all_airport_documents(&state, &resources);
+    let external = airport_documents(&state, EXTERNAL_KEY, &resources);
     let rendered = template.render(context! {
-        user_info, flashed_messages, presets, presets_json,
+        user_info, flashed_messages, presets, presets_json, documents, external,
         rows => snapshot.rows,
         plans => snapshot.plans,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
@@ -1452,6 +1520,8 @@ pub(crate) mod tests {
             config,
             sectors_config: serde_json::from_str(include_str!("../../../splits.json")).unwrap(),
             ids_config: serde_json::from_str(include_str!("../../../ids.json")).unwrap(),
+            ids_documents: serde_json::from_str(include_str!("../../../ids_documents.json"))
+                .unwrap(),
             runways: serde_json::from_str::<vzdv::runways::RunwayData>(include_str!(
                 "../../../runways.json"
             ))
@@ -3236,6 +3306,296 @@ pub(crate) mod tests {
         session
     }
 
+    /// Put the facility's SOPs and LOAs (the resources page's, December 2026)
+    /// in the resource table.
+    async fn insert_facility_documents(state: &AppState) {
+        for line in include_str!("../../../vzdv/tests/data/facility_documents.tsv").lines() {
+            let [category, name, file_name, updated] =
+                line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+            let updated = chrono::NaiveDate::parse_from_str(updated, "%Y-%m-%d")
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc();
+            sqlx::query(sql::CREATE_NEW_RESOURCE)
+                .bind(category)
+                .bind(name)
+                .bind(file_name)
+                .bind(None::<String>)
+                .bind(updated)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// The page's HTML with each run of whitespace as one space.
+    fn squeezed(html: &str) -> String {
+        html.split_whitespace().join(" ")
+    }
+
+    /// The `<section>` with this id, up to its end.
+    fn section_with_id<'a>(html: &'a str, id: &str) -> &'a str {
+        let start = html
+            .find(&format!("<section id=\"{id}\""))
+            .unwrap_or_else(|| panic!("no section {id}"));
+        let rest = &html[start..];
+        &rest[..rest.find("</section>").unwrap()]
+    }
+
+    /// A fixture document as a list shows it: name, file name, date posted.
+    type Listed = (&'static str, &'static str, &'static str);
+
+    const KBJC_DOCUMENTS: [Listed; 4] = [
+        (
+            "BJC ATCT - 7110.10A",
+            "8d0f7597-9996-42f3-bdac-9f7c302b2e4a_bjc-atct-711010a.pdf",
+            "12/26/2023",
+        ),
+        (
+            "D01 TRACON - 7110.1E",
+            "e2822f8b-2286-4a32-b8bc-c40343aa986a_D01 TRACON SOP - 7110.1E.pdf",
+            "04/05/2026",
+        ),
+        (
+            "Satellite-D01",
+            "4442af92-a1ac-471e-8e68-4dfc950c14eb_Satellite-D01 LOA.pdf",
+            "08/03/2026",
+        ),
+        (
+            "D01-ZDV",
+            "865e1fee-21b2-4fc4-855b-455056bcae93_ZDV-D01 LOA (1).pdf",
+            "08/09/2026",
+        ),
+    ];
+
+    const KRCA_DOCUMENTS: [Listed; 2] = [
+        (
+            "RAP/RCA ATCT/RAPCON",
+            "776917ef-4bb6-4086-9256-21812a97db6e_raprca-atctrapcon.pdf",
+            "12/26/2023",
+        ),
+        (
+            "RCA-ZDV",
+            "74472bf7-3e9e-418c-99dd-59320272b444_rca-zdv.pdf",
+            "12/26/2023",
+        ),
+    ];
+
+    /// ZDV's LOAs with the neighbouring centers.
+    const EXTERNAL_DOCUMENTS: [Listed; 5] = [
+        (
+            "ZAB-ZDV",
+            "ef1dbe97-d2f2-4251-ac3d-cc19fdd91da7_zab-zdv.pdf",
+            "12/26/2023",
+        ),
+        (
+            "ZKC-ZDV",
+            "3f34b9f7-e447-401e-a58a-508778d62017_ZDV_ZKC LOA.pdf",
+            "08/20/2025",
+        ),
+        (
+            "ZLA-ZDV",
+            "2cd0fba6-770f-4931-aaf2-f1d692062d9a_ZLA-ZDV LOA 1FEB26.pdf",
+            "02/03/2026",
+        ),
+        (
+            "ZLC-ZDV",
+            "c2658e84-d943-4449-973f-93ea5b74d5cb_ZDV-ZLC LOA.pdf",
+            "02/21/2025",
+        ),
+        (
+            "ZMP-ZDV",
+            "69cbc9a0-69cd-4caf-8cf3-de1ed99a7a2c_zmp-zdv.pdf",
+            "12/26/2023",
+        ),
+    ];
+
+    /// Assert that this part of a page lists exactly these documents, in this
+    /// order, each linked to its file with its date.
+    fn assert_lists(html: &str, documents: &[Listed]) {
+        let mut from = 0;
+        for (name, file_name, date) in documents {
+            // the template escapes slashes in text, as on the resources page
+            let (name, date) = (name.replace('/', "&#x2f;"), date.replace('/', "&#x2f;"));
+            let item = format!(
+                "<a href=\"/assets/{file_name}\" target=\"_blank\" rel=\"noopener\">{name}</a> \
+                 <span class=\"text-muted small text-nowrap\" title=\"Posted on the resources page\">{date}</span>"
+            );
+            let at = html[from..]
+                .find(&item)
+                .unwrap_or_else(|| panic!("{item}\n{html}"));
+            from += at + item.len();
+        }
+        assert_eq!(
+            html.matches("target=\"_blank\"").count(),
+            documents.len(),
+            "{html}"
+        );
+    }
+
+    /// An airport page's section, split into the airport's own list and the
+    /// external LOAs.
+    fn own_and_external(section: &str) -> (&str, &str) {
+        section.split_at(
+            section
+                .find("<div id=\"ids-documents-external\"")
+                .unwrap_or_else(|| panic!("no external LOAs\n{section}")),
+        )
+    }
+
+    #[tokio::test]
+    async fn kbjc_lists_its_sops_and_loas_then_the_external_loas() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let session = roster_session(&state).await;
+        let page = squeezed(&body_text(request(&state, &session, "/ids/KBJC").await).await);
+        let section = section_with_id(&page, "ids-documents");
+        assert!(section.starts_with(
+            "<section id=\"ids-documents\" class=\"ids-tools-side pb-4\"> <h4>SOPs and LOAs</h4>"
+        ));
+        // at the top of the right-hand column, above the lookups
+        assert!(
+            page.find("id=\"ids-documents\"").unwrap() < page.find("id=\"ids-tools\"").unwrap()
+        );
+        let (own, external) = own_and_external(section);
+        assert_lists(own, &KBJC_DOCUMENTS);
+        assert!(external.contains("<h6 class=\"text-muted mb-2\">External LOAs (ZDV)</h6>"));
+        assert_lists(external, &EXTERNAL_DOCUMENTS);
+        assert!(!section.contains("No SOPs or LOAs"));
+
+        let overview = squeezed(&body_text(request(&state, &session, "/ids").await).await);
+        let at = |needle: &str| overview.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        // one button in the filters bar opens one dialog, outside the table
+        assert_eq!(
+            overview
+                .matches("data-bs-target=\"#ids-documents-modal\"")
+                .count(),
+            1
+        );
+        assert!(at("id=\"ids-filters\"") < at("id=\"ids-documents-button\""));
+        assert!(at("id=\"ids-documents-button\"") < at("id=\"ids-airports-table\""));
+        assert!(at("</table>") < at("id=\"ids-documents-modal\""));
+        // the external LOAs once, first, then each airport's own
+        assert_eq!(overview.matches("id=\"ids-documents-ZDV\"").count(), 1);
+        assert!(at("id=\"ids-documents-ZDV\"") < at("id=\"ids-documents-KAPA\""));
+        let zdv = section_with_id(&overview, "ids-documents-ZDV");
+        assert!(zdv.contains("<h6>ZDV</h6>"));
+        assert_lists(zdv, &EXTERNAL_DOCUMENTS);
+        let kbjc = section_with_id(&overview, "ids-documents-KBJC");
+        assert!(kbjc.contains("<h6><a href=\"/ids/KBJC\">KBJC</a></h6>"));
+        assert_lists(kbjc, &KBJC_DOCUMENTS);
+        assert_eq!(overview.matches(">ZAB-ZDV</a>").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_estimate_airport_has_the_section_only_with_an_entry() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let session = roster_session(&state).await;
+        // KRCA isn't in ids.json, and lists KRAP's documents
+        assert!(matches!(
+            AirportPage::of(&state, "KRCA"),
+            Some(AirportPage::Estimate)
+        ));
+        let page = squeezed(&body_text(request(&state, &session, "/ids/KRCA").await).await);
+        let section = section_with_id(&page, "ids-documents");
+        assert!(
+            page.find("id=\"ids-documents\"").unwrap() < page.find("id=\"ids-tools\"").unwrap()
+        );
+        let (own, external) = own_and_external(section);
+        assert_lists(own, &KRCA_DOCUMENTS);
+        assert_lists(external, &EXTERNAL_DOCUMENTS);
+        // and has its block in the overview's dialog
+        let overview = squeezed(&body_text(request(&state, &session, "/ids").await).await);
+        let krca = section_with_id(&overview, "ids-documents-KRCA");
+        assert!(krca.contains("<h6><a href=\"/ids/KRCA\">KRCA</a></h6>"));
+        assert_lists(krca, &KRCA_DOCUMENTS);
+        // KDRO has no entry: no section
+        assert!(matches!(
+            AirportPage::of(&state, "KDRO"),
+            Some(AirportPage::Estimate)
+        ));
+        let page = body_text(request(&state, &session, "/ids/KDRO").await).await;
+        assert!(page.contains("id=\"ids-tools\""));
+        assert!(!page.contains("id=\"ids-documents"));
+        assert!(!page.contains("SOPs and LOAs"));
+    }
+
+    #[tokio::test]
+    async fn an_airport_without_sops_or_loas_says_so() {
+        let state = state_where(|state| {
+            state.ids_documents.0.remove("KGUR");
+        })
+        .await;
+        insert_facility_documents(&state).await;
+        let session = roster_session(&state).await;
+        let empty = "<p class=\"text-muted mb-0\">No SOPs or LOAs are listed for KGUR.</p>";
+        let page = squeezed(&body_text(request(&state, &session, "/ids/KGUR").await).await);
+        let (own, external) = own_and_external(section_with_id(&page, "ids-documents"));
+        assert!(own.contains(empty));
+        assert_lists(own, &[]);
+        assert_lists(external, &EXTERNAL_DOCUMENTS);
+        let overview = squeezed(&body_text(request(&state, &session, "/ids").await).await);
+        assert!(section_with_id(&overview, "ids-documents-KGUR").contains(empty));
+        assert_eq!(overview.matches("No SOPs or LOAs are listed").count(), 1);
+        // the external LOAs, then a block for every airport in ids.json, mapped
+        // or not, and KRCA, by identifier
+        let blocks: Vec<&str> = overview
+            .match_indices("<section id=\"ids-documents-")
+            .map(|(at, prefix)| {
+                let rest = &overview[at + prefix.len()..];
+                &rest[..rest.find('"').unwrap()]
+            })
+            .collect();
+        let mut airports: Vec<&str> = state.ids_config.0.keys().map(String::as_str).collect();
+        airports.push("KRCA");
+        airports.sort_unstable();
+        assert_eq!(blocks[0], "ZDV");
+        assert_eq!(blocks[1..], airports);
+        assert_eq!(blocks.len(), 17);
+    }
+
+    #[tokio::test]
+    async fn every_airport_of_the_shipped_mapping_has_a_page() {
+        let state = state().await;
+        let mapping = &state.ids_documents;
+        for icao in mapping.0.keys().filter(|key| *key != EXTERNAL_KEY) {
+            assert!(AirportPage::of(&state, icao).is_some(), "{icao}");
+        }
+        // the start-up check agrees
+        let gaps = mapping.coverage_gaps(&state.ids_config, |icao| {
+            AirportPage::of(&state, icao).is_some()
+        });
+        assert_eq!(gaps, Default::default());
+        assert!(AirportPage::of(&state, EXTERNAL_KEY).is_none());
+    }
+
+    #[tokio::test]
+    async fn sops_and_loas_are_shown_only_to_roster_members() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        for logged_in in [false, true] {
+            let session = session();
+            if logged_in {
+                // not on the roster in the DB
+                session
+                    .insert(SESSION_USER_INFO_KEY, user(true, true))
+                    .await
+                    .unwrap();
+            }
+            for path in ["/ids", "/ids/KBJC"] {
+                let response = request(&state, &session, path).await;
+                assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+                assert_eq!(response.headers()["location"], "/");
+                assert!(
+                    !body_text(response).await.contains("SOPs and LOAs"),
+                    "{path}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn ids_identifiers_add_k_to_three_letter_codes_only() {
         assert_eq!(ids_ident("GXY"), "KGXY");
@@ -3678,29 +4038,31 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn flight_plan_lists_on_the_pages_and_in_their_data() {
         let state = state().await;
-        // when each was filed, as the feed tells it: a pilot's logon time, a prefile's last update
+        // each with its EOBT, the planned departure time (vzdv-work#84), as the feed gives it
         let plan = |callsign: &str,
                     departure: &str,
                     arrival: &str,
                     route: &str,
                     altitude: &str,
-                    (field, time): (&str, &str)| {
-            let mut plan = json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
+                    deptime: &str| {
+            json!({ "cid": 1, "name": "A PILOT", "callsign": callsign, "flight_plan": {
                 "departure": departure, "arrival": arrival, "route": route, "altitude": altitude,
-                "aircraft_short": "B738"
-            } });
-            plan[field] = json!(time);
-            plan
+                "aircraft_short": "B738", "deptime": deptime
+            } })
         };
         let feed = json!({
             "pilots": [
-                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", "35000", ("logon_time", "2026-12-19T01:00:00Z")),
-                plan("AAL1", "KDEN", "KCOS", "DCT", "F100", ("logon_time", "2026-12-19T03:00:00.1234567Z")),
-                plan("SKW3", "KAPA", "KDEN", "", "", ("logon_time", "2026-12-19T02:00:00.5Z")),
+                plan("UAL2", "KDEN", "KORD", "TOMSN6 TOMSN J10 <b>OBH</b>", "35000", "0100"),
+                plan("AAL1", "KDEN", "KCOS", "DCT", "F100", ""),
+                plan("SKW3", "KAPA", "KDEN", "", "", "0130"),
             ],
-            "prefiles": [plan("N123", "KGXY", "KGXY", "", "", ("last_updated", "2026-12-19T00:30:00Z"))],
+            "prefiles": [plan("N123", "KGXY", "KGXY", "", "", "2350")],
         });
-        set_feed(&state, &feed_read(&state, feed, Utc::now()));
+        // read at 0045Z: N123's 2350Z was 55 minutes ago
+        let read_at = DateTime::parse_from_rfc3339("2026-12-19T00:45:00Z")
+            .unwrap()
+            .to_utc();
+        set_feed(&state, &feed_read(&state, feed, read_at));
         let snapshot = get_snapshot(&state).await.unwrap();
         let sides = |plans: &Option<Vec<AirportPlan>>| {
             plans
@@ -3711,7 +4073,7 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         };
         let side = |key: &str, departs, arrives| (key.to_string(), departs, arrives);
-        // in the order they were filed, not by callsign, each with its side; the same flight plans as the counts
+        // by EOBT, not by callsign, each with its side; the same flight plans as the counts
         let den = &snapshot.airports["KDEN"];
         assert_eq!(
             sides(&den.plans),
@@ -3745,19 +4107,22 @@ pub(crate) mod tests {
 
         // the data the pages refresh from, with the rest of each plan for its card (vzdv-work#71): here its type
         let session = roster_session(&state).await;
-        let details = json!({
-            "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
-            "alternate": "", "cruise_tas": "", "departure_time": "", "enroute_time": "",
-            "fuel_time": "", "remarks": "", "beacon_code": ""
-        });
+        let details = |departure_time: &str| {
+            json!({
+                "flight_rules": "", "aircraft_type": "B738", "equipment_suffix": "", "equipment_codes": "",
+                "alternate": "", "cruise_tas": "", "departure_time": departure_time, "enroute_time": "",
+                "fuel_time": "", "remarks": "", "beacon_code": ""
+            })
+        };
         let data = response_json(request(&state, &session, "/ids/data").await).await;
+        // with the EOBT as "HHMMZ", and empty for none
         assert_eq!(
             data["plans"],
             json!([
-                { "key": "N123", "callsign": "N123", "departure": "KGXY", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY", "prefile": true, "details": details },
-                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null, "prefile": false, "details": details },
-                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN", "prefile": false, "details": details },
-                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS", "prefile": false, "details": details },
+                { "key": "N123", "callsign": "N123", "departure": "KGXY", "eobt": "2350Z", "route": "", "arrival": "KGXY", "altitude": "", "dep_airport": "KGXY", "arr_airport": "KGXY", "local": true, "prefile": true, "details": details("2350") },
+                { "key": "UAL2", "callsign": "UAL2", "departure": "KDEN", "eobt": "0100Z", "route": "TOMSN6 TOMSN J10 <b>OBH</b>", "arrival": "KORD", "altitude": "350", "dep_airport": "KDEN", "arr_airport": null, "local": false, "prefile": false, "details": details("0100") },
+                { "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "eobt": "0130Z", "route": "", "arrival": "KDEN", "altitude": "", "dep_airport": "KAPA", "arr_airport": "KDEN", "local": true, "prefile": false, "details": details("0130") },
+                { "key": "AAL1", "callsign": "AAL1", "departure": "KDEN", "eobt": "", "route": "DCT", "arrival": "KCOS", "altitude": "100", "dep_airport": "KDEN", "arr_airport": "KCOS", "local": true, "prefile": false, "details": details("") },
             ])
         );
         // nothing about the pilot beyond the callsign
@@ -3766,7 +4131,7 @@ pub(crate) mod tests {
         let data = response_json(request(&state, &session, "/ids/KDEN/data").await).await;
         assert_eq!(
             data["detail"]["plans"][1],
-            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true, "prefile": false, "details": details })
+            json!({ "key": "SKW3", "callsign": "SKW3", "departure": "KAPA", "eobt": "0130Z", "route": "", "arrival": "KDEN", "altitude": "", "departs": false, "arrives": true, "local": true, "prefile": false, "details": details("0130") })
         );
         let data = response_json(request(&state, &session, "/ids/KGXY/data").await).await;
         assert_eq!(data["estimate"]["plans"][0]["key"], "N123");
@@ -3778,8 +4143,13 @@ pub(crate) mod tests {
             "<details id=\"ids-plans\" class=\"border rounded mb-2\" data-known=\"true\">"
         ));
         assert!(html.contains("Show all flight plans <span id=\"ids-plans-count\""));
-        assert!(html.contains("<tr data-key=\"AAL1\" data-dep=\"KDEN\" data-arr=\"KCOS\">"));
-        assert!(html.contains("<tr data-key=\"UAL2\" data-dep=\"KDEN\" data-arr=\"\">"));
+        // with whether each is local (vzdv-work#85), for the colour the page's script gives it
+        assert!(html.contains(
+            "<tr data-key=\"AAL1\" data-dep=\"KDEN\" data-arr=\"KCOS\" data-local=\"true\">"
+        ));
+        assert!(
+            html.contains("<tr data-key=\"UAL2\" data-dep=\"KDEN\" data-arr=\"\" data-local=\"\">")
+        );
         // the Departure and Arrival switches, at their defaults: only departures
         let plans = &html[at(&html, "<details id=\"ids-plans\"")..];
         assert!(plans.contains("id=\"ids-plans-dep\" checked>"));
@@ -3792,6 +4162,31 @@ pub(crate) mod tests {
                 "Show hidden flight plans (<span id=\"ids-plans-hidden-count\">0</span>)"
             )
         );
+        // a small legend of the callsigns' colours (vzdv-work#85), the same on every page, once: each
+        // word the start of the callsigns' titles, in their class; beside the switches, before the
+        // list, and outside their group, as it is no control
+        let legend = "<div class=\"ids-plans-legend small text-nowrap ms-auto mb-1\"><span class=\"text-body-secondary\">Callsign:</span> <span class=\"ids-fp-dep fw-semibold\">Departing</span> <span class=\"ids-fp-arr fw-semibold\">Arriving</span> <span class=\"ids-fp-local fw-semibold\" title=\"Departs from and lands at ZDV airports\">Local</span></div>";
+        let legend_beside_switches = |page: &str| {
+            assert_eq!(page.matches("class=\"ids-plans-legend").count(), 1);
+            assert_eq!(page.matches(legend).count(), 1);
+            let group = at(
+                page,
+                "<div class=\"d-flex flex-wrap column-gap-3 small mb-1\" role=\"group\" aria-label=\"Flight plans to list\">",
+            );
+            assert!(
+                page[..group].ends_with(
+                    "<div class=\"d-flex flex-wrap align-items-baseline column-gap-3\">\n"
+                )
+            );
+            let switches = &page[group..at(page, legend)];
+            assert_eq!(
+                switches.matches("<div").count(),
+                switches.matches("</div>").count()
+            );
+            assert!(at(page, legend) < at(page, "id=\"ids-plans-scroll\""));
+        };
+        legend_beside_switches(&html);
+        assert!(at(plans, legend) < at(plans, "</details>"));
         let rows = &plans[..at(plans, "</details>")];
         assert_eq!(
             rows.matches("data-field=\"hide\"").count(),
@@ -3847,13 +4242,30 @@ pub(crate) mod tests {
             fields
         );
         assert!(!rows.contains("Destination"));
-        // no airport of the page here: the callsign is not coloured and has no side
-        assert!(rows.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button></td>"));
-        assert!(!rows.contains("ids-fp-") && !rows.contains("side_text"));
+        // the side depends on the airports the table shows: each callsign, and the template's, comes uncoloured,
+        // with no title and an empty hidden side, for the page's script to fill in (vzdv-work#85)
+        let uncoloured = |callsign: &str| {
+            format!(
+                "<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">{callsign}</button><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"
+            )
+        };
+        for callsign in ["N123", "UAL2", "SKW3", "AAL1"] {
+            assert!(rows.contains(&uncoloured(callsign)), "{callsign}");
+        }
+        // the rows, not the legend above them
+        let tbody = &rows[at(rows, "<tbody id=\"ids-plans-rows\">")..at(rows, "</tbody>")];
+        assert!(!tbody.contains("ids-fp-"));
+        assert!(
+            plans[at(plans, "<template id=\"ids-plans-template\">")..].contains(&uncoloured(""))
+        );
         // the filed altitude in hundreds of feet, and a dash for none
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">350</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">100</td>"));
         assert!(rows.contains("<td data-field=\"altitude\" class=\"text-nowrap\">—</td>"));
+        // the EOBT in the Departure cell, small and muted after the airport (vzdv-work#84), and a dash for none
+        assert!(rows.contains("<td class=\"text-nowrap\"><span data-field=\"departure\">KDEN</span> <small data-field=\"eobt\" class=\"text-body-secondary\">0100Z</small></td>"));
+        assert!(rows.contains("<td class=\"text-nowrap\"><span data-field=\"departure\">KDEN</span> <small data-field=\"eobt\" class=\"text-body-secondary\">—</small></td>"));
+        assert!(plans.contains("<td class=\"text-nowrap\"><span data-field=\"departure\"></span> <small data-field=\"eobt\" class=\"text-body-secondary\"></small></td>"));
         assert!(html.contains("TOMSN6 TOMSN J10 &lt;b&gt;OBH&lt;"));
         assert!(!html.contains("<b>OBH"));
         assert!(at(&html, "id=\"ids-airports-table\"") < at(&html, "id=\"ids-plans\""));
@@ -3895,6 +4307,8 @@ pub(crate) mod tests {
         assert!(section.contains("id=\"ids-plans-arr\">"));
         assert!(section.contains("<p id=\"ids-plans-none\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-hidden\" disabled>"));
+        legend_beside_switches(&html);
+        assert!(at(section, legend) < at(section, "</section>"));
         assert!(skw.contains(
             "aria-label=\"Hide flight plan\"><i data-field=\"hide_icon\" class=\"bi bi-eye-slash\""
         ));
@@ -3908,17 +4322,25 @@ pub(crate) mod tests {
             fields
         );
         assert!(!section.contains("Dep / Arr") && !section.contains("side_dep"));
-        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-arr\" title=\"Arriving\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">SKW3</button><span data-field=\"side_text\" class=\"visually-hidden\"> arriving</span></td>"));
+        // a local flight (vzdv-work#85), both ends among the config airports, is purple, and says so
+        assert!(skw.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-local\" title=\"Local: arriving\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">SKW3</button><span data-field=\"side_text\" class=\"visually-hidden\"> local: arriving</span></td>"));
+        assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-local\" title=\"Local: departing\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">AAL1</button><span data-field=\"side_text\" class=\"visually-hidden\"> local: departing</span></td>"));
         assert!(section.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">UAL2</button><span data-field=\"side_text\" class=\"visually-hidden\"> departing</span></td>"));
         assert!(skw.contains("<td data-field=\"arrival\" class=\"text-nowrap\">KDEN</td>"));
+        assert!(skw.contains("<span data-field=\"departure\">KAPA</span> <small data-field=\"eobt\" class=\"text-body-secondary\">0130Z</small>"));
         assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
         assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
+        // the legend's purple is the callsigns' own rule: the value once
         assert!(html.contains(
-            ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }"
+            ".ids-plans-table td.ids-fp-local, .ids-plans-legend .ids-fp-local { color: #c29ffa; }"
+        ));
+        assert_eq!(html.matches("#c29ffa").count(), 1);
+        assert!(html.contains(
+            ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > *, .ids-plans-table .ids-fp-local > * { color: inherit; }"
         ));
         assert!(!html.contains("> [data-field=\"departure\"] {"));
         // a hidden plan listed again: its coloured callsign is dimmed less than the rest, so it stays readable
-        assert!(html.contains("> td.ids-fp-arr { opacity: .75; }"));
+        assert!(html.contains("> td.ids-fp-arr, .ids-plans-table tr[data-hidden-plan=\"true\"] > td.ids-fp-local { opacity: .75; }"));
         // the row the script adds: no side until it fills one in
         let template = &section[at(section, "<template id=\"ids-plans-template\">")..];
         assert!(template.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\"></button><span data-field=\"side_text\" class=\"visually-hidden\"></span></td>"));
@@ -3944,9 +4366,10 @@ pub(crate) mod tests {
         ));
         // KGXY, without a procedure, has the same table
         let html = body_text(request(&state, &session, "/ids/KGXY").await).await;
-        // there and back: both sides, coloured as departing, and its title says both
+        // there and back: both sides, and local (vzdv-work#85), so purple, and its title says both
         assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
-        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-dep\" title=\"Departing and arriving (there and back)\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">N123</button><span data-field=\"side_text\" class=\"visually-hidden\"> departing and arriving (there and back)</span></td>"));
+        assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-local\" title=\"Local: departing and arriving (there and back)\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">N123</button><span data-field=\"side_text\" class=\"visually-hidden\"> local: departing and arriving (there and back)</span></td>"));
+        legend_beside_switches(&html);
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(
@@ -4178,6 +4601,7 @@ pub(crate) mod tests {
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(html.contains("id=\"ids-filter-traffic\""));
         assert!(html.contains("Show only airports with flight plans"));
+        let mut last = 0;
         for option in [
             "all\">All airports",
             "towered\">Towered only",
@@ -4186,13 +4610,16 @@ pub(crate) mod tests {
             "COS\">COS",
             "RAP\">RAP",
             "CYS\">CYS",
+            "GJT\">GJT",
             "PUB\">PUB",
             "ASE\">ASE",
         ] {
-            assert!(
-                html.contains(&format!("<option value=\"{option}</option>")),
-                "{option}"
-            );
+            let at = html
+                .find(&format!("<option value=\"{option}</option>"))
+                .unwrap_or_else(|| panic!("{option}"));
+            // in this order, GJT between CYS and PUB (vzdv-work#89)
+            assert!(at > last, "{option} out of order");
+            last = at;
         }
         assert!(html.contains(
             "id=\"ids-filter-empty\" class=\"text-muted\" hidden>No airports match this filter"
@@ -4204,7 +4631,8 @@ pub(crate) mod tests {
         let presets: BTreeMap<String, Vec<String>> = serde_json::from_str(&json).unwrap();
         assert_eq!(presets["COS"], ["KCOS", "KAFF", "KFCS", "KFLY"]);
         assert_eq!(presets["PUB"], ["KPUB", "1V6"]);
-        assert_eq!(presets.len(), 7);
+        assert_eq!(presets["GJT"], ["KGJT"]);
+        assert_eq!(presets.len(), 8);
         assert!(html.contains(
             "&quot;COS&quot;:[&quot;KCOS&quot;,&quot;KAFF&quot;,&quot;KFCS&quot;,&quot;KFLY&quot;]"
         ));

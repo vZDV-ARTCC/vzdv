@@ -234,6 +234,8 @@ pub struct AppState {
     pub sectors_config: vzdv::splits::SectorsConfig,
     /// IDS config
     pub ids_config: ConfigIDS,
+    /// The SOPs and LOAs of each IDS airport, by title; see `vzdv::ids_documents`.
+    pub ids_documents: vzdv::ids_documents::IdsDocuments,
     /// Runways of the config's airports, by config code; see `vzdv::runways`.
     pub runways: BTreeMap<String, AirportRunways>,
     pub ids_cache: crate::endpoints::ids::IdsCache,

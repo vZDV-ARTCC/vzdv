@@ -1,6 +1,7 @@
 {% extends "_layout.jinja" %}
 {% import "ids/_macros.jinja" as ids %}
 {% import "ids/_flight_plans.jinja" as plans_list %}
+{% import "ids/_documents.jinja" as docs %}
 
 {# The page of an airport without an IDS procedure: its weather, the runway the
    wind favors, and its charts. static/ids_page.js updates it. #}
@@ -49,6 +50,9 @@
       {{ plans_list.section(detail) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
+      {%- if documents is defined %}
+      {{ docs.section(detail.icao, documents, external) }}
+      {%- endif %}
       {{ ids.tools(detail.icao, autoload=false) }}
     </div>
   </div>
