@@ -443,7 +443,8 @@ pub async fn record_log(message: String, db: &Pool<Sqlite>, log: bool) -> Result
 
 /// Remove a controller from the facility roster, either home or visiting.
 ///
-/// This method updates VATUSA and the DB, but communicating success/failure
+/// This method updates VATUSA and the DB (the controller is taken off the roster
+/// and their certifications are deleted), but communicating success/failure
 /// to the user initiating this action is the calling code's responsibility.
 pub async fn remove_controller_from_roster(
     cid: u32,
@@ -505,6 +506,10 @@ pub async fn remove_controller_from_roster(
 
     // update DB
     sqlx::query(sql::UPDATE_REMOVED_FROM_ROSTER)
+        .bind(cid)
+        .execute(db)
+        .await?;
+    sqlx::query(sql::DELETE_CERTIFICATIONS_FOR)
         .bind(cid)
         .execute(db)
         .await?;

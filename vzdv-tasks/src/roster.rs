@@ -180,7 +180,7 @@ async fn apply_roster(
                 .bind(cid)
                 .fetch_all(db)
                 .await?;
-            if certs.is_empty() {
+            if !certs.is_empty() {
                 info!(
                     "Controller {cid} has certs for: {}",
                     certs
@@ -529,6 +529,45 @@ mod tests {
         assert_eq!(roles_of(&db, 2).await, "INS");
         assert_eq!(roles_of(&db, 3).await, "");
         assert_eq!(roles_of(&db, 4).await, "");
+    }
+
+    /// vzdv-work#64: a controller missing from an answer that lists others loses their
+    /// certifications; a listed controller keeps theirs.
+    #[tokio::test]
+    async fn a_controller_missing_from_the_answer_loses_their_certifications() {
+        let db = test_db().await;
+        add_roster(&db, 3).await;
+        for cid in [1, 2] {
+            for name in ["GC T1", "LC T1"] {
+                sqlx::query(
+                    "INSERT INTO certification (cid, name, value, changed_on, set_by) \
+                     VALUES ($1, $2, 'certified', '2024-01-01T00:00:00Z', 3)",
+                )
+                .bind(cid)
+                .bind(name)
+                .execute(&db)
+                .await
+                .unwrap();
+            }
+        }
+
+        let result = apply_roster(
+            &Config::default(),
+            &db,
+            &roster_answer(json!({ "data": [member(1), member(3)] })),
+        )
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
+        let certified: Vec<(u32, String)> =
+            sqlx::query_as("SELECT cid, name FROM certification ORDER BY cid, name")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(
+            certified,
+            vec![(1, "GC T1".to_owned()), (1, "LC T1".to_owned())]
+        );
     }
 
     /// vzdv-work#64: an answer that lists no controllers removes no role and changes nothing.
