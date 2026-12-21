@@ -103,8 +103,8 @@
         <button type="button" id="ids-columns-show-all" class="btn btn-sm btn-link px-0" disabled>Show all</button>
       </div>
     </div>
-    {#- every airport's SOPs and LOAs; only the icon on a phone, so the filters keep to one line #}
-    <button type="button" id="ids-documents-button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#ids-documents-modal" title="SOPs and LOAs" aria-label="SOPs and LOAs"><i class="bi bi-journal-text" aria-hidden="true"></i><span class="d-none d-sm-inline"> SOPs and LOAs</span></button>
+    {#- every airport's SOPs and LOAs; only the icon where the bar is narrow, so the filters keep to one line #}
+    <button type="button" id="ids-documents-button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#ids-documents-modal" title="SOPs and LOAs" aria-label="SOPs and LOAs"><i class="bi bi-journal-text" aria-hidden="true"></i><span class="ids-documents-label"> SOPs and LOAs</span></button>
   </div>
 {% endmacro %}
 
@@ -176,10 +176,10 @@
 
 {# KDEN's corridor and gate tables, made by the macros of /ids/KDEN's own (ids/_macros.jinja), under a
    line naming its flows; static/ids_page.js fills them on each refresh as it does there. In the page's
-   head, compact (vzdv-work#69). #}
+   head, compact (vzdv-work#69); the panel `kden` (vzdv-work#76). #}
 {% macro gate_panel(gates) %}
 {%- set no_flow = not gates.dep_name and not gates.arr_name %}
-<section id="ids-kden" aria-labelledby="ids-kden-title">
+<section id="ids-kden" class="ids-panel" data-panel="kden" aria-labelledby="ids-kden-title">
   <p id="ids-kden-title" class="mb-2"><a href="/ids/{{ gates.icao }}" class="fw-bold">{{ gates.icao }}</a>
     <span class="text-muted ms-2">DEP</span> <span id="ids-kden-dep-name">{{ gates.dep_name or "—" }}</span>
     <span class="text-muted ms-2">ARR</span> <span id="ids-kden-arr-name">{{ gates.arr_name or "—" }}</span></p>
@@ -192,9 +192,12 @@
 
 {% block body %}
 
-{#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both #}
+{#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both.
+    The main content's five parts are panels, each named by `data-panel` (vzdv-work#76; static/ids_layout.js):
+    kden, airports (the filters and the table), plans, charts and weather. The NTML sidebar is none. #}
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
   <div id="ids-main" class="ids-main">
+    {#- the head, and the airport table under it: one grid, so the table's filters stay under the title (ids.styles()) #}
     <div class="ids-head">
       <div class="ids-head-title">
         <h2 class="mb-1">vZDV IDS</h2>
@@ -204,46 +207,53 @@
         {{ ids.clock() }}
       </div>
       {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
-      {{ filters(presets, presets_json, user_info) }}
+      {#- between the filters and the table, in no panel #}
+      {{ ids.warning_alert(warning) }}
+      <div class="ids-panel" data-panel="airports">
+        {{ filters(presets, presets_json, user_info) }}
+        <div class="ids-airports-body">
+          <div class="table-responsive">
+            <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
+              <thead id="ids-airports-head">
+                <tr>
+                  <th id="ids-sort-icao" data-column="icao" data-column-label="Airport" data-column-fixed="true" aria-sort="none">
+                    {{- sort_button("icao", "Airport") -}}
+                    <span class="ids-fp-sorts">
+                      {%- for key, text, title in [("departures", "Dep", "Departing flight plans and prefiles"), ("arrivals", "Arr", "Arriving flight plans and prefiles"), ("total", "Total", "Departures plus arrivals")] -%}
+                      <span class="ids-fp-part" data-column="{{ key }}">{% if not loop.first %}<span class="ids-fp-sep"> · </span>{% endif %}{{ sort_button(key, text, title, id="ids-sort-" ~ key ~ "-compact") }}</span>
+                      {%- endfor -%}
+                    </span>
+                  </th>
+                  {{ sort_heading("departures", "Deps", "Departing flight plans and prefiles", count=true, label="Departing flight plans") }}
+                  {{ sort_heading("arrivals", "Arrs", "Arriving flight plans and prefiles", count=true, label="Arriving flight plans") }}
+                  {{ sort_heading("total", "Total", "Departures plus arrivals", count=true, label="Total flight plans") }}
+                  {{ sort_heading("dep_rwys", "Departure Runways") }}
+                  {{ sort_heading("arr_rwys", "Arrival Runways") }}
+                  {{ sort_heading("flow", "Flow") }}
+                  {{ sort_heading("atis_info", "ATIS") }}
+                  {{ sort_heading("conditions", "Conditions") }}
+                  {{ sort_heading("wind", "Wind") }}
+                  {{ sort_heading("altimeter", "Altimeter") }}
+                  {{ sort_heading("raw_metar", "METAR") }}
+                </tr>
+              </thead>
+              <tbody id="ids-airports-rows">
+                {% for row in rows %}
+                  {{ airport_row(row) }}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
+          <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
+          <template id="ids-airports-template">{{ airport_row({}) }}</template>
+        </div>
+      </div>
     </div>
-    {{ ids.warning_alert(warning) }}
-    <div class="table-responsive">
-      <table id="ids-airports-table" class="table table-sm table-striped table-hover" data-sort-key="total" data-sort-dir="desc"{% if not rows %} hidden{% endif %}>
-        <thead id="ids-airports-head">
-          <tr>
-            <th id="ids-sort-icao" data-column="icao" data-column-label="Airport" data-column-fixed="true" aria-sort="none">
-              {{- sort_button("icao", "Airport") -}}
-              <span class="ids-fp-sorts">
-                {%- for key, text, title in [("departures", "Dep", "Departing flight plans and prefiles"), ("arrivals", "Arr", "Arriving flight plans and prefiles"), ("total", "Total", "Departures plus arrivals")] -%}
-                <span class="ids-fp-part" data-column="{{ key }}">{% if not loop.first %}<span class="ids-fp-sep"> · </span>{% endif %}{{ sort_button(key, text, title, id="ids-sort-" ~ key ~ "-compact") }}</span>
-                {%- endfor -%}
-              </span>
-            </th>
-            {{ sort_heading("departures", "Deps", "Departing flight plans and prefiles", count=true, label="Departing flight plans") }}
-            {{ sort_heading("arrivals", "Arrs", "Arriving flight plans and prefiles", count=true, label="Arriving flight plans") }}
-            {{ sort_heading("total", "Total", "Departures plus arrivals", count=true, label="Total flight plans") }}
-            {{ sort_heading("dep_rwys", "Departure Runways") }}
-            {{ sort_heading("arr_rwys", "Arrival Runways") }}
-            {{ sort_heading("flow", "Flow") }}
-            {{ sort_heading("atis_info", "ATIS") }}
-            {{ sort_heading("conditions", "Conditions") }}
-            {{ sort_heading("wind", "Wind") }}
-            {{ sort_heading("altimeter", "Altimeter") }}
-            {{ sort_heading("raw_metar", "METAR") }}
-          </tr>
-        </thead>
-        <tbody id="ids-airports-rows">
-          {% for row in rows %}
-            {{ airport_row(row) }}
-          {% endfor %}
-        </tbody>
-      </table>
+    <div class="ids-panel" data-panel="plans">
+      {{ plans_list.accordion(plans) }}
     </div>
-    <h4 id="ids-airports-empty"{% if rows %} hidden{% endif %}>No IDS airport data configured</h4>
-    <p id="ids-filter-empty" class="text-muted" hidden>No airports match this filter</p>
-    <template id="ids-airports-template">{{ airport_row({}) }}</template>
-    {{ plans_list.accordion(plans) }}
-    {{ ids.tools(layout="row") }}
+    {{ ids.tools(layout="row", panels=true) }}
   </div>
   {% if ntml %}{{ ntml_sidebar(ntml, user_info) }}{% endif %}
 </div>
@@ -279,5 +289,6 @@
 
 <script src="{{ static_url('ids_page.js') }}" defer></script>
 <script src="{{ static_url('ids_tools.js') }}" defer></script>
+<script src="{{ static_url('ids_layout.js') }}" defer></script>
 
 {% endblock %}

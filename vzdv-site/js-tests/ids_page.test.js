@@ -3917,3 +3917,155 @@ test("on an airport's page, a callsign in its table opens the same card (vzdv-wo
   applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [{ ...at, details: { ...FILED.details, fuel_time: "0330" } }] }));
   assert.equal(card(dialog).fuel_time, "0330");
 });
+
+// ---- vzdv-work#76: the overview's five panels ----------------------------------------------------------------
+
+const PANEL_NAMES = ["kden", "airports", "plans", "charts", "weather"];
+
+// The overview as vzdv-work#76 groups it: KDEN's tables (the panel is #ids-kden itself), the airport table with its
+// filters, the flight plans, and the Charts and Weather lookups, each in a panel named by `data-panel`; the status and
+// the stale-data warning in none. The script finds each node by its id, wherever its panel is.
+function panelsPage() {
+  const page = addPlans(gatesFixture(filterPage()));
+  const into = (panel, ids) => {
+    for (const id of ids) panel.appendChild(page.querySelector(`#${id}`));
+    page.appendChild(panel);
+    return panel;
+  };
+  const panel = (name) => new Element({ "data-panel": name });
+  const kden = page.querySelector("#ids-kden");
+  kden.setAttribute("data-panel", "kden");
+  const tables = (side) => ["rows", "template", "table", "empty"].map((part) => `ids-${side}-${part}`);
+  into(kden, [...GATE_IDS.slice(1), ...tables("dep"), ...tables("arr")]);
+  into(panel("airports"), ["ids-filters", "ids-filter-traffic", "ids-filter-set", ...tables("airports"), "ids-filter-empty"]);
+  into(panel("plans"), ["ids-plans", "ids-plans-count", "ids-plans-unknown", ...tables("plans")]);
+  // the lookups, which htmx fills, not the poll: each with an earlier lookup's result
+  for (const [name, result] of [["charts", "KDEN: DEN SIX"], ["weather", "KDEN 211953Z 18005KT 10SM CLR"]]) {
+    page.appendChild(new Element({ id: `ids-${name}-form` }));
+    page.appendChild(new Element({ id: `ids-${name}-result` }));
+    page.querySelector(`#ids-${name}-result`).textContent = result;
+    into(panel(name), [`ids-${name}-form`, `ids-${name}-result`]);
+  }
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  return page;
+}
+
+const panelOf = (page, name) => page.querySelectorAll(`[data-panel="${name}"]`)[0];
+// every node under an element, in document order
+const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
+
+// the server's first data, then a poll's: the same airports, corridors, gates and plans, with other values
+const FIRST = () => snapshot(list(), { kden_gates: gates(), plans: PLANS });
+const POLLED = () => snapshot(list({ KDEN: { wind: "350@12", dep_rwys: "34L", arr_rwys: "35R" } }), {
+  updated_at: "2026-09-05T12:00:30Z",
+  kden_gates: gates({
+    dep_name: "NORTH CALM", arr_name: "NORTH CALM",
+    dep_rows: gates().dep_rows.map((row) => ({ ...row, rwy: "34L" })),
+    arr_rows: gates().arr_rows.map((row) => ({ ...row, rwy: "35R" })),
+  }),
+  plans: PLANS.map((plan) => ({ ...plan, altitude: "390" })),
+});
+
+// One poll of the page with `data`, through the script's own polling.
+async function pollOnce(page, data) {
+  const env = environment(async () => response(data));
+  const polling = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  polling.stop();
+}
+
+// a panel's place, its nodes and their text, to compare across a poll
+function panelState(page, name) {
+  const panel = panelOf(page, name);
+  return { panel, at: page.children.indexOf(panel), nodes: descendants(panel), text: panel.textContent, writes: textWrites(panel) };
+}
+
+test("the overview's five panels are named once each; the script finds their nodes in them (vzdv-work#76 AC2)", () => {
+  const page = panelsPage();
+  for (const name of PANEL_NAMES) assert.equal(page.querySelectorAll(`[data-panel="${name}"]`).length, 1, name);
+  assert.equal(page.querySelectorAll("[data-panel]").length, PANEL_NAMES.length);
+  // the status, the clock's time and the stale-data warning are in no panel
+  for (const id of ["ids-status", "ids-updated", "ids-warning"]) {
+    assert.equal(page.querySelector(`#${id}`).closest("[data-panel]"), null, id);
+  }
+  applySnapshot(page, FIRST());
+  assert.equal(page.querySelector("#ids-kden-dep-name").closest("[data-panel]"), panelOf(page, "kden"));
+  assert.equal(page.querySelector("#ids-airports-rows").closest("[data-panel]"), panelOf(page, "airports"));
+  assert.equal(page.querySelector("#ids-plans-rows").closest("[data-panel]"), panelOf(page, "plans"));
+});
+
+test("a poll updates the KDEN panel in place: the same nodes, its flows and runways changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "kden");
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "SOUTH CALM");
+  assert.deepEqual(tableText(page, "dep").map((row) => row[2]), ["8", "17L", "17L", "25"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "kden");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "NORTH CALM");
+  assert.equal(page.querySelector("#ids-kden-arr-name").textContent, "NORTH CALM");
+  assert.deepEqual(tableText(page, "dep").map((row) => row[2]), ["34L", "34L", "34L", "34L"]);
+  assert.deepEqual(tableText(page, "arr").map((row) => row[2]), ["35R", "35R", "35R"]);
+  assert.notEqual(after.text, before.text);
+});
+
+test("a poll updates the airports panel in place: the same rows and filters, their values changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "airports");
+  const kden = rowOf(page, "KDEN");
+  assert.deepEqual([field(kden, "wind").textContent, field(kden, "dep_rwys").textContent], ["270@10", "25"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "airports");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.equal(rowOf(page, "KDEN"), kden);
+  assert.deepEqual([field(kden, "wind").textContent, field(kden, "dep_rwys").textContent, field(kden, "arr_rwys").textContent],
+    ["350@12", "34L", "35R"]);
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
+  assert.equal(page.querySelector("#ids-updated").textContent, "12:00:30Z");
+});
+
+test("a poll updates the flight plans panel in place: the same plans, their values changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "plans");
+  const rows = [...page.querySelector("#ids-plans-rows").children];
+  assert.deepEqual(rows.map((row) => field(row, "altitude").textContent), ["350", "350", "350"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "plans");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.deepEqual(page.querySelector("#ids-plans-rows").children, rows);
+  assert.deepEqual(rows.map((row) => field(row, "altitude").textContent), ["390", "390", "390"]);
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "3");
+});
+
+test("a poll leaves the Charts and Weather panels, which it does not feed, as they were (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = Object.fromEntries(["charts", "weather"].map((name) => [name, panelState(page, name)]));
+  await pollOnce(page, POLLED());
+  for (const name of ["charts", "weather"]) {
+    const after = panelState(page, name);
+    assert.equal(after.panel, before[name].panel, name);
+    assert.equal(after.at, before[name].at, name);
+    assert.deepEqual(after.nodes, before[name].nodes, name);
+    after.nodes.forEach((node, i) => assert.equal(node, before[name].nodes[i], `${name} node ${i}`));
+    assert.equal(after.text, before[name].text, name);
+    assert.equal(after.writes, before[name].writes, name);
+  }
+  assert.equal(page.querySelector("#ids-charts-result").textContent, "KDEN: DEN SIX");
+  assert.equal(page.querySelector("#ids-weather-result").textContent, "KDEN 211953Z 18005KT 10SM CLR");
+  // the panels keep their order in the page
+  assert.deepEqual(page.children.filter((child) => child.attributes["data-panel"]).map((child) => child.attributes["data-panel"]),
+    PANEL_NAMES);
+});
