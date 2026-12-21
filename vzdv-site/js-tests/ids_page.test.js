@@ -746,8 +746,10 @@ test("successful server stale warnings remain visible and unchanged polls do not
 const PRESETS = {
   D01: ["KDEN", "KAPA", "KBJC", "KBKF", "KCFO", "KFNL", "KGXY", "KBDU", "KLMO", "KEIK"],
   COS: ["KCOS", "KAFF", "KFCS", "KFLY"],
+  GJT: ["KGJT"],
+  PUB: ["KPUB", "1V6"],
 };
-const OPTIONS = ["all", "towered", "D01", "COS"];
+const OPTIONS = ["all", "towered", "D01", "COS", "GJT", "PUB"];
 
 class Control extends Element {
   constructor(attributes) {
@@ -1982,6 +1984,84 @@ test("the overview's flight plans follow the table's filters, each once, in the 
   assert.equal(page.querySelector("#ids-plans-table").hidden, true);
   assert.equal(page.querySelector("#ids-plans-empty").hidden, false);
   assert.equal(page.querySelector("#ids-plans-unknown").hidden, true);
+});
+
+// The GJT set (vzdv-work#89): DEN, GJT, PUB and ASE, each with a flight plan
+// in WEST_PLANS, apart from list() so its expectations stay as they are.
+function westList(changes = {}) {
+  return [
+    airport("KDEN", { has_traffic: true }),
+    airport("KGJT", { has_traffic: true }),
+    airport("KPUB", { has_traffic: true }),
+    airport("KASE", { has_traffic: true }),
+  ].map((row) => ({ ...row, ...changes[row.icao] }));
+}
+
+const WEST_PLANS = [
+  listed("SKW1", "KDEN", "KGJT", ["KDEN", "KGJT"]),
+  listed("UAL2", "KDEN", "KPUB", ["KDEN", "KPUB"]),
+  listed("N3", "KGJT", "KASE", ["KGJT", "KASE"]),
+];
+
+test("the GJT set lists only KGJT, and combines with the switch, KDEN and the flight plans (vzdv-work#89)", () => {
+  const page = plansPage();
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  applySnapshot(page, snapshot(westList(), { plans: WEST_PLANS }));
+  const { traffic, set } = controls(page);
+  const count = () => page.querySelector("#ids-plans-count").textContent;
+  assert.deepEqual(shown(page), ["KDEN", "KGJT", "KPUB", "KASE"]);
+
+  // switch off: only KGJT, and the plans departing or arriving there
+  set.change({ value: "GJT" });
+  assert.deepEqual(shown(page), ["KGJT"]);
+  assert.deepEqual(shownPlans(page), ["SKW1", "N3"]);
+  assert.equal(count(), "2");
+  // switch on, KGJT with flight plans: still KGJT alone, the set hides KDEN though it is always listed
+  traffic.change({ checked: true });
+  assert.deepEqual(shown(page), ["KGJT"]);
+  assert.equal(rowOf(page, "KDEN").hidden, true);
+  assert.deepEqual(shownPlans(page), ["SKW1", "N3"]);
+
+  // a refresh where KGJT has no flight plan left: nothing matches, and no plan is listed
+  applySnapshot(page, snapshot(westList({ KGJT: { has_traffic: false }, KASE: { has_traffic: false } }), { plans: [WEST_PLANS[1]] }));
+  assert.deepEqual(shown(page), []);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, true);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, false);
+  assert.deepEqual(shownPlans(page), []);
+  assert.equal(count(), "0");
+
+  // all airports again: KDEN and KPUB with the switch on, all four with it off
+  set.change({ value: "all" });
+  assert.deepEqual(shown(page), ["KDEN", "KPUB"]);
+  assert.equal(page.querySelector("#ids-airports-table").hidden, false);
+  assert.equal(page.querySelector("#ids-filter-empty").hidden, true);
+  assert.deepEqual(shownPlans(page), ["UAL2"]);
+  traffic.change({ checked: false });
+  assert.deepEqual(shown(page), ["KDEN", "KGJT", "KPUB", "KASE"]);
+});
+
+test("a choice saved before GJT was added still loads, and GJT can be chosen and is kept (vzdv-work#89 AC5)", () => {
+  const browser = storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "PUB" }) });
+  const page = filterPage();
+  applySnapshot(page, snapshot(westList()));
+  assert.doesNotThrow(() => setUpFilters(page, browser));
+  const { traffic, set } = controls(page);
+  assert.equal(traffic.checked, false);
+  assert.equal(set.value, "PUB");
+  assert.deepEqual(shown(page), ["KPUB"]);
+
+  // GJT is offered, and kept once chosen
+  set.change({ value: "GJT" });
+  assert.deepEqual(shown(page), ["KGJT"]);
+  assert.deepEqual(JSON.parse(browser.map.get(FILTER_STORAGE_KEY)), { traffic: false, set: "GJT" });
+
+  // reload: the server renders the rows, then the choice is applied to them
+  const reloaded = filterPage();
+  applySnapshot(reloaded, snapshot(westList()));
+  setUpFilters(reloaded, browser);
+  assert.equal(controls(reloaded).traffic.checked, false);
+  assert.equal(controls(reloaded).set.value, "GJT");
+  assert.deepEqual(shown(reloaded), ["KGJT"]);
 });
 
 test("the list of flight plans stays open through a poll, keeps its rows, and puts new ones in their EOBT place", async () => {
