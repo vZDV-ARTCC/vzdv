@@ -287,16 +287,22 @@ pub enum PermissionsGroup {
 }
 
 /// Permissions control for accessing things.
+///
+/// A controller's staff roles count only while they are on the roster.
 pub fn controller_can_see(controller: &Option<Controller>, team: PermissionsGroup) -> bool {
     let controller = match controller {
         Some(c) => c,
         None => return team == PermissionsGroup::Anon,
     };
-    let roles: Vec<_> = controller
-        .roles
-        .split(',')
-        .map(StaffPosition::from)
-        .collect();
+    let roles: Vec<_> = if controller.is_on_roster {
+        controller
+            .roles
+            .split(',')
+            .map(StaffPosition::from)
+            .collect()
+    } else {
+        Vec::new()
+    };
     match team {
         PermissionsGroup::Anon => true,
         PermissionsGroup::LoggedIn => true,
@@ -665,7 +671,10 @@ pub mod tests {
     #[test]
     fn test_controller_can_see_teams() {
         assert!(!controller_can_see(&None, PermissionsGroup::EventsTeam));
-        let mut controller = Controller::default();
+        let mut controller = Controller {
+            is_on_roster: true,
+            ..Default::default()
+        };
         assert!(!controller_can_see(
             &Some(controller.clone()),
             PermissionsGroup::EventsTeam
@@ -695,7 +704,10 @@ pub mod tests {
     #[test]
     fn test_controller_can_see_admin() {
         assert!(!controller_can_see(&None, PermissionsGroup::Admin));
-        let mut controller = Controller::default();
+        let mut controller = Controller {
+            is_on_roster: true,
+            ..Default::default()
+        };
         assert!(!controller_can_see(
             &Some(controller.clone()),
             PermissionsGroup::Admin
@@ -720,6 +732,60 @@ pub mod tests {
             &Some(controller.clone()),
             PermissionsGroup::Admin
         ));
+    }
+
+    /// The groups that staff roles give.
+    const STAFF_GROUPS: [PermissionsGroup; 5] = [
+        PermissionsGroup::SomeStaff,
+        PermissionsGroup::NamedPosition,
+        PermissionsGroup::EventsTeam,
+        PermissionsGroup::TrainingTeam,
+        PermissionsGroup::Admin,
+    ];
+
+    /// vzdv-work#64: a controller off the roster is in no staff group, whatever roles are
+    /// left in their row; Anon and LoggedIn are unchanged.
+    #[test]
+    fn test_controller_can_see_needs_the_roster() {
+        let mut controller = Controller {
+            roles: "ATM,DATM,TA,WM,EC,FE,MTR,INS".to_owned(),
+            is_on_roster: false,
+            ..Default::default()
+        };
+        for group in STAFF_GROUPS {
+            assert!(
+                !controller_can_see(&Some(controller.clone()), group),
+                "{group:?}"
+            );
+        }
+        assert!(controller_can_see(
+            &Some(controller.clone()),
+            PermissionsGroup::Anon
+        ));
+        assert!(controller_can_see(
+            &Some(controller.clone()),
+            PermissionsGroup::LoggedIn
+        ));
+
+        for role in ["ATM", "DATM", "TA", "WM", "EC", "FE", "MTR", "INS"] {
+            controller.roles = role.to_owned();
+            for group in STAFF_GROUPS {
+                assert!(
+                    !controller_can_see(&Some(controller.clone()), group),
+                    "{role} in {group:?}"
+                );
+            }
+        }
+
+        // the same row on the roster is in every staff group
+        controller.roles = "ATM,DATM,TA,WM,EC,FE,MTR,INS".to_owned();
+        controller.is_on_roster = true;
+        for group in STAFF_GROUPS {
+            assert!(
+                controller_can_see(&Some(controller.clone()), group),
+                "{group:?}"
+            );
+        }
     }
 
     #[test]

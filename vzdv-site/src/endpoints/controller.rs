@@ -109,8 +109,10 @@ async fn user_is_training_special(
         .fetch_optional(db)
         .await?;
     let is_admin = controller_can_see(&controller, PermissionsGroup::Admin);
+    // staff roles count only while on the roster, as in `controller_can_see`
     let roles: Vec<_> = controller
         .as_ref()
+        .filter(|c| c.is_on_roster)
         .map(|c| c.roles.split(',').collect())
         .unwrap_or_default();
     let is_at_least_s3 = controller
@@ -1202,4 +1204,42 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/controller/{cid}/roles", post(post_set_roles))
         .route("/controller/{cid}/remove", post(post_remove_controller))
         .route("/controller/{cid}/vatusa_sync", post(post_vatusa_sync))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+
+    /// vzdv-work#64: granting and editing solo certifications needs TA, INS or MTR on the
+    /// roster; the same roles left in an off-roster row give none of the permissions.
+    #[tokio::test]
+    async fn training_permissions_need_the_roster() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(sql::CREATE_TABLES).await.unwrap();
+        for (cid, on_roster) in [(1_u32, false), (2, true)] {
+            sqlx::query(
+                "INSERT INTO controller (cid, first_name, last_name, email, rating, status, \
+                 home_facility, is_on_roster, roles) \
+                 VALUES ($1, 'Test', 'User', '', 8, 'active', 'ZDV', $2, 'TA,INS,MTR')",
+            )
+            .bind(cid)
+            .bind(on_roster)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let permissions = async |cid| {
+            let user = UserInfo::new(cid, "Test".to_owned(), "User".to_owned(), &None);
+            let p = user_is_training_special(&Some(user), &db).await.unwrap();
+            (p.is_admin, p.can_grant_rating_solos, p.can_grant_cert_solos)
+        };
+
+        assert_eq!(permissions(1).await, (false, false, false));
+        assert_eq!(permissions(2).await, (true, true, true));
+    }
 }

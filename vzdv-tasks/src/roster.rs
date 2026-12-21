@@ -5,7 +5,6 @@ use chrono::DateTime;
 use itertools::Itertools;
 use log::{debug, error, info};
 use sqlx::{Pool, Row, Sqlite, sqlite::SqliteRow};
-use std::collections::HashSet;
 use vzdv::{
     GENERAL_HTTP_CLIENT,
     config::Config,
@@ -17,6 +16,10 @@ use vzdv::{
 /// Logged and posted to the errors webhook when VATUSA's roster answer lists no controllers.
 const EMPTY_ROSTER_ANSWER: &str = "Full roster sync stopped: VATUSA's roster answer listed no \
      controllers, so nobody was taken off the roster. The next full sync tries again in 2 hours.";
+
+/// The roles VATUSA manages: the sync adds them when VATUSA lists them and removes them
+/// when it no longer does. Every other role is set only on the site, and the sync keeps it.
+const VATUSA_MANAGED_ROLES: [&str; 5] = ["ATM", "DATM", "TA", "MTR", "INS"];
 
 /// Update a single controller's stored data.
 async fn update_controller_record(db: &Pool<Sqlite>, controller: &RosterMember) -> Result<()> {
@@ -49,17 +52,33 @@ async fn update_controller_record(db: &Pool<Sqlite>, controller: &RosterMember) 
         .fetch_optional(db)
         .await?;
 
-    // merge any new roles with any existing roles
+    // Keep the existing roles, except the VATUSA-managed ones VATUSA no longer lists, and add
+    // the listed ones. INS is only added for a home Instructor, but VATUSA listing INS at ZDV
+    // also keeps it.
+    let vatusa_lists_ins = controller
+        .roles
+        .iter()
+        .any(|role| role.facility == "ZDV" && role.role == "INS");
     let roles = match &controller_record {
         Some(cr) => {
-            let mut all_roles = HashSet::new();
-            cr.roles.split(',').for_each(|r| {
-                all_roles.insert(r);
-            });
-            roles.iter().for_each(|r| {
-                all_roles.insert(r);
-            });
-            all_roles.iter().map(|s| s.to_string()).collect()
+            let keep = |role: &str| {
+                !VATUSA_MANAGED_ROLES.contains(&role)
+                    || roles.iter().any(|listed| listed == role)
+                    || (role == "INS" && vatusa_lists_ins)
+            };
+            let mut all_roles: Vec<String> = Vec::new();
+            for role in cr
+                .roles
+                .split(',')
+                .filter(|role| !role.is_empty() && keep(role))
+                .map(str::to_owned)
+                .chain(roles.iter().cloned())
+            {
+                if !all_roles.contains(&role) {
+                    all_roles.push(role);
+                }
+            }
+            all_roles
         }
         None => roles,
     };
@@ -161,7 +180,7 @@ async fn apply_roster(
                 .bind(cid)
                 .fetch_all(db)
                 .await?;
-            if certs.is_empty() {
+            if !certs.is_empty() {
                 info!(
                     "Controller {cid} has certs for: {}",
                     certs
@@ -305,6 +324,46 @@ mod tests {
         })
     }
 
+    /// One controller as VATUSA's roster answer lists them, with this home facility,
+    /// rating and `(facility, role)` roles.
+    fn member_with(cid: u32, facility: &str, rating: i8, roles: &[(&str, &str)]) -> Value {
+        let mut member = member(cid);
+        member["facility"] = json!(facility);
+        member["rating"] = json!(rating);
+        member["flag_homecontroller"] = json!(facility == "ZDV");
+        member["roles"] = roles
+            .iter()
+            .enumerate()
+            .map(|(id, (facility, role))| {
+                json!({
+                    "id": id,
+                    "cid": cid,
+                    "facility": facility,
+                    "role": role,
+                    "created_at": "2024-01-01T00:00:00+00:00"
+                })
+            })
+            .collect();
+        member
+    }
+
+    async fn set_roles(db: &Pool<Sqlite>, cid: u32, roles: &str) {
+        sqlx::query("UPDATE controller SET roles=$2 WHERE cid=$1")
+            .bind(cid)
+            .bind(roles)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    async fn roles_of(db: &Pool<Sqlite>, cid: u32) -> String {
+        sqlx::query_scalar("SELECT roles FROM controller WHERE cid=$1")
+            .bind(cid)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
     /// The controllers in a VATUSA roster answer, read as `vatusa::get_roster` reads it.
     fn roster_answer(body: Value) -> Vec<RosterMember> {
         serde_json::from_value(body["data"].clone()).unwrap()
@@ -379,6 +438,11 @@ mod tests {
     async fn a_roster_answer_with_controllers_still_removes_the_missing_one() {
         let db = test_db().await;
         add_roster(&db, 3).await;
+        // the missing controller is the ATM (vzdv-work#64 AC1)
+        sqlx::query("UPDATE controller SET roles='ATM' WHERE cid=2")
+            .execute(&db)
+            .await
+            .unwrap();
 
         let result = apply_roster(
             &Config::default(),
@@ -389,11 +453,163 @@ mod tests {
 
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(on_roster(&db).await, vec![1, 3]);
-        let removed: (bool, Option<String>) =
-            sqlx::query_as("SELECT is_on_roster, operating_initials FROM controller WHERE cid=2")
-                .fetch_one(&db)
+        let removed: (bool, Option<String>, String) = sqlx::query_as(
+            "SELECT is_on_roster, operating_initials, roles FROM controller WHERE cid=2",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(removed, (false, None, String::new()));
+    }
+
+    /// vzdv-work#64: the sync keeps the VATUSA-managed roles VATUSA still lists and
+    /// removes the ones it no longer lists; every role set only on the site stays.
+    #[tokio::test]
+    async fn the_sync_removes_the_vatusa_roles_vatusa_no_longer_lists() {
+        let db = test_db().await;
+        add_roster(&db, 4).await;
+        set_roles(&db, 1, "ATM,WM").await;
+        set_roles(&db, 2, "ATM,WM,FE").await;
+        set_roles(
+            &db,
+            3,
+            "ATM,DATM,TA,MTR,INS,FE,EC,WM,ATA,AFE,AEC,AWM,FACCBT",
+        )
+        .await;
+        // no stored roles: no empty entry is added
+        set_roles(&db, 4, "").await;
+
+        let result = apply_roster(
+            &Config::default(),
+            &db,
+            &roster_answer(json!({ "data": [
+                member_with(1, "ZDV", 5, &[("ZDV", "ATM")]),
+                member_with(2, "ZDV", 5, &[]),
+                // a role at another facility is not one at ZDV
+                member_with(3, "ZDV", 5, &[("ZAB", "ATM"), ("ZAB", "MTR")]),
+                member_with(4, "ZDV", 5, &[("ZDV", "ATM")]),
+            ] })),
+        )
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(roles_of(&db, 1).await, "ATM,WM");
+        assert_eq!(roles_of(&db, 2).await, "WM,FE");
+        assert_eq!(roles_of(&db, 3).await, "FE,EC,WM,ATA,AFE,AEC,AWM,FACCBT");
+        assert_eq!(roles_of(&db, 4).await, "ATM");
+        assert_eq!(on_roster(&db).await, vec![1, 2, 3, 4]);
+    }
+
+    /// vzdv-work#64: INS stays for a home Instructor and for a visitor VATUSA lists as INS
+    /// at ZDV, and is removed for a visitor with neither. VATUSA listing INS does not add it.
+    #[tokio::test]
+    async fn the_sync_keeps_ins_only_for_instructors() {
+        let db = test_db().await;
+        add_roster(&db, 4).await;
+        for cid in 1..=3 {
+            set_roles(&db, cid, "INS").await;
+        }
+
+        let result = apply_roster(
+            &Config::default(),
+            &db,
+            &roster_answer(json!({ "data": [
+                // a home I1
+                member_with(1, "ZDV", 8, &[]),
+                // visitors
+                member_with(2, "ZAB", 8, &[("ZDV", "INS")]),
+                member_with(3, "ZAB", 8, &[("ZAB", "INS")]),
+                member_with(4, "ZAB", 8, &[("ZDV", "INS")]),
+            ] })),
+        )
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(roles_of(&db, 1).await, "INS");
+        assert_eq!(roles_of(&db, 2).await, "INS");
+        assert_eq!(roles_of(&db, 3).await, "");
+        assert_eq!(roles_of(&db, 4).await, "");
+    }
+
+    /// vzdv-work#64: a controller missing from an answer that lists others loses their
+    /// certifications; a listed controller keeps theirs.
+    #[tokio::test]
+    async fn a_controller_missing_from_the_answer_loses_their_certifications() {
+        let db = test_db().await;
+        add_roster(&db, 3).await;
+        for cid in [1, 2] {
+            for name in ["GC T1", "LC T1"] {
+                sqlx::query(
+                    "INSERT INTO certification (cid, name, value, changed_on, set_by) \
+                     VALUES ($1, $2, 'certified', '2024-01-01T00:00:00Z', 3)",
+                )
+                .bind(cid)
+                .bind(name)
+                .execute(&db)
                 .await
                 .unwrap();
-        assert_eq!(removed, (false, None));
+            }
+        }
+
+        let result = apply_roster(
+            &Config::default(),
+            &db,
+            &roster_answer(json!({ "data": [member(1), member(3)] })),
+        )
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
+        let certified: Vec<(u32, String)> =
+            sqlx::query_as("SELECT cid, name FROM certification ORDER BY cid, name")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(
+            certified,
+            vec![(1, "GC T1".to_owned()), (1, "LC T1".to_owned())]
+        );
+    }
+
+    /// vzdv-work#64: an answer that lists no controllers removes no role and changes nothing.
+    #[tokio::test]
+    async fn an_empty_roster_answer_removes_no_role() {
+        let db = test_db().await;
+        add_roster(&db, 3).await;
+        set_roles(&db, 1, "ATM").await;
+        sqlx::query(
+            "INSERT INTO certification (cid, name, value, changed_on, set_by) \
+             VALUES (1, 'GC T1', 'certified', '2024-01-01T00:00:00Z', 2)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let snapshot = async || {
+            let controllers: Vec<(u32, bool, String, String, Option<String>)> = sqlx::query_as(
+                "SELECT cid, is_on_roster, roles, home_facility, operating_initials \
+                 FROM controller ORDER BY cid",
+            )
+            .fetch_all(&db)
+            .await
+            .unwrap();
+            let certifications: Vec<(u32, String, String)> =
+                sqlx::query_as("SELECT cid, name, value FROM certification ORDER BY id")
+                    .fetch_all(&db)
+                    .await
+                    .unwrap();
+            (controllers, certifications)
+        };
+        let before = snapshot().await;
+
+        let result = apply_roster(
+            &Config::default(),
+            &db,
+            &roster_answer(json!({ "data": [] })),
+        )
+        .await;
+
+        assert!(result.is_err(), "the sync reports the empty answer");
+        assert_eq!(snapshot().await, before);
+        assert_eq!(roles_of(&db, 1).await, "ATM");
+        assert_eq!(before.1.len(), 1);
     }
 }

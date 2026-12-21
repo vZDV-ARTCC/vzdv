@@ -302,9 +302,12 @@ impl UserInfo {
         last_name: String,
         controller: &Option<Controller>,
     ) -> Self {
+        // staff roles count only while on the roster, as in `controller_can_see`
         let roles: Vec<_> = match controller {
-            Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
-            None => Vec::new(),
+            Some(controller) if controller.is_on_roster => {
+                controller.roles.split_terminator(',').collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
         };
         Self {
             cid,
@@ -440,7 +443,8 @@ pub async fn record_log(message: String, db: &Pool<Sqlite>, log: bool) -> Result
 
 /// Remove a controller from the facility roster, either home or visiting.
 ///
-/// This method updates VATUSA and the DB, but communicating success/failure
+/// This method updates VATUSA and the DB (the controller is taken off the roster
+/// and their certifications are deleted), but communicating success/failure
 /// to the user initiating this action is the calling code's responsibility.
 pub async fn remove_controller_from_roster(
     cid: u32,
@@ -502,6 +506,10 @@ pub async fn remove_controller_from_roster(
 
     // update DB
     sqlx::query(sql::UPDATE_REMOVED_FROM_ROSTER)
+        .bind(cid)
+        .execute(db)
+        .await?;
+    sqlx::query(sql::DELETE_CERTIFICATIONS_FOR)
         .bind(cid)
         .execute(db)
         .await?;
@@ -596,7 +604,8 @@ pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
 mod tests {
     use super::{InitialStatus, UserInfo, latest_initials, sanitize_html};
     use chrono::{DateTime, TimeZone, Utc};
-    use vzdv::sql::{Resource, SopInitial};
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+    use vzdv::sql::{self, Resource, SopInitial};
 
     fn day(d: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, d, 12, 0, 0).unwrap()
@@ -673,6 +682,75 @@ mod tests {
         assert_eq!(latest[&(1, 5)], day(12));
         assert_eq!(latest[&(1, 6)], day(4));
         assert_eq!(latest[&(2, 5)], day(7));
+    }
+
+    /// vzdv-work#64 AC1: the statement `remove_controller_from_roster` runs on the DB
+    /// clears the removed controller's roles. (The VATUSA call it makes first can't run in
+    /// a test, so the statement is run on its own.)
+    #[tokio::test]
+    async fn roster_removal_clears_roles() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(sql::CREATE_TABLES).await.unwrap();
+        sqlx::query(
+            "INSERT INTO controller (cid, first_name, last_name, email, operating_initials, \
+             rating, status, home_facility, is_on_roster, roles, join_date) \
+             VALUES (1, 'Test', 'User', '', 'TU', 5, 'active', 'ZDV', TRUE, 'ATM', \
+             '2024-01-01T00:00:00Z')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::query(sql::UPDATE_REMOVED_FROM_ROSTER)
+            .bind(1)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let removed: (bool, String, String, Option<String>) = sqlx::query_as(
+            "SELECT is_on_roster, roles, home_facility, operating_initials \
+             FROM controller WHERE cid=1",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(removed, (false, String::new(), String::new(), None));
+    }
+
+    /// vzdv-work#64: signing in off the roster with roles left in the row gives no staff
+    /// flag (the Admin menu, Discord IDs); on the roster the same row gives them all.
+    #[test]
+    fn user_info_staff_flags_need_the_roster() {
+        let mut controller = vzdv::sql::Controller {
+            cid: 123,
+            home_facility: "ZDV".to_owned(),
+            roles: "ATM".to_owned(),
+            is_on_roster: false,
+            ..Default::default()
+        };
+        let flags = |controller: &vzdv::sql::Controller| {
+            let user = UserInfo::new(
+                123,
+                "Test".to_owned(),
+                "User".to_owned(),
+                &Some(controller.clone()),
+            );
+            [
+                user.is_some_staff,
+                user.is_named_staff,
+                user.is_training_staff,
+                user.is_event_staff,
+                user.is_admin,
+            ]
+        };
+        assert_eq!(flags(&controller), [false; 5]);
+
+        controller.is_on_roster = true;
+        assert_eq!(flags(&controller), [true; 5]);
     }
 
     #[test]

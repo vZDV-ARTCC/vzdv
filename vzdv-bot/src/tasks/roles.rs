@@ -37,7 +37,12 @@ async fn set_nickname(
     let is_vatusa_vatgov = member
         .roles
         .contains(&Id::new(config.discord.roles.vatusa_vatgov));
-    let roles: Vec<_> = controller.roles.split_terminator(',').collect();
+    // staff roles count only while on the roster, as on the site
+    let roles: Vec<_> = if controller.is_on_roster {
+        controller.roles.split_terminator(',').collect()
+    } else {
+        Vec::new()
+    };
     if is_vatusa_vatgov {
         name.push_str(" | VATUSA");
     } else if roles.contains(&"ATM") {
@@ -141,8 +146,10 @@ async fn get_correct_roles(
         .map(|c| c.is_on_roster)
         .unwrap_or_default();
     let rating = controller.as_ref().map(|c| c.rating).unwrap_or_default();
+    // staff roles count only while on the roster, as on the site
     let roles: Vec<_> = controller
         .as_ref()
+        .filter(|c| c.is_on_roster)
         .map(|c| c.roles.split_terminator(',').collect())
         .unwrap_or_default();
 
@@ -358,5 +365,124 @@ pub async fn process(config: Arc<Config>, db: Pool<Sqlite>, http: Arc<Client>) {
             error!("Error in roles processing tick: {e}");
         }
         sleep(Duration::from_secs(60 * 10)).await; // 10 minutes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR_STAFF: u64 = 101;
+    const JR_STAFF: u64 = 102;
+    const TRAINING_STAFF: u64 = 103;
+    const EVENT_TEAM: u64 = 104;
+    const FE_TEAM: u64 = 105;
+    const WEB_TEAM: u64 = 106;
+    const STAFF_AND_TEAMS: [u64; 6] = [
+        SR_STAFF,
+        JR_STAFF,
+        TRAINING_STAFF,
+        EVENT_TEAM,
+        FE_TEAM,
+        WEB_TEAM,
+    ];
+
+    /// A config whose staff and team roles have distinct ids.
+    fn config() -> Arc<Config> {
+        let mut config = Config::default();
+        let roles = &mut config.discord.roles;
+        roles.sr_staff = SR_STAFF;
+        roles.jr_staff = JR_STAFF;
+        roles.training_staff = TRAINING_STAFF;
+        roles.event_team = EVENT_TEAM;
+        roles.fe_team = FE_TEAM;
+        roles.web_team = WEB_TEAM;
+        roles.vatusa_vatgov = 107;
+        Arc::new(config)
+    }
+
+    fn controller(roles: &str, is_on_roster: bool) -> Controller {
+        Controller {
+            cid: 1,
+            first_name: "Test".to_owned(),
+            last_name: "User".to_owned(),
+            operating_initials: Some("TU".to_owned()),
+            rating: 5,
+            home_facility: if is_on_roster { "ZDV" } else { "" }.to_owned(),
+            is_on_roster,
+            roles: roles.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    /// Whether the member should have each staff and team role.
+    async fn staff_roles(controller: Controller) -> Vec<(u64, bool)> {
+        let resolved = get_correct_roles(&config(), &Some(controller), &HashSet::new())
+            .await
+            .unwrap();
+        STAFF_AND_TEAMS
+            .iter()
+            .map(|id| {
+                let found: Vec<_> = resolved.iter().filter(|(r, _)| r == id).collect();
+                assert_eq!(found.len(), 1, "role {id} resolved once");
+                *found[0]
+            })
+            .collect()
+    }
+
+    /// vzdv-work#64 AC3: a controller off the roster whose row still has staff roles gets
+    /// no staff or team role in Discord.
+    #[tokio::test]
+    async fn no_staff_or_team_role_off_the_roster() {
+        let none: Vec<_> = STAFF_AND_TEAMS.iter().map(|id| (*id, false)).collect();
+        assert_eq!(staff_roles(controller("ATM", false)).await, none);
+        assert_eq!(
+            staff_roles(controller("ATM,EC,FE,WM,MTR,AEC,AFE,AWM", false)).await,
+            none
+        );
+
+        // on the roster, an ATM is still Sr staff
+        let atm = staff_roles(controller("ATM", true)).await;
+        assert!(atm.contains(&(SR_STAFF, true)), "{atm:?}");
+    }
+
+    /// A guild member with this nickname.
+    fn member(nick: &str) -> Member {
+        serde_json::from_value(serde_json::json!({
+            "deaf": false,
+            "mute": false,
+            "flags": 0,
+            "joined_at": "2024-01-01T00:00:00.000000+00:00",
+            "nick": nick,
+            "roles": [],
+            "user": {
+                "id": "1",
+                "username": "test",
+                "discriminator": "0",
+                "avatar": null
+            }
+        }))
+        .unwrap()
+    }
+
+    /// vzdv-work#64: off the roster, the nickname gets no staff suffix. Each member already
+    /// has the nickname expected, so nothing is sent; the client's proxy is a dead address,
+    /// so a request would fail the test instead of reaching Discord.
+    #[tokio::test]
+    async fn nickname_has_no_staff_suffix_off_the_roster() {
+        let http = Arc::new(
+            Client::builder()
+                .proxy("127.0.0.1:9".to_owned(), true)
+                .build(),
+        );
+        let config = config();
+        for (nick, controller) in [
+            ("Test U. - TU", controller("ATM", false)),
+            ("Test U. - TU | ATM", controller("ATM", true)),
+        ] {
+            set_nickname(Id::new(1), &member(nick), &controller, &config, &http)
+                .await
+                .unwrap_or_else(|e| panic!("{nick}: {e}"));
+        }
     }
 }

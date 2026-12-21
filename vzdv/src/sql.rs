@@ -606,7 +606,9 @@ pub const GET_ALL_CONTROLLERS_OFF_ROSTER: &str =
 pub const GET_ALL_CONTROLLER_CIDS: &str = "SELECT cid FROM controller";
 pub const GET_ALL_ROSTER_CONTROLLER_CIDS: &str =
     "SELECT cid FROM controller WHERE is_on_roster=TRUE";
-pub const UPDATE_REMOVED_FROM_ROSTER: &str = "UPDATE controller SET is_on_roster=0, home_facility='', join_date=NULL, operating_initials=NULL WHERE cid=$1";
+/// Take a controller off the roster: also clears their home facility, join date,
+/// operating initials and staff roles.
+pub const UPDATE_REMOVED_FROM_ROSTER: &str = "UPDATE controller SET is_on_roster=0, home_facility='', join_date=NULL, operating_initials=NULL, roles='' WHERE cid=$1";
 pub const UPDATE_CONTROLLER_OIS: &str = "UPDATE controller SET operating_initials=$2 WHERE cid=$1";
 pub const GET_ALL_OIS: &str = "SELECT operating_initials FROM controller";
 pub const GET_CONTROLLER_BY_CID: &str = "SELECT * FROM controller WHERE cid=$1";
