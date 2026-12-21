@@ -42,8 +42,10 @@
 <p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span class="ids-fp-dep"><span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing</span> · <span class="ids-fp-arr"><span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving</span> · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
 {% endmacro %}
 
-{% macro status(updated_at, updated_z, warning) %}
-<p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time></p>
+{# With `live` (the overview), the panel layout's message line follows the time, out of the flow (static/ids_layout.js). #}
+{% macro status(updated_at, updated_z, warning, live=false) %}
+<p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time>
+{%- if live %}<span id="ids-layout-live" class="ids-layout-live small" role="status"></span>{% endif %}</p>
 {% endmacro %}
 
 {% macro warning_alert(warning) %}
@@ -182,7 +184,7 @@
   .ids-head > .ids-head-title { grid-area: title; }
   .ids-head > .ids-head-clock { grid-area: clock; }
   .ids-head > #ids-kden { grid-area: kden; }
-  .ids-head > #ids-warning { grid-area: warning; }
+  .ids-head > .ids-head-alerts { grid-area: warning; }
   .ids-head > [data-panel="airports"] {
     grid-column: 1 / -1; grid-row: filters-start / table-end; container-type: normal; pointer-events: none;
     display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: start;

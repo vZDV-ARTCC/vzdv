@@ -1821,6 +1821,18 @@ pub(crate) mod tests {
                     path == "/ids",
                     "{path}"
                 );
+                // its library (vzdv-work#77): this site's own copy, named by the module, which asks for it
+                // only when a grid is wanted; no tag loads it, and nothing of it comes from another site
+                for file in ["gridstack-all.js", "gridstack.min.css"] {
+                    assert_eq!(
+                        html.contains(&format!("=\"/static/vendor/{file}?v=")),
+                        path == "/ids",
+                        "{path} {file}"
+                    );
+                }
+                assert!(!html.contains("src=\"/static/vendor/"), "{path}");
+                assert!(!html.contains("href=\"/static/vendor/"), "{path}");
+                assert!(!html.contains("gridstack@"), "{path}");
             }
             sqlx::query(sql::SET_CONTROLLER_ON_ROSTER)
                 .bind(123)
@@ -2498,6 +2510,36 @@ pub(crate) mod tests {
                 "ids-columns-show-all",
             ],
         );
+        // arranging the panels (vzdv-work#77): every element static/ids_layout.js uses. The bar waits for the
+        // script, and the Columns menu is placed against the window, so a panel's edge never cuts it off
+        has(
+            &overview,
+            "id",
+            &[
+                "ids-main",
+                "ids-title",
+                "ids-layout-bar",
+                "ids-layout-arrange",
+                "ids-layout-menu",
+                "ids-layout-menu-button",
+                "ids-layout-done",
+                "ids-layout-reset",
+                "ids-layout-reset-ask",
+                "ids-layout-reset-confirm",
+                "ids-layout-reset-keep",
+                "ids-layout-keys",
+                "ids-layout-live",
+                "ids-layout-error",
+            ],
+        );
+        assert!(overview.contains("<span id=\"ids-layout-bar\" class=\"ids-layout-bar\" hidden>"));
+        assert!(
+            overview
+                .contains("aria-labelledby=\"ids-title\"><span id=\"ids-title\">vZDV IDS</span>")
+        );
+        assert!(overview.contains(
+            "data-bs-toggle=\"dropdown\" data-bs-auto-close=\"outside\" data-bs-popper-config='{\"strategy\":\"fixed\"}'"
+        ));
         let columns = [
             "departures",
             "arrivals",
@@ -2682,8 +2724,9 @@ pub(crate) mod tests {
             has(&html, "id", &common);
             has(&html, "id", &airport_ids);
             has(&html, "id", &flight_plan_ids);
-            // the overview's panels are its own (vzdv-work#76)
+            // the overview's panels are its own (vzdv-work#76), and arranging them (vzdv-work#77)
             assert!(!html.contains(" data-panel="));
+            assert!(!html.contains("ids-layout"));
             if detail.is_split {
                 has(&html, "id", &dep_ids);
                 has(&html, "id", &arr_ids);

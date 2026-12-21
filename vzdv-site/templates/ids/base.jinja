@@ -11,7 +11,66 @@
   #ids-airports-table .ids-fp-part > .ids-fp-sep { display: none; }
   #ids-airports-table .ids-fp-part:not([hidden]) ~ .ids-fp-part > .ids-fp-sep { display: inline; }
   #ids-columns-menu { max-height: 70vh; overflow-y: auto; }
+
+  /* Arranging the panels (vzdv-work#77, static/ids_layout.js; the design docs/design/ids-layout.md in vzdv-work).
+     The bar at the end of the title, out of the flow, so the title keeps its size and today's page does not
+     move; from 1200px only, and only once the script runs */
+  .ids-layout-bar { position: absolute; margin: .25rem 0 0 .75rem; display: none; align-items: center; gap: .5rem; font-size: .875rem; font-weight: 400; line-height: 1.5; white-space: nowrap; }
+  @media (min-width: 1200px) { .ids-layout-bar { display: inline-flex; } }
+  .ids-layout-menu { width: 19.5rem; max-height: 75vh; overflow-y: auto; white-space: normal; }
+  .ids-layout-menu .dropdown-item > .bi { width: 1.25rem; }
+  /* the message line after "Snapshot updated": seen only while the page is a grid (on today's page KDEN's tables
+     stand there, and it is out of the flow), spoken always */
+  .ids-layout-live { margin-left: 1.5rem; color: var(--bs-secondary-color); }
+  #ids-page:not(.ids-layout-on) .ids-layout-live { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+  /* a page load with a saved layout: the panels wait for the grid (at most a second), so nothing jumps; the clock
+     and the status line too, which the grid moves (the clock to the end of the title's line, the status line under
+     the clock) */
+  .ids-layout-pending #ids-main > :not(.ids-head), .ids-layout-pending .ids-head > :is(#ids-kden, [data-panel="airports"], .ids-head-clock), .ids-layout-pending #ids-status { visibility: hidden; }
+
+  /* The page as a grid: the head keeps the title, the clock and the alerts, the panels are under it. The grid
+     is 8px wider than the main content on each side, so a panel's 8px margins line its content up with it.
+     The library's style sheet comes after this one: `#ids-page` keeps these rules first */
+  #ids-page.ids-layout-on .ids-head { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; grid-template-areas: "title clock" "status status" "warning warning"; align-items: start; margin-bottom: .5rem; }
+  /* the status line with the message: one line the head's whole width (under the clock too), a long message cut
+     with an ellipsis, so a message never moves the page nor runs under the NTML sidebar */
+  #ids-page.ids-layout-on .ids-head-title { display: contents; }
+  #ids-page.ids-layout-on .ids-head-title > h2 { grid-area: title; }
+  #ids-page.ids-layout-on #ids-status { grid-area: status; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ids-layout-on #ids-tools { display: none; }
+  #ids-page .ids-layout-grid { margin: 0 -8px; }
+  #ids-page .ids-layout-grid > .ids-layout-item > .ids-layout-content { overflow: auto; }
+  .ids-layout-item { container: ids-layout-item / inline-size; }
+  .ids-layout-body { display: flow-root; }
+  .ids-layout-body #ids-plans { margin-bottom: 0 !important; }
+  .ids-layout-body summary { cursor: pointer; }
+  .ids-layout-body [data-chart-group] > ul { columns: 13rem; column-gap: 1.5rem; }
+
+  /* Arrange mode: each panel a tile whose whole area moves it, its content dimmed and out of reach (inert),
+     its name in the middle */
+  .ids-layout-arranging .ids-layout-item { cursor: move; }
+  #ids-page.ids-layout-arranging .ids-layout-grid > .ids-layout-item > .ids-layout-content {
+    overflow: hidden; outline: var(--bs-border-width) solid var(--bs-border-color); outline-offset: 5px;
+    border-radius: var(--bs-border-radius); background-color: var(--bs-tertiary-bg); box-shadow: 0 0 0 5px var(--bs-tertiary-bg);
+  }
+  .ids-layout-arranging .ids-layout-body { opacity: .5; }
+  #ids-page.ids-layout-arranging .ids-layout-item:hover > .ids-layout-content { outline-color: var(--bs-secondary-color); }
+  /* the keyboard is on the name button: the ring goes around the whole panel */
+  #ids-page.ids-layout-arranging .ids-layout-item:has(.ids-layout-handle:focus-visible) > .ids-layout-content { outline: 3px solid var(--bs-primary-text-emphasis); }
+  .ids-layout-tag { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 2rem); box-shadow: var(--bs-box-shadow-sm); }
+  .ids-layout-arranging .ids-layout-tag { display: inline-flex; }
+  .ids-layout-handle { cursor: move; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ids-layout-handle:focus-visible { box-shadow: none; }
+  .ids-layout-size { margin-left: .5rem; opacity: .75; font-variant-numeric: tabular-nums; }
+  @container ids-layout-item (max-width: 15rem) { .ids-layout-size { display: none; } }
+  /* while a panel is dragged: the columns show, the panel lifts, a dashed box says where it lands */
+  .ids-layout-moving { background-image: linear-gradient(to right, var(--bs-border-color-translucent) 1px, transparent 1px); background-size: calc(100% / 24) 100%; }
+  #ids-page .ids-layout-grid > .ids-layout-item.ui-draggable-dragging > .ids-layout-content { opacity: 1; outline-color: var(--bs-primary-text-emphasis); box-shadow: 0 0 0 5px var(--bs-tertiary-bg), var(--bs-box-shadow-lg); }
+  #ids-page .ids-layout-grid > .grid-stack-placeholder > .placeholder-content { inset: 3px; border: 2px dashed var(--bs-primary-text-emphasis); border-radius: var(--bs-border-radius); background-color: var(--bs-primary-bg-subtle); }
 </style>
+{#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
+    the library it asks for only when a grid is wanted (static/vendor/README.md) #}
+<script src="{{ static_url('ids_layout.js') }}" data-user="{{ user_info.cid if user_info else '' }}" data-gridstack-js="{{ static_url('vendor/gridstack-all.js') }}" data-gridstack-css="{{ static_url('vendor/gridstack.min.css') }}"></script>
 {% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
@@ -94,7 +153,8 @@
     </select>
     {#- the choice is kept in this browser, apart for each controller #}
     <div id="ids-columns" class="dropdown" data-user="{{ user_info.cid if user_info else '' }}">
-      <button type="button" id="ids-columns-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Show or hide the table's columns">
+      {#- placed against the window, so a panel's edge never cuts the menu off (vzdv-work#77) #}
+      <button type="button" id="ids-columns-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Show or hide the table's columns">
         Columns<span id="ids-columns-count"></span>
       </button>
       <div id="ids-columns-menu" class="dropdown-menu px-3 py-2">
@@ -190,6 +250,28 @@
 </section>
 {% endmacro %}
 
+{# Arranging the panels (vzdv-work#77): "Arrange" at the end of the title; in Arrange mode the Layout menu and
+   "Done". Phrasing content only, as it sits in the title's heading; static/ids_layout.js shows it from 1200px. #}
+{% macro layout_bar() -%}
+<span id="ids-layout-bar" class="ids-layout-bar" hidden>
+  <button type="button" id="ids-layout-arrange" class="btn btn-sm btn-outline-secondary" title="Move the panels of this page">Arrange</button>
+  <span id="ids-layout-menu" class="dropdown" hidden>
+    <button type="button" id="ids-layout-menu-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Layout</button>
+    <span class="dropdown-menu ids-layout-menu py-2">
+      <button type="button" id="ids-layout-reset" class="dropdown-item"><i class="bi bi-arrow-counterclockwise d-inline-block me-1" aria-hidden="true"></i>Reset to default</button>
+      {#- asked in place before it acts #}
+      <span id="ids-layout-reset-ask" class="d-block px-3 py-1" hidden>
+        <span class="d-block small mb-2">The page goes back to the one the facility set, in this browser.</span>
+        <button type="button" id="ids-layout-reset-confirm" class="btn btn-sm btn-danger me-2">Reset to default</button><button type="button" id="ids-layout-reset-keep" class="btn btn-sm btn-outline-secondary">Keep my arrangement</button>
+      </span>
+    </span>
+  </span>
+  <button type="button" id="ids-layout-done" class="btn btn-sm btn-primary" title="Save this arrangement and lock the page" hidden>Done</button>
+  {#- each panel's handle is described by it #}
+  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Escape puts it back.</span>
+</span>
+{%- endmacro %}
+
 {% block body %}
 
 {#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both.
@@ -200,15 +282,19 @@
     {#- the head, and the airport table under it: one grid, so the table's filters stay under the title (ids.styles()) #}
     <div class="ids-head">
       <div class="ids-head-title">
-        <h2 class="mb-1">vZDV IDS</h2>
-        {{ ids.status(updated_at, updated_z, warning) }}
+        <h2 class="mb-1" aria-labelledby="ids-title"><span id="ids-title">vZDV IDS</span>{{ layout_bar() }}</h2>
+        {{ ids.status(updated_at, updated_z, warning, live=true) }}
       </div>
       <div class="ids-head-clock text-end">
         {{ ids.clock() }}
       </div>
       {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
-      {#- between the filters and the table, in no panel #}
-      {{ ids.warning_alert(warning) }}
+      {#- between the filters and the table, in no panel; under the title when the page is a grid. With the stale-data
+          warning, the line said when the panel layout's library cannot be loaded (vzdv-work#77) #}
+      <div class="ids-head-alerts">
+        {{ ids.warning_alert(warning) }}
+        <p id="ids-layout-error" class="alert alert-secondary" role="status" hidden>Arranging is not available right now. Reload the page to try again.</p>
+      </div>
       <div class="ids-panel" data-panel="airports">
         {{ filters(presets, presets_json, user_info) }}
         <div class="ids-airports-body">
@@ -289,6 +375,5 @@
 
 <script src="{{ static_url('ids_page.js') }}" defer></script>
 <script src="{{ static_url('ids_tools.js') }}" defer></script>
-<script src="{{ static_url('ids_layout.js') }}" defer></script>
 
 {% endblock %}
