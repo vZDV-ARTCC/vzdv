@@ -1,10 +1,11 @@
 // The IDS overview's panel layout: where each of the page's five panels sits on a grid of 24 columns and
 // 16 px rows (vzdv-work#76), arranging them (vzdv-work#77) and resizing them (vzdv-work#78). From 1200 px
 // wide, "Arrange" makes the main content a grid of the vendored library gridstack (static/vendor/), whose
-// panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement in this browser, apart
-// for each controller, and the page is that grid, locked, until "Reset to default" gives today's page back.
-// Narrower, or with nothing saved, the page is today's page and the library is never asked for. A later
-// story keeps a layout per account (#79); the server's check of a saved layout uses the same limits.
+// panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement, and the page is that
+// grid, locked, until "Reset to default" gives today's page back. Narrower, or with nothing saved, the page
+// is today's page and the library is never asked for. A layout is kept in the controller's account, so it
+// follows them to any device (vzdv-work#79: `PUT` and `DELETE /ids/layout`, whose check of a layout uses the
+// same limits; /ids gives the page the account's copy), and in this browser, apart for each controller.
 //
 // A layout, format version 1:
 //   {"v": 1, "cols": 24, "panels": {"kden": {"x": 0, "y": 0, "w": 24, "h": 23}, ...}}
@@ -176,6 +177,68 @@
     } catch {
       // nothing was kept
     }
+  }
+
+  // ---- the account's copy (vzdv-work#79; the decision record's 2d: the last save wins) ----
+
+  // Beside the browser's copy, what it is to the account: {"at": <time>} the account's layout saved then
+  // (or none), as the page last found or sent it; {"pending": "save"} a save not sent yet; {"pending":
+  // "reset"} a reset not sent yet. No mark: this browser never spoke to the account about its layout.
+  const SYNC_KEY = "vzdv.ids.layout.sync";
+
+  function syncKey(user) {
+    return `${SYNC_KEY}.v${LAYOUT_VERSION}.${user}`;
+  }
+
+  function isSync(value) {
+    return isObject(value) && (typeof value.at === "string" || value.pending === "save" || value.pending === "reset");
+  }
+
+  // This controller's mark in `storage`, or null (none, unusable, or storage blocked).
+  function readSync(storage, user) {
+    try {
+      const value = JSON.parse(storage?.getItem(syncKey(user)) ?? "null");
+      return isSync(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Keep the mark, or remove it when `mark` is null.
+  function writeSync(storage, user, mark) {
+    try {
+      if (mark) storage.setItem(syncKey(user), JSON.stringify(mark));
+      else storage?.removeItem(syncKey(user));
+    } catch {
+      // nothing was kept
+    }
+  }
+
+  // The account's copy as the page has it (its script tag's `data-account`, `data-account-layout` and
+  // `data-account-time`): {state: "ok" | "off", layout, at}. "off": the account could not be read.
+  function accountCopy(dataset) {
+    const state = dataset?.account === "ok" ? "ok" : "off";
+    if (state !== "ok") return { state, layout: null, at: "" };
+    return { state, layout: savedLayout(dataset.accountLayout ?? ""), at: dataset.accountTime ?? "" };
+  }
+
+  // Which copy a page load uses, when the browser holds `local` (or null) and the mark `sync` (or null) and
+  // the account `account` (from `accountCopy`). The last save wins: the account's copy, whenever it has
+  // one, unless this browser holds a change it could not send yet, which is sent and wins. The answer:
+  // `layout` to keep and show (null: today's page), `send` ("save", "reset" or null) and the `sync` mark to
+  // keep (null: none).
+  function pickLayout({ local, sync, account }) {
+    // the account could not be read: this browser's copy, as it is
+    if (account?.state !== "ok") return { layout: local, send: null, sync };
+    // a change this browser could not send: sent now, and it wins
+    if (sync?.pending === "save" && local) return { layout: local, send: "save", sync };
+    if (sync?.pending === "reset") return { layout: null, send: "reset", sync };
+    // the account's copy, whenever it has one
+    if (account.layout) return { layout: account.layout, send: null, sync: { at: account.at } };
+    // the account has none. A layout this browser kept before the account kept any is stored in it, once
+    if (local && !sync) return { layout: local, send: "save", sync: { pending: "save" } };
+    // it had one this browser knew, and was reset on another device: reset here too
+    return { layout: null, send: null, sync: null };
   }
 
   // `base` with the places of the panels in `places` ({name: {x, y, w, h}}), normalized. A panel the
@@ -396,6 +459,7 @@
     arrangeTouch: "Press and hold a panel or one of its grips, then drag.",
     keys: "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.",
     saved: "Layout saved",
+    savedHere: "Layout saved on this device only",
     notKept: "This browser could not keep the layout.",
     reset: "Layout reset to default",
   });
@@ -437,6 +501,7 @@
     PANELS, REMOVABLE_PANELS, PANEL_NAMES, SMALLEST, LAYOUT_VERSION, GRID_COLUMNS, ROW_HEIGHT, PANEL_MARGIN, ARROW_KEYS, MESSAGES,
     defaultLayout, normalizeLayout, parseLayout,
     storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout, clearLayout, layoutWith,
+    syncKey, readSync, writeSync, accountCopy, pickLayout,
     readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize,
     contentRows, listHeight, fitLayout,
     plansHeightKey, readPlansHeight, forgetPlansHeight, plansRows, startLayout,
@@ -455,6 +520,9 @@
   const PENDING_MS = 1000;
   const SAVED_MESSAGE_MS = 4000;
   const PENDING_CLASS = "ids-layout-pending";
+  // where the account's copy is saved and removed, and how long a request may take
+  const LAYOUT_URL = "/ids/layout";
+  const SEND_MS = 10000;
 
   const script = document.currentScript;
   const user = script?.dataset.user || "";
@@ -466,6 +534,25 @@
   }
   const wide = window.matchMedia(WIDE);
 
+  // The layout this page keeps (null: today's page), chosen on load from the browser's copy and the
+  // account's (vzdv-work#79), then changed by "Done" and "Reset to default". The browser keeps it too, where
+  // it can; with the browser keeping nothing, the account's copy still lays out the page.
+  const account = accountCopy(script?.dataset);
+  let saved = null;
+  let sync = null;
+  let firstSend = null;
+  if (user) {
+    const choice = pickLayout({ local: readLayout(storage, user), sync: readSync(storage, user), account });
+    saved = choice.layout;
+    sync = choice.sync;
+    firstSend = choice.send;
+    if (saved) writeLayout(storage, user, saved);
+    else clearLayout(storage, user);
+    writeSync(storage, user, sync);
+  } else {
+    saved = readLayout(storage, user);
+  }
+
   // Before the first paint: with a saved layout, the main content's panels stay hidden until the grid is
   // on (CSS on the class), at most PENDING_MS, so the page does not jump from today's layout to the grid.
   let pendingTimer = null;
@@ -474,7 +561,7 @@
     pendingTimer = null;
     document.documentElement.classList.remove(PENDING_CLASS);
   }
-  if (wide.matches && readLayout(storage, user)) {
+  if (wide.matches && saved) {
     document.documentElement.classList.add(PENDING_CLASS);
     pendingTimer = window.setTimeout(endPending, PENDING_MS);
   }
@@ -525,6 +612,7 @@
     const doneButton = q("#ids-layout-done");
     const resetItem = q("#ids-layout-reset");
     const resetAsk = q("#ids-layout-reset-ask");
+    const localOnly = q("#ids-layout-local");
     const live = q("#ids-layout-live");
     const errorLine = q("#ids-layout-error");
     const coarse = window.matchMedia("(pointer: coarse)");
@@ -552,6 +640,11 @@
     const observer = "ResizeObserver" in window ? new window.ResizeObserver(() => scheduleFit()) : null;
     const fitChannel = new MessageChannel();
     fitChannel.port1.onmessage = () => fitNow();
+    // a save or a reset the account has not got yet: "Saved on this device only" until one reaches it. On
+    // load, one the page could not send because the account could not be read
+    let unsent = account.state !== "ok" && !!sync?.pending;
+    let sends = Promise.resolve();
+    let lastSend = 0;
 
     // The message line: shown while the page is a grid, spoken always (role="status").
     function say(text, { hint = "", forMs = 0 } = {}) {
@@ -848,7 +941,6 @@
       if (!wide.matches || arranging) return;
       // the first press: the page becomes the Default grid (with #72's list height, if any)
       if (!grid) {
-        const saved = readLayout(storage, user);
         if (!saved) start = startFor();
         build(saved ?? start);
       }
@@ -857,25 +949,82 @@
       menuButton.focus();
     }
 
-    function done() {
+    // Send the layout kept now ("save") or its removal ("reset") to the account, one after the other, in the
+    // order they were made. Until the account has it the browser's mark says it is not sent, so a page load
+    // sends it if this one cannot. True when the account has it.
+    function sendToAccount(what) {
+      // no account (no one signed in): the browser's copy is all there is
+      if (!user) return Promise.resolve(true);
+      const id = ++lastSend;
+      const body = what === "save" ? layoutText(saved) : undefined;
+      sync = { pending: what };
+      writeSync(storage, user, sync);
+      const send = async () => {
+        try {
+          const response = await window.fetch(LAYOUT_URL, {
+            method: what === "save" ? "PUT" : "DELETE",
+            headers: what === "save" ? { "Content-Type": "application/json" } : {},
+            body,
+            credentials: "same-origin",
+            signal: window.AbortSignal?.timeout?.(SEND_MS),
+          });
+          if (!response.ok) return null;
+          return what === "save" ? { at: String((await response.json())?.updated_at ?? "") } : { at: "" };
+        } catch {
+          return null;
+        }
+      };
+      const result = sends.then(send).then((mark) => {
+        // a later change was made meanwhile: its own answer says where things stand
+        if (id !== lastSend) return !!mark;
+        unsent = !mark;
+        if (mark) {
+          sync = what === "save" ? mark : null;
+          writeSync(storage, user, sync);
+        }
+        showUnsent();
+        return !!mark;
+      });
+      sends = result;
+      return result;
+    }
+
+    function showUnsent() {
+      if (localOnly) localOnly.hidden = !unsent;
+    }
+
+    async function done() {
       if (!arranging) return;
       const next = currentLayout();
       // the layout this controller starts from, unchanged, is today's page, not a grid
       const unchanged = layoutText(next) === layoutText(start ?? startFor());
+      const hadSaved = !!saved;
       layout = next;
       setArranging(false);
+      arrangeButton.focus();
       let kept = true;
+      let sent;
       if (unchanged) {
+        saved = null;
         clearLayout(storage, user);
         teardown();
+        // a layout the account kept goes, as with "Reset to default"
+        sent = hadSaved ? sendToAccount("reset") : Promise.resolve(true);
       } else {
+        saved = next;
         kept = writeLayout(storage, user, next);
+        sent = sendToAccount("save");
       }
-      say(kept ? MESSAGES.saved : MESSAGES.notKept, { forMs: SAVED_MESSAGE_MS });
-      arrangeButton.focus();
+      const reached = await sent;
+      // arranging again meanwhile: its own message stands
+      if (arranging) return;
+      let message = MESSAGES.saved;
+      if (!reached) message = kept ? MESSAGES.savedHere : MESSAGES.notKept;
+      say(message, { forMs: SAVED_MESSAGE_MS });
     }
 
     function resetToDefault() {
+      saved = null;
       clearLayout(storage, user);
       // the list's height from #72 goes too: the default sizes, on today's page as in the grid
       forgetPlansHeight(storage, user);
@@ -885,11 +1034,12 @@
       start = null;
       say(MESSAGES.reset);
       arrangeButton.focus();
+      // every device: the account forgets the layout too
+      sendToAccount("reset");
     }
 
     // A saved layout, on load or when the window is wide again: the grid, locked.
     function showSaved() {
-      const saved = readLayout(storage, user);
       if (!saved) {
         endPending();
         return;
@@ -967,6 +1117,9 @@
     todayLists();
     if (wide.matches) showSaved();
     else endPending();
+    showUnsent();
+    // a change this browser could not send before, or a layout it kept before the account kept any
+    if (firstSend) sendToAccount(firstSend);
 
     // what the browser checks read: the saved layout, and the places the grid shows
     api.state = () => ({
@@ -974,6 +1127,9 @@
       arranging,
       dragging,
       layout: grid ? currentLayout() : null,
+      saved,
+      sync,
+      unsent,
       shown: grid ? Object.fromEntries(names.map((name) => [name, placeOf(name)])) : null,
     });
   }

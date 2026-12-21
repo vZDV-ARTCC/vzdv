@@ -5,7 +5,8 @@ const {
   normalizeLayout, parseLayout, storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout,
   clearLayout, layoutWith, readingOrder, packLayout, movePanel, neighbour, keyMove, handleLabel, focusMessage,
   moveMessage, putBackMessage, keyResize, resizeMessage, contentRows, listHeight, fitLayout, plansHeightKey,
-  readPlansHeight, forgetPlansHeight, plansRows, startLayout, ROW_HEIGHT, PANEL_MARGIN,
+  readPlansHeight, forgetPlansHeight, plansRows, startLayout, ROW_HEIGHT, PANEL_MARGIN, syncKey, readSync, writeSync,
+  accountCopy, pickLayout,
 } = require("../../static/ids_layout.js");
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
@@ -741,4 +742,175 @@ test("the messages name the grips and Shift + arrow keys", () => {
   assert.equal(MESSAGES.arrange, "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.");
   assert.equal(MESSAGES.arrangeTouch, "Press and hold a panel or one of its grips, then drag.");
   assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.");
+});
+
+// ---- the account's copy (vzdv-work#79) ----
+
+// the account's copy as the page gets it, from a layout or none
+const fromAccount = (layout, at = "2026-12-20T18:00:00+00:00") => ({ state: "ok", layout, at: layout ? at : "" });
+const ACCOUNT_OFF = Object.freeze({ state: "off", layout: null, at: "" });
+
+// another arrangement than `arranged()`, as another device saved it
+function otherDevice() {
+  const layout = defaultLayout();
+  layout.panels.weather = { x: 16, y: 0, w: 8, h: 14 };
+  return normalizeLayout(layout);
+}
+
+test("the account's mark sits beside the controller's layout in the browser, apart for each controller", () => {
+  assert.equal(syncKey("1234567"), "vzdv.ids.layout.sync.v1.1234567");
+  assert.notEqual(syncKey("1234567"), syncKey("7654321"));
+  const storage = fakeStorage();
+  assert.equal(readSync(storage, "1234567"), null);
+  for (const mark of [{ at: "2026-12-20T18:00:00+00:00" }, { pending: "save" }, { pending: "reset" }]) {
+    writeSync(storage, "1234567", mark);
+    assert.deepEqual(readSync(storage, "1234567"), mark);
+    assert.equal(readSync(storage, "7654321"), null);
+  }
+  writeSync(storage, "1234567", null);
+  assert.equal(storage.data.has(syncKey("1234567")), false);
+  // a damaged mark is none; blocked storage keeps nothing and throws nothing
+  for (const damaged of ["{", "[]", "null", '{"pending":"other"}', '{"at":5}', '"save"']) {
+    storage.data.set(syncKey("1234567"), damaged);
+    assert.equal(readSync(storage, "1234567"), null, damaged);
+  }
+  const blocked = fakeStorage({}, { blocked: true });
+  writeSync(blocked, "1234567", { pending: "save" });
+  writeSync(blocked, "1234567", null);
+  assert.equal(readSync(blocked, "1234567"), null);
+  assert.equal(readSync(null, "1234567"), null);
+});
+
+test("the account's copy as the page gets it: read (with a layout or none), or not readable", () => {
+  const text = JSON.stringify(arranged());
+  assert.deepEqual(accountCopy({ account: "ok", accountLayout: text, accountTime: "2026-12-20T18:00:00+00:00" }), {
+    state: "ok", layout: arranged(), at: "2026-12-20T18:00:00+00:00",
+  });
+  assert.deepEqual(accountCopy({ account: "ok", accountLayout: "", accountTime: "" }), { state: "ok", layout: null, at: "" });
+  // the table is not there yet, or the read failed
+  assert.deepEqual(accountCopy({ account: "off", accountLayout: "", accountTime: "" }), ACCOUNT_OFF);
+  assert.deepEqual(accountCopy({}), ACCOUNT_OFF);
+  assert.deepEqual(accountCopy(undefined), ACCOUNT_OFF);
+  // a layout of another version is none
+  assert.equal(accountCopy({ account: "ok", accountLayout: '{"v":2,"cols":24,"panels":{}}' }).layout, null);
+});
+
+test("which copy wins (AC2, the decision record's 2d): each row of the rule", () => {
+  const at = "2026-12-20T18:00:00+00:00";
+  const earlier = { at: "2026-12-20T17:00:00+00:00" };
+  const rows = [
+    // [what it is, browser's copy, mark, account's copy, expected]
+    ["two devices differ: the account's copy, the last one saved, wins", arranged(), earlier, fromAccount(otherDevice(), at),
+      { layout: otherDevice(), send: null, sync: { at } }],
+    ["this browser has none: the account's copy", null, null, fromAccount(otherDevice(), at),
+      { layout: otherDevice(), send: null, sync: { at } }],
+    ["the same on both: the account's copy, nothing sent", arranged(), { at }, fromAccount(arranged(), at),
+      { layout: arranged(), send: null, sync: { at } }],
+    ["a save this browser could not send: it is sent and wins over the account's", arranged(), { pending: "save" }, fromAccount(otherDevice(), at),
+      { layout: arranged(), send: "save", sync: { pending: "save" } }],
+    ["a reset this browser could not send: it is sent and wins", null, { pending: "reset" }, fromAccount(otherDevice(), at),
+      { layout: null, send: "reset", sync: { pending: "reset" } }],
+    ["a layout kept before the account kept any: stored in the account (AC10)", arranged(), null, fromAccount(null),
+      { layout: arranged(), send: "save", sync: { pending: "save" } }],
+    ["the account's copy was reset on another device: reset here too", arranged(), earlier, fromAccount(null),
+      { layout: null, send: null, sync: null }],
+    ["nothing anywhere: today's page", null, null, fromAccount(null),
+      { layout: null, send: null, sync: null }],
+    ["the account could not be read: this browser's copy, its mark as it is", arranged(), { pending: "save" }, ACCOUNT_OFF,
+      { layout: arranged(), send: null, sync: { pending: "save" } }],
+    ["the account could not be read, nothing kept here: today's page", null, null, ACCOUNT_OFF,
+      { layout: null, send: null, sync: null }],
+  ];
+  for (const [what, local, sync, account, expected] of rows) {
+    assert.deepEqual(pickLayout({ local, sync, account }), expected, what);
+  }
+});
+
+// A page load in a browser holding `storage`, with the account holding `server` ({layout, at} or null): the
+// rule's choice is kept, and its request answered as the server answers it (`reachable`: whether it can).
+// Returns what was sent.
+function load(storage, user, server, { reachable = true, read = true } = {}) {
+  const account = read ? fromAccount(server.copy?.layout ?? null, server.copy?.at) : ACCOUNT_OFF;
+  const choice = pickLayout({ local: readLayout(storage, user), sync: readSync(storage, user), account });
+  if (choice.layout) writeLayout(storage, user, choice.layout);
+  else storage.removeItem(`vzdv.ids.layout.v1.${user}`);
+  writeSync(storage, user, choice.sync);
+  if (choice.send && reachable) {
+    server.requests.push(choice.send);
+    const at = `2026-12-20T18:0${server.requests.length}:00+00:00`;
+    server.copy = choice.send === "save" ? { layout: readLayout(storage, user), at } : null;
+    writeSync(storage, user, choice.send === "save" ? { at } : null);
+  }
+  return choice;
+}
+
+test("a layout in the browser and none in the account is stored in the account once (AC10)", () => {
+  const storage = fakeStorage();
+  writeLayout(storage, "1234567", arranged());
+  const server = { copy: null, requests: [] };
+  // the first signed-in load after this story: stored
+  load(storage, "1234567", server);
+  assert.deepEqual(server.requests, ["save"]);
+  assert.deepEqual(server.copy.layout, arranged());
+  // later loads: nothing more is sent, and the layout stays
+  for (let i = 0; i < 3; i++) assert.equal(load(storage, "1234567", server).send, null);
+  assert.deepEqual(server.requests, ["save"]);
+  assert.deepEqual(readLayout(storage, "1234567"), arranged());
+});
+
+test("before the table exists (AC9), the browser's layout stays, and is stored once when the account can keep it", () => {
+  const storage = fakeStorage();
+  writeLayout(storage, "1234567", arranged());
+  const server = { copy: null, requests: [] };
+  // the account cannot be read: nothing sent, nothing lost
+  for (let i = 0; i < 2; i++) assert.deepEqual(load(storage, "1234567", server, { read: false }).layout, arranged());
+  assert.deepEqual(server.requests, []);
+  // a "Done" whose save is refused (503) leaves a save not sent
+  writeSync(storage, "1234567", { pending: "save" });
+  assert.equal(load(storage, "1234567", server, { read: false }).send, null);
+  // the SQL is run: the next load sends it, once
+  load(storage, "1234567", server);
+  load(storage, "1234567", server);
+  assert.deepEqual(server.requests, ["save"]);
+  assert.deepEqual(server.copy.layout, arranged());
+});
+
+test("a send that fails is tried again on the next load, until the account has it", () => {
+  const storage = fakeStorage();
+  writeLayout(storage, "1234567", arranged());
+  const server = { copy: null, requests: [] };
+  assert.equal(load(storage, "1234567", server, { reachable: false }).send, "save");
+  assert.deepEqual(readSync(storage, "1234567"), { pending: "save" });
+  // meanwhile another device saved: the save this browser could not send still wins (the decision record)
+  server.copy = { layout: otherDevice(), at: "2026-12-20T18:30:00+00:00" };
+  load(storage, "1234567", server);
+  assert.deepEqual(server.copy.layout, arranged());
+  assert.deepEqual(load(storage, "1234567", server).layout, arranged());
+  assert.deepEqual(server.requests, ["save"]);
+});
+
+test("a layout saved on one device is found on another, and a reset on one resets the other (AC1, AC11)", () => {
+  const laptop = fakeStorage();
+  const desk = fakeStorage();
+  const server = { copy: null, requests: [] };
+  // "Done" on the laptop: sent and stored
+  writeLayout(laptop, "1234567", arranged());
+  load(laptop, "1234567", server);
+  // the desk finds it
+  assert.deepEqual(load(desk, "1234567", server).layout, arranged());
+  assert.deepEqual(readLayout(desk, "1234567"), arranged());
+  // "Reset to default" on the desk: the account's copy goes
+  desk.removeItem("vzdv.ids.layout.v1.1234567");
+  writeSync(desk, "1234567", { pending: "reset" });
+  load(desk, "1234567", server);
+  assert.equal(server.copy, null);
+  // the laptop follows
+  assert.equal(load(laptop, "1234567", server).layout, null);
+  assert.equal(readLayout(laptop, "1234567"), null);
+  assert.deepEqual(server.requests, ["save", "reset"]);
+});
+
+test("the message after Done when the account could not be reached", () => {
+  assert.equal(MESSAGES.saved, "Layout saved");
+  assert.equal(MESSAGES.savedHere, "Layout saved on this device only");
 });

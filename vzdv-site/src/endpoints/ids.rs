@@ -2,6 +2,7 @@
 
 use crate::{
     endpoints::{
+        ids_layout,
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
         ids_traffic::{
@@ -1181,7 +1182,7 @@ pub(crate) fn roster_access(user_info: &Option<UserInfo>) -> Result<(), StatusCo
     }
 }
 
-fn access_denied(status: StatusCode) -> Response {
+pub(crate) fn access_denied(status: StatusCode) -> Response {
     (
         status,
         JsonR(json!({"error": "IDS access requires an active roster membership."})),
@@ -1389,8 +1390,13 @@ async fn page_home(
     let resources = resources(&state).await?;
     let documents = all_airport_documents(&state, &resources);
     let external = airport_documents(&state, EXTERNAL_KEY, &resources);
+    // the controller's panel layout from their account, read once per page load (never in the poll)
+    let account = match &user_info {
+        Some(user) => Some(ids_layout::account_layout(&state.db, user.cid).await),
+        None => None,
+    };
     let rendered = template.render(context! {
-        user_info, flashed_messages, presets, presets_json, documents, external,
+        user_info, flashed_messages, presets, presets_json, documents, external, account,
         rows => snapshot.rows,
         plans => snapshot.plans,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
@@ -1440,6 +1446,7 @@ pub fn router() -> Router<Arc<AppState>> {
         )
         .route("/ids/vatis/current", get(show_atis_data))
         .merge(super::ids_lookup::router())
+        .merge(super::ids_layout::router())
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response.headers_mut().insert(
@@ -2530,6 +2537,8 @@ pub(crate) mod tests {
                 "ids-layout-keys",
                 "ids-layout-live",
                 "ids-layout-error",
+                // a save the account has not got yet (vzdv-work#79)
+                "ids-layout-local",
             ],
         );
         assert!(overview.contains("<span id=\"ids-layout-bar\" class=\"ids-layout-bar\" hidden>"));

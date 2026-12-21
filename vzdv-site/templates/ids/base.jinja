@@ -19,6 +19,8 @@
   @media (min-width: 1200px) { .ids-layout-bar { display: inline-flex; } }
   .ids-layout-menu { width: 19.5rem; max-height: 75vh; overflow-y: auto; white-space: normal; }
   .ids-layout-menu .dropdown-item > .bi { width: 1.25rem; }
+  /* a layout kept in this browser only, until a save reaches the account (vzdv-work#79): muted, a state, not a warning */
+  .ids-layout-local { color: var(--bs-secondary-color); }
   /* the message line after "Snapshot updated": seen only while the page is a grid (on today's page KDEN's tables
      stand there, and it is out of the flow), spoken always */
   .ids-layout-live { margin-left: 1.5rem; color: var(--bs-secondary-color); }
@@ -93,7 +95,8 @@
 </style>
 {#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
     the library it asks for only when a grid is wanted (static/vendor/README.md) #}
-<script src="{{ static_url('ids_layout.js') }}" data-user="{{ user_info.cid if user_info else '' }}" data-gridstack-js="{{ static_url('vendor/gridstack-all.js') }}" data-gridstack-css="{{ static_url('vendor/gridstack.min.css') }}"></script>
+{#- the controller's layout from their account (vzdv-work#79): `ok` when it was read (it may be empty), `off` when it could not be #}
+<script src="{{ static_url('ids_layout.js') }}" data-user="{{ user_info.cid if user_info else '' }}" data-account="{{ account.state if account else 'off' }}" data-account-layout="{{ account.layout if account else '' }}" data-account-time="{{ account.updated_at if account else '' }}" data-gridstack-js="{{ static_url('vendor/gridstack-all.js') }}" data-gridstack-css="{{ static_url('vendor/gridstack.min.css') }}"></script>
 {% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
@@ -284,12 +287,14 @@
       <button type="button" id="ids-layout-reset" class="dropdown-item"><i class="bi bi-arrow-counterclockwise d-inline-block me-1" aria-hidden="true"></i>Reset to default</button>
       {#- asked in place before it acts #}
       <span id="ids-layout-reset-ask" class="d-block px-3 py-1" hidden>
-        <span class="d-block small mb-2">The page goes back to the one the facility set, in this browser.</span>
+        <span class="d-block small mb-2">The page goes back to the one the facility set, on every device you sign in on.</span>
         <button type="button" id="ids-layout-reset-confirm" class="btn btn-sm btn-danger me-2">Reset to default</button><button type="button" id="ids-layout-reset-keep" class="btn btn-sm btn-outline-secondary">Keep my arrangement</button>
       </span>
     </span>
   </span>
   <button type="button" id="ids-layout-done" class="btn btn-sm btn-primary" title="Save this arrangement and lock the page" hidden>Done</button>
+  {#- a save (or a reset) that did not reach the account yet (vzdv-work#79): a state, not an error #}
+  <span id="ids-layout-local" class="ids-layout-local" title="Your account could not be reached. The layout is sent the next time this page loads." hidden><i class="bi bi-cloud-slash me-1" aria-hidden="true"></i>Saved on this device only<span class="visually-hidden">. Your account could not be reached. The layout is sent the next time this page loads.</span></span>
   {#- each panel's handle is described by it #}
   <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back.</span>
 </span>
