@@ -8,7 +8,7 @@ pub(crate) struct Preset {
     pub codes: &'static [&'static str],
 }
 
-pub(crate) const TRACON_PRESETS: [Preset; 7] = [
+pub(crate) const TRACON_PRESETS: [Preset; 8] = [
     // D01 TRACON SOP 7110.1E: 2-2-3 (Class D APA, BJC, BKF, CFO; FNL FCT/Class E),
     // DEN; Table 3-4-3 and Appendix 6 (GXY, BDU, LMO, EIK)
     Preset {
@@ -42,6 +42,13 @@ pub(crate) const TRACON_PRESETS: [Preset; 7] = [
         name: "CYS",
         codes: &["CYS"],
     },
+    // GJT area of D01, Junction RADAR (JR): D01 TRACON SOP 7110.1E chapter 4
+    // and the D01-ZDV (GJT Sector) LOA, whose delegated airspace (points A to J)
+    // holds no other airport of the config; GJT FCT SOP 7110.5A, GJT-D01 LOA
+    Preset {
+        name: "GJT",
+        codes: &["GJT"],
+    },
     // PUB ATCT SOP 7110.6A; D01 SOP chapter 5 (1V6)
     Preset {
         name: "PUB",
@@ -73,14 +80,21 @@ mod tests {
                 assert!(codes.contains(code), "{} lists {code}", preset.name);
             }
         }
-        // D01 Combined is D01 with the GJT and PUB areas
-        let d01: HashSet<_> = TRACON_PRESETS[0].codes.iter().collect();
-        let combined: HashSet<_> = TRACON_PRESETS[1].codes.iter().collect();
-        assert!(d01.is_subset(&combined));
-        assert_eq!(
-            combined.difference(&d01).count(),
-            3,
-            "GJT, PUB and 1V6 added"
-        );
+        let preset = |name: &str| -> HashSet<&'static str> {
+            TRACON_PRESETS
+                .iter()
+                .find(|preset| preset.name == name)
+                .unwrap_or_else(|| panic!("no {name} preset"))
+                .codes
+                .iter()
+                .copied()
+                .collect()
+        };
+        // D01 Combined is D01 with the GJT and PUB areas (D01 SOP 2-3-5,
+        // chapters 4 and 5)
+        let areas: HashSet<&str> = ["D01", "GJT", "PUB"].into_iter().flat_map(preset).collect();
+        assert_eq!(preset("D01 Combined"), areas);
+        // the GJT area holds no other airport of the config (vzdv-work#89)
+        assert_eq!(preset("GJT"), HashSet::from(["GJT"]));
     }
 }
