@@ -302,9 +302,12 @@ impl UserInfo {
         last_name: String,
         controller: &Option<Controller>,
     ) -> Self {
+        // staff roles count only while on the roster, as in `controller_can_see`
         let roles: Vec<_> = match controller {
-            Some(controller) => controller.roles.split_terminator(',').collect::<Vec<_>>(),
-            None => Vec::new(),
+            Some(controller) if controller.is_on_roster => {
+                controller.roles.split_terminator(',').collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
         };
         Self {
             cid,
@@ -711,6 +714,38 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(removed, (false, String::new(), String::new(), None));
+    }
+
+    /// vzdv-work#64: signing in off the roster with roles left in the row gives no staff
+    /// flag (the Admin menu, Discord IDs); on the roster the same row gives them all.
+    #[test]
+    fn user_info_staff_flags_need_the_roster() {
+        let mut controller = vzdv::sql::Controller {
+            cid: 123,
+            home_facility: "ZDV".to_owned(),
+            roles: "ATM".to_owned(),
+            is_on_roster: false,
+            ..Default::default()
+        };
+        let flags = |controller: &vzdv::sql::Controller| {
+            let user = UserInfo::new(
+                123,
+                "Test".to_owned(),
+                "User".to_owned(),
+                &Some(controller.clone()),
+            );
+            [
+                user.is_some_staff,
+                user.is_named_staff,
+                user.is_training_staff,
+                user.is_event_staff,
+                user.is_admin,
+            ]
+        };
+        assert_eq!(flags(&controller), [false; 5]);
+
+        controller.is_on_roster = true;
+        assert_eq!(flags(&controller), [true; 5]);
     }
 
     #[test]

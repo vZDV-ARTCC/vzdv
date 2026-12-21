@@ -2043,11 +2043,13 @@ mod tests {
         state: Arc<AppState>,
     }
 
-    /// A user to send requests as: nobody, or a controller on the roster with these roles.
+    /// A user to send requests as: nobody, a controller on the roster with these roles, or
+    /// a controller off the roster whose row still has these roles.
     #[derive(Clone, Copy, Debug)]
     enum As {
         Anonymous,
         Roles(u32, &'static str),
+        OffRoster(u32, &'static str),
     }
 
     /// On the roster with no staff role.
@@ -2058,6 +2060,8 @@ mod tests {
     const FACILITY_ENGINEER: As = As::Roles(1_000_003, "FE");
     /// An admin.
     const AIR_TRAFFIC_MANAGER: As = As::Roles(1_000_004, "ATM");
+    /// Taken off the roster, with the ATM role still in their row (vzdv-work#64).
+    const FORMER_AIR_TRAFFIC_MANAGER: As = As::OffRoster(1_000_005, "ATM");
 
     /// A request body of `len` bytes that sets `read` when anything polls it.
     fn watched_body(len: usize, read: &Arc<AtomicBool>) -> Body {
@@ -2096,18 +2100,29 @@ mod tests {
             let state = TestApp::new(false).await.state;
             let store = SqliteStore::new(state.db.clone());
             store.migrate().await.unwrap();
-            for user in [MEMBER, MENTOR, FACILITY_ENGINEER, AIR_TRAFFIC_MANAGER] {
-                let As::Roles(cid, roles) = user else {
-                    continue;
+            for user in [
+                MEMBER,
+                MENTOR,
+                FACILITY_ENGINEER,
+                AIR_TRAFFIC_MANAGER,
+                FORMER_AIR_TRAFFIC_MANAGER,
+            ] {
+                let (cid, roles, on_roster) = match user {
+                    As::Anonymous => continue,
+                    As::Roles(cid, roles) => (cid, roles, true),
+                    As::OffRoster(cid, roles) => (cid, roles, false),
                 };
+                // the roster removal clears the home facility
                 sqlx::query(
                     "INSERT INTO controller \
                      (cid, first_name, last_name, email, rating, status, home_facility, \
                      is_on_roster, roles) \
-                     VALUES ($1, 'Test', 'User', '', 5, 'active', 'ZDV', TRUE, $2)",
+                     VALUES ($1, 'Test', 'User', '', 5, 'active', $3, $4, $2)",
                 )
                 .bind(cid)
                 .bind(roles)
+                .bind(if on_roster { "ZDV" } else { "" })
+                .bind(on_roster)
                 .execute(&state.db)
                 .await
                 .unwrap();
@@ -2123,7 +2138,7 @@ mod tests {
 
         /// The session cookie of a new session signed in as `user`.
         async fn cookie(&self, user: As) -> Option<String> {
-            let As::Roles(cid, _) = user else {
+            let (As::Roles(cid, _) | As::OffRoster(cid, _)) = user else {
                 return None;
             };
             let controller: Option<Controller> = sqlx::query_as(sql::GET_CONTROLLER_BY_CID)
@@ -2265,9 +2280,10 @@ mod tests {
     fn is_in(user: As, group: PermissionsGroup) -> bool {
         match user {
             As::Anonymous => false,
-            As::Roles(_, roles) => {
+            As::Roles(_, roles) | As::OffRoster(_, roles) => {
                 let controller = Controller {
                     roles: roles.to_owned(),
+                    is_on_roster: matches!(user, As::Roles(..)),
                     ..Default::default()
                 };
                 vzdv::controller_can_see(&Some(controller), group)
@@ -2313,6 +2329,49 @@ mod tests {
                 }
                 assert!(!read, "{method} {path} as {user:?} read the body");
             }
+        }
+    }
+
+    /// vzdv-work#64 AC2: a controller taken off the roster whose row still has ATM is sent
+    /// home from the admin feedback page; an ATM on the roster still opens it.
+    #[tokio::test]
+    async fn former_staff_are_refused_admin_pages() {
+        let app = App::new().await;
+        let get = |user| {
+            app.send(
+                "GET",
+                "/admin/feedback",
+                user,
+                "text/plain",
+                None,
+                Body::empty(),
+            )
+        };
+
+        let response = get(FORMER_AIR_TRAFFIC_MANAGER).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers().get(header::LOCATION).unwrap(), "/");
+
+        let response = get(AIR_TRAFFIC_MANAGER).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// vzdv-work#64: that controller is refused on every admin route, as anyone outside the
+    /// route's group is, before anything reads the body.
+    #[tokio::test]
+    async fn former_staff_are_refused_on_every_admin_route() {
+        let app = App::new().await;
+        for &(method, path, _) in ROUTES {
+            let (status, location, read) = app
+                .send_watched(method, path, FORMER_AIR_TRAFFIC_MANAGER, 1000, false)
+                .await;
+            if method == "DELETE" {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+            } else {
+                assert_eq!(status, StatusCode::SEE_OTHER, "{method} {path}");
+                assert_eq!(location.as_deref(), Some("/"), "{method} {path}");
+            }
+            assert!(!read, "{method} {path} read the body");
         }
     }
 
