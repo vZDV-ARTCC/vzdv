@@ -150,9 +150,9 @@
 </div>
 {% endmacro %}
 
-{# The handle under the box (vzdv-work#72): dragging it, the arrow keys, Home and End change the list's
-   height, up to the whole list; a double click goes back to the default. static/ids_page.js keeps the
-   height in this browser, for each controller, apart for the overview and an airport's page. #}
+{# The handle under the box (vzdv-work#72), on an airport's page: dragging it, the arrow keys, Home and End
+   change the list's height, up to the whole list; a double click goes back to the default. static/ids_page.js
+   keeps the height in this browser, for each controller, apart for the overview and an airport's page. #}
 {% macro resize_handle(box) %}
 <div id="ids-plans-resize" class="ids-plans-resize" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Height of the flight plans list" aria-controls="ids-plans-scroll" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Drag to resize. Double-click for the default height." data-plans-box="{{ box }}" data-user="{{ user_info.cid if user_info else '' }}"><i class="bi bi-grip-horizontal" aria-hidden="true"></i></div>
 {% endmacro %}
@@ -220,7 +220,9 @@
 {% endmacro %}
 
 {# The overview: the flight plans of the airports the table lists after its filters, each once,
-   closed until opened. static/ids_page.js applies the filters, the switches and the count. #}
+   closed until opened. static/ids_page.js applies the filters, the switches and the count. No handle
+   under the list here: the panel's height replaces it (vzdv-work#78), and static/ids_layout.js gives the
+   list the height #72's handle left. #}
 {% macro accordion(plans) %}
 {%- set known = plans is defined and plans is not none %}
 <details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
@@ -232,7 +234,6 @@
     {{ sides_none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
-  {{ resize_handle("overview") }}
 </details>
 <template id="ids-plans-template">{{ row({}) }}</template>
 {{ card(plans if known else []) }}

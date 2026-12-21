@@ -44,9 +44,11 @@
     const clock = document.querySelector("#ids-clock");
     if (clock) startClock(clock, document.querySelector("#ids-date"));
 
-    // lookups explain their own errors, so show those instead of dropping them
+    // lookups explain their own errors, so show those instead of dropping them; on the overview arranged as
+    // a grid (static/ids_layout.js) each lookup is a panel outside #ids-tools
     document.addEventListener("htmx:beforeSwap", (event) => {
-      if (event.detail.target.closest("#ids-tools") && event.detail.xhr.status >= 400) {
+      const lookup = event.detail.target.closest('#ids-tools, [data-panel="charts"], [data-panel="weather"]');
+      if (lookup && event.detail.xhr.status >= 400) {
         event.detail.shouldSwap = true;
         event.detail.isError = false;
       }
