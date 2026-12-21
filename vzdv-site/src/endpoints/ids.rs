@@ -5293,6 +5293,102 @@ pub(crate) mod tests {
         .await
     }
 
+    /// Start the reader's task, with its default 5-minute interval, and wait
+    /// until `stub` has seen `requests` requests to each endpoint and a second
+    /// more, then stop it.
+    async fn run_reader_until(
+        state: &Arc<AppState>,
+        stub: &ids_warnings::tests::Stub,
+        requests: usize,
+    ) {
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") < requests || stub.count("cwa") < requests {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // time for a retry, if there were one
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        task.abort();
+    }
+
+    /// The warnings logged about the reads of `stub` that name a 429.
+    fn warned_429(stub: &ids_warnings::tests::Stub) -> Vec<String> {
+        logged(&stub.base)
+            .into_iter()
+            .filter(|line| line.starts_with("[WARN ") && line.contains("429"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_429_is_not_retried_before_the_next_read() {
+        use ids_warnings::tests::{Reply, Stub};
+        capture_logs();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        run_reader_until(&state, &stub, 1).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            assert_eq!(
+                data["weather_warnings"],
+                json!({"state": "unavailable", "read_at": null, "warnings": []})
+            );
+        }
+        // one request per endpoint: no retry, and none from the reads
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (1, 1));
+        let lines = warned_429(&stub);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for endpoint in ["airsigmet", "cwa"] {
+            let about = lines
+                .iter()
+                .filter(|line| {
+                    line.contains(&format!("Could not read the AWC {endpoint} endpoint"))
+                })
+                .count();
+            assert_eq!(about, 1, "{endpoint}: {lines:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains("429 Too Many Requests")),
+            "{lines:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_429_after_a_good_read_keeps_it_stale() {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        capture_logs();
+        let now = Utc::now();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        state.weather_warnings.refresh().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        run_reader_until(&state, &stub, 2).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            let field = &data["weather_warnings"];
+            assert_eq!(field["state"], "stale");
+            let ids: Vec<&str> = field["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, ["WHISKEY 22", "ZLC CWA 103"]);
+        }
+        // the good read and one 429 per endpoint: no retry
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (2, 2));
+        assert_eq!(warned_429(&stub).len(), 2, "{:?}", warned_429(&stub));
+    }
+
     #[tokio::test]
     async fn weather_warnings_are_read_in_the_background_never_by_a_page() {
         use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
