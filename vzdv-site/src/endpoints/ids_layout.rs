@@ -30,15 +30,18 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    ops::RangeInclusive,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tower_sessions::Session;
 use vzdv::sql;
 
-/// The largest body a save may have (a layout is about 400 bytes; the largest document the
-/// check allows, with ten named layouts, is 4,755 bytes).
+/// The largest body a save may have (a layout is about 500 bytes; the largest document the
+/// check allows, with ten named layouts and every panel pinned, is 7,857 bytes).
 const MAX_BODY: usize = 16 * 1024;
 /// The layout format the page writes (`static/ids_layout.js`), and its limits.
 const LAYOUT_VERSION: u32 = 1;
@@ -50,34 +53,49 @@ const MAX_H: u32 = 500;
 const MAX_NAMED: usize = 10;
 const MAX_NAME_CHARS: usize = 40;
 
+/// The docks on the page's four edges (vzdv-work#105; the decision record's Decision 3, the
+/// design `docs/design/ids-layout-docks.md`, both in vzdv-work): a panel's place in a dock is
+/// 0 to 15, and a dock's size is its width in px at the sides, its height in rows of 16 px at
+/// the top and bottom, within the design's limits.
+const MAX_DOCK_INDEX: u32 = 15;
+const SIDE_DOCK_PX: RangeInclusive<u32> = 280..=640;
+const FLAT_DOCK_ROWS: RangeInclusive<u32> = 6..=24;
+
 /// The facility's layouts (vzdv-work#80): "Default", "KDEN focus" and "Center", as the design
-/// draws them, listed by name in the Layout menu. Each is a layout in the format above. They
-/// change by pull request only; `/ids` puts the file into the page as it is, and the page
-/// checks each by the layout module's rules, leaving out or repairing one it cannot use.
+/// draws them, listed by name in the Layout menu. Each is a layout in the format above, NTML
+/// pinned on the right edge (#105). They change by pull request only; `/ids` puts the file into
+/// the page as it is, and the page checks each by the layout module's rules, leaving out or
+/// repairing one it cannot use.
 pub const PRESETS: &str = include_str!("ids_layout_presets.json");
 
-/// A layout, format version 1, as `static/ids_layout.js` writes it: the five panels of
-/// `/ids` in the page's order, each placed in whole grid units, and the controller's own
-/// named layouts (#81), in the order they were saved. Anything not in this structure is
-/// refused: another field, another panel (`ntml` too), a panel twice.
+/// A layout, format version 1, as `static/ids_layout.js` writes it: the panels of `/ids` in
+/// the page's order, each placed in whole grid units and maybe pinned to an edge, the docks'
+/// sizes, and the controller's own named layouts (#81), in the order they were saved. Anything
+/// not in this structure is refused: another field, another panel, a panel twice, a dock that
+/// is not one of the four edges.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     v: u32,
     cols: u32,
     panels: Panels,
+    /// Written only when a dock's size is not the one it starts with (#105).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    docks: Option<Docks>,
     /// Written only when there is one, as the page writes it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     layouts: Vec<Named>,
 }
 
-/// One of the controller's own layouts: the name they gave it, and its panels. The name is
-/// only ever shown as text.
+/// One of the controller's own layouts: the name they gave it, its panels and its docks. The
+/// name is only ever shown as text.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Named {
     name: String,
     panels: Panels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    docks: Option<Docks>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -89,9 +107,44 @@ struct Panels {
     plans: Place,
     charts: Place,
     weather: Place,
+    /// NTML, a panel since #105. A layout saved before has none, and the page pins NTML on
+    /// the right edge, its default place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ntml: Option<Place>,
 }
 
-/// A removable panel's place and size, and whether the controller removed it (#82).
+/// One of the four edges a panel may be pinned to.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Dock {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Dock {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    /// The limits of its size: px at the sides, rows at the top and bottom.
+    fn sizes(self) -> RangeInclusive<u32> {
+        match self {
+            Self::Left | Self::Right => SIDE_DOCK_PX,
+            Self::Top | Self::Bottom => FLAT_DOCK_ROWS,
+        }
+    }
+}
+
+/// A removable panel's place and size in the grid, whether the controller removed it (#82),
+/// and the dock it is pinned to with its position there (#105). A pinned panel keeps its place
+/// in the grid, where it goes when it is taken back.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Place {
@@ -102,9 +155,14 @@ struct Place {
     /// Written only when true, as the page writes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     removed: bool,
+    /// Both or neither, written only for a pinned panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dock: Option<Dock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    i: Option<u32>,
 }
 
-/// The airport table's place and size.
+/// The airport table's place and size, and its dock: it can be pinned like the others.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct FixedPlace {
@@ -112,23 +170,74 @@ struct FixedPlace {
     y: u32,
     w: u32,
     h: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dock: Option<Dock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    i: Option<u32>,
+}
+
+/// The docks whose size is named; one not named has the size it starts with.
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Docks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left: Option<DockSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    right: Option<DockSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    top: Option<DockSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bottom: Option<DockSize>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct DockSize {
+    size: u32,
+}
+
+/// What the check reads of a panel's entry, whichever kind it is.
+struct Spot {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    dock: Option<Dock>,
+    i: Option<u32>,
 }
 
 /// Whether a place lies within the grid: at least a column wide, within the 24 columns,
 /// at most row 2000, 1 to 500 rows tall.
-fn within_grid(x: u32, y: u32, w: u32, h: u32) -> bool {
-    w >= 1 && x.saturating_add(w) <= GRID_COLUMNS && y <= MAX_Y && (1..=MAX_H).contains(&h)
+fn within_grid(spot: &Spot) -> bool {
+    spot.w >= 1
+        && spot.x.saturating_add(spot.w) <= GRID_COLUMNS
+        && spot.y <= MAX_Y
+        && (1..=MAX_H).contains(&spot.h)
 }
 
 impl Place {
-    fn fits(&self) -> bool {
-        within_grid(self.x, self.y, self.w, self.h)
+    fn spot(&self) -> Spot {
+        Spot {
+            x: self.x,
+            y: self.y,
+            w: self.w,
+            h: self.h,
+            dock: self.dock,
+            i: self.i,
+        }
     }
 }
 
 impl FixedPlace {
-    fn fits(&self) -> bool {
-        within_grid(self.x, self.y, self.w, self.h)
+    fn spot(&self) -> Spot {
+        Spot {
+            x: self.x,
+            y: self.y,
+            w: self.w,
+            h: self.h,
+            dock: self.dock,
+            i: self.i,
+        }
     }
 }
 
@@ -141,8 +250,11 @@ impl Layout {
         if self.cols != GRID_COLUMNS {
             return Some(format!("{} columns is not {GRID_COLUMNS}", self.cols));
         }
-        if let Some(name) = self.panels.outside_grid() {
-            return Some(format!("panel {name} is not within the grid"));
+        if let Some(problem) = self.panels.problem() {
+            return Some(problem);
+        }
+        if let Some(problem) = self.docks.as_ref().and_then(Docks::problem) {
+            return Some(problem);
         }
         if self.layouts.len() > MAX_NAMED {
             return Some(format!(
@@ -160,11 +272,12 @@ impl Layout {
             {
                 return Some(format!("named layout {}: the name is used twice", i + 1));
             }
-            if let Some(name) = named.panels.outside_grid() {
-                return Some(format!(
-                    "named layout {}: panel {name} is not within the grid",
-                    i + 1
-                ));
+            if let Some(problem) = named
+                .panels
+                .problem()
+                .or_else(|| named.docks.as_ref().and_then(Docks::problem))
+            {
+                return Some(format!("named layout {}: {problem}", i + 1));
             }
         }
         None
@@ -172,18 +285,81 @@ impl Layout {
 }
 
 impl Panels {
-    /// The first panel that is not within the grid, if any.
-    fn outside_grid(&self) -> Option<&'static str> {
+    /// Each panel's entry, in the page's order.
+    fn spots(&self) -> Vec<(&'static str, Spot)> {
+        let mut spots = vec![
+            ("kden", self.kden.spot()),
+            ("airports", self.airports.spot()),
+            ("plans", self.plans.spot()),
+            ("charts", self.charts.spot()),
+            ("weather", self.weather.spot()),
+        ];
+        if let Some(ntml) = &self.ntml {
+            spots.push(("ntml", ntml.spot()));
+        }
+        spots
+    }
+
+    /// Why these panels cannot be kept, if they cannot: one is not within the grid, is pinned
+    /// without its position in the dock (or has a position without a dock), is past a dock's
+    /// sixteenth place, or is at a place in a dock another panel has.
+    fn problem(&self) -> Option<String> {
+        let spots = self.spots();
+        for (k, (name, spot)) in spots.iter().enumerate() {
+            if !within_grid(spot) {
+                return Some(format!("panel {name} is not within the grid"));
+            }
+            match (spot.dock, spot.i) {
+                (Some(_), None) | (None, Some(_)) => {
+                    return Some(format!(
+                        "panel {name} needs both a dock and its place in it, or neither"
+                    ));
+                }
+                (Some(_), Some(i)) if i > MAX_DOCK_INDEX => {
+                    return Some(format!(
+                        "panel {name} is at place {i} of a dock, past {MAX_DOCK_INDEX}"
+                    ));
+                }
+                (Some(dock), Some(i)) => {
+                    if spots[..k]
+                        .iter()
+                        .any(|(_, other)| other.dock == Some(dock) && other.i == Some(i))
+                    {
+                        return Some(format!(
+                            "panel {name} is at a place of the {} dock another panel has",
+                            dock.name()
+                        ));
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        None
+    }
+}
+
+impl Docks {
+    /// Why these sizes cannot be kept, if they cannot: one is outside its dock's limits.
+    fn problem(&self) -> Option<String> {
         [
-            ("kden", self.kden.fits()),
-            ("airports", self.airports.fits()),
-            ("plans", self.plans.fits()),
-            ("charts", self.charts.fits()),
-            ("weather", self.weather.fits()),
+            (Dock::Left, &self.left),
+            (Dock::Right, &self.right),
+            (Dock::Top, &self.top),
+            (Dock::Bottom, &self.bottom),
         ]
         .into_iter()
-        .find(|(_, fits)| !fits)
-        .map(|(name, _)| name)
+        .find_map(|(dock, size)| {
+            let size = size.as_ref()?.size;
+            let limits = dock.sizes();
+            (!limits.contains(&size)).then(|| {
+                format!(
+                    "the {} dock's size {size} is not within {} to {}",
+                    dock.name(),
+                    limits.start(),
+                    limits.end()
+                )
+            })
+        })
     }
 }
 
@@ -876,13 +1052,6 @@ mod tests {
                 ),
             ),
             (
-                "the NTML sidebar, which is no panel",
-                page_text_with(
-                    r#""panels":{"#,
-                    r#""panels":{"ntml":{"x":0,"y":0,"w":6,"h":10},"#,
-                ),
-            ),
-            (
                 "a panel twice",
                 page_text_with(
                     r#""panels":{"#,
@@ -968,6 +1137,13 @@ mod tests {
             (
                 "at the right edge",
                 page_text_with(r#""x":12,"y":30,"w":6"#, r#""x":18,"y":30,"w":6"#),
+            ),
+            (
+                "NTML, a panel since #105",
+                page_text_with(
+                    r#""panels":{"#,
+                    r#""panels":{"ntml":{"x":0,"y":0,"w":6,"h":10},"#,
+                ),
             ),
         ] {
             assert_eq!(
@@ -1278,11 +1454,16 @@ mod tests {
         outside["weather"]["x"] = json!(20);
         let mut airports_removed = panels(&[]);
         airports_removed["airports"]["removed"] = json!(true);
-        let mut ntml = panels(&[]);
-        ntml["ntml"] = json!({"x": 0, "y": 0, "w": 6, "h": 10});
+        let mut no_edge = panels(&[]);
+        no_edge["ntml"] = json!({"x": 0, "y": 0, "w": 6, "h": 12, "dock": "middle", "i": 0});
+        let mut twice = panels(&[]);
+        twice["charts"]["dock"] = json!("left");
+        twice["charts"]["i"] = json!(0);
+        twice["weather"]["dock"] = json!("left");
+        twice["weather"]["i"] = json!(0);
         let mut missing = panels(&[]);
         missing.as_object_mut().unwrap().remove("plans");
-        for panels in [outside, airports_removed, ntml, missing] {
+        for panels in [outside, airports_removed, no_edge, twice, missing] {
             let body = with_named(json!([{"name": "Tower", "panels": panels}]));
             assert_eq!(
                 site.put(Some(&cookie), body).await.status(),
@@ -1320,32 +1501,39 @@ mod tests {
         assert_eq!(site.stored(CID).await.unwrap().0, ten);
     }
 
-    /// AC6: the largest document the check allows (ten named layouts with 40 four-byte
-    /// characters each, every removable panel removed, the largest numbers) is well within
-    /// the 16 KB a save may have.
+    /// AC6 (#81): the largest document the check allows (ten named layouts with 40 four-byte
+    /// characters each, every removable panel removed, the largest numbers) is well within the
+    /// 16 KB a save may have; with #105 every panel is also pinned, NTML too, and each layout
+    /// sets the four docks' sizes.
     #[tokio::test]
     async fn the_largest_document_fits_the_limit() {
         let site = Site::new().await;
         let cookie = site.controller().await;
         let largest = || {
             let mut panels = panels(&["kden", "plans", "charts", "weather"]);
-            for name in ["kden", "airports", "plans", "charts", "weather"] {
+            for (i, name) in ["kden", "airports", "plans", "charts", "weather", "ntml"]
+                .into_iter()
+                .enumerate()
+            {
                 panels[name] = json!({"x": 0, "y": MAX_Y, "w": GRID_COLUMNS, "h": MAX_H});
                 if name != "airports" {
                     panels[name]["removed"] = json!(true);
                 }
+                panels[name]["dock"] = json!("bottom");
+                panels[name]["i"] = json!(MAX_DOCK_INDEX as usize - i);
             }
             panels
         };
-        let mut document = json!({"v": 1, "cols": 24, "panels": largest()});
+        let docks = json!({"left": {"size": 640}, "right": {"size": 640}, "top": {"size": 24}, "bottom": {"size": 24}});
+        let mut document = json!({"v": 1, "cols": 24, "panels": largest(), "docks": docks});
         document["layouts"] = serde_json::Value::Array(
             (0..10)
-                .map(|i| json!({"name": format!("{}{}", "\u{1F6EB}".repeat(39), char::from(b'0' + i)), "panels": largest()}))
+                .map(|i| json!({"name": format!("{}{}", "\u{1F6EB}".repeat(39), char::from(b'0' + i)), "panels": largest(), "docks": docks}))
                 .collect(),
         );
         let text = document.to_string();
-        assert_eq!(text.len(), 4755);
-        assert!(text.len() < MAX_BODY / 3);
+        assert_eq!(text.len(), 7857);
+        assert!(text.len() < MAX_BODY * 2 / 3);
         assert_eq!(
             site.put(Some(&cookie), text.clone()).await.status(),
             StatusCode::OK
@@ -1386,8 +1574,177 @@ mod tests {
         assert_eq!(document["layouts"][0]["name"], json!(name));
     }
 
+    // ---- vzdv-work#105: docks on the four edges, and NTML a panel ----
+
+    /// A layout with docks as the page writes it (`layoutText`): NTML in the grid, the charts and
+    /// weather lookups stacked on the left edge, KDEN's tables on the top edge, the airport table
+    /// on the bottom edge, the left dock 540 px wide and the top one 16 rows tall.
+    const DOCKED_TEXT: &str = r#"{"v":1,"cols":24,"panels":{"kden":{"x":0,"y":0,"w":24,"h":23,"dock":"top","i":0},"airports":{"x":0,"y":0,"w":16,"h":44,"dock":"bottom","i":0},"plans":{"x":0,"y":44,"w":24,"h":24},"charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left","i":1},"weather":{"x":8,"y":68,"w":8,"h":14,"removed":true,"dock":"left","i":0},"ntml":{"x":16,"y":0,"w":8,"h":30}},"docks":{"left":{"size":540},"top":{"size":16}}}"#;
+
+    /// AC10: a layout with docks is stored in the same document, as the page wrote it, and the
+    /// page gets it back on another device; a named layout keeps its docks too.
+    #[tokio::test]
+    async fn a_layout_with_docks_is_kept_and_read_back() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        assert_eq!(
+            site.put(Some(&cookie), DOCKED_TEXT).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0, DOCKED_TEXT);
+        // another device: another session of the same controller
+        let page = site
+            .send(
+                "GET",
+                "/ids",
+                Some(&site.controller().await),
+                &[],
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(account_attributes(&body_text(page).await).1, DOCKED_TEXT);
+
+        let docked: serde_json::Value = serde_json::from_str(DOCKED_TEXT).unwrap();
+        let mut document = docked.clone();
+        document["layouts"] =
+            json!([{"name": "Tower", "panels": docked["panels"], "docks": docked["docks"]}]);
+        let text = document.to_string();
+        assert_eq!(
+            site.put(Some(&cookie), text.clone()).await.status(),
+            StatusCode::OK
+        );
+        let stored: serde_json::Value =
+            serde_json::from_str(&site.stored(CID).await.unwrap().0).unwrap();
+        assert_eq!(stored, document);
+        site.assert_other_untouched().await;
+    }
+
+    /// AC10: a dock that is not one of the four edges is refused (400), as is a pinned panel
+    /// without its place in the dock, a place twice, and a dock's size outside the design's
+    /// limits; the limits themselves are kept.
+    #[tokio::test]
+    async fn a_dock_that_is_not_an_edge_is_refused() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let charts = r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left","i":1}"#;
+        let with_charts = |to: &str| DOCKED_TEXT.replacen(charts, to, 1);
+        let docks = r#""docks":{"left":{"size":540},"top":{"size":16}}"#;
+        let with_docks = |to: &str| DOCKED_TEXT.replacen(docks, to, 1);
+        let refused: Vec<(&str, String)> = vec![
+            (
+                "the middle",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"middle","i":1}"#),
+            ),
+            (
+                "an edge's name in capitals",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"Left","i":1}"#),
+            ),
+            (
+                "a number for a dock",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":1,"i":1}"#),
+            ),
+            (
+                "a dock without its place",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left"}"#),
+            ),
+            (
+                "a place without a dock",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"i":1}"#),
+            ),
+            (
+                "past the sixteenth place",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left","i":16}"#),
+            ),
+            (
+                "a place another panel has",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left","i":0}"#),
+            ),
+            (
+                "a pinned panel outside the grid",
+                with_charts(r#""charts":{"x":20,"y":68,"w":8,"h":14,"dock":"left","i":1}"#),
+            ),
+            (
+                "an unknown dock's size",
+                with_docks(r#""docks":{"middle":{"size":540}}"#),
+            ),
+            (
+                "a side dock too narrow",
+                with_docks(r#""docks":{"left":{"size":279}}"#),
+            ),
+            (
+                "a side dock too wide",
+                with_docks(r#""docks":{"right":{"size":641}}"#),
+            ),
+            (
+                "a top dock too low",
+                with_docks(r#""docks":{"top":{"size":5}}"#),
+            ),
+            (
+                "a bottom dock too tall",
+                with_docks(r#""docks":{"bottom":{"size":25}}"#),
+            ),
+            (
+                "a size as a fraction",
+                with_docks(r#""docks":{"left":{"size":420.5}}"#),
+            ),
+            (
+                "a dock without a size",
+                with_docks(r#""docks":{"left":{}}"#),
+            ),
+            (
+                "a dock with another field",
+                with_docks(r#""docks":{"left":{"size":420,"folded":true}}"#),
+            ),
+            ("docks as a list", with_docks(r#""docks":["left"]"#)),
+            (
+                "the airport table removed in a dock",
+                DOCKED_TEXT.replacen(
+                    r#""dock":"bottom","i":0}"#,
+                    r#""dock":"bottom","i":0,"removed":true}"#,
+                    1,
+                ),
+            ),
+        ];
+        for (what, body) in refused {
+            let response = site.put(Some(&cookie), body).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{what}");
+            assert!(json_body(response).await["error"].is_string(), "{what}");
+            assert!(site.stored(CID).await.is_none(), "{what}");
+        }
+        for (what, body) in [
+            (
+                "the narrowest side dock",
+                with_docks(r#""docks":{"left":{"size":280}}"#),
+            ),
+            (
+                "the widest side dock",
+                with_docks(r#""docks":{"right":{"size":640}}"#),
+            ),
+            (
+                "the lowest top dock",
+                with_docks(r#""docks":{"top":{"size":6}}"#),
+            ),
+            (
+                "the tallest bottom dock",
+                with_docks(r#""docks":{"bottom":{"size":24}}"#),
+            ),
+            ("no docks named", with_docks(r#""docks":{}"#)),
+            (
+                "the sixteenth place",
+                with_charts(r#""charts":{"x":0,"y":68,"w":8,"h":14,"dock":"left","i":15}"#),
+            ),
+        ] {
+            assert_eq!(
+                site.put(Some(&cookie), body).await.status(),
+                StatusCode::OK,
+                "{what}"
+            );
+        }
+        site.assert_other_untouched().await;
+    }
+
     /// #80: the presets file, as the design draws it (in grid units), in the order the menu lists
-    /// it, each a layout the server's own check keeps.
+    /// it, each a layout the server's own check keeps; #105: NTML pinned right in each.
     #[test]
     fn the_presets_are_the_designs_three_and_each_passes_the_check() {
         let file: serde_json::Value = serde_json::from_str(PRESETS).unwrap();
@@ -1434,6 +1791,11 @@ mod tests {
             for (panel, [x, y, w, h]) in places {
                 expected.insert(panel.into(), json!({"x": x, "y": y, "w": w, "h": h}));
             }
+            // #105: each pins NTML on the right edge, first, with its place in the grid
+            expected.insert(
+                "ntml".into(),
+                json!({"x": 16, "y": 0, "w": 8, "h": 30, "dock": "right", "i": 0}),
+            );
             assert_eq!(
                 serde_json::to_value(&layout).unwrap(),
                 json!({"v": 1, "cols": 24, "panels": expected}),
