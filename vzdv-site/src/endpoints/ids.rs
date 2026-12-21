@@ -3480,7 +3480,7 @@ pub(crate) mod tests {
         assert_eq!(overview.matches("id=\"ids-documents-ZDV\"").count(), 1);
         assert!(at("id=\"ids-documents-ZDV\"") < at("id=\"ids-documents-KAPA\""));
         let zdv = section_with_id(&overview, "ids-documents-ZDV");
-        assert!(zdv.contains("<h6>ZDV "));
+        assert!(zdv.contains("<h6>ZDV</h6>"));
         assert_lists(zdv, &EXTERNAL_DOCUMENTS);
         let kbjc = section_with_id(&overview, "ids-documents-KBJC");
         assert!(kbjc.contains("<h6><a href=\"/ids/KBJC\">KBJC</a></h6>"));
