@@ -632,7 +632,8 @@
 {#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both.
     The main content's five parts are panels, each named by `data-panel` (vzdv-work#76; static/ids_layout.js):
     kden, airports (the filters and the table), plans, charts and weather; the NTML sidebar is the sixth, ntml,
-    pinned on the right edge (vzdv-work#105). #}
+    pinned on the right edge (vzdv-work#105). An airport widget (vzdv-work#106) is a panel the script makes from
+    #ids-widget-template, only once a controller adds one. #}
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
   <div id="ids-main" class="ids-main">
     {#- the head, and the airport table under it: one grid, so the table's filters stay under the title (ids.styles()) #}

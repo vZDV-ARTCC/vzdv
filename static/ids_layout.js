@@ -1,4 +1,5 @@
-// The IDS overview's panel layout: where each of the page's five panels sits on a grid of 24 columns and
+// The IDS overview's panel layout: where each of the page's panels (the main content's five, NTML since
+// vzdv-work#105, and up to four airport widgets since vzdv-work#106) sits on a grid of 24 columns and
 // 16 px rows (vzdv-work#76), arranging them (vzdv-work#77) and resizing them (vzdv-work#78). From 1200 px
 // wide, "Arrange" makes the main content a grid of the vendored library gridstack (static/vendor/), whose
 // panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement, and the page is that

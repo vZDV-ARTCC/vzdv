@@ -9,6 +9,10 @@
 //! request. A write from another site is refused by the site-wide check (`csrf`) before it
 //! gets here; these routes also take only a JSON body.
 //!
+//! Besides the page's six panels, a layout may hold up to [`MAX_WIDGETS`] airport widgets
+//! (vzdv-work#106), each for an airport of `ids.json`; a save with any other is refused (400).
+//! Their details come with the poll, which still reads no layout.
+//!
 //! The table `ids_layout` is created by hand on a database that already exists (the owner's
 //! step before deploying). Until then, reading counts as "no layout" and is logged once, and
 //! a save or a reset answers 503: the page keeps the layout in the browser and sends it on a
