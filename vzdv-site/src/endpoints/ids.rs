@@ -4162,6 +4162,31 @@ pub(crate) mod tests {
                 "Show hidden flight plans (<span id=\"ids-plans-hidden-count\">0</span>)"
             )
         );
+        // a small legend of the callsigns' colours (vzdv-work#85), the same on every page, once: each
+        // word the start of the callsigns' titles, in their class; beside the switches, before the
+        // list, and outside their group, as it is no control
+        let legend = "<div class=\"ids-plans-legend small text-nowrap ms-auto mb-1\"><span class=\"text-body-secondary\">Callsign:</span> <span class=\"ids-fp-dep fw-semibold\">Departing</span> <span class=\"ids-fp-arr fw-semibold\">Arriving</span> <span class=\"ids-fp-local fw-semibold\" title=\"Departs from and lands at ZDV airports\">Local</span></div>";
+        let legend_beside_switches = |page: &str| {
+            assert_eq!(page.matches("class=\"ids-plans-legend").count(), 1);
+            assert_eq!(page.matches(legend).count(), 1);
+            let group = at(
+                page,
+                "<div class=\"d-flex flex-wrap column-gap-3 small mb-1\" role=\"group\" aria-label=\"Flight plans to list\">",
+            );
+            assert!(
+                page[..group].ends_with(
+                    "<div class=\"d-flex flex-wrap align-items-baseline column-gap-3\">\n"
+                )
+            );
+            let switches = &page[group..at(page, legend)];
+            assert_eq!(
+                switches.matches("<div").count(),
+                switches.matches("</div>").count()
+            );
+            assert!(at(page, legend) < at(page, "id=\"ids-plans-scroll\""));
+        };
+        legend_beside_switches(&html);
+        assert!(at(plans, legend) < at(plans, "</details>"));
         let rows = &plans[..at(plans, "</details>")];
         assert_eq!(
             rows.matches("data-field=\"hide\"").count(),
@@ -4227,7 +4252,9 @@ pub(crate) mod tests {
         for callsign in ["N123", "UAL2", "SKW3", "AAL1"] {
             assert!(rows.contains(&uncoloured(callsign)), "{callsign}");
         }
-        assert!(!rows.contains("ids-fp-"));
+        // the rows, not the legend above them
+        let tbody = &rows[at(rows, "<tbody id=\"ids-plans-rows\">")..at(rows, "</tbody>")];
+        assert!(!tbody.contains("ids-fp-"));
         assert!(
             plans[at(plans, "<template id=\"ids-plans-template\">")..].contains(&uncoloured(""))
         );
@@ -4280,6 +4307,8 @@ pub(crate) mod tests {
         assert!(section.contains("id=\"ids-plans-arr\">"));
         assert!(section.contains("<p id=\"ids-plans-none\" class=\"text-muted mb-0\" hidden>"));
         assert!(section.contains("id=\"ids-plans-hidden\" disabled>"));
+        legend_beside_switches(&html);
+        assert!(at(section, legend) < at(section, "</section>"));
         assert!(skw.contains(
             "aria-label=\"Hide flight plan\"><i data-field=\"hide_icon\" class=\"bi bi-eye-slash\""
         ));
@@ -4301,7 +4330,11 @@ pub(crate) mod tests {
         assert!(skw.contains("<span data-field=\"departure\">KAPA</span> <small data-field=\"eobt\" class=\"text-body-secondary\">0130Z</small>"));
         assert!(html.contains(".ids-fp-dep { color: var(--bs-success-text-emphasis); }"));
         assert!(html.contains(".ids-fp-arr { color: var(--bs-danger-text-emphasis); }"));
-        assert!(html.contains(".ids-plans-table td.ids-fp-local { color: #c29ffa; }"));
+        // the legend's purple is the callsigns' own rule: the value once
+        assert!(html.contains(
+            ".ids-plans-table td.ids-fp-local, .ids-plans-legend .ids-fp-local { color: #c29ffa; }"
+        ));
+        assert_eq!(html.matches("#c29ffa").count(), 1);
         assert!(html.contains(
             ".ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > *, .ids-plans-table .ids-fp-local > * { color: inherit; }"
         ));
@@ -4336,6 +4369,7 @@ pub(crate) mod tests {
         // there and back: both sides, and local (vzdv-work#85), so purple, and its title says both
         assert!(html.contains("<tr data-key=\"N123\" data-dep=\"true\" data-arr=\"true\">"));
         assert!(html.contains("<td data-field=\"callsign_cell\" class=\"fw-semibold text-nowrap ids-fp-local\" title=\"Local: departing and arriving (there and back)\"><button type=\"button\" data-field=\"callsign\" class=\"ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none\" title=\"Show flight plan\" aria-haspopup=\"dialog\">N123</button><span data-field=\"side_text\" class=\"visually-hidden\"> local: departing and arriving (there and back)</span></td>"));
+        legend_beside_switches(&html);
 
         // the feed can't be read: the lists are unknown, like the counts
         state.cache.insert(
