@@ -393,6 +393,12 @@ async fn main() {
     };
 
     debug!("Setting up app");
+    // read before `config` moves into the state
+    let weather_warnings = endpoints::ids_warnings::WeatherWarnings::new(
+        cli.weather_warnings_source,
+        endpoints::ids_warnings::WarningLimits::default(),
+        config.ids.weather_warnings_within_nm,
+    );
     let app_state = Arc::new(AppState {
         config,
         sectors_config,
@@ -402,10 +408,7 @@ async fn main() {
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),
-        weather_warnings: endpoints::ids_warnings::WeatherWarnings::new(
-            cli.weather_warnings_source,
-            endpoints::ids_warnings::WarningLimits::default(),
-        ),
+        weather_warnings,
         db: db.clone(),
         templates,
         cache: Cache::new(30),

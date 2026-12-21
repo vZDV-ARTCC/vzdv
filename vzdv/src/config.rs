@@ -234,6 +234,10 @@ pub struct ConfigIdsOptions {
     /// list after the last flight plan or prefile to or from it.
     #[serde(default = "default_traffic_linger_minutes")]
     pub traffic_linger_minutes: u32,
+    /// How far outside ZDV, in nautical miles, a SIGMET's or CWA's area may
+    /// lie and still be listed on the IDS.
+    #[serde(default = "default_weather_warnings_within_nm")]
+    pub weather_warnings_within_nm: u32,
 }
 
 /// Default for [`ConfigIdsOptions::traffic_linger_minutes`].
@@ -243,11 +247,19 @@ fn default_traffic_linger_minutes() -> u32 {
     DEFAULT_TRAFFIC_LINGER_MINUTES
 }
 
+/// Default for [`ConfigIdsOptions::weather_warnings_within_nm`].
+pub const DEFAULT_WEATHER_WARNINGS_WITHIN_NM: u32 = 20;
+
+fn default_weather_warnings_within_nm() -> u32 {
+    DEFAULT_WEATHER_WARNINGS_WITHIN_NM
+}
+
 impl Default for ConfigIdsOptions {
     fn default() -> Self {
         Self {
             vatis_jwt: VatisJwtMode::default(),
             traffic_linger_minutes: DEFAULT_TRAFFIC_LINGER_MINUTES,
+            weather_warnings_within_nm: DEFAULT_WEATHER_WARNINGS_WITHIN_NM,
         }
     }
 }
@@ -505,7 +517,7 @@ impl Config {
 mod tests {
     use super::{
         Config, ConfigDatabase, ConfigDevLogin, ConfigDiscord, ConfigIDS, ConfigIdsOptions,
-        VatisJwtMode,
+        DEFAULT_WEATHER_WARNINGS_WITHIN_NM, VatisJwtMode,
     };
     use crate::ids::{AirportProcedure, arr_entry, arrival_landings};
     use chrono::TimeDelta;
@@ -1004,6 +1016,31 @@ mod tests {
         let with =
             ids_table(&text.replace("traffic_linger_minutes = 30", "traffic_linger_minutes = 45"));
         assert_eq!(with.traffic_linger(), TimeDelta::minutes(45));
+    }
+
+    #[test]
+    fn weather_warnings_within_nm_is_20_unless_set() {
+        for file in ["../vzdv.example.toml", "../vzdv.empty.toml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(
+                text.contains("\nweather_warnings_within_nm = 20\n"),
+                "{file}"
+            );
+            assert_eq!(ids_table(&text).weather_warnings_within_nm, 20, "{file}");
+        }
+        // config files from before the option still load
+        let text = std::fs::read_to_string("../vzdv.empty.toml").unwrap();
+        let without = ids_table(&text.replace("weather_warnings_within_nm = 20\n", ""));
+        assert_eq!(without.weather_warnings_within_nm, 20);
+        let without: ConfigIdsOptions = toml::from_str("").unwrap();
+        assert_eq!(without.weather_warnings_within_nm, 20);
+        assert_eq!(ConfigIdsOptions::default().weather_warnings_within_nm, 20);
+        assert_eq!(DEFAULT_WEATHER_WARNINGS_WITHIN_NM, 20);
+        let with = ids_table(&text.replace(
+            "weather_warnings_within_nm = 20",
+            "weather_warnings_within_nm = 25",
+        ));
+        assert_eq!(with.weather_warnings_within_nm, 25);
     }
 
     #[test]

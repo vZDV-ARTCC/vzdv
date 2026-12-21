@@ -1,7 +1,10 @@
 //! Weather warnings for the IDS: the Aviation Weather Center's SIGMETs,
 //! convective SIGMETs and center weather advisories (CWAs) whose area lies
-//! inside ZDV, touches it, or comes within [`NEAR_ZDV_NM`] of it, at any
-//! altitude.
+//! inside ZDV, touches it, or comes within `[ids] weather_warnings_within_nm`
+//! of it (in `vzdv.toml`; 20 nm when left out, [`DEFAULT_WEATHER_WARNINGS_WITHIN_NM`]),
+//! at any altitude. The distance is the shortest great-circle distance
+//! between the area and ZDV's boundary, counted up to and including the
+//! key's value.
 //!
 //! A background task, [`refresh_weather_warnings`], reads the AWC's
 //! `airsigmet` and `cwa` endpoints when the site starts and every
@@ -26,7 +29,7 @@ use geo::{
     Closest, Coord, Distance, Haversine, HaversineClosestPoint, Intersects, Line, LineString,
     Point, Polygon,
 };
-use log::{debug, warn};
+use log::{debug, info, warn};
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -36,12 +39,8 @@ use std::{
     time::Duration,
 };
 use tokio::time::MissedTickBehavior;
-use vzdv::GENERAL_HTTP_CLIENT;
+use vzdv::{GENERAL_HTTP_CLIENT, config::DEFAULT_WEATHER_WARNINGS_WITHIN_NM};
 
-/// How far outside ZDV a warning's area may lie and still count: the
-/// shortest great-circle distance between the area and ZDV's boundary, in
-/// nautical miles, counted up to and including this.
-pub const NEAR_ZDV_NM: f64 = 20.0;
 /// Meters in a nautical mile.
 pub const METERS_PER_NM: f64 = 1852.0;
 /// How often each endpoint is read.
@@ -172,17 +171,20 @@ pub(crate) fn distance_to_zdv(area: &Area) -> f64 {
 pub(crate) enum NearZdv {
     /// Its area overlaps ZDV, lies inside it or holds it.
     Touches,
-    /// Its area is outside ZDV, at most [`NEAR_ZDV_NM`] from it.
+    /// Its area is outside ZDV, at most `[ids] weather_warnings_within_nm`
+    /// from it.
     Near,
 }
 
-/// Whether `warning` counts for ZDV, and how. Only its area is measured: its
-/// altitudes play no part.
-pub(crate) fn near_zdv(warning: &Warning) -> Option<NearZdv> {
+/// Whether `warning` counts for ZDV, and how: it touches ZDV, or its area is
+/// at most `within_nm` nautical miles outside it (`[ids]
+/// weather_warnings_within_nm`). Only its area is measured: its altitudes
+/// play no part.
+pub(crate) fn near_zdv(warning: &Warning, within_nm: u32) -> Option<NearZdv> {
     let meters = distance_to_zdv(&warning.area);
     if meters <= 0.0 {
         Some(NearZdv::Touches)
-    } else if meters <= NEAR_ZDV_NM * METERS_PER_NM {
+    } else if meters <= f64::from(within_nm) * METERS_PER_NM {
         Some(NearZdv::Near)
     } else {
         None
@@ -463,11 +465,11 @@ pub(crate) struct Counted {
     pub zdv: NearZdv,
 }
 
-/// The warnings that count for ZDV.
-fn counted(warnings: Vec<Warning>) -> Vec<Counted> {
+/// The warnings that count for ZDV, with a margin of `within_nm`.
+fn counted(warnings: Vec<Warning>, within_nm: u32) -> Vec<Counted> {
     warnings
         .into_iter()
-        .filter_map(|warning| near_zdv(&warning).map(|zdv| Counted { warning, zdv }))
+        .filter_map(|warning| near_zdv(&warning, within_nm).map(|zdv| Counted { warning, zdv }))
         .collect()
 }
 
@@ -588,24 +590,34 @@ pub struct WeatherWarnings {
     /// The base URL the endpoints are under.
     source: String,
     limits: WarningLimits,
+    /// How far outside ZDV a warning may lie and still count, in nautical
+    /// miles: `[ids] weather_warnings_within_nm`.
+    within_nm: u32,
     /// By [`Endpoint::index`].
     endpoints: RwLock<[EndpointState; 2]>,
 }
 
 impl Default for WeatherWarnings {
-    /// The AWC, with the default limits.
+    /// The AWC, with the default limits and margin.
     fn default() -> Self {
-        Self::new(DEFAULT_SOURCE, WarningLimits::default())
+        Self::new(
+            DEFAULT_SOURCE,
+            WarningLimits::default(),
+            DEFAULT_WEATHER_WARNINGS_WITHIN_NM,
+        )
     }
 }
 
 impl WeatherWarnings {
     /// A reader of the endpoints under `source` (for tests and demos, a stub
-    /// in place of [`DEFAULT_SOURCE`]), which has read nothing yet.
-    pub fn new(source: impl Into<String>, limits: WarningLimits) -> Self {
+    /// in place of [`DEFAULT_SOURCE`]), which has read nothing yet and keeps
+    /// the warnings within `within_nm` nautical miles of ZDV (`[ids]
+    /// weather_warnings_within_nm`).
+    pub fn new(source: impl Into<String>, limits: WarningLimits, within_nm: u32) -> Self {
         Self {
             source: source.into().trim_end_matches('/').to_string(),
             limits,
+            within_nm,
             endpoints: RwLock::new(Default::default()),
         }
     }
@@ -681,7 +693,7 @@ impl WeatherWarnings {
             Ok(answer) => {
                 state.good = Some(GoodRead {
                     at,
-                    warnings: counted(answer.warnings),
+                    warnings: counted(answer.warnings, self.within_nm),
                 });
                 state.failed = false;
             }
@@ -698,8 +710,13 @@ impl WeatherWarnings {
         self.store(Endpoint::Cwa, cwa, at);
     }
 
-    /// Read both endpoints now and every read interval after, for good.
+    /// Read both endpoints now and every read interval after, for good. After
+    /// a failed read (a 429 too) it tries again only at the next interval.
     pub async fn run(&self) {
+        info!(
+            "Reading weather warnings from {} every {:?}; listing those within {} nm of ZDV",
+            self.source, self.limits.read_interval, self.within_nm
+        );
         let mut interval = tokio::time::interval(self.limits.read_interval);
         interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -744,6 +761,9 @@ pub(crate) mod tests {
         },
         time::Instant,
     };
+
+    /// The margin when `[ids] weather_warnings_within_nm` is left out: 20 nm.
+    const DEFAULT_NM: u32 = DEFAULT_WEATHER_WARNINGS_WITHIN_NM;
 
     /// The AWC's `airsigmet?format=json`, 2026-12-20 22:55Z: convective SIGMET
     /// 6W and three SIGMETs.
@@ -1221,9 +1241,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_margin_is_one_constant_of_20_nm() {
-        assert_eq!(NEAR_ZDV_NM, 20.0);
+    fn the_margin_is_20_nm_unless_set() {
+        assert_eq!(DEFAULT_NM, 20);
+        assert_eq!(WeatherWarnings::default().within_nm, 20);
         assert_eq!(METERS_PER_NM, 1852.0);
+        let source = "http://127.0.0.1:9";
+        let reader = WeatherWarnings::new(source, WarningLimits::default(), 35);
+        assert_eq!(reader.within_nm, 35);
+    }
+
+    #[test]
+    fn the_configured_margin_decides_which_areas_count() {
+        for (side, from, to) in SIDES {
+            let at_19 = warning_over(outside(from, to, 19.0));
+            let at_21 = warning_over(outside(from, to, 21.0));
+            // the default: 19 nm counts, 21 nm doesn't
+            assert_eq!(near_zdv(&at_19, 20), Some(NearZdv::Near), "{side}");
+            assert_eq!(near_zdv(&at_21, 20), None, "{side}");
+            // 22 nm: the 21 nm areas count too
+            assert_eq!(near_zdv(&at_19, 22), Some(NearZdv::Near), "{side}");
+            assert_eq!(
+                near_zdv(&at_21, 22),
+                Some(NearZdv::Near),
+                "{side} 21 nm at 22"
+            );
+            // 18 nm: neither does
+            assert_eq!(near_zdv(&at_19, 18), None, "{side} 19 nm at 18");
+            assert_eq!(near_zdv(&at_21, 18), None, "{side}");
+        }
+        // touching counts whatever the margin
+        let overlapping = warning_over(square(-105.0, 36.716667, 0.25));
+        assert_eq!(near_zdv(&overlapping, 0), Some(NearZdv::Touches));
     }
 
     #[test]
@@ -1233,17 +1281,26 @@ pub(crate) mod tests {
         assert!(ZDV_POLYGON.contains(&Point::new(-105.0, 36.9)));
         assert!(!ZDV_POLYGON.contains(&Point::new(-105.0, 36.5)));
         assert_eq!(nm_to_zdv(&overlapping), 0.0);
-        assert_eq!(near_zdv(&warning_over(overlapping)), Some(NearZdv::Touches));
+        assert_eq!(
+            near_zdv(&warning_over(overlapping), DEFAULT_NM),
+            Some(NearZdv::Touches)
+        );
         // wholly inside, around KDEN
         let inside = square(-104.67, 39.86, 0.2);
         let Area::Polygon(polygon) = &inside else {
             unreachable!()
         };
         assert!(ZDV_POLYGON.contains(polygon));
-        assert_eq!(near_zdv(&warning_over(inside)), Some(NearZdv::Touches));
+        assert_eq!(
+            near_zdv(&warning_over(inside), DEFAULT_NM),
+            Some(NearZdv::Touches)
+        );
         // all of ZDV inside it
         let around = square(-105.0, 40.5, 10.0);
-        assert_eq!(near_zdv(&warning_over(around)), Some(NearZdv::Touches));
+        assert_eq!(
+            near_zdv(&warning_over(around), DEFAULT_NM),
+            Some(NearZdv::Touches)
+        );
 
         for (side, from, to) in SIDES {
             for (nm, counts) in [(19.0, Some(NearZdv::Near)), (21.0, None)] {
@@ -1253,7 +1310,11 @@ pub(crate) mod tests {
                     (measured - nm).abs() < 0.1,
                     "{side} {nm} nm: measured {measured}"
                 );
-                assert_eq!(near_zdv(&warning_over(area)), counts, "{side} {nm} nm");
+                assert_eq!(
+                    near_zdv(&warning_over(area), DEFAULT_NM),
+                    counts,
+                    "{side} {nm} nm"
+                );
             }
         }
     }
@@ -1285,7 +1346,11 @@ pub(crate) mod tests {
                 let expected = Haversine::distance(middle, cell) / METERS_PER_NM;
                 assert!((nm - expected).abs() < 0.1, "{nm} {expected}");
             }
-            assert_eq!(near_zdv(&warning_over(area.clone())), counts, "{area:?}");
+            assert_eq!(
+                near_zdv(&warning_over(area.clone()), DEFAULT_NM),
+                counts,
+                "{area:?}"
+            );
         }
     }
 
@@ -1298,7 +1363,7 @@ pub(crate) mod tests {
             outside(from, to, 21.0),
         ] {
             let without = warning_over(area);
-            let expected = near_zdv(&without);
+            let expected = near_zdv(&without, DEFAULT_NM);
             for (low_ft, high_ft) in [
                 (Some(0), Some(45_000)),
                 (None, Some(14_000)),
@@ -1309,7 +1374,11 @@ pub(crate) mod tests {
                     high_ft,
                     ..without.clone()
                 };
-                assert_eq!(near_zdv(&with), expected, "{low_ft:?}-{high_ft:?}");
+                assert_eq!(
+                    near_zdv(&with, DEFAULT_NM),
+                    expected,
+                    "{low_ft:?}-{high_ft:?}"
+                );
             }
         }
     }
@@ -1325,7 +1394,7 @@ pub(crate) mod tests {
             for warning in parsed(endpoint, body) {
                 found.push((
                     warning.id.clone(),
-                    near_zdv(&warning),
+                    near_zdv(&warning, DEFAULT_NM),
                     format!("{:.1}", nm_to_zdv(&warning.area)),
                 ));
             }
@@ -1689,7 +1758,7 @@ pub(crate) mod tests {
             Reply::Json(CWA_1220.to_string()),
         )
         .await;
-        let reader = WeatherWarnings::new(&stub.base, short_limits());
+        let reader = WeatherWarnings::new(&stub.base, short_limits(), DEFAULT_NM);
         let t0 = at(1_797_810_000);
         refresh_at(&reader, t0).await;
         let mut seen = stub.seen();
@@ -1714,7 +1783,7 @@ pub(crate) mod tests {
             Reply::Json(CWA_1220.to_string()),
         )
         .await;
-        let reader = WeatherWarnings::new(&stub.base, short_limits());
+        let reader = WeatherWarnings::new(&stub.base, short_limits(), DEFAULT_NM);
         let t0 = at(1_797_810_000);
         refresh_at(&reader, t0).await;
         assert_eq!(listed(&reader.list(t0)), ["WHISKEY 21", "ZLC CWA 103"]);
@@ -1742,7 +1811,7 @@ pub(crate) mod tests {
                 Reply::Json(CWA_1220.to_string()),
             )
             .await;
-            let reader = WeatherWarnings::new(&stub.base, short_limits());
+            let reader = WeatherWarnings::new(&stub.base, short_limits(), DEFAULT_NM);
             // 5 minutes before ZLC CWA 103 ends
             let t0 = at(1_797_813_300);
             refresh_at(&reader, t0).await;
@@ -1790,13 +1859,41 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn zlc_cwa_201_at_30_nm_is_listed_only_with_a_wider_margin() {
+        let stub = stub_with(Reply::NoContent, Reply::Json(CWA_1220.to_string())).await;
+        let t0 = at(1_797_810_000);
+        let mut lists = Vec::new();
+        for within_nm in [20, 35] {
+            let reader = WeatherWarnings::new(&stub.base, short_limits(), within_nm);
+            refresh_at(&reader, t0).await;
+            let list = reader.list(t0);
+            assert_eq!(list.state, ListState::Ok);
+            let marks: Vec<(String, NearZdv)> = list
+                .warnings
+                .iter()
+                .map(|c| (c.warning.id.clone(), c.zdv))
+                .collect();
+            lists.push(marks);
+        }
+        let mark = |id: &str, zdv| (id.to_string(), zdv);
+        assert_eq!(lists[0], [mark("ZLC CWA 103", NearZdv::Touches)]);
+        assert_eq!(
+            lists[1],
+            [
+                mark("ZLC CWA 201", NearZdv::Near),
+                mark("ZLC CWA 103", NearZdv::Touches)
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn when_only_cwa_fails_the_sigmets_are_new_and_the_cwas_last_good() {
         let stub = stub_with(
             Reply::Json(AIRSIGMET_1220.to_string()),
             Reply::Json(CWA_1220.to_string()),
         )
         .await;
-        let reader = WeatherWarnings::new(&stub.base, short_limits());
+        let reader = WeatherWarnings::new(&stub.base, short_limits(), DEFAULT_NM);
         let t0 = at(1_797_812_400);
         refresh_at(&reader, t0).await;
         assert_eq!(listed(&reader.list(t0)), ["WHISKEY 21", "ZLC CWA 103"]);
@@ -1822,7 +1919,7 @@ pub(crate) mod tests {
             Reply::NoContent,
         )
         .await;
-        let reader = Arc::new(WeatherWarnings::new(&stub.base, short_limits()));
+        let reader = Arc::new(WeatherWarnings::new(&stub.base, short_limits(), DEFAULT_NM));
         let task = tokio::spawn({
             let reader = reader.clone();
             async move { reader.run().await }

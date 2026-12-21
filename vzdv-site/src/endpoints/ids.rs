@@ -5279,12 +5279,16 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A state reading its weather warnings from `stub`.
+    /// A state reading its weather warnings from `stub`, with the config's
+    /// margin (its default, 20 nm).
     async fn state_reading(stub: &ids_warnings::tests::Stub) -> Arc<AppState> {
         let source = stub.base.clone();
         state_where(move |state| {
-            state.weather_warnings =
-                ids_warnings::WeatherWarnings::new(source, ids_warnings::WarningLimits::default());
+            state.weather_warnings = ids_warnings::WeatherWarnings::new(
+                source,
+                ids_warnings::WarningLimits::default(),
+                state.config.ids.weather_warnings_within_nm,
+            );
         })
         .await
     }
