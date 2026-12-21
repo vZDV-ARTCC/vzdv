@@ -1397,6 +1397,7 @@ async fn page_home(
     };
     let rendered = template.render(context! {
         user_info, flashed_messages, presets, presets_json, documents, external, account,
+        layout_presets => ids_layout::PRESETS,
         rows => snapshot.rows,
         plans => snapshot.plans,
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
@@ -2549,6 +2550,14 @@ pub(crate) mod tests {
                 "ids-layout-show-charts",
                 "ids-layout-show-weather",
                 "ids-layout-keys-fixed",
+                // the facility's layouts (vzdv-work#80) and the question before one replaces the controller's
+                "ids-layout-facility",
+                "ids-layout-facility-title",
+                "ids-layout-facility-list",
+                "ids-layout-choose-ask",
+                "ids-layout-choose-text",
+                "ids-layout-choose-confirm",
+                "ids-layout-choose-keep",
                 // the controller's own layouts (vzdv-work#81): the list, "Save this arrangement as a layout",
                 // the limit's line, the name field and the question before a delete
                 "ids-layout-own",
@@ -2570,6 +2579,11 @@ pub(crate) mod tests {
         );
         // the limit's line says it as the design does
         assert!(overview.contains(">You have 10 layouts. Delete one to save another.<"));
+        // the menu's parts in the design's order: Facility layouts, My layouts, Panels, Reset to default
+        let at = |id: &str| overview.find(&format!("id=\"{id}\"")).unwrap();
+        assert!(at("ids-layout-facility") < at("ids-layout-own"));
+        assert!(at("ids-layout-own") < at("ids-layout-panels"));
+        assert!(at("ids-layout-panels") < at("ids-layout-reset"));
         // the NTML sidebar is no panel: it is not in the Panels list
         assert!(!overview.contains("ids-layout-show-ntml"));
         assert!(overview.contains(

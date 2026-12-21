@@ -103,8 +103,9 @@
 </style>
 {#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
     the library it asks for only when a grid is wanted (static/vendor/README.md) #}
-{#- the controller's layout from their account (vzdv-work#79): `ok` when it was read (it may be empty), `off` when it could not be #}
-<script src="{{ static_url('ids_layout.js') }}" data-user="{{ user_info.cid if user_info else '' }}" data-account="{{ account.state if account else 'off' }}" data-account-layout="{{ account.layout if account else '' }}" data-account-time="{{ account.updated_at if account else '' }}" data-gridstack-js="{{ static_url('vendor/gridstack-all.js') }}" data-gridstack-css="{{ static_url('vendor/gridstack.min.css') }}"></script>
+{#- the controller's layout from their account (vzdv-work#79): `ok` when it was read (it may be empty), `off` when it could not be;
+    the facility's layouts (vzdv-work#80): the file vzdv-site/src/endpoints/ids_layout_presets.json as it is #}
+<script src="{{ static_url('ids_layout.js') }}" data-user="{{ user_info.cid if user_info else '' }}" data-account="{{ account.state if account else 'off' }}" data-account-layout="{{ account.layout if account else '' }}" data-account-time="{{ account.updated_at if account else '' }}" data-layout-presets="{{ layout_presets }}" data-gridstack-js="{{ static_url('vendor/gridstack-all.js') }}" data-gridstack-css="{{ static_url('vendor/gridstack.min.css') }}"></script>
 {% endblock %}
 {% block nav_container_class %}container-fluid px-xl-4{% endblock %}
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
@@ -292,6 +293,17 @@
   <span id="ids-layout-menu" class="dropdown" hidden>
     <button type="button" id="ids-layout-menu-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Layout</button>
     <span class="dropdown-menu ids-layout-menu py-2">
+      {#- the facility's layouts (vzdv-work#80): static/ids_layout.js lists them from the file the script tag
+          carries, each a name to choose it; a check marks the one the page shows. Choosing one asks first, in
+          place, when it would replace the controller's own arrangement #}
+      <span id="ids-layout-facility" class="d-block" role="group" aria-labelledby="ids-layout-facility-title">
+        <span id="ids-layout-facility-title" class="dropdown-header d-block">Facility layouts</span>
+        <span id="ids-layout-facility-list" class="d-block"></span>
+        <span id="ids-layout-choose-ask" class="d-block px-3 py-1" hidden>
+          <span id="ids-layout-choose-text" class="d-block small mb-2"></span>
+          <button type="button" id="ids-layout-choose-confirm" class="btn btn-sm btn-danger me-2">Replace</button><button type="button" id="ids-layout-choose-keep" class="btn btn-sm btn-outline-secondary">Keep my arrangement</button>
+        </span>
+      </span>
       {#- the controller's own layouts (vzdv-work#81): static/ids_layout.js lists them, each a name (shown as text
           only) to choose it, with rename and delete; under them "Save this arrangement as a layout", which turns
           into a name field. At 10 the line says so instead #}

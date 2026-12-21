@@ -9,7 +9,7 @@ const {
   accountCopy, pickLayout, isRemoved, shownPanels, removePanel, bringBack, removedMessage, backMessage,
   MAX_OWN, MAX_NAME, NAME_MESSAGES, nameProblem, normalizeOwn, normalizeDocument, splitDocument, joinDocument, ownLayout,
   saveOwn, renameOwn, deleteOwn, shownLayout, shownKey, readShown, writeShown, ownSavedMessage, renamedMessage,
-  deletedMessage, chosenMessage,
+  deletedMessage, chosenMessage, useFloors, resizeFloor, facilityLayouts, isOwnArrangement, replaceQuestion,
 } = require("../../static/ids_layout.js");
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
@@ -1318,4 +1318,204 @@ test("the largest document the page keeps (ten layouts, names of 40 four-byte ch
   assert.equal(own.length, 10);
   const bytes = Buffer.byteLength(layoutText(joinDocument(removedAll, own)));
   assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
+});
+
+// ---- vzdv-work#80: the facility's layouts, from one file in the repo ----
+
+const PRESETS_TEXT = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/endpoints/ids_layout_presets.json"), "utf8");
+
+// the design's table "The facility layouts" (x, y, w, h)
+const DRAWN = {
+  Default: { kden: [0, 0, 24, 23], airports: [0, 23, 24, 44], plans: [0, 67, 24, 24], charts: [0, 91, 8, 14], weather: [8, 91, 8, 14] },
+  "KDEN focus": { kden: [0, 0, 12, 23], airports: [0, 23, 12, 20], plans: [12, 0, 12, 55], charts: [0, 43, 6, 12], weather: [6, 43, 6, 12] },
+  Center: { kden: [0, 52, 24, 23], airports: [0, 0, 24, 26], plans: [0, 26, 15, 26], charts: [15, 35, 9, 17], weather: [15, 26, 9, 9] },
+};
+const drawnLayout = (places) => ({ v: 1, cols: 24, panels: Object.fromEntries(PANELS.map((name) => { const [x, y, w, h] = places[name]; return [name, { x, y, w, h }]; })) });
+const presetFile = (layouts) => JSON.stringify({ about: "test", layouts });
+// the page's floors for the shipped file while `run` runs (the page sets them once, on load)
+function withPresetFloors(run, text = PRESETS_TEXT) {
+  useFloors(facilityLayouts(text).floors);
+  try {
+    return run();
+  } finally {
+    useFloors(null);
+  }
+}
+
+test("the shipped file: the three layouts the design draws, by name, in its order, as drawn (AC1, AC2)", () => {
+  const { layouts, floors } = facilityLayouts(PRESETS_TEXT);
+  assert.deepEqual(layouts.map((item) => item.name), ["Default", "KDEN focus", "Center"]);
+  for (const { name, layout } of layouts) assert.deepEqual(layout, drawnLayout(DRAWN[name]), name);
+  // "Default" is today's page in grid form
+  assert.deepEqual(layouts[0].layout, defaultLayout());
+  // the design draws two panels smaller than their smallest size: the layouts keep them so
+  assert.deepEqual(floors.plans, { w: 12, h: 12 });
+  assert.deepEqual(floors.weather, { w: 6, h: 9 });
+  for (const name of ["kden", "airports", "charts"]) assert.deepEqual(floors[name], SMALLEST[name], name);
+  // reading the file changes nothing for the page until it uses the floors
+  assert.equal(normalizeLayout(drawnLayout(DRAWN["KDEN focus"])).panels.plans.w, 14);
+});
+
+test("each shipped layout is settled: the page shows it at its numbers, nothing moves up (AC2)", () => {
+  withPresetFloors(() => {
+    for (const { name, layout } of facilityLayouts(PRESETS_TEXT).layouts) {
+      assert.deepEqual(packLayout(layout), layout, name);
+      assert.deepEqual(normalizeLayout(layout), layout, name);
+      assertTidy(layout);
+    }
+  });
+});
+
+test("with the facility's floors, a layout saved from a facility layout comes back as it was drawn", () => {
+  const focus = drawnLayout(DRAWN["KDEN focus"]);
+  withPresetFloors(() => {
+    assert.deepEqual(savedLayout(layoutText(focus)), focus);
+    assert.deepEqual(splitDocument(savedLayout(layoutText(joinDocument(focus, [])))).arrangement, focus);
+    // and an own layout saved from it
+    const own = saveOwn([], "Mine", focus).own;
+    assert.deepEqual(ownLayout(normalizeOwn(JSON.parse(layoutText(joinDocument(null, own))).layouts), "Mine"), focus);
+    // a layout smaller than any facility layout draws a panel is still repaired
+    const tiny = drawnLayout(DRAWN["KDEN focus"]);
+    tiny.panels.plans.w = 10;
+    tiny.panels.weather.h = 8;
+    assert.equal(normalizeLayout(tiny).panels.plans.w, 12);
+    assert.equal(normalizeLayout(tiny).panels.weather.h, 9);
+  });
+});
+
+test("a controller's resize still stops at the smallest size; a panel the facility made smaller is not made smaller still", () => {
+  withPresetFloors(() => {
+    const focus = drawnLayout(DRAWN["KDEN focus"]);
+    assert.deepEqual(resizeFloor("plans", focus.panels.plans), { w: 12, h: 12 });
+    // narrower: refused; wider: one column
+    assert.equal(keyResize(focus, "plans", "ArrowRight").limit, "right edge");
+    const plansLeft = drawnLayout(DRAWN["KDEN focus"]);
+    assert.equal(keyResize(plansLeft, "plans", "ArrowLeft").limit, "smallest width");
+    const center = drawnLayout(DRAWN.Center);
+    const shorter = keyResize(center, "weather", "ArrowUp");
+    assert.equal(shorter.limit, "smallest height");
+    assert.equal(shorter.layout, center);
+    const taller = keyResize(center, "weather", "ArrowDown");
+    assert.equal(taller.limit, null);
+    assert.equal(taller.layout.panels.weather.h, 10);
+    // at the smallest size now: no shorter again
+    assert.equal(keyResize(taller.layout, "weather", "ArrowUp").limit, "smallest height");
+    // a panel at its smallest size elsewhere stops there, as before (#78)
+    const def = defaultLayout();
+    def.panels.charts.w = 6;
+    assert.equal(keyResize(def, "charts", "ArrowLeft").limit, "smallest width");
+    // the plans list 13 wide (from 12): still smaller than 14, so no narrower
+    const thirteen = drawnLayout(DRAWN.Center);
+    thirteen.panels.plans.w = 13;
+    assert.equal(keyResize(thirteen, "plans", "ArrowLeft").limit, "smallest width");
+    assert.equal(keyResize(thirteen, "plans", "ArrowRight").layout.panels.plans.w, 14);
+  });
+});
+
+test("the file damaged: an entry left out, or repaired by the layout module's rules; the others stay (AC4)", () => {
+  const good = { name: "Good", layout: drawnLayout(DRAWN.Center) };
+  const cases = [
+    ["no JSON", "{", []],
+    ["empty", "", []],
+    ["no list", JSON.stringify({ layouts: { name: "x" } }), []],
+    ["a list of nothing usable", presetFile([null, "text", 3, [], {}]), []],
+  ];
+  for (const [what, text, names] of cases) assert.deepEqual(facilityLayouts(text).layouts.map((item) => item.name), names, what);
+  assert.deepEqual(facilityLayouts(null).layouts, []);
+  assert.deepEqual(facilityLayouts("{").floors, SMALLEST);
+  const entries = [
+    good,
+    { name: "", layout: drawnLayout(DRAWN.Default) },
+    { name: "x".repeat(41), layout: drawnLayout(DRAWN.Default) },
+    { name: "good", layout: drawnLayout(DRAWN.Default) },
+    { name: "Tab\there", layout: drawnLayout(DRAWN.Default) },
+    { name: 7, layout: drawnLayout(DRAWN.Default) },
+    { name: "Version 2", layout: { ...drawnLayout(DRAWN.Default), v: 2 } },
+    { name: "Twelve columns", layout: { ...drawnLayout(DRAWN.Default), cols: 12 } },
+    { name: "No panels", layout: { v: 1, cols: 24 } },
+    { name: "No layout" },
+    // repaired: an unknown panel dropped, a missing one at its default place
+    { name: "Unknown panel", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, ntml: { x: 0, y: 0, w: 4, h: 4 }, foo: { x: 0, y: 0, w: 1, h: 1 } } } },
+    { name: "Missing panel", layout: { v: 1, cols: 24, panels: { kden: { x: 0, y: 0, w: 24, h: 23 } } } },
+    // repaired: out of the grid, overlapping, a value that is no number
+    { name: "Out of the grid", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, weather: { x: 30, y: -5, w: 99, h: 9999 } } } },
+    { name: "Overlapping", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, charts: { x: 0, y: 0, w: 8, h: 14 } } } },
+    { name: "Not a number", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, plans: { x: "0", y: 67, w: 2, h: 24 } } } },
+  ];
+  const { layouts, floors } = facilityLayouts(presetFile(entries));
+  assert.deepEqual(layouts.map((item) => item.name), ["Good", "Unknown panel", "Missing panel", "Out of the grid", "Overlapping", "Not a number"]);
+  const byName = Object.fromEntries(layouts.map((item) => [item.name, item.layout]));
+  assert.deepEqual(byName["Unknown panel"], defaultLayout());
+  assert.deepEqual(Object.keys(byName["Missing panel"].panels), PANELS);
+  assert.deepEqual(byName["Missing panel"], defaultLayout());
+  const weather = byName["Out of the grid"].panels.weather;
+  assert.deepEqual([weather.x, weather.w, weather.h], [0, 24, 500]);
+  assertTidy(byName["Out of the grid"]);
+  assertTidy(byName.Overlapping);
+  assert.deepEqual(byName["Not a number"].panels.plans, { ...defaultLayout().panels.plans });
+  // floors come only from places of the entries kept that are whole and within the grid: the "2" of a place
+  // that is not whole lowers none
+  assert.deepEqual(floors.plans, { w: 14, h: 12 });
+  assert.deepEqual(floors.weather, { w: 6, h: 9 });
+  const outside = facilityLayouts(presetFile([{ name: "Outside", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, weather: { x: 20, y: 0, w: 6, h: 2 }, charts: { x: 0, y: -1, w: 1, h: 1 } } } }]));
+  assert.deepEqual(outside.floors, SMALLEST);
+  assert.equal(outside.layouts[0].layout.panels.weather.h, 10);
+  // the layout module's own floors are not changed by reading a file
+  assert.equal(normalizeLayout(drawnLayout(DRAWN.Center)).panels.weather.h, 10);
+});
+
+test("a facility layout that leaves a panel out removes it, and it comes back from the Panels list (AC7)", () => {
+  const without = drawnLayout(DRAWN.Center);
+  without.panels.kden.removed = true;
+  without.panels.airports.removed = true;
+  const { layouts } = facilityLayouts(presetFile([{ name: "Without KDEN", layout: without }]));
+  const layout = layouts[0].layout;
+  // the airport table cannot be removed: its mark is dropped
+  assert.deepEqual(PANELS.filter((name) => isRemoved(layout, name)), ["kden"]);
+  assert.deepEqual(shownPanels(layout), ["airports", "plans", "charts", "weather"]);
+  const back = bringBack(layout, "kden");
+  assert.deepEqual(shownPanels(back), PANELS);
+  assert.deepEqual(back.panels.kden, { x: 0, y: 52, w: 24, h: 23 });
+});
+
+test("choosing a facility layout asks first only when it would replace the controller's own arrangement (AC3)", () => {
+  const { layouts: facility } = facilityLayouts(PRESETS_TEXT);
+  const own = saveOwn([], "Mine", arranged()).own;
+  const focus = drawnLayout(DRAWN["KDEN focus"]);
+  withPresetFloors(() => {
+    // nothing saved, the page as it started: nothing of theirs is replaced
+    assert.equal(isOwnArrangement(defaultLayout(), { facility, own }), false);
+    assert.equal(isOwnArrangement(startLayout(40), { facility, own, start: startLayout(40) }), false);
+    // a facility layout or one of their own on the page: it can be chosen again
+    assert.equal(isOwnArrangement(focus, { facility, own, saved: focus }), false);
+    assert.equal(isOwnArrangement(arranged(), { facility, own, saved: arranged() }), false);
+    // their own saved arrangement, listed nowhere: asked
+    const mine = arranged();
+    mine.panels.weather.y = 40;
+    assert.equal(isOwnArrangement(mine, { facility, own: [], saved: mine }), true);
+    // an arrangement made by hand, not saved yet: asked
+    assert.equal(isOwnArrangement(arranged(), { facility, own: [] }), true);
+    // their saved arrangement, changed back to the start by hand: still theirs (it was saved)
+    assert.equal(isOwnArrangement(startLayout(40), { facility, own: [], saved: mine, start: startLayout(40) }), true);
+    assert.equal(isOwnArrangement(null, { facility }), false);
+  });
+  assert.equal(replaceQuestion("KDEN focus"), "Replace your arrangement with “KDEN focus”? To keep yours, save it in My layouts first.");
+});
+
+test("a facility layout chosen and saved is the controller's layout like one arranged by hand, and marked (AC2)", () => {
+  const { layouts: facility } = facilityLayouts(PRESETS_TEXT);
+  withPresetFloors(() => {
+    const center = facility[2].layout;
+    assert.deepEqual(shownLayout(center, { facility }), { kind: "facility", name: "Center" });
+    // its document is a layout as any other: the same text, the same check
+    const text = layoutText(joinDocument(center, []));
+    assert.deepEqual(savedLayout(text), center);
+    assert.deepEqual(shownLayout(savedLayout(text), { facility }), { kind: "facility", name: "Center" });
+    // an own layout alike: the one this browser chose is marked
+    const own = saveOwn([], "My center", center).own;
+    assert.deepEqual(shownLayout(center, { facility, own, chosen: { kind: "own", name: "My center" } }), { kind: "own", name: "My center" });
+    // moved by hand: none
+    const moved = movePanel(center, "weather", { x: 15, y: 0 });
+    assert.equal(shownLayout(moved, { facility, own }), null);
+  });
 });

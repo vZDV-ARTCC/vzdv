@@ -50,6 +50,12 @@ const MAX_H: u32 = 500;
 const MAX_NAMED: usize = 10;
 const MAX_NAME_CHARS: usize = 40;
 
+/// The facility's layouts (vzdv-work#80): "Default", "KDEN focus" and "Center", as the design
+/// draws them, listed by name in the Layout menu. Each is a layout in the format above. They
+/// change by pull request only; `/ids` puts the file into the page as it is, and the page
+/// checks each by the layout module's rules, leaving out or repairing one it cannot use.
+pub const PRESETS: &str = include_str!("ids_layout_presets.json");
+
 /// A layout, format version 1, as `static/ids_layout.js` writes it: the five panels of
 /// `/ids` in the page's order, each placed in whole grid units, and the controller's own
 /// named layouts (#81), in the order they were saved. Anything not in this structure is
@@ -1378,5 +1384,85 @@ mod tests {
             .replace("&#x2f;", "/");
         let document: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
         assert_eq!(document["layouts"][0]["name"], json!(name));
+    }
+
+    /// #80: the presets file, as the design draws it (in grid units), in the order the menu lists
+    /// it, each a layout the server's own check keeps.
+    #[test]
+    fn the_presets_are_the_designs_three_and_each_passes_the_check() {
+        let file: serde_json::Value = serde_json::from_str(PRESETS).unwrap();
+        let presets = file["layouts"].as_array().unwrap();
+        let drawn = [
+            (
+                "Default",
+                [
+                    ("kden", [0, 0, 24, 23]),
+                    ("airports", [0, 23, 24, 44]),
+                    ("plans", [0, 67, 24, 24]),
+                    ("charts", [0, 91, 8, 14]),
+                    ("weather", [8, 91, 8, 14]),
+                ],
+            ),
+            (
+                "KDEN focus",
+                [
+                    ("kden", [0, 0, 12, 23]),
+                    ("airports", [0, 23, 12, 20]),
+                    ("plans", [12, 0, 12, 55]),
+                    ("charts", [0, 43, 6, 12]),
+                    ("weather", [6, 43, 6, 12]),
+                ],
+            ),
+            (
+                "Center",
+                [
+                    ("kden", [0, 52, 24, 23]),
+                    ("airports", [0, 0, 24, 26]),
+                    ("plans", [0, 26, 15, 26]),
+                    ("charts", [15, 35, 9, 17]),
+                    ("weather", [15, 26, 9, 9]),
+                ],
+            ),
+        ];
+        assert_eq!(presets.len(), drawn.len());
+        for (preset, (name, places)) in presets.iter().zip(drawn) {
+            assert_eq!(preset["name"], json!(name));
+            // the same check as a controller's save: the server would keep it as it is
+            let layout: Layout = serde_json::from_value(preset["layout"].clone()).unwrap();
+            assert_eq!(layout.problem(), None, "{name}");
+            let mut expected = serde_json::Map::new();
+            for (panel, [x, y, w, h]) in places {
+                expected.insert(panel.into(), json!({"x": x, "y": y, "w": w, "h": h}));
+            }
+            assert_eq!(
+                serde_json::to_value(&layout).unwrap(),
+                json!({"v": 1, "cols": 24, "panels": expected}),
+                "{name}"
+            );
+        }
+        // the file holds the layouts and a note for whoever changes it, nothing else
+        let keys: Vec<&String> = file.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["about", "layouts"]);
+    }
+
+    /// #80: the page gets the presets file in its script tag, escaped as an attribute.
+    #[tokio::test]
+    async fn the_page_carries_the_presets_file() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let page = site
+            .send("GET", "/ids", Some(&cookie), &[], Body::empty())
+            .await;
+        let html = body_text(page).await;
+        let start = html.find(" data-layout-presets=\"").unwrap() + 22;
+        let end = start + html[start..].find('"').unwrap();
+        let unescaped = html[start..end]
+            .replace("&quot;", "\"")
+            .replace("&#x27;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&#x2f;", "/")
+            .replace("&amp;", "&");
+        assert_eq!(unescaped, PRESETS);
     }
 }

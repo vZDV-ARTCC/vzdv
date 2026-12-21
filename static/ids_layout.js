@@ -42,7 +42,7 @@
   });
 
   // each panel's smallest size, in columns and rows (the design's table "Smallest sizes"): a resize stops
-  // there, and a saved layout is never smaller
+  // there, and a saved layout is never smaller, unless a facility layout makes that panel smaller (`floors`)
   const SMALLEST = Object.freeze({
     kden: Object.freeze({ w: 12, h: 12 }),
     airports: Object.freeze({ w: 12, h: 18 }),
@@ -50,6 +50,22 @@
     charts: Object.freeze({ w: 6, h: 10 }),
     weather: Object.freeze({ w: 6, h: 10 }),
   });
+
+  // The sizes a layout is repaired to at the least (normalizeLayout): each panel's smallest size, or the size
+  // a facility layout gives it when that is smaller (vzdv-work#80: the design draws "KDEN focus" with the
+  // flight plans 12 columns wide and "Center" with the weather lookup 9 rows tall). So a facility layout, and
+  // a layout saved from one, stays as drawn. A controller's own resize still stops at the smallest size, and
+  // a panel already smaller cannot be made smaller still (keyResize, the grid's grips).
+  let floors = SMALLEST;
+
+  // The floors for the page's facility layouts (facilityLayouts), or the smallest sizes (null).
+  function useFloors(next) {
+    floors = next ?? SMALLEST;
+  }
+
+  // How far a controller may make the panel `name` at `place` narrower and shorter: its smallest size, or
+  // its size now when that is smaller.
+  const resizeFloor = (name, place) => ({ w: Math.min(SMALLEST[name].w, place.w), h: Math.min(SMALLEST[name].h, place.h) });
 
   // today's page in grid form
   const DEFAULT_PLACES = Object.freeze({
@@ -75,7 +91,7 @@
     return Math.min(max, Math.max(min, Math.round(value)));
   }
 
-  // One panel's entry, checked: its place and size within the grid, no smaller than its smallest size, or,
+  // One panel's entry, checked: its place and size within the grid, no smaller than its floor, or,
   // when the entry is no object or one of x, y, w, h is not a finite number, its default place. A "removed"
   // mark stays only on a removable panel and only as `true`.
   function normalizePanel(name, entry) {
@@ -83,12 +99,12 @@
     if (!isObject(entry)) return fallback;
     const values = ["x", "y", "w", "h"].map((key) => entry[key]);
     if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return fallback;
-    const w = clampInteger(entry.w, SMALLEST[name].w, GRID_COLUMNS);
+    const w = clampInteger(entry.w, floors[name].w, GRID_COLUMNS);
     const place = {
       x: clampInteger(entry.x, 0, GRID_COLUMNS - w),
       y: clampInteger(entry.y, 0, MAX_Y),
       w,
-      h: clampInteger(entry.h, SMALLEST[name].h, MAX_H),
+      h: clampInteger(entry.h, floors[name].h, MAX_H),
     };
     if (entry.removed === true && REMOVABLE_PANELS.includes(name)) place.removed = true;
     return place;
@@ -384,6 +400,62 @@
     }
   }
 
+  // ---- the facility's layouts (vzdv-work#80): one file in the repo, listed in the Layout menu ----
+
+  // Whether a place is whole numbers within the grid as it is: what the server's check (#79) keeps.
+  const isWholePlace = ({ x, y, w, h }) =>
+    [x, y, w, h].every(Number.isInteger) && x >= 0 && y >= 0 && y <= MAX_Y && w >= 1 && x + w <= GRID_COLUMNS && h >= 1 && h <= MAX_H;
+
+  // The facility's layouts from the text of the presets file (`/ids` puts it on the script tag as it is):
+  // {layouts: [{name, layout}] in the file's order, floors: the sizes they need (useFloors)}. An entry is
+  // left out when it has no name that could name an own layout (1 to 40 characters, no control character,
+  // not used twice), or no layout of this format (version 1, 24 columns, its panels an object). A layout is
+  // repaired by the rules of this module: an unknown panel dropped, a missing one at its default place,
+  // values into the grid, the panels packed upward. Text that is no JSON, or holds no list, gives none.
+  function facilityLayouts(text) {
+    let file = null;
+    try {
+      file = typeof text === "string" && text ? JSON.parse(text) : null;
+    } catch {
+      file = null;
+    }
+    const entries = isObject(file) && Array.isArray(file.layouts) ? file.layouts : [];
+    const usable = [];
+    for (const entry of entries) {
+      if (!isObject(entry) || !isLayout(entry.layout) || !isObject(entry.layout.panels)) continue;
+      if (nameProblem(entry.name, usable)) continue;
+      usable.push({ name: cleanName(entry.name), layout: entry.layout });
+    }
+    // a panel's floor: its smallest size, or a smaller size a usable entry gives it in a place that is whole
+    // and within the grid as written (a damaged place lowers nothing)
+    const limits = {};
+    for (const name of PANELS) {
+      let { w, h } = SMALLEST[name];
+      for (const { layout } of usable) {
+        const place = layout.panels[name];
+        if (!isObject(place) || !isWholePlace(place)) continue;
+        w = Math.min(w, place.w);
+        h = Math.min(h, place.h);
+      }
+      limits[name] = Object.freeze({ w, h });
+    }
+    const before = floors;
+    floors = Object.freeze(limits);
+    try {
+      return { layouts: usable.map(({ name, layout }) => ({ name, layout: packLayout(layout) })), floors };
+    } finally {
+      floors = before;
+    }
+  }
+
+  // Whether the arrangement `current` is the controller's own, which choosing a facility layout replaces
+  // (#80: they are asked first): none of the listed layouts (`facility`, `own`), and not the page they
+  // started from (`start`) with nothing saved.
+  function isOwnArrangement(current, { facility = [], own = [], saved = null, start = null } = {}) {
+    if (!current || shownLayout(current, { facility, own })) return false;
+    return !!saved || layoutText(current) !== layoutText(start ?? defaultLayout());
+  }
+
   // `base` with the places of the panels in `places` ({name: {x, y, w, h}}), normalized. A panel the
   // page does not show keeps its entry, and a removed mark stays.
   function layoutWith(base, places) {
@@ -552,13 +624,13 @@
     const [side, step] = RESIZE_KEYS[key];
     if (side === "w") {
       const w = self.w + step;
-      if (w < SMALLEST[name].w) return { layout, limit: "smallest width" };
+      if (w < resizeFloor(name, self).w) return { layout, limit: "smallest width" };
       if (w > GRID_COLUMNS) return { layout, limit: "largest width" };
       if (self.x + w > GRID_COLUMNS) return { layout, limit: "right edge" };
       return { layout: movePanel(layout, name, { x: self.x, y: self.y, w }, names), limit: null };
     }
     const h = self.h + step;
-    if (h < SMALLEST[name].h) return { layout, limit: "smallest height" };
+    if (h < resizeFloor(name, self).h) return { layout, limit: "smallest height" };
     if (h > MAX_H) return { layout, limit: "largest height" };
     return { layout: movePanel(layout, name, { x: self.x, y: self.y, h }, names), limit: null };
   }
@@ -713,6 +785,7 @@
   const renamedMessage = (from, to) => `“${from}” is now “${to}”.`;
   const deletedMessage = (name) => `“${name}” deleted.`;
   const chosenMessage = (name) => `“${name}” is on the page. Done keeps it.`;
+  const replaceQuestion = (name) => `Replace your arrangement with “${name}”? To keep yours, save it in My layouts first.`;
 
   const api = {
     PANELS, REMOVABLE_PANELS, PANEL_NAMES, SMALLEST, LAYOUT_VERSION, GRID_COLUMNS, ROW_HEIGHT, PANEL_MARGIN, ARROW_KEYS, MESSAGES,
@@ -726,6 +799,7 @@
     MAX_OWN, MAX_NAME, NAME_MESSAGES, nameProblem, normalizeOwn, normalizeDocument, splitDocument, joinDocument,
     ownLayout, saveOwn, renameOwn, deleteOwn, shownLayout, shownKey, readShown, writeShown,
     ownSavedMessage, renamedMessage, deletedMessage, chosenMessage,
+    useFloors, resizeFloor, facilityLayouts, isOwnArrangement, replaceQuestion,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -754,6 +828,11 @@
   }
   const wide = window.matchMedia(WIDE);
 
+  // The facility's layouts (#80), from the file `/ids` puts on the script tag. First: a layout is repaired to
+  // the sizes they need, so one chosen from them and saved comes back as it was drawn.
+  const { layouts: facility, floors: facilityFloors } = facilityLayouts(script?.dataset.layoutPresets ?? "");
+  useFloors(facilityFloors);
+
   // The layout this page keeps (null: today's page) and the controller's own named layouts (#81), one
   // document chosen on load from the browser's copy and the account's (vzdv-work#79), then changed by "Done",
   // "Reset to default" and the own layouts' save, rename and delete. The browser keeps it too, where it can;
@@ -774,8 +853,6 @@
   } else {
     ({ arrangement: saved, own } = splitDocument(readLayout(storage, user)));
   }
-  // the facility's layouts (#80): none yet
-  const facility = [];
 
   // Before the first paint: with a saved layout, the main content's panels stay hidden until the grid is
   // on (CSS on the class), at most PENDING_MS, so the page does not jump from today's layout to the grid.
@@ -837,6 +914,11 @@
     const resetItem = q("#ids-layout-reset");
     const resetAsk = q("#ids-layout-reset-ask");
     const localOnly = q("#ids-layout-local");
+    // the facility's layouts in the menu (vzdv-work#80), and the question before one replaces the controller's
+    const facilityGroup = q("#ids-layout-facility");
+    const facilityList = q("#ids-layout-facility-list");
+    const chooseAsk = q("#ids-layout-choose-ask");
+    const chooseText = q("#ids-layout-choose-text");
     // the controller's own layouts in the menu (vzdv-work#81)
     const ownList = q("#ids-layout-own-list");
     const saveAsItem = q("#ids-layout-save-as");
@@ -891,6 +973,8 @@
     // the name field open: {mode: "save"}, or {mode: "rename", name, button}; the layout asked about deleting
     let naming = null;
     let deleting = null;
+    // the facility layout asked about: {name, item}
+    let choosing = null;
 
     // The message line: shown while the page is a grid, spoken always (role="status").
     function say(text, { hint = "", forMs = 0 } = {}) {
@@ -1044,6 +1128,7 @@
         layout = layoutWith(moved, Object.fromEntries(inGrid().map((n) => [n, placeOf(n)])));
       }
       moveStart = null;
+      holdFloors();
       const handle = element.querySelector(".ids-layout-handle");
       refreshItems();
       // after a drag, the keyboard is on the panel moved (its handle's focus says where it is)
@@ -1120,6 +1205,17 @@
       todayLists();
     }
 
+    // How far the grips may make each panel narrower and shorter, from its size now (resizeFloor). The library
+    // reads it when a resize starts.
+    function holdFloors() {
+      for (const name of inGrid()) {
+        const node = items.get(name).item.gridstackNode;
+        const floor = resizeFloor(name, node);
+        node.minW = floor.w;
+        node.minH = floor.h;
+      }
+    }
+
     // The places `next` on the grid as it is. Our own packing gives what the library gives, so it moves
     // nothing further; a panel the library still put elsewhere is put again (at most twice more). In Arrange
     // mode a resize stops at each panel's smallest size; locked, a panel may be shorter (the content rule).
@@ -1129,7 +1225,7 @@
         grid.batchUpdate();
         for (const name of readingOrder(next, shown)) {
           const { x, y, w, h } = next.panels[name];
-          const smallest = arranging ? SMALLEST[name] : { w: 0, h: 0 };
+          const smallest = arranging ? resizeFloor(name, next.panels[name]) : { w: 0, h: 0 };
           grid.update(items.get(name).item, { x, y, w, h, minW: smallest.w, minH: smallest.h });
         }
         grid.batchUpdate(false);
@@ -1230,9 +1326,10 @@
       const after = bringBack(current, name, names);
       const { item } = items.get(name);
       const { x, y, w, h } = after.panels[name];
+      const floor = resizeFloor(name, { w, h });
       layout = after;
       gridElement.appendChild(item);
-      grid.makeWidget(item, { id: name, x, y, w, h, minW: SMALLEST[name].w, minH: SMALLEST[name].h });
+      grid.makeWidget(item, { id: name, x, y, w, h, minW: floor.w, minH: floor.h });
       show(after);
       holdGripsAlone();
       showSwitches();
@@ -1260,8 +1357,9 @@
         const { item } = items.get(name);
         if (!isRemoved(target, name) && item.parentNode === holder) {
           const { x, y, w, h } = target.panels[name];
+          const floor = resizeFloor(name, { w, h });
           gridElement.appendChild(item);
-          grid.makeWidget(item, { id: name, x, y, w, h, minW: SMALLEST[name].w, minH: SMALLEST[name].h });
+          grid.makeWidget(item, { id: name, x, y, w, h, minW: floor.w, minH: floor.h });
         }
       }
       grid.batchUpdate(false);
@@ -1295,11 +1393,37 @@
       resetOwn.hidden = !own.length;
     }
 
-    // Every question and field of the menu closed: the reset's, a delete's, the name field.
+    // Every question and field of the menu closed: the reset's, a delete's, a replace's, the name field.
     function stopAsking() {
       askReset(false);
       stopDeleting();
+      stopChoosing();
       stopNaming();
+    }
+
+    // The facility's layouts, listed once: they come with the page. None usable: the part is not shown.
+    function renderFacility() {
+      facilityList.replaceChildren(...facility.map(({ name }) => listItem("facility", name)));
+      facilityGroup.hidden = !facility.length;
+    }
+
+    // Choosing a facility layout when the arrangement is the controller's own asks first, in place under it.
+    function askChoose(name, item) {
+      stopAsking();
+      choosing = { name, item };
+      chooseText.textContent = replaceQuestion(name);
+      item.after(chooseAsk);
+      chooseAsk.hidden = false;
+      q("#ids-layout-choose-keep").focus();
+    }
+
+    function stopChoosing({ focus = false } = {}) {
+      if (!choosing) return;
+      const was = choosing;
+      choosing = null;
+      chooseAsk.hidden = true;
+      facilityList.after(chooseAsk);
+      if (focus) was.item.focus();
     }
 
     // ---- the controller's own layouts in the menu (vzdv-work#81) ----
@@ -1472,11 +1596,16 @@
       (saveAsItem.hidden ? menuButton : saveAsItem).focus();
     }
 
-    // A listed layout chosen while arranging: shown at once, kept with "Done" (the design: four clicks).
-    function choose(kind, name) {
+    // A listed layout chosen while arranging: shown at once, kept with "Done" (the design: four clicks). A
+    // facility layout asks first when it would replace the controller's own arrangement (#80).
+    function choose(kind, name, { asked = false } = {}) {
       if (!arranging || dragging) return;
       const next = kind === "own" ? ownLayout(own, name) : facility.find((item) => item.name === name)?.layout;
       if (!next) return;
+      if (kind === "facility" && !asked && isOwnArrangement(currentLayout(), { facility, own, saved, start })) {
+        askChoose(name, menu.querySelector(`[data-layout-kind="facility"][data-layout-name="${CSS.escape(name)}"]`));
+        return;
+      }
       stopAsking();
       chosen = { kind, name };
       applyArrangement(next);
@@ -1662,6 +1791,13 @@
     );
     nameInput.addEventListener("input", () => showNameError(null));
     q("#ids-layout-delete-confirm").addEventListener("click", deleteNamed);
+    // the facility's layouts (#80)
+    q("#ids-layout-choose-confirm").addEventListener("click", () => {
+      const { name, item } = choosing;
+      choose("facility", name, { asked: true });
+      item.focus();
+    });
+    q("#ids-layout-choose-keep").addEventListener("click", () => stopChoosing({ focus: true }));
     q("#ids-layout-delete-keep").addEventListener("click", () => stopDeleting({ focus: true }));
     for (const input of switches) {
       input.addEventListener("change", () => {
@@ -1732,6 +1868,7 @@
       }
     });
 
+    renderFacility();
     bar.hidden = false;
     todayLists();
     if (wide.matches) showSaved();
@@ -1751,6 +1888,7 @@
       unsent,
       shown: grid ? Object.fromEntries(inGrid().map((name) => [name, placeOf(name)])) : null,
       removed: grid ? names.filter((name) => isRemoved(currentLayout(), name)) : null,
+      facility: facility.map((item) => item.name),
       own: own.map((item) => item.name),
       marked: grid && arranging ? shownLayout(currentLayout(), { facility, own, chosen }) : null,
       chosen,
