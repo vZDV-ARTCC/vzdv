@@ -379,6 +379,11 @@ mod tests {
     async fn a_roster_answer_with_controllers_still_removes_the_missing_one() {
         let db = test_db().await;
         add_roster(&db, 3).await;
+        // the missing controller is the ATM (vzdv-work#64 AC1)
+        sqlx::query("UPDATE controller SET roles='ATM' WHERE cid=2")
+            .execute(&db)
+            .await
+            .unwrap();
 
         let result = apply_roster(
             &Config::default(),
@@ -389,11 +394,12 @@ mod tests {
 
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(on_roster(&db).await, vec![1, 3]);
-        let removed: (bool, Option<String>) =
-            sqlx::query_as("SELECT is_on_roster, operating_initials FROM controller WHERE cid=2")
-                .fetch_one(&db)
-                .await
-                .unwrap();
-        assert_eq!(removed, (false, None));
+        let removed: (bool, Option<String>, String) = sqlx::query_as(
+            "SELECT is_on_roster, operating_initials, roles FROM controller WHERE cid=2",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(removed, (false, None, String::new()));
     }
 }

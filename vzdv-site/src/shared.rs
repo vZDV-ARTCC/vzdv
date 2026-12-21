@@ -596,7 +596,8 @@ pub async fn get_all_weather(state: &AppState) -> Result<Vec<AirportWeather>> {
 mod tests {
     use super::{InitialStatus, UserInfo, latest_initials, sanitize_html};
     use chrono::{DateTime, TimeZone, Utc};
-    use vzdv::sql::{Resource, SopInitial};
+    use sqlx::{Executor, sqlite::SqlitePoolOptions};
+    use vzdv::sql::{self, Resource, SopInitial};
 
     fn day(d: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, d, 12, 0, 0).unwrap()
@@ -673,6 +674,43 @@ mod tests {
         assert_eq!(latest[&(1, 5)], day(12));
         assert_eq!(latest[&(1, 6)], day(4));
         assert_eq!(latest[&(2, 5)], day(7));
+    }
+
+    /// vzdv-work#64 AC1: the statement `remove_controller_from_roster` runs on the DB
+    /// clears the removed controller's roles. (The VATUSA call it makes first can't run in
+    /// a test, so the statement is run on its own.)
+    #[tokio::test]
+    async fn roster_removal_clears_roles() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        db.execute(sql::CREATE_TABLES).await.unwrap();
+        sqlx::query(
+            "INSERT INTO controller (cid, first_name, last_name, email, operating_initials, \
+             rating, status, home_facility, is_on_roster, roles, join_date) \
+             VALUES (1, 'Test', 'User', '', 'TU', 5, 'active', 'ZDV', TRUE, 'ATM', \
+             '2024-01-01T00:00:00Z')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::query(sql::UPDATE_REMOVED_FROM_ROSTER)
+            .bind(1)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let removed: (bool, String, String, Option<String>) = sqlx::query_as(
+            "SELECT is_on_roster, roles, home_facility, operating_initials \
+             FROM controller WHERE cid=1",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(removed, (false, String::new(), String::new(), None));
     }
 
     #[test]
