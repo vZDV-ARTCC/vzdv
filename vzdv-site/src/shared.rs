@@ -243,6 +243,8 @@ pub struct AppState {
     pub ids_lookups: crate::endpoints::ids_lookup::LookupCache,
     /// Keys for checking vATIS IDS update tokens
     pub vatis_keys: crate::vatis_jwt::VatisKeys,
+    /// The SIGMETs, convective SIGMETs and CWAs near ZDV, read in the background
+    pub weather_warnings: crate::endpoints::ids_warnings::WeatherWarnings,
     /// Access to the DB
     pub db: SqlitePool,
     /// Loaded templates

@@ -1316,6 +1316,8 @@ async fn data_home(
         "plans": snapshot.plans,
         "ntml": snapshot.ntml.as_ref().map(|view| &view.panel),
         "kden_gates": snapshot.gate_panel(),
+        // from what the background task read: no request to the source here
+        "weather_warnings": state.weather_warnings.list(Utc::now()),
     });
     if !asked.is_empty() {
         let details: BTreeMap<&str, Option<WidgetDetail>> = asked
@@ -1594,6 +1596,7 @@ pub fn router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::endpoints::ids_warnings;
     use crate::vatis_jwt::{
         VatisKeys,
         tests::{TEST_JWKS, token},
@@ -1698,6 +1701,8 @@ pub(crate) mod tests {
             ids_cache: IdsCache::default(),
             ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
             vatis_keys: VatisKeys::from_jwks(TEST_JWKS),
+            // never read unless a test starts its task
+            weather_warnings: Default::default(),
             db,
             templates,
             cache: mini_moka::sync::Cache::new(30),
@@ -3430,7 +3435,7 @@ pub(crate) mod tests {
     }
 
     /// Send log lines, debug and up, to [`LINES`]; safe to call from every test.
-    fn capture_logs() {
+    pub(crate) fn capture_logs() {
         static INSTALL: std::sync::Once = std::sync::Once::new();
         INSTALL.call_once(|| {
             log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
@@ -3439,7 +3444,7 @@ pub(crate) mod tests {
     }
 
     /// The captured log lines that mention `needle`.
-    fn logged(needle: &str) -> Vec<String> {
+    pub(crate) fn logged(needle: &str) -> Vec<String> {
         LINES
             .lock()
             .unwrap()
@@ -5425,7 +5430,8 @@ pub(crate) mod tests {
                 "plans",
                 "rows",
                 "updated_at",
-                "warning"
+                "warning",
+                "weather_warnings"
             ]
         );
         assert_eq!(data["kden_gates"]["icao"], GATE_PANEL_AIRPORT);
@@ -5549,14 +5555,302 @@ pub(crate) mod tests {
         assert!(html.contains("id=\"ids-airports-table\""));
     }
 
-    /// The overview poll's fields before vzdv-work#106.
-    const POLL_FIELDS: [&str; 6] = [
+    // ---- weather warnings (vzdv-work#107) -------------------------------------------------------
+
+    /// The top-level fields of `/ids/data` before the weather warnings, and the
+    /// new one.
+    const DATA_FIELDS: [&str; 7] = [
+        "kden_gates",
+        "ntml",
+        "plans",
+        "rows",
+        "updated_at",
+        "warning",
+        "weather_warnings",
+    ];
+
+    fn fields_of(data: &serde_json::Value) -> Vec<&str> {
+        data.as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .sorted()
+            .collect()
+    }
+
+    /// A state reading its weather warnings from `stub`, with the config's
+    /// margin (its default, 20 nm).
+    async fn state_reading(stub: &ids_warnings::tests::Stub) -> Arc<AppState> {
+        let source = stub.base.clone();
+        state_where(move |state| {
+            state.weather_warnings = ids_warnings::WeatherWarnings::new(
+                source,
+                ids_warnings::WarningLimits::default(),
+                state.config.ids.weather_warnings_within_nm,
+            );
+        })
+        .await
+    }
+
+    /// Start the reader's task, with its default 5-minute interval, and wait
+    /// until `stub` has seen `requests` requests to each endpoint and a second
+    /// more, then stop it.
+    async fn run_reader_until(
+        state: &Arc<AppState>,
+        stub: &ids_warnings::tests::Stub,
+        requests: usize,
+    ) {
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") < requests || stub.count("cwa") < requests {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // time for a retry, if there were one
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        task.abort();
+    }
+
+    /// The warnings logged about the reads of `stub` that name a 429.
+    fn warned_429(stub: &ids_warnings::tests::Stub) -> Vec<String> {
+        logged(&stub.base)
+            .into_iter()
+            .filter(|line| line.starts_with("[WARN ") && line.contains("429"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_429_is_not_retried_before_the_next_read() {
+        use ids_warnings::tests::{Reply, Stub};
+        capture_logs();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        run_reader_until(&state, &stub, 1).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            assert_eq!(
+                data["weather_warnings"],
+                json!({"state": "unavailable", "read_at": null, "warnings": []})
+            );
+        }
+        // one request per endpoint: no retry, and none from the reads
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (1, 1));
+        let lines = warned_429(&stub);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for endpoint in ["airsigmet", "cwa"] {
+            let about = lines
+                .iter()
+                .filter(|line| {
+                    line.contains(&format!("Could not read the AWC {endpoint} endpoint"))
+                })
+                .count();
+            assert_eq!(about, 1, "{endpoint}: {lines:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains("429 Too Many Requests")),
+            "{lines:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_429_after_a_good_read_keeps_it_stale() {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        capture_logs();
+        let now = Utc::now();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        state.weather_warnings.refresh().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        run_reader_until(&state, &stub, 2).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            let field = &data["weather_warnings"];
+            assert_eq!(field["state"], "stale");
+            let ids: Vec<&str> = field["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, ["WHISKEY 22", "ZLC CWA 103"]);
+        }
+        // the good read and one 429 per endpoint: no retry
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (2, 2));
+        assert_eq!(warned_429(&stub).len(), 2, "{:?}", warned_429(&stub));
+    }
+
+    #[tokio::test]
+    async fn weather_warnings_are_read_in_the_background_never_by_a_page() {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        let now = Utc::now();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+
+        // before the task's first read: nothing, and no request
+        let before = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(
+            before["weather_warnings"],
+            json!({"state": "unavailable", "read_at": null, "warnings": []})
+        );
+        assert!(stub.seen().is_empty());
+
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") + stub.count("cwa") < 2
+            || state.weather_warnings.list(Utc::now()).state != ids_warnings::ListState::Ok
+        {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut last = serde_json::Value::Null;
+        for _ in 0..20 {
+            let response = request(&state, &session, "/ids/data").await;
+            assert_eq!(response.status(), StatusCode::OK);
+            last = response_json(response).await;
+            assert_eq!(last["weather_warnings"]["state"], "ok");
+        }
+        task.abort();
+        // one request per endpoint, the task's first: none from the 20 reads
+        let mut seen = stub.seen();
+        seen.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        for (seen, endpoint) in seen.iter().zip(["airsigmet", "cwa"]) {
+            assert_eq!(seen.endpoint, endpoint);
+            assert_eq!(seen.query.as_deref(), Some("format=json"));
+            assert_eq!(
+                seen.user_agent.as_deref(),
+                Some("github.com/zdv-artcc/vzdv")
+            );
+        }
+        assert_eq!(ids_warnings::READ_INTERVAL, Duration::from_secs(300));
+        assert_eq!(ids_warnings::REQUEST_TIMEOUT, Duration::from_secs(10));
+
+        // the one new field: the list, each warning without its area
+        assert_eq!(fields_of(&last), DATA_FIELDS);
+        let field = &last["weather_warnings"];
+        assert_eq!(fields_of(field), ["read_at", "state", "warnings"]);
+        let read_at: DateTime<Utc> = serde_json::from_value(field["read_at"].clone()).unwrap();
+        assert!(read_at >= now);
+        let warnings = field["warnings"].as_array().unwrap();
+        let ids: Vec<&str> = warnings.iter().map(|w| w["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["WHISKEY 22", "ZLC CWA 103"]);
+        for warning in warnings {
+            assert_eq!(
+                fields_of(warning),
+                [
+                    "center",
+                    "ends",
+                    "hazard",
+                    "high_ft",
+                    "id",
+                    "issued",
+                    "kind",
+                    "low_ft",
+                    "qualifier",
+                    "raw_text",
+                    "starts",
+                    "zdv"
+                ]
+            );
+        }
+        let whiskey = &warnings[0];
+        assert_eq!(whiskey["kind"], "sigmet");
+        assert_eq!(whiskey["hazard"], "TURB");
+        assert_eq!(whiskey["issued"], "2026-12-21T02:40:00Z");
+        assert_eq!(
+            (&whiskey["low_ft"], &whiskey["high_ft"]),
+            (&json!(null), &json!(14000))
+        );
+        assert_eq!(
+            (&whiskey["center"], &whiskey["qualifier"]),
+            (&json!(null), &json!(null))
+        );
+        assert_eq!(whiskey["zdv"], "touches");
+        assert!(
+            whiskey["raw_text"]
+                .as_str()
+                .unwrap()
+                .starts_with("WSUS05 KKCI 210240\n")
+        );
+        let cwa = &warnings[1];
+        assert_eq!(cwa["kind"], "cwa");
+        assert_eq!(
+            (&cwa["center"], &cwa["qualifier"]),
+            (&json!("ZLC"), &json!("MOD/SEV MTN WAVE"))
+        );
+        assert_eq!(
+            (&cwa["low_ft"], &cwa["high_ft"]),
+            (&json!(35000), &json!(45000))
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_from_the_source_the_warnings_are_unavailable_and_nothing_else_changes()
+     {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(500));
+        stub.reply("cwa", Reply::Status(502));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") + stub.count("cwa") < 2 {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        let response = request(&state, &session, "/ids/data").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let unavailable = response_json(response).await;
+        assert_eq!(fields_of(&unavailable), DATA_FIELDS);
+        assert_eq!(
+            unavailable["weather_warnings"],
+            json!({"state": "unavailable", "read_at": null, "warnings": []})
+        );
+        assert_eq!(unavailable["rows"].as_array().unwrap().len(), 15);
+
+        // with warnings, every other field of the same snapshot is the same
+        let now = Utc::now();
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        state.weather_warnings.refresh().await;
+        let ok = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(ok["weather_warnings"]["state"], "ok");
+        assert_eq!(
+            ok["weather_warnings"]["warnings"].as_array().unwrap().len(),
+            2
+        );
+        for field in DATA_FIELDS.iter().filter(|f| **f != "weather_warnings") {
+            assert_eq!(ok[field], unavailable[field], "{field}");
+        }
+        // the airport data has no such field
+        let airport = response_json(request(&state, &session, "/ids/kden/data").await).await;
+        assert!(airport.get("weather_warnings").is_none());
+    }
+
+    /// The overview poll's fields without `airports`: those before vzdv-work#106, and
+    /// `weather_warnings` (vzdv-work#107).
+    const POLL_FIELDS: [&str; 7] = [
         "updated_at",
         "warning",
         "rows",
         "plans",
         "ntml",
         "kden_gates",
+        "weather_warnings",
     ];
 
     /// A state with weather, an ATIS at KAPA and the sample feed's flight plans, and a session
