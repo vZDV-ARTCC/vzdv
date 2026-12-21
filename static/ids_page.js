@@ -207,28 +207,38 @@
     setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
   }
 
-  // On an airport's page: whether it departs or arrives there, both for one there and back.
-  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches. The
-  // callsign takes the side's colour, the counts' ids-fp-dep or ids-fp-arr (one there and back is
-  // departing), and says the side in its title and, hidden, to a screen reader (vzdv-work#70).
-  function updateAirportPlanRow(row, data) {
-    updatePlanRow(row, data);
-    const side = data.departs ? (data.arrives ? "Departing and arriving (there and back)" : "Departing") : data.arrives ? "Arriving" : "";
-    const sideClass = data.departs ? " ids-fp-dep" : data.arrives ? " ids-fp-arr" : "";
+  // A plan's side, on both pages (vzdv-work#70, #85): the callsign takes its colour, the counts'
+  // ids-fp-dep or ids-fp-arr (one that departs and arrives is departing), and says the side in its
+  // title and, hidden, to a screen reader; neither side, none of them. A local flight, both ends
+  // among the ZDV airports (the server's `local`), is purple instead, ids-fp-local, "Local: departing".
+  function markPlanSide(row, departs, arrives, thereAndBack, local) {
+    const both = thereAndBack ? "Departing and arriving (there and back)" : "Departing and arriving";
+    const plain = departs ? (arrives ? both : "Departing") : arrives ? "Arriving" : "";
+    const side = plain && local ? `Local: ${plain.toLowerCase()}` : plain;
+    const sideClass = !plain ? "" : local ? " ids-fp-local" : departs ? " ids-fp-dep" : " ids-fp-arr";
     const cell = field(row, "callsign_cell");
-    setClass(cell, cell.className.replace(/ ?\bids-fp-(dep|arr)\b/g, "") + sideClass);
+    setClass(cell, cell.className.replace(/ ?\bids-fp-(dep|arr|local)\b/g, "") + sideClass);
     setAttribute(cell, "title", side);
     setText(field(row, "side_text"), side && ` ${side.toLowerCase()}`);
+  }
+
+  // On an airport's page: whether it departs or arrives there, both for one there and back.
+  // `data-dep` and `data-arr` are set when it does, for the Departure and Arrival switches.
+  function updateAirportPlanRow(row, data) {
+    updatePlanRow(row, data);
+    markPlanSide(row, data.departs, data.arrives, true, data.local);
     row.dataset.dep = data.departs ? "true" : "";
     row.dataset.arr = data.arrives ? "true" : "";
   }
 
   // In the overview's list: the IDS identifiers of the airports it departs and arrives at
-  // (empty for one that isn't an IDS airport), for the table's filters and the switches.
+  // (empty for one that isn't an IDS airport), for the table's filters, the switches and its side,
+  // and whether it is local, for its colour.
   function updateListedPlanRow(row, data) {
     updatePlanRow(row, data);
     row.dataset.dep = data.dep_airport ?? "";
     row.dataset.arr = data.arr_airport ?? "";
+    row.dataset.local = data.local ? "true" : "";
   }
 
   function updateDetailSummary(page, detail) {
@@ -339,12 +349,12 @@
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: {
-      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "prefile"],
+      strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "local", "prefile"],
       objects: { details: PLAN_DETAILS },
     },
     listedPlan: {
       strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], nullable: ["dep_airport", "arr_airport"],
-      booleans: ["prefile"], objects: { details: PLAN_DETAILS },
+      booleans: ["local", "prefile"], objects: { details: PLAN_DETAILS },
     },
   };
 
@@ -671,7 +681,9 @@
   // The flight plans shown, and their number beside "Show all flight plans". On the overview,
   // those departing or arriving at an airport the table shows after its filters, each once; on
   // an airport's page, its own. On both, only the sides the switches choose, and not the plans
-  // hidden with their button unless "Show hidden flight plans" is on.
+  // hidden with their button unless "Show hidden flight plans" is on. On the overview, each takes
+  // its side at the airports shown (vzdv-work#85): one between two of them departs, as one there
+  // and back does.
   function filterPlans(page) {
     const list = page.querySelector("#ids-plans");
     const body = page.querySelector("#ids-plans-rows");
@@ -701,6 +713,7 @@
     for (const row of body.children) {
       const departs = at(row.dataset.dep);
       const arrives = at(row.dataset.arr);
+      if (listed) markPlanSide(row, departs, arrives, row.dataset.dep === row.dataset.arr, row.dataset.local === "true");
       const key = planKey(row);
       const isHidden = marks.has(key);
       // still in the feed: its mark is kept another day (noted once an hour, not on every poll)

@@ -7,17 +7,22 @@
 {% macro styles() %}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
-  /* on an airport's page, the callsign takes the colour of the plan's side there, the colours of the page's
-     "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70); what the cell holds takes it too.
+  /* the callsign takes the colour of the plan's side, on an airport's page there and on the overview at the airports
+     the table shows: the colours of the "departing" and "arriving" counts (ids-fp-dep, ids-fp-arr; vzdv-work#70, #85);
+     what the cell holds takes it too.
      The cell needs its own rule: Bootstrap's `.table > :not(caption) > * > *` colour outranks the class alone. */
   .ids-plans-table td.ids-fp-dep { color: var(--bs-success-text-emphasis); }
   .ids-plans-table td.ids-fp-arr { color: var(--bs-danger-text-emphasis); }
-  .ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > * { color: inherit; }
+  /* a local flight, both ends among the ZDV airports in `[airports] all`, is purple on both pages instead (ids-fp-local):
+     Bootstrap's $purple-200, 7.1:1 on the dark table and 4.6:1 dimmed, like the green and red; --bs-purple is 2.4:1.
+     The legend beside the switches takes it from here, and its green and red from ids.styles()'s .ids-fp-dep and .ids-fp-arr */
+  .ids-plans-table td.ids-fp-local, .ids-plans-legend .ids-fp-local { color: #c29ffa; }
+  .ids-plans-table .ids-fp-dep > *, .ids-plans-table .ids-fp-arr > *, .ids-plans-table .ids-fp-local > * { color: inherit; }
   /* the hide button's column (vzdv-work#56): as narrow as the button; a hidden plan listed again is dimmed */
   .ids-plans-table .ids-plans-hide { width: 1%; }
   .ids-plans-table tr[data-hidden-plan="true"] > td:not(.ids-plans-hide) { opacity: .45; }
   /* dimmed as much, a coloured callsign reads too faintly (2.3:1); dimmed less, as well as a plain one (4:1) */
-  .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-dep, .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-arr { opacity: .75; }
+  .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-dep, .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-arr, .ids-plans-table tr[data-hidden-plan="true"] > td.ids-fp-local { opacity: .75; }
   /* Overview: closed, the list takes one line; open, it scrolls inside itself, not the page */
   #ids-plans > summary { cursor: pointer; }
   #ids-plans .ids-plans-scroll { max-height: min(24rem, 45vh); overflow-y: auto; }
@@ -68,15 +73,19 @@
 
 {# One flight plan. For the Departure and Arrival switches, `data-dep` and `data-arr` name the overview's airport
    on each side, or with `sides` (an airport's page) say whether it departs or arrives there (both for one there and
-   back). There the callsign takes the side's colour, says it in its title and, hidden, to a screen reader; one
-   there and back is coloured as departing. static/ids_page.js keeps the same in updateAirportPlanRow. #}
+   back). The callsign takes the side's colour, says it in its title and, hidden, to a screen reader; one there and
+   back is coloured as departing. A local flight (`plan.local`: both ends among the ZDV airports) is purple instead,
+   "Local: departing" (vzdv-work#85). Here only with `sides`: on the overview the side depends on the airports the
+   table shows, so it starts uncoloured, `data-local` says whether it is local, and static/ids_page.js colours it
+   (vzdv-work#85), in markPlanSide for both. #}
 {% macro row(plan, sides=false, icao="") %}
 {%- set side = ("Departing and arriving (there and back)" if plan.arrives else "Departing") if plan.departs else ("Arriving" if plan.arrives else "") %}
+{%- set side = "Local: " ~ side|lower if side and plan.local else side %}
 <tr data-key="{{ plan.key or '' }}"
-  {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}"
+  {%- if plan.dep_airport is defined %} data-dep="{{ plan.dep_airport or '' }}" data-arr="{{ plan.arr_airport or '' }}" data-local="{{ 'true' if plan.local else '' }}"
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
-  <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
-  {%- if sides %}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span>{% endif %}</td>
+  <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-local" if plan.local else " ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
+  {#- on both pages; empty while the plan has no side #}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span></td>
   <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
@@ -103,11 +112,20 @@
 </table>
 {% endmacro %}
 
+{# The legend of the callsigns' colours (vzdv-work#85), each its word, the start of the callsigns' titles, in its
+   colour. Static: always shown with the switches, so correct with or without coloured plans; on the overview it is
+   inside the list, so it shows when the list is opened. One line beside the switches, pushed right, under them only
+   when the line is too narrow; outside their group, as it is no control. #}
+{% macro legend() %}
+<div class="ids-plans-legend small text-nowrap ms-auto mb-1"><span class="text-body-secondary">Callsign:</span> <span class="ids-fp-dep fw-semibold">Departing</span> <span class="ids-fp-arr fw-semibold">Arriving</span> <span class="ids-fp-local fw-semibold" title="Departs from and lands at ZDV airports">Local</span></div>
+{% endmacro %}
+
 {# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
    defaults; static/ids_page.js restores this browser's choice, for both lists. With them, the switch
    that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
-   while none is hidden; the script sets its count. #}
+   while none is hidden; the script sets its count. Both lists show them with the legend beside them. #}
 {% macro sides() %}
+<div class="d-flex flex-wrap align-items-baseline column-gap-3">
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
   <div class="form-check form-switch mb-0">
     <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-dep" checked>
@@ -121,6 +139,8 @@
     <input class="form-check-input" type="checkbox" role="switch" id="ids-plans-hidden" disabled>
     <label class="form-check-label" for="ids-plans-hidden">Show hidden flight plans (<span id="ids-plans-hidden-count">0</span>)</label>
   </div>
+</div>
+{{ legend() }}
 </div>
 {% endmacro %}
 
