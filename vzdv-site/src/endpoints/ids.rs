@@ -1466,6 +1466,33 @@ pub(crate) mod tests {
     use tower::ServiceExt;
     use tower_sessions::MemoryStore;
 
+    /// The overview's panels (`data-panel`, vzdv-work#76), as static/ids_layout.js names them.
+    const PANELS: [&str; 5] = ["kden", "airports", "plans", "charts", "weather"];
+
+    /// Where the `div` that `html` starts with closes: the index of its `</div>`.
+    fn closing_div(html: &str) -> usize {
+        assert!(html.starts_with("<div"));
+        let mut depth = 0;
+        let mut at = 0;
+        loop {
+            let open = html[at..].find("<div").map(|i| at + i);
+            let close = at + html[at..].find("</div>").expect("the div closes");
+            match open {
+                Some(open) if open < close => {
+                    depth += 1;
+                    at = open + 4;
+                }
+                _ => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return close;
+                    }
+                    at = close + 6;
+                }
+            }
+        }
+    }
+
     pub(crate) fn user(on_roster: bool, is_home: bool) -> UserInfo {
         UserInfo {
             cid: 123,
@@ -1788,6 +1815,12 @@ pub(crate) mod tests {
                 assert!(html.contains("/static/ids_page.js"));
                 assert!(html.contains("/static/ids_tools.js"));
                 assert!(html.contains(&format!("id=\"{template}\"")), "{path}");
+                // the panel layout's module (vzdv-work#76): on the overview only
+                assert_eq!(
+                    html.contains("/static/ids_layout.js"),
+                    path == "/ids",
+                    "{path}"
+                );
             }
             sqlx::query(sql::SET_CONTROLLER_ON_ROSTER)
                 .bind(123)
@@ -2608,7 +2641,35 @@ pub(crate) mod tests {
             }
             assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
             assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
+            // vzdv-work#76: the main content's five parts are panels, each named once, all inside
+            // the main content; the NTML sidebar is none, and follows the main content's end
+            let page = &with_gates[at("ids-page")..];
+            let main_start = page.find("<div id=\"ids-main\"").unwrap();
+            let main_end = main_start + closing_div(&page[main_start..]);
+            for name in PANELS {
+                let attribute = format!(" data-panel=\"{name}\"");
+                assert_eq!(page.matches(&attribute).count(), 1, "{name}");
+                let at_panel = page.find(&attribute).unwrap();
+                assert!(main_start < at_panel && at_panel < main_end, "{name}");
+            }
+            assert_eq!(page.matches(" data-panel=").count(), PANELS.len());
+            if feed {
+                let sidebar = &page[page.find("<aside id=\"ids-ntml\"").unwrap()..];
+                let sidebar = &sidebar[..sidebar.find("</aside>").unwrap()];
+                assert!(!sidebar.contains("data-panel"));
+                assert!(main_end < page.find("<aside id=\"ids-ntml\"").unwrap());
+            }
+            // the stale-data warning is in none: between the KDEN panel and the airports panel
+            let at_attribute = |name: &str| page.find(&format!(" data-panel=\"{name}\"")).unwrap();
+            assert!(at_attribute("kden") < page.find("id=\"ids-warning\"").unwrap());
+            assert!(page.find("id=\"ids-warning\"").unwrap() < at_attribute("airports"));
+            assert!(at_attribute("airports") < page.find("id=\"ids-filters\"").unwrap());
+            assert!(page.find("id=\"ids-airports-table\"").unwrap() < at_attribute("plans"));
         }
+        // the panels of the page without KDEN's tables: the other four
+        let page = &overview[overview.find("id=\"ids-page\"").unwrap()..];
+        assert_eq!(page.matches(" data-panel=").count(), PANELS.len() - 1);
+        assert!(!page.contains(" data-panel=\"kden\""));
         // KDEN (a split airport) and KAPA
         for detail in [
             snapshot.airports["KDEN"].clone(),
@@ -2621,6 +2682,8 @@ pub(crate) mod tests {
             has(&html, "id", &common);
             has(&html, "id", &airport_ids);
             has(&html, "id", &flight_plan_ids);
+            // the overview's panels are its own (vzdv-work#76)
+            assert!(!html.contains(" data-panel="));
             if detail.is_split {
                 has(&html, "id", &dep_ids);
                 has(&html, "id", &arr_ids);
@@ -2658,6 +2721,7 @@ pub(crate) mod tests {
             let html = render("ids/estimate.jinja", context! { detail, updated_at => "" });
             has(&html, "id", &common);
             has(&html, "id", &estimate_ids);
+            assert!(!html.contains(" data-panel="));
             has(&html, "id", &flight_plan_ids);
             assert!(html.contains("data-action=\"charts\""));
         }
