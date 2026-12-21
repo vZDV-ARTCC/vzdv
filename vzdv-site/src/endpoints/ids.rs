@@ -1474,7 +1474,8 @@ pub(crate) mod tests {
     use tower::ServiceExt;
     use tower_sessions::MemoryStore;
 
-    /// The overview's panels (`data-panel`, vzdv-work#76), as static/ids_layout.js names them.
+    /// The main content's panels (`data-panel`, vzdv-work#76), as static/ids_layout.js names them;
+    /// the sixth, `ntml` (vzdv-work#105), is the NTML sidebar after it.
     const PANELS: [&str; 5] = ["kden", "airports", "plans", "charts", "weather"];
 
     /// Where the `div` that `html` starts with closes: the index of its `</div>`.
@@ -2549,6 +2550,8 @@ pub(crate) mod tests {
                 "ids-layout-show-plans",
                 "ids-layout-show-charts",
                 "ids-layout-show-weather",
+                // NTML, a panel since vzdv-work#105, with a switch like the others
+                "ids-layout-show-ntml",
                 "ids-layout-keys-fixed",
                 // the facility's layouts (vzdv-work#80) and the question before one replaces the controller's
                 "ids-layout-facility",
@@ -2584,8 +2587,9 @@ pub(crate) mod tests {
         assert!(at("ids-layout-facility") < at("ids-layout-own"));
         assert!(at("ids-layout-own") < at("ids-layout-panels"));
         assert!(at("ids-layout-panels") < at("ids-layout-reset"));
-        // the NTML sidebar is no panel: it is not in the Panels list
-        assert!(!overview.contains("ids-layout-show-ntml"));
+        // NTML is a panel (vzdv-work#105): listed last in the Panels list, under the weather lookup
+        assert!(at("ids-layout-show-weather") < at("ids-layout-show-ntml"));
+        assert!(at("ids-layout-show-ntml") < at("ids-layout-reset"));
         assert!(overview.contains(
             r#"id="ids-layout-show-airports" checked aria-disabled="true" aria-describedby="ids-layout-always""#
         ));
@@ -2741,7 +2745,8 @@ pub(crate) mod tests {
             assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
             assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
             // vzdv-work#76: the main content's five parts are panels, each named once, all inside
-            // the main content; the NTML sidebar is none, and follows the main content's end
+            // the main content; the NTML sidebar follows the main content's end, and is the panel
+            // `ntml` since vzdv-work#105 (named on the sidebar itself, once)
             let page = &with_gates[at("ids-page")..];
             let main_start = page.find("<div id=\"ids-main\"").unwrap();
             let main_end = main_start + closing_div(&page[main_start..]);
@@ -2751,12 +2756,18 @@ pub(crate) mod tests {
                 let at_panel = page.find(&attribute).unwrap();
                 assert!(main_start < at_panel && at_panel < main_end, "{name}");
             }
-            assert_eq!(page.matches(" data-panel=").count(), PANELS.len());
+            assert_eq!(
+                page.matches(" data-panel=").count(),
+                PANELS.len() + usize::from(feed)
+            );
             if feed {
-                let sidebar = &page[page.find("<aside id=\"ids-ntml\"").unwrap()..];
-                let sidebar = &sidebar[..sidebar.find("</aside>").unwrap()];
-                assert!(!sidebar.contains("data-panel"));
-                assert!(main_end < page.find("<aside id=\"ids-ntml\"").unwrap());
+                let at_sidebar = page.find("<aside id=\"ids-ntml\"").unwrap();
+                let sidebar = &page[at_sidebar..];
+                let sidebar = &sidebar[..sidebar.find('>').unwrap()];
+                assert!(sidebar.contains(" data-panel=\"ntml\""));
+                assert!(main_end < at_sidebar);
+            } else {
+                assert!(!page.contains(" data-panel=\"ntml\""));
             }
             // the stale-data warning is in none: between the KDEN panel and the airports panel
             let at_attribute = |name: &str| page.find(&format!(" data-panel=\"{name}\"")).unwrap();

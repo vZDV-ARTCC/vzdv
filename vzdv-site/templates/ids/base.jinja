@@ -32,6 +32,8 @@
      and the status line too, which the grid moves (the clock to the end of the title's line, the status line under
      the clock) */
   .ids-layout-pending #ids-main > :not(.ids-head), .ids-layout-pending .ids-head > :is(#ids-kden, [data-panel="airports"], .ids-head-clock), .ids-layout-pending #ids-status { visibility: hidden; }
+  /* NTML too, when the saved layout does not keep it on the right edge (vzdv-work#105) */
+  .ids-layout-pending.ids-layout-pending-ntml #ids-ntml { visibility: hidden; }
 
   /* The page as a grid: the head keeps the title, the clock and the alerts, the panels are under it. The grid
      is 8px wider than the main content on each side, so a panel's 8px margins line its content up with it.
@@ -100,6 +102,130 @@
   #ids-page .ids-layout-grid.ids-layout-hold { min-height: var(--ids-layout-hold); }
   #ids-page .ids-layout-grid > .ids-layout-item:is(.ui-draggable-dragging, .ui-resizable-resizing) > .ids-layout-content { opacity: 1; outline-color: var(--bs-primary-text-emphasis); box-shadow: 0 0 0 5px var(--bs-tertiary-bg), var(--bs-box-shadow-lg); }
   #ids-page .ids-layout-grid > .grid-stack-placeholder > .placeholder-content { inset: 3px; border: 2px dashed var(--bs-primary-text-emphasis); border-radius: var(--bs-border-radius); background-color: var(--bs-primary-bg-subtle); }
+
+  /* Docks on the four edges (vzdv-work#105; the design docs/design/ids-layout-docks.md in vzdv-work, its part A): while the
+     page is a grid, from 1200px. static/ids_layout.js sets each dock's drawn size on the body
+     (--ids-dock-left and on, 0 when it is gone) and the page keeps clear of the side and bottom docks, as it
+     does of the NTML sidebar */
+  body.ids-docks { padding-left: var(--ids-dock-left, 0px); padding-right: var(--ids-dock-right, 0px) !important; padding-bottom: var(--ids-dock-bottom, 0px); }
+  /* the docks are in the main content, around the grid, in the order Tab reaches them; while the page is a grid
+     the main content is no container (its own rules are for today's page), so the docks are fixed on the window */
+  #ids-page.ids-layout-on #ids-main { container-type: normal; }
+  /* over the grid's grips (100), under a dragged panel (the library's 10000) and the menus (1000); the dock a
+     held panel comes from over the others */
+  .ids-dock { display: flex; min-width: 0; background-color: var(--bs-tertiary-bg); z-index: 200; }
+  .ids-dock.is-source { z-index: 210; }
+  .ids-dock[hidden] { display: none !important; }
+  /* left and right: the window's full height, fixed, their panels scroll inside (today's sidebar) */
+  .ids-dock-left, .ids-dock-right { position: fixed; top: 0; bottom: 0; flex-direction: column; }
+  .ids-dock-left { left: 0; width: var(--ids-dock-left); border-right: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-dock-right { right: 0; width: var(--ids-dock-right); border-left: var(--bs-border-width) solid var(--bs-border-color); }
+  /* top: under the title line, the full width between the side docks; it stays in view when the page scrolls */
+  .ids-dock-top { position: sticky; top: 0; height: var(--ids-dock-top); margin: 0 -1.5rem .75rem; border-block: var(--bs-border-width) solid var(--bs-border-color); }
+  /* bottom: on the window's bottom edge, between the side docks */
+  .ids-dock-bottom { position: fixed; bottom: 0; left: var(--ids-dock-left, 0px); right: var(--ids-dock-right, 0px); height: var(--ids-dock-bottom); border-top: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-dock-panels { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+  .ids-dock-left > .ids-dock-panels, .ids-dock-right > .ids-dock-panels { flex-direction: column; overflow-y: auto; }
+  /* a panel in a dock: at the sides as wide as the dock and at most its saved height, at the top and bottom as
+     tall as the dock and its saved width of 24 columns; the last one fills what is left; divided by a line */
+  .ids-dock .ids-layout-item { position: relative; display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; min-height: 0; padding: .75rem .75rem .5rem; }
+  .ids-dock-left .ids-layout-item, .ids-dock-right .ids-layout-item { max-height: calc(var(--h) * 16px); }
+  .ids-dock-left .ids-layout-item + .ids-layout-item, .ids-dock-right .ids-layout-item + .ids-layout-item { border-top: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-dock-top .ids-layout-item, .ids-dock-bottom .ids-layout-item { width: calc(var(--w) / 24 * 100%); padding-block: .5rem; }
+  .ids-dock-top .ids-layout-item + .ids-layout-item, .ids-dock-bottom .ids-layout-item + .ids-layout-item { border-left: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-dock .ids-layout-item:last-child { flex: 1 1 0; max-height: none; }
+  /* at the sides, at least its saved height when the dock has room for it, so the dock scrolls rather than squeeze it */
+  :is(.ids-dock-left, .ids-dock-right) .ids-layout-item:last-child { min-height: min(calc(var(--h) * 16px), 100%); }
+  .ids-dock .ids-layout-content { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .ids-dock .ids-layout-body { flex: 0 0 auto; }
+  /* NTML in a dock or the grid: no longer fixed on the edge; in a dock its lists scroll inside it, as today */
+  #ids-page .ids-layout-body > #ids-ntml { position: static; width: auto; max-height: none; margin: 0; padding: 0; border: 0; background: none; }
+  /* its own fold control is the dock's (in the same place, so its heading line keeps its height); none in the grid */
+  #ids-page .ids-layout-body #ids-ntml-toggle { visibility: hidden; }
+  #ids-page .ids-layout-grid #ids-ntml-toggle { display: none; }
+  #ids-page .ids-layout-body #ids-ntml-content[hidden] { display: flex !important; }
+  .ids-dock .ids-layout-body:has(> #ids-ntml) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .ids-dock .ids-layout-body > #ids-ntml { flex: 1 1 auto; min-height: 0; }
+  .ids-dock-top #ids-ntml .ids-ntml-body, .ids-dock-bottom #ids-ntml .ids-ntml-body, .ids-layout-grid #ids-ntml .ids-ntml-body { font-size: .8125rem; }
+  .ids-layout-grid #ids-ntml .ids-ntml-body { overflow: visible; }
+  /* the fold control: the top right corner of every dock, where the NTML sidebar has it; the first panel's
+     heading line keeps clear of it */
+  .ids-dock-fold { position: absolute; top: .75rem; right: .75rem; z-index: 4; }
+  .ids-dock-top > .ids-dock-fold, .ids-dock-bottom > .ids-dock-fold { top: .5rem; }
+  .ids-dock-left .ids-layout-item:first-child :is(#ids-filters, #ids-kden-title, summary, .ids-tools-heading),
+  .ids-dock-right .ids-layout-item:first-child :is(#ids-filters, #ids-kden-title, summary, .ids-tools-heading),
+  :is(.ids-dock-top, .ids-dock-bottom) .ids-layout-item:last-child :is(.ids-sidebar-head, #ids-filters, #ids-kden-title, summary, .ids-tools-heading) { padding-right: 1.5rem; }
+  /* folded: a strip with the control and the panels' names (at the sides read from top to bottom) */
+  .ids-dock-names { display: none; }
+  .ids-dock.is-folded > .ids-dock-panels { display: none; }
+  .ids-dock.is-folded > .ids-dock-fold { position: static; }
+  .ids-dock.is-folded > .ids-dock-names { display: flex; gap: 1.25rem; font-size: 1rem; font-weight: 600; white-space: nowrap; }
+  .ids-dock-left.is-folded, .ids-dock-right.is-folded { align-items: center; padding-top: .75rem; row-gap: .75rem; }
+  .ids-dock-left.is-folded > .ids-dock-names, .ids-dock-right.is-folded > .ids-dock-names { writing-mode: vertical-rl; }
+  .ids-dock-top.is-folded, .ids-dock-bottom.is-folded { flex-direction: row-reverse; align-items: center; justify-content: space-between; padding-inline: .75rem; font-size: .875rem; }
+  .ids-dock-top.is-folded > .ids-dock-names, .ids-dock-bottom.is-folded > .ids-dock-names { font-size: .875rem; }
+  /* Arrange mode: a pinned panel is a tile like the others, at its saved height at the sides but the last */
+  .ids-layout-arranging .ids-dock .ids-layout-item { padding: 8px; }
+  .ids-layout-arranging .ids-dock .ids-layout-item + .ids-layout-item { border: 0; }
+  .ids-layout-arranging :is(.ids-dock-left, .ids-dock-right) .ids-layout-item:not(:last-child) { height: calc(var(--h) * 16px); }
+  #ids-page.ids-layout-arranging .ids-dock .ids-layout-item > .ids-layout-content {
+    overflow: hidden; outline: var(--bs-border-width) solid var(--bs-border-color); outline-offset: 5px;
+    border-radius: var(--bs-border-radius); background-color: var(--bs-body-bg); box-shadow: 0 0 0 5px var(--bs-body-bg);
+  }
+  #ids-page.ids-layout-arranging .ids-dock .ids-layout-item:hover > .ids-layout-content { outline-color: var(--bs-secondary-color); }
+  #ids-page.ids-layout-arranging .ids-dock .ids-layout-item:has(.ids-layout-handle:focus-visible) > .ids-layout-content { outline: 3px solid var(--bs-primary-text-emphasis); }
+  .ids-layout-arranging .ids-dock .ids-layout-item { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .ids-layout-arranging :is(.ids-dock-top, .ids-dock-bottom) .ids-layout-item { touch-action: pan-x; }
+  /* a pinned tile's one grip: the bottom one at the sides (its height), the right one at the top and bottom (its width) */
+  .ids-dock-grip { display: none; position: absolute; z-index: 5; color: var(--bs-secondary-color); touch-action: none; }
+  .ids-dock-grip::after { content: ""; position: absolute; background-color: currentColor; border-radius: var(--bs-border-radius-pill); }
+  .ids-dock-grip:hover, .ids-dock-grip.is-dragging { color: var(--bs-primary-text-emphasis); }
+  .ids-layout-arranging :is(.ids-dock-left, .ids-dock-right) .ids-dock-grip-s, .ids-layout-arranging :is(.ids-dock-top, .ids-dock-bottom) .ids-dock-grip-e { display: block; }
+  .ids-dock-grip-s { left: 1rem; right: 1rem; bottom: -3px; height: 12px; cursor: ns-resize; }
+  .ids-dock-grip-s::after { left: calc(50% - 1rem); bottom: 4px; height: 4px; width: 2rem; }
+  .ids-dock-grip-e { top: 1rem; bottom: 1rem; right: -3px; width: 12px; cursor: ew-resize; }
+  .ids-dock-grip-e::after { top: calc(50% - 1rem); right: 4px; width: 4px; height: 2rem; }
+  @media (pointer: coarse) { .ids-dock-grip-s { height: 24px; } .ids-dock-grip-e { width: 24px; } }
+  /* an empty dock shows only in Arrange mode: a dashed strip to drop a panel on, its label taking no pointer */
+  .ids-dock.is-empty { background-color: var(--bs-body-bg); border-color: transparent; }
+  .ids-dock.is-empty > .ids-dock-fold { display: none; }
+  .ids-dock.is-empty::before { content: ""; position: absolute; inset: 6px; border: 2px dashed var(--bs-border-color); border-radius: var(--bs-border-radius); pointer-events: none; }
+  .ids-dock-label { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; gap: .375rem; color: var(--bs-secondary-color); font-size: .875rem; white-space: nowrap; pointer-events: none; }
+  .ids-dock.is-empty > .ids-dock-label { display: flex; }
+  .ids-dock-left > .ids-dock-label, .ids-dock-right > .ids-dock-label { writing-mode: vertical-rl; }
+  /* the dock under the pointer while a panel is dragged, and where the panel lands in it */
+  .ids-dock.is-empty.is-target::before { border-color: var(--bs-primary-text-emphasis); background-color: var(--bs-primary-bg-subtle); }
+  .ids-dock.is-target > .ids-dock-label { color: var(--bs-primary-text-emphasis); }
+  .ids-dock.is-target:not(.is-empty) { box-shadow: inset 0 0 0 2px var(--bs-primary-text-emphasis); }
+  .ids-dock-placeholder { flex: 0 0 auto; padding: 8px; }
+  :is(.ids-dock-left, .ids-dock-right) .ids-dock-placeholder { height: calc(min(var(--h), 30) * 16px); }
+  :is(.ids-dock-top, .ids-dock-bottom) .ids-dock-placeholder { width: calc(var(--w) / 24 * 100%); }
+  .ids-dock-placeholder::before, .ids-layout-landing { content: ""; display: block; height: 100%; border: 2px dashed var(--bs-primary-text-emphasis); border-radius: var(--bs-border-radius); background-color: var(--bs-primary-bg-subtle); }
+  .ids-layout-landing { position: absolute; z-index: 2; pointer-events: none; }
+  /* a pinned panel held by the pointer follows it; while a grid panel is over a dock the grid's landing box hides */
+  #ids-page .ids-layout-item.is-held { position: fixed !important; z-index: 1040; pointer-events: none; padding: 8px; opacity: .9; }
+  #ids-page .ids-layout-item.is-held > .ids-layout-content { box-shadow: 0 0 0 5px var(--bs-tertiary-bg), var(--bs-box-shadow-lg); outline-color: var(--bs-primary-text-emphasis); }
+  #ids-page .ids-layout-grid.ids-layout-to-dock > .grid-stack-placeholder { visibility: hidden; }
+  /* the handle on a dock's inner edge changes its width (sides) or height (top, bottom); Arrange mode only */
+  .ids-dock-size { display: none; position: absolute; z-index: 6; color: var(--bs-secondary-color); touch-action: none; }
+  .ids-layout-arranging .ids-dock:not(.is-empty):not(.is-folded) > .ids-dock-size { display: block; }
+  .ids-dock-size:hover, .ids-dock-size:focus-visible, .ids-dock-size.is-dragging { color: var(--bs-primary-text-emphasis); outline: 0; }
+  .ids-dock-size::after { content: ""; position: absolute; background-color: currentColor; border-radius: var(--bs-border-radius-pill); }
+  .ids-dock-left > .ids-dock-size, .ids-dock-right > .ids-dock-size { top: 0; bottom: 0; width: 12px; cursor: col-resize; }
+  .ids-dock-left > .ids-dock-size { right: -6px; }
+  .ids-dock-right > .ids-dock-size { left: -6px; }
+  .ids-dock-left > .ids-dock-size::after, .ids-dock-right > .ids-dock-size::after { top: calc(50% - 1.5rem); left: 4px; width: 4px; height: 3rem; }
+  .ids-dock-top > .ids-dock-size, .ids-dock-bottom > .ids-dock-size { left: 0; right: 0; height: 12px; cursor: row-resize; }
+  .ids-dock-top > .ids-dock-size { bottom: -6px; }
+  .ids-dock-bottom > .ids-dock-size { top: -6px; }
+  .ids-dock-top > .ids-dock-size::after, .ids-dock-bottom > .ids-dock-size::after { left: calc(50% - 1.5rem); top: 4px; height: 4px; width: 3rem; }
+  .ids-dock-size:focus-visible::after { box-shadow: 0 0 0 3px var(--bs-primary-text-emphasis); }
+  @media (pointer: coarse) { .ids-dock-left > .ids-dock-size, .ids-dock-right > .ids-dock-size { width: 24px; } .ids-dock-top > .ids-dock-size, .ids-dock-bottom > .ids-dock-size { height: 24px; } }
+  /* the pin button in a tile's button group (name, pin, remove), its menu, and a pinned tile's filled pin */
+  .ids-layout-pin { flex: 0 0 auto; border-left-color: var(--bs-border-color) !important; }
+  .ids-layout-pinmenu { min-width: 15rem; }
+  .ids-layout-pinmenu .dropdown-item { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .ids-layout-pinmenu .dropdown-item > span > .bi { width: 1.25rem; display: inline-block; }
 </style>
 {#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
     the library it asks for only when a grid is wanted (static/vendor/README.md) #}
@@ -243,9 +369,11 @@
 {# ZDV's restrictions, the IDS airports' configs and recent notes from the NTML feed: a sidebar on the
    right edge of the screen, outside the main content (vzdv-work#83). From 1200px it is fixed there, the
    viewport's full height, and its lists scroll inside it; its button folds it to a strip and back, kept in
-   this browser for each controller (static/ids_page.js). Narrower, it follows the main content. #}
+   this browser for each controller (static/ids_page.js). Narrower, it follows the main content. It is the
+   panel `ntml` (vzdv-work#105): pinned on the right edge, the page as it is; static/ids_layout.js moves it
+   into a dock or the grid when the controller arranges it. #}
 {% macro ntml_sidebar(ntml, user_info) %}
-<aside id="ids-ntml" class="ids-sidebar" aria-labelledby="ids-ntml-title" data-user="{{ user_info.cid if user_info else '' }}">
+<aside id="ids-ntml" class="ids-sidebar" aria-labelledby="ids-ntml-title" data-user="{{ user_info.cid if user_info else '' }}" data-panel="ntml">
   <div class="ids-sidebar-head">
     <h2 id="ids-ntml-title" class="fs-6 fw-semibold mb-0">NTML · ZDV</h2>
     <button type="button" id="ids-ntml-toggle" class="btn btn-sm btn-link link-body-emphasis p-0" aria-controls="ids-ntml-content" aria-expanded="true" title="Fold the NTML sidebar"><i class="bi bi-chevron-bar-right" aria-hidden="true"></i><span class="visually-hidden">NTML sidebar</span></button>
@@ -289,7 +417,7 @@
    "Done". Phrasing content only, as it sits in the title's heading; static/ids_layout.js shows it from 1200px. #}
 {% macro layout_bar() -%}
 <span id="ids-layout-bar" class="ids-layout-bar" hidden>
-  <button type="button" id="ids-layout-arrange" class="btn btn-sm btn-outline-secondary" title="Move, resize and remove the panels of this page">Arrange</button>
+  <button type="button" id="ids-layout-arrange" class="btn btn-sm btn-outline-secondary" title="Move, resize, pin and remove the panels of this page">Arrange</button>
   <span id="ids-layout-menu" class="dropdown" hidden>
     <button type="button" id="ids-layout-menu-button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Layout</button>
     <span class="dropdown-menu ids-layout-menu py-2">
@@ -327,9 +455,8 @@
           <button type="button" id="ids-layout-delete-confirm" class="btn btn-sm btn-danger me-2">Delete</button><button type="button" id="ids-layout-delete-keep" class="btn btn-sm btn-outline-secondary">Keep it</button>
         </span>
       </span>
-      {#- the panel picker (vzdv-work#82): a switch for each panel that can be removed; the airport table is always
-          shown, and the NTML sidebar, which is no panel, is not listed. static/ids_layout.js hides the switch of a
-          panel the page does not have #}
+      {#- the panel picker (vzdv-work#82): a switch for each panel that can be removed, NTML's too (vzdv-work#105);
+          the airport table is always shown. static/ids_layout.js hides the switch of a panel the page does not have #}
       <span id="ids-layout-panels" class="d-block" role="group" aria-labelledby="ids-layout-panels-title">
         <span id="ids-layout-panels-title" class="dropdown-header d-block">Panels</span>
         <span class="d-block px-3">
@@ -338,7 +465,7 @@
             <label class="form-check-label flex-grow-1" for="ids-layout-show-airports">Airport table</label>
             <span id="ids-layout-always" class="small text-muted">always shown</span>
           </span>
-          {%- for name, label in [("kden", "KDEN corridors and gates"), ("plans", "Flight plans"), ("charts", "Charts lookup"), ("weather", "Weather lookup")] %}
+          {%- for name, label in [("kden", "KDEN corridors and gates"), ("plans", "Flight plans"), ("charts", "Charts lookup"), ("weather", "Weather lookup"), ("ntml", "NTML")] %}
           <span class="form-check form-switch d-block" data-panel-switch="{{ name }}">
             <input class="form-check-input" type="checkbox" role="switch" id="ids-layout-show-{{ name }}" data-panel-name="{{ name }}" checked>
             <label class="form-check-label" for="ids-layout-show-{{ name }}">{{ label }}</label>
@@ -359,9 +486,12 @@
   {#- a save (or a reset) that did not reach the account yet (vzdv-work#79): a state, not an error #}
   <span id="ids-layout-local" class="ids-layout-local" title="Your account could not be reached. The layout is sent the next time this page loads." hidden><i class="bi bi-cloud-slash me-1" aria-hidden="true"></i>Saved on this device only<span class="visually-hidden">. Your account could not be reached. The layout is sent the next time this page loads.</span></span>
   {#- each panel's handle is described by it #}
-  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back, Delete removes it.</span>
+  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, L, R, T or B pins it to the left, right, top or bottom edge, Escape puts it back, Delete removes it.</span>
   {#- the airport table's, which cannot be removed #}
-  <span id="ids-layout-keys-fixed" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back.</span>
+  <span id="ids-layout-keys-fixed" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, L, R, T or B pins it to the left, right, top or bottom edge, Escape puts it back.</span>
+  {#- a panel pinned to an edge (vzdv-work#105) #}
+  <span id="ids-layout-keys-docked" class="visually-hidden">Arrow keys along the edge change its place there, Shift and arrow keys its size, L, R, T or B pins it to another edge, G takes it back into the grid, Escape puts it back, Delete removes it.</span>
+  <span id="ids-layout-keys-docked-fixed" class="visually-hidden">Arrow keys along the edge change its place there, Shift and arrow keys its size, L, R, T or B pins it to another edge, G takes it back into the grid, Escape puts it back.</span>
 </span>
 {%- endmacro %}
 
@@ -369,7 +499,8 @@
 
 {#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both.
     The main content's five parts are panels, each named by `data-panel` (vzdv-work#76; static/ids_layout.js):
-    kden, airports (the filters and the table), plans, charts and weather. The NTML sidebar is none. #}
+    kden, airports (the filters and the table), plans, charts and weather; the NTML sidebar is the sixth, ntml,
+    pinned on the right edge (vzdv-work#105). #}
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
   <div id="ids-main" class="ids-main">
     {#- the head, and the airport table under it: one grid, so the table's filters stay under the title (ids.styles()) #}

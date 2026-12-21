@@ -10,7 +10,13 @@ const {
   MAX_OWN, MAX_NAME, NAME_MESSAGES, nameProblem, normalizeOwn, normalizeDocument, splitDocument, joinDocument, ownLayout,
   saveOwn, renameOwn, deleteOwn, shownLayout, shownKey, readShown, writeShown, ownSavedMessage, renamedMessage,
   deletedMessage, chosenMessage, useFloors, resizeFloor, facilityLayouts, isOwnArrangement, replaceQuestion,
+  DOCKS, DOCK_SIZES, isDocked, gridPanels, dockPanels, dockSize, withDockSize, flatWidths, pinPanel, unpinPanel, dockKey,
+  dockResize, dockSizeKey, drawDocks, foldKey, readFolded, writeFolded, pinnedMessage, inGridMessage, dockedFocusMessage,
+  dockMoveMessage, dockResizeMessage, pinnedArrowMessage, noRoomMessage, foldMessage, autoFoldMessage, dockSizeMessage,
 } = require("../../static/ids_layout.js");
+
+// NTML's default (vzdv-work#105): pinned on the right edge, first, where #83 put the sidebar
+const NTML = Object.freeze({ x: 16, y: 0, w: 8, h: 30, dock: "right", i: 0 });
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
 const DEFAULT = {
@@ -22,6 +28,7 @@ const DEFAULT = {
     plans: { x: 0, y: 67, w: 24, h: 24 },
     charts: { x: 0, y: 91, w: 8, h: 14 },
     weather: { x: 8, y: 91, w: 8, h: 14 },
+    ntml: { ...NTML },
   },
 };
 
@@ -36,15 +43,17 @@ function arranged() {
       plans: { x: 10, y: 60, w: 14, h: 30 },
       charts: { x: 0, y: 60, w: 6, h: 20 },
       weather: { x: 12, y: 30, w: 6, h: 10 },
+      ntml: { ...NTML },
     },
   };
 }
 
 test("the panels, the removable ones, the format version and the grid's columns", () => {
-  assert.deepEqual(PANELS, ["kden", "airports", "plans", "charts", "weather"]);
-  assert.deepEqual(REMOVABLE_PANELS, ["kden", "plans", "charts", "weather"]);
+  // NTML is a panel since #105, and can be removed like the others
+  assert.deepEqual(PANELS, ["kden", "airports", "plans", "charts", "weather", "ntml"]);
+  assert.deepEqual(REMOVABLE_PANELS, ["kden", "plans", "charts", "weather", "ntml"]);
+  assert.equal(PANEL_NAMES.ntml, "NTML");
   assert.ok(!REMOVABLE_PANELS.includes("airports"));
-  assert.ok(!PANELS.includes("ntml"));
   assert.equal(LAYOUT_VERSION, 1);
   assert.equal(GRID_COLUMNS, 24);
 });
@@ -75,6 +84,7 @@ test("a layout at the grid's limits is kept", () => {
 test("each panel's smallest size is the design's; a saved layout is never smaller (vzdv-work#78)", () => {
   assert.deepEqual(SMALLEST, {
     kden: { w: 12, h: 12 }, airports: { w: 12, h: 18 }, plans: { w: 14, h: 12 }, charts: { w: 6, h: 10 }, weather: { w: 6, h: 10 },
+    ntml: { w: 6, h: 12 },
   });
   const layout = arranged();
   for (const name of PANELS) layout.panels[name] = { x: 23, y: 0, w: 1, h: 1 };
@@ -89,9 +99,8 @@ test("each panel's smallest size is the design's; a saved layout is never smalle
   }
 });
 
-test("an unknown panel is dropped, also ntml, which is no panel", () => {
+test("an unknown panel is dropped (ntml is a panel since #105)", () => {
   const layout = arranged();
-  layout.panels.ntml = { x: 0, y: 0, w: 6, h: 20 };
   layout.panels.clock = { x: 0, y: 0, w: 4, h: 4 };
   const result = normalizeLayout(layout);
   assert.deepEqual(Object.keys(result.panels), PANELS);
@@ -143,9 +152,10 @@ test("values outside the grid are clamped, fractions rounded", () => {
     plans: { x: 10, y: 30, w: 14, h: 30 },
     charts: { x: 1, y: 61, w: 6, h: 19 },
     weather: { x: 18, y: 2000, w: 6, h: 10 },
+    ntml: { ...NTML },
   });
   for (const place of Object.values(normalizeLayout(layout).panels)) {
-    for (const value of Object.values(place)) assert.ok(Number.isInteger(value));
+    for (const [key, value] of Object.entries(place)) if (key !== "dock") assert.ok(Number.isInteger(value));
     assert.ok(place.w >= 1 && place.x >= 0 && place.x + place.w <= 24);
     assert.ok(place.y >= 0 && place.y <= 2000 && place.h >= 1 && place.h <= 500);
   }
@@ -233,9 +243,9 @@ function fakeStorage(entries = {}, { blocked = false } = {}) {
 }
 
 // No two panels share a cell, each is within the 24 columns, and each sits at the top or on a panel above it
-// (packed upward, the design's Q1).
+// (packed upward, the design's Q1). A panel pinned to an edge (#105) is not in the grid.
 function assertTidy(layout, names = PANELS) {
-  const places = names.map((name) => [name, layout.panels[name]]);
+  const places = names.filter((name) => !layout.panels[name].dock).map((name) => [name, layout.panels[name]]);
   for (const [name, p] of places) {
     assert.ok(p.x >= 0 && p.x + p.w <= GRID_COLUMNS && p.y >= 0, `${name} inside the grid`);
     for (const [other, q] of places) {
@@ -272,8 +282,8 @@ test("save and restore: a layout kept in the browser comes back the same, as the
   // the same layout with its keys in another order is the same text
   const shuffled = { panels: {}, cols: 24, v: 1 };
   for (const name of [...PANELS].reverse()) {
-    const { x, y, w, h } = arranged().panels[name];
-    shuffled.panels[name] = { h, w, y, x };
+    const { x, y, w, h, dock, i } = arranged().panels[name];
+    shuffled.panels[name] = dock ? { i, dock, h, w, y, x } : { h, w, y, x };
   }
   assert.equal(layoutText(shuffled), text);
   // saving it again writes the same text
@@ -339,7 +349,7 @@ test("a damaged layout, or one of an older or newer version, is none: the page i
   // an entry the page cannot use is checked panel by panel, as normalizeLayout does
   const partly = arranged();
   partly.panels.kden = "left";
-  partly.panels.ntml = { x: 0, y: 0, w: 6, h: 20 };
+  partly.panels.ntml = "right";
   assert.deepEqual(savedLayout(JSON.stringify(partly)).panels, { ...arranged().panels, kden: { x: 0, y: 0, w: 24, h: 23 } });
   // the prototype's key, without the version, is never read
   assert.equal(readLayout(fakeStorage({ "vzdv.ids.layout.1234567": text }), "1234567"), null);
@@ -511,7 +521,7 @@ test("the handle's spoken name holds the panel's name and size; the messages its
   assert.equal(focusMessage("kden", start.panels.kden), "KDEN corridors and gates: column 1, row 1, 24 wide, 23 tall.");
   assert.equal(putBackMessage("weather", start.panels.weather), "Weather lookup put back: column 9, row 92, 8 wide, 14 tall.");
   assert.deepEqual(PANEL_NAMES, {
-    kden: "KDEN corridors and gates", airports: "Airport table", plans: "Flight plans", charts: "Charts lookup", weather: "Weather lookup",
+    kden: "KDEN corridors and gates", airports: "Airport table", plans: "Flight plans", charts: "Charts lookup", weather: "Weather lookup", ntml: "NTML",
   });
   assert.equal(MESSAGES.saved, "Layout saved");
 });
@@ -742,11 +752,13 @@ test("the take-over from #72: the Flight plans panel is as tall as the list #72 
 });
 
 test("the messages name the grips and Shift + arrow keys", () => {
-  assert.equal(MESSAGES.arrange, "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.");
+  // the hint as #104 words it, with pinning (#105)
+  assert.equal(MESSAGES.arrange, "Drag a panel to move it or pin it to an edge, a grip to resize it. Nothing is saved until Done.");
   assert.equal(MESSAGES.arrangeTouch, "Press and hold a panel or one of its grips, then drag.");
-  assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back, Delete removes it.");
+  assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, L R T B pin it to an edge, Esc puts it back, Delete removes it.");
   // the airport table cannot be removed, so its hint has no Delete
-  assert.equal(MESSAGES.keysFixed, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.");
+  assert.equal(MESSAGES.keysFixed, "Arrow keys move it, Shift + arrow keys resize it, L R T B pin it to an edge, Esc puts it back.");
+  assert.equal(MESSAGES.keysDocked, "Arrow keys along the edge move it, Shift + arrow keys resize it, L R T B pin it to another edge, G takes it back.");
 });
 
 // ---- the account's copy (vzdv-work#79) ----
@@ -923,13 +935,14 @@ test("the message after Done when the account could not be reached", () => {
 // ---- the panel picker (vzdv-work#82) ----
 
 // the places of the panels a layout shows, and of the removed ones with their marks
-const shownPlaces = (layout) => Object.fromEntries(shownPanels(layout).map((name) => [name, place(layout, name)]));
+// the places of the panels shown in the grid (a pinned panel, NTML by default, is not in it)
+const shownPlaces = (layout) => Object.fromEntries(shownPanels(layout).filter((name) => !layout.panels[name].dock).map((name) => [name, place(layout, name)]));
 
 test("remove: the panel keeps its place and size with the mark; the panels under it move up, those beside keep their columns", () => {
   const removed = removePanel(DEFAULT, "kden");
   assert.deepEqual(removed.panels.kden, { x: 0, y: 0, w: 24, h: 23, removed: true });
   assert.equal(isRemoved(removed, "kden"), true);
-  assert.deepEqual(shownPanels(removed), ["airports", "plans", "charts", "weather"]);
+  assert.deepEqual(shownPanels(removed), ["airports", "plans", "charts", "weather", "ntml"]);
   assert.deepEqual(shownPlaces(removed), {
     airports: [0, 0, 24, 44], plans: [0, 44, 24, 24], charts: [0, 68, 8, 14], weather: [8, 68, 8, 14],
   });
@@ -949,7 +962,11 @@ test("remove: the panel keeps its place and size with the mark; the panels under
 
 test("remove: the airport table cannot be removed, a removed panel is not removed again, an unknown name is nothing", () => {
   assert.deepEqual(removePanel(DEFAULT, "airports"), DEFAULT);
-  assert.deepEqual(removePanel(DEFAULT, "ntml"), DEFAULT);
+  // NTML can be removed since #105: the grid does not change, it keeps its place in the right dock
+  const ntml = removePanel(DEFAULT, "ntml");
+  assert.deepEqual(ntml.panels.ntml, { ...NTML, removed: true });
+  assert.deepEqual(shownPlaces(ntml), shownPlaces(DEFAULT));
+  assert.deepEqual(bringBack(ntml, "ntml"), DEFAULT);
   const once = removePanel(DEFAULT, "plans");
   assert.deepEqual(removePanel(once, "plans"), once);
   // a panel the page does not have
@@ -1055,7 +1072,7 @@ test("several panels removed: brought back in any order, the page is as before",
     }
     // three removed, brought back in reverse order
     const three = removePanel(removePanel(removePanel(start, "kden"), "plans"), "weather");
-    assert.deepEqual(shownPanels(three), ["airports", "charts"]);
+    assert.deepEqual(shownPanels(three), ["airports", "charts", "ntml"]);
     assert.deepEqual(bringBack(bringBack(bringBack(three, "weather"), "plans"), "kden"), start);
     assert.deepEqual(bringBack(bringBack(bringBack(three, "kden"), "plans"), "weather"), start);
   }
@@ -1067,12 +1084,12 @@ test("saved and restored: the marks are kept in the browser with the places and 
   writeLayout(storage, "1234567", layout);
   const back = readLayout(storage, "1234567");
   assert.deepEqual(back, layout);
-  assert.deepEqual(shownPanels(back), ["kden", "airports", "plans"]);
+  assert.deepEqual(shownPanels(back), ["kden", "airports", "plans", "ntml"]);
   assert.match(storage.data.get(storageKey("1234567")), /"charts":\{"x":0,"y":60,"w":6,"h":20,"removed":true\}/);
   // another controller signed in on that browser has their own choice
   writeLayout(storage, "7654321", DEFAULT);
   assert.deepEqual(shownPanels(readLayout(storage, "7654321")), PANELS);
-  assert.deepEqual(shownPanels(readLayout(storage, "1234567")), ["kden", "airports", "plans"]);
+  assert.deepEqual(shownPanels(readLayout(storage, "1234567")), ["kden", "airports", "plans", "ntml"]);
 });
 
 test("reset: every panel is shown again at its default place and size", () => {
@@ -1084,21 +1101,22 @@ test("reset: every panel is shown again at its default place and size", () => {
   assert.deepEqual(defaultLayout(), DEFAULT);
 });
 
-test("a damaged mark, a mark on the airport table, or an entry for ntml is ignored: every panel shown", () => {
+test("a damaged mark or a mark on the airport table is ignored: every panel shown", () => {
   for (const [what, change] of [
     ["a mark of another value", (l) => { l.panels.kden.removed = "yes"; }],
     ["a mark of 1", (l) => { l.panels.plans.removed = 1; }],
     ["a mark on the airport table", (l) => { l.panels.airports.removed = true; }],
-    ["an entry for ntml", (l) => { l.panels.ntml = { x: 0, y: 0, w: 6, h: 10, removed: true }; }],
   ]) {
     const layout = arranged();
     change(layout);
     const read = savedLayout(JSON.stringify(layout));
     assert.deepEqual(shownPanels(read), PANELS, what);
-    assert.equal(hasNtml(read), false, what);
   }
+  // #105: NTML is a panel now, and its mark is kept like the others' (until #105 an entry for ntml was dropped)
+  const layout = arranged();
+  layout.panels.ntml = { x: 0, y: 0, w: 6, h: 12, removed: true };
+  assert.deepEqual(savedLayout(JSON.stringify(layout)).panels.ntml, { x: 0, y: 0, w: 6, h: 12, removed: true });
 });
-const hasNtml = (layout) => Object.prototype.hasOwnProperty.call(layout.panels, "ntml");
 
 test("what the message line says when a panel is removed and brought back", () => {
   assert.equal(removedMessage("kden"), "KDEN corridors and gates removed. Bring it back from Layout, Panels.");
@@ -1325,12 +1343,20 @@ test("the largest document the page keeps (ten layouts, names of 40 four-byte ch
 const PRESETS_TEXT = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/endpoints/ids_layout_presets.json"), "utf8");
 
 // the design's table "The facility layouts" (x, y, w, h)
+// (#105: and NTML pinned on the right edge in each, its grid place 16, 0, 8, 30)
 const DRAWN = {
-  Default: { kden: [0, 0, 24, 23], airports: [0, 23, 24, 44], plans: [0, 67, 24, 24], charts: [0, 91, 8, 14], weather: [8, 91, 8, 14] },
-  "KDEN focus": { kden: [0, 0, 12, 23], airports: [0, 23, 12, 20], plans: [12, 0, 12, 55], charts: [0, 43, 6, 12], weather: [6, 43, 6, 12] },
-  Center: { kden: [0, 52, 24, 23], airports: [0, 0, 24, 26], plans: [0, 26, 15, 26], charts: [15, 35, 9, 17], weather: [15, 26, 9, 9] },
+  Default: { kden: [0, 0, 24, 23], airports: [0, 23, 24, 44], plans: [0, 67, 24, 24], charts: [0, 91, 8, 14], weather: [8, 91, 8, 14], ntml: [16, 0, 8, 30] },
+  "KDEN focus": { kden: [0, 0, 12, 23], airports: [0, 23, 12, 20], plans: [12, 0, 12, 55], charts: [0, 43, 6, 12], weather: [6, 43, 6, 12], ntml: [16, 0, 8, 30] },
+  Center: { kden: [0, 52, 24, 23], airports: [0, 0, 24, 26], plans: [0, 26, 15, 26], charts: [15, 35, 9, 17], weather: [15, 26, 9, 9], ntml: [16, 0, 8, 30] },
 };
-const drawnLayout = (places) => ({ v: 1, cols: 24, panels: Object.fromEntries(PANELS.map((name) => { const [x, y, w, h] = places[name]; return [name, { x, y, w, h }]; })) });
+const drawnLayout = (places) => ({
+  v: 1,
+  cols: 24,
+  panels: Object.fromEntries(PANELS.map((name) => {
+    const [x, y, w, h] = places[name];
+    return [name, name === "ntml" ? { x, y, w, h, dock: "right", i: 0 } : { x, y, w, h }];
+  })),
+});
 const presetFile = (layouts) => JSON.stringify({ about: "test", layouts });
 // the page's floors for the shipped file while `run` runs (the page sets them once, on load)
 function withPresetFloors(run, text = PRESETS_TEXT) {
@@ -1434,8 +1460,8 @@ test("the file damaged: an entry left out, or repaired by the layout module's ru
     { name: "Twelve columns", layout: { ...drawnLayout(DRAWN.Default), cols: 12 } },
     { name: "No panels", layout: { v: 1, cols: 24 } },
     { name: "No layout" },
-    // repaired: an unknown panel dropped, a missing one at its default place
-    { name: "Unknown panel", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, ntml: { x: 0, y: 0, w: 4, h: 4 }, foo: { x: 0, y: 0, w: 1, h: 1 } } } },
+    // repaired: an unknown panel dropped, a missing one at its default place (NTML is a panel since #105)
+    { name: "Unknown panel", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, foo: { x: 0, y: 0, w: 1, h: 1 } } } },
     { name: "Missing panel", layout: { v: 1, cols: 24, panels: { kden: { x: 0, y: 0, w: 24, h: 23 } } } },
     // repaired: out of the grid, overlapping, a value that is no number
     { name: "Out of the grid", layout: { v: 1, cols: 24, panels: { ...drawnLayout(DRAWN.Default).panels, weather: { x: 30, y: -5, w: 99, h: 9999 } } } },
@@ -1472,7 +1498,7 @@ test("a facility layout that leaves a panel out removes it, and it comes back fr
   const layout = layouts[0].layout;
   // the airport table cannot be removed: its mark is dropped
   assert.deepEqual(PANELS.filter((name) => isRemoved(layout, name)), ["kden"]);
-  assert.deepEqual(shownPanels(layout), ["airports", "plans", "charts", "weather"]);
+  assert.deepEqual(shownPanels(layout), ["airports", "plans", "charts", "weather", "ntml"]);
   const back = bringBack(layout, "kden");
   assert.deepEqual(shownPanels(back), PANELS);
   assert.deepEqual(back.panels.kden, { x: 0, y: 52, w: 24, h: 23 });
@@ -1518,4 +1544,307 @@ test("a facility layout chosen and saved is the controller's layout like one arr
     const moved = movePanel(center, "weather", { x: 15, y: 0 });
     assert.equal(shownLayout(moved, { facility, own }), null);
   });
+});
+
+// ---- vzdv-work#105: docks on the four edges, and NTML a panel ----
+
+const gridPlaces = (layout) => Object.fromEntries(gridPanels(layout).map((name) => [name, place(layout, name)]));
+
+test("NTML is a panel pinned on the right edge by default; a layout saved before #105 gets it there", () => {
+  assert.deepEqual(DOCKS, ["left", "right", "top", "bottom"]);
+  assert.deepEqual(defaultLayout().panels.ntml, NTML);
+  assert.deepEqual(dockPanels(defaultLayout(), "right"), ["ntml"]);
+  for (const dock of ["left", "top", "bottom"]) assert.deepEqual(dockPanels(defaultLayout(), dock), []);
+  // a layout of #77 to #82: five panels, no NTML, no docks; it loads as it was, NTML pinned right
+  const before = { v: 1, cols: 24, panels: { ...arranged().panels } };
+  delete before.panels.ntml;
+  const loaded = savedLayout(JSON.stringify(before));
+  assert.deepEqual(loaded.panels.ntml, NTML);
+  for (const name of ["kden", "airports", "plans", "charts", "weather"]) assert.deepEqual(loaded.panels[name], before.panels[name]);
+  assert.equal(loaded.docks, undefined);
+  // the old default is today's page still
+  const oldDefault = { v: 1, cols: 24, panels: { ...DEFAULT.panels } };
+  delete oldDefault.panels.ntml;
+  assert.equal(isDefaultLayout(oldDefault), true);
+});
+
+test("a dock and a place in it are kept both or neither; an unknown dock puts the panel in the grid", () => {
+  const layout = arranged();
+  layout.panels.charts = { ...layout.panels.charts, dock: "left", i: 0 };
+  layout.panels.weather = { ...layout.panels.weather, dock: "middle", i: 1 };
+  layout.panels.kden = { ...layout.panels.kden, dock: "top" };
+  layout.panels.plans = { ...layout.panels.plans, i: 2 };
+  const read = savedLayout(JSON.stringify(layout));
+  assert.deepEqual(read.panels.charts, { ...arranged().panels.charts, dock: "left", i: 0 });
+  for (const name of ["weather", "kden", "plans"]) assert.equal(isDocked(read, name), false, name);
+  // two at one place, or gaps: numbered again in their order, then the page's
+  const twice = arranged();
+  twice.panels.charts = { ...twice.panels.charts, dock: "left", i: 3 };
+  twice.panels.weather = { ...twice.panels.weather, dock: "left", i: 3 };
+  twice.panels.kden = { ...twice.panels.kden, dock: "left", i: 0 };
+  const numbered = normalizeLayout(twice);
+  assert.deepEqual(dockPanels(numbered, "left"), ["kden", "charts", "weather"]);
+  assert.deepEqual(dockPanels(numbered, "left").map((name) => numbered.panels[name].i), [0, 1, 2]);
+  // a place past 15 or not whole is no place
+  for (const i of [16, -1, 1.5, "0", null]) {
+    const bad = arranged();
+    bad.panels.charts = { ...bad.panels.charts, dock: "left", i };
+    assert.equal(isDocked(normalizeLayout(bad), "charts"), false, String(i));
+  }
+});
+
+test("pin: a panel goes to an edge at the place asked, the grid closes up, and its grid place is kept", () => {
+  const left = pinPanel(DEFAULT, "charts", "left");
+  assert.equal(left.refused, null);
+  assert.deepEqual(left.layout.panels.charts, { x: 0, y: 91, w: 8, h: 14, dock: "left", i: 0 });
+  assert.deepEqual(gridPanels(left.layout), ["kden", "airports", "plans", "weather"]);
+  assertTidy(left.layout, gridPanels(left.layout));
+  // two in one dock: the second below the first, or above it when asked
+  const two = pinPanel(left.layout, "weather", "left").layout;
+  assert.deepEqual(dockPanels(two, "left"), ["charts", "weather"]);
+  const first = pinPanel(left.layout, "weather", "left", 0).layout;
+  assert.deepEqual(dockPanels(first, "left"), ["weather", "charts"]);
+  // the airport table can be pinned too, and NTML moved to another edge
+  const table = pinPanel(DEFAULT, "airports", "left").layout;
+  assert.deepEqual(dockPanels(table, "left"), ["airports"]);
+  assertTidy(table, gridPanels(table));
+  const ntml = pinPanel(DEFAULT, "ntml", "left").layout;
+  assert.deepEqual(dockPanels(ntml, "right"), []);
+  assert.deepEqual(dockPanels(ntml, "left"), ["ntml"]);
+  // the input is never changed
+  assert.deepEqual(DEFAULT.panels.charts, { x: 0, y: 91, w: 8, h: 14 });
+});
+
+test("reorder in a dock by its keys: along the edge, and at an end it says so; other arrows mean nothing", () => {
+  const two = pinPanel(pinPanel(DEFAULT, "charts", "left").layout, "weather", "left").layout;
+  const up = dockKey(two, "weather", "ArrowUp", false);
+  assert.equal(up.kind, "place");
+  assert.deepEqual(dockPanels(up.layout, "left"), ["weather", "charts"]);
+  assert.equal(dockKey(up.layout, "weather", "ArrowUp", false).end, "first");
+  assert.equal(dockKey(two, "weather", "ArrowDown", false).end, "last");
+  assert.equal(dockKey(two, "weather", "ArrowLeft", false).kind, "none");
+  // at the top: Left and Right
+  const top = pinPanel(pinPanel(DEFAULT, "charts", "top").layout, "weather", "top").layout;
+  assert.deepEqual(dockPanels(top, "top"), ["charts", "weather"]);
+  assert.deepEqual(dockPanels(dockKey(top, "weather", "ArrowLeft", false).layout, "top"), ["weather", "charts"]);
+  assert.equal(dockKey(top, "weather", "ArrowUp", false).kind, "none");
+});
+
+test("resize in a dock: height at the sides, width at the top and bottom, within the floors and the row", () => {
+  const left = pinPanel(DEFAULT, "charts", "left").layout;
+  const taller = dockKey(left, "charts", "ArrowDown", true);
+  assert.equal(taller.kind, "size");
+  assert.equal(taller.layout.panels.charts.h, 15);
+  assert.equal(taller.layout.panels.charts.w, 8);
+  let short = left;
+  for (let n = 0; n < 4; n++) short = dockKey(short, "charts", "ArrowUp", true).layout;
+  assert.equal(short.panels.charts.h, 10);
+  assert.equal(dockKey(short, "charts", "ArrowUp", true).limit, "smallest height");
+  // at the top: the width, never more than the row leaves
+  // 8 and 24 columns are cut to 6 and 18 in one row of 24
+  const top = pinPanel(pinPanel(DEFAULT, "charts", "top").layout, "plans", "top").layout;
+  assert.deepEqual(dockPanels(top, "top").map((name) => top.panels[name].w), [6, 18]);
+  assert.equal(dockKey(top, "charts", "ArrowRight", true).limit, "largest width");
+  assert.equal(dockKey(top, "charts", "ArrowLeft", true).limit, "smallest width");
+  const narrower = dockKey(top, "plans", "ArrowLeft", true).layout;
+  assert.equal(narrower.panels.plans.w, 17);
+  assert.equal(dockKey(narrower, "charts", "ArrowRight", true).layout.panels.charts.w, 7);
+  // by its grip
+  assert.equal(dockResize(left, "charts", 30).panels.charts.h, 30);
+  assert.equal(dockResize(left, "charts", 2).panels.charts.h, 10);
+  assert.equal(dockResize(top, "charts", 20).panels.charts.w, 6);
+  assert.equal(dockResize(narrower, "charts", 20).panels.charts.w, 7);
+});
+
+test("the top and bottom edges are one row: widths cut in proportion, and a panel that does not fit is refused", () => {
+  assert.deepEqual(flatWidths([24, 12], [12, 12]), [12, 12]);
+  assert.deepEqual(flatWidths([8, 8], [6, 6]), [8, 8]);
+  assert.deepEqual(flatWidths([24, 24, 8], [12, 6, 6]), [12, 6, 6]);
+  for (const [widths, floors] of [[[24, 24], [12, 12]], [[20, 10, 9], [12, 6, 6]], [[24, 8, 8], [6, 6, 6]]]) {
+    const cut = flatWidths(widths, floors);
+    assert.ok(cut.reduce((a, b) => a + b, 0) <= 24, String(cut));
+    cut.forEach((w, k) => assert.ok(w >= floors[k] && w <= widths[k]));
+  }
+  // the airport table (24) and KDEN (24) at the top: 12 and 12, saved so
+  const two = pinPanel(pinPanel(DEFAULT, "airports", "top").layout, "kden", "top").layout;
+  assert.deepEqual(dockPanels(two, "top").map((name) => two.panels[name].w), [12, 12]);
+  // a third does not fit at the smallest widths: refused, nothing changes
+  const third = pinPanel(two, "plans", "top");
+  assert.equal(third.refused, "room");
+  assert.equal(third.layout, two);
+  assert.equal(noRoomMessage("plans", "top"), "No room on the top edge for Flight plans. Take a panel out of it first.");
+  // the sides have no such limit
+  assert.equal(pinPanel(pinPanel(two, "plans", "left").layout, "charts", "left").refused, null);
+});
+
+test("take back: into the grid at its old place, or where it was dropped; the panels there make room", () => {
+  const pinned = pinPanel(DEFAULT, "charts", "left").layout;
+  const back = unpinPanel(pinned, "charts");
+  assert.deepEqual(back, DEFAULT);
+  // its place taken meanwhile: it lands there, the panel there moves down below it
+  const moved = keyMove(pinned, "weather", "ArrowLeft", gridPanels(pinned)).layout;
+  const crowded = unpinPanel(moved, "charts");
+  assert.deepEqual(place(crowded, "charts"), [0, 91, 8, 14]);
+  assertTidy(crowded, gridPanels(crowded));
+  // dropped at a cell
+  const dropped = unpinPanel(pinned, "charts", PANELS, { x: 20, y: 0 });
+  assert.deepEqual(place(dropped, "charts"), [16, 0, 8, 14]);
+  assertTidy(dropped, gridPanels(dropped));
+  // NTML taken back: column 17, row 1, 8 wide, 30 tall, as the design starts it
+  const ntml = unpinPanel(DEFAULT, "ntml");
+  assert.deepEqual(place(ntml, "ntml"), [16, 0, 8, 30]);
+  assert.deepEqual(dockPanels(ntml, "right"), []);
+  assertTidy(ntml, gridPanels(ntml));
+  assert.equal(inGridMessage("weather", { x: 8, y: 91, w: 8, h: 14 }), "Weather lookup is back in the grid: column 9, row 92, 8 wide, 14 tall.");
+});
+
+test("a pinned panel's grid place does not move while the grid changes; any run of pins and moves stays tidy", () => {
+  const pinned = pinPanel(DEFAULT, "charts", "left").layout;
+  const kden = bringBack(removePanel(pinned, "kden"), "kden");
+  assert.deepEqual(kden.panels.charts, pinned.panels.charts);
+  assert.deepEqual(kden.panels.ntml, NTML);
+  let seed = 11;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (let run = 0; run < 150; run++) {
+    let layout = normalizeLayout(arranged());
+    for (let step = 0; step < 25; step++) {
+      const name = PANELS[random(PANELS.length)];
+      const what = random(6);
+      if (what === 0) layout = pinPanel(layout, name, DOCKS[random(4)]).layout;
+      else if (what === 1) layout = unpinPanel(layout, name);
+      else if (what === 2) layout = removePanel(layout, name);
+      else if (what === 3) layout = bringBack(layout, name);
+      else if (gridPanels(layout).includes(name)) layout = keyMove(layout, name, ARROW_KEYS[random(4)], gridPanels(layout)).layout;
+      else if (isDocked(layout, name)) layout = dockKey(layout, name, ARROW_KEYS[random(4)], random(2) === 1).layout;
+      // (a removed panel keeps its room in the flow with no height, #82: a panel may rest on it)
+      const resting = PANELS.filter((n) => isRemoved(layout, n) && !isDocked(layout, n));
+      assertTidy({ panels: { ...layout.panels, ...Object.fromEntries(resting.map((n) => [n, { ...layout.panels[n], h: 0 }])) } }, [...gridPanels(layout), ...resting]);
+      for (const dock of DOCKS) {
+        const all = PANELS.filter((n) => layout.panels[n].dock === dock).map((n) => layout.panels[n].i).sort((a, b) => a - b);
+        assert.deepEqual(all, all.map((_, k) => k), `${dock} numbered`);
+      }
+      for (const dock of ["top", "bottom"]) {
+        const widths = dockPanels(layout, dock).map((n) => layout.panels[n].w);
+        assert.ok(widths.reduce((a, b) => a + b, 0) <= 24, `${dock} one row`);
+      }
+      // what the page saves passes the server's check: whole places within the grid, docks numbered 0 to 15
+      assert.equal(layoutText(layout), layoutText(savedLayout(layoutText(layout))));
+    }
+  }
+});
+
+test("a dock's size: within its limits, kept only when it is not the size it starts with", () => {
+  assert.deepEqual(DOCK_SIZES.side, { start: 420, min: 280, max: 640, step: 16 });
+  assert.deepEqual(DOCK_SIZES.flat, { start: 12, min: 6, max: 24, step: 1 });
+  assert.equal(dockSize(DEFAULT, "left"), 420);
+  assert.equal(dockSize(DEFAULT, "top"), 12);
+  const wide = withDockSize(DEFAULT, "left", 540);
+  assert.deepEqual(wide.docks, { left: { size: 540 } });
+  assert.equal(dockSize(wide, "left"), 540);
+  assert.deepEqual(withDockSize(wide, "left", 420), DEFAULT);
+  assert.deepEqual(withDockSize(DEFAULT, "right", 9999).docks, { right: { size: 640 } });
+  assert.deepEqual(withDockSize(DEFAULT, "top", 1).docks, { top: { size: 6 } });
+  // damaged sizes: dropped or clamped, unknown docks dropped
+  const damaged = savedLayout(JSON.stringify({ ...DEFAULT, docks: { middle: { size: 400 }, left: { size: "500" }, right: 400, top: { size: 16.4 }, bottom: { size: 99 } } }));
+  assert.deepEqual(damaged.docks, { top: { size: 16 }, bottom: { size: 24 } });
+  // its keys: toward the page's middle it grows, by 16 px or a row; Home and End go to the limits
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "left", "ArrowRight").layout, "left"), 436);
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "right", "ArrowLeft").layout, "right"), 436);
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "right", "ArrowRight").layout, "right"), 404);
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "top", "ArrowDown").layout, "top"), 13);
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "bottom", "ArrowUp").layout, "bottom"), 13);
+  assert.equal(dockSize(dockSizeKey(DEFAULT, "left", "End").layout, "left"), 640);
+  assert.equal(dockSizeKey(withDockSize(DEFAULT, "left", 640), "left", "End").limit, "largest");
+  assert.equal(dockSizeKey(withDockSize(DEFAULT, "left", 280), "left", "ArrowLeft").limit, "smallest");
+  assert.equal(dockSizeKey(DEFAULT, "left", "a").taken, false);
+  assert.equal(dockSizeMessage("left", 436, null), "The left edge: 436 px wide.");
+  assert.equal(dockSizeMessage("left", 640, "largest"), "The left edge is at its widest.");
+  assert.equal(dockSizeMessage("top", 13, null), "The top edge: 13 rows tall.");
+});
+
+test("own layouts and the presets keep the docks: pinned panels and sizes", () => {
+  const docked = withDockSize(pinPanel(DEFAULT, "charts", "left").layout, "left", 540);
+  const saved = saveOwn([], "Pinned", docked);
+  assert.deepEqual(saved.own[0].docks, { left: { size: 540 } });
+  assert.deepEqual(ownLayout(saved.own, "Pinned"), docked);
+  const document = joinDocument(null, saved.own);
+  assert.deepEqual(splitDocument(savedLayout(layoutText(document))).own, saved.own);
+  // the shipped presets pin NTML on the right edge, first
+  for (const { name, layout } of facilityLayouts(PRESETS_TEXT).layouts) {
+    assert.deepEqual(layout.panels.ntml, NTML, name);
+    assert.deepEqual(dockPanels(layout, "right"), ["ntml"], name);
+  }
+});
+
+test("D4: the room between the side docks is never under 768 px; the docks get narrower, then the left one folds", () => {
+  const both = (size) => ({ left: { count: 1, size }, right: { count: 1, size } });
+  // NTML alone at 420 px: nothing happens, down to 1200 px
+  for (const width of [1920, 1440, 1200]) {
+    const drawn = drawDocks({ width, height: 900, docks: { right: { count: 1, size: 420 } } });
+    assert.deepEqual(drawn.right, { px: 420, state: "open", auto: false }, String(width));
+    assert.deepEqual(drawn.left, { px: 0, state: "none", auto: false });
+  }
+  // two at 420: room at 1920; at 1440 both 336 (the design's picture 10); at 1200 the left folds, the right 392
+  assert.deepEqual([drawDocks({ width: 1920, height: 900, docks: both(420) }).left.px, drawDocks({ width: 1920, height: 900, docks: both(420) }).right.px], [420, 420]);
+  const at1440 = drawDocks({ width: 1440, height: 900, docks: both(420) });
+  assert.deepEqual([at1440.left.px, at1440.right.px], [336, 336]);
+  const at1200 = drawDocks({ width: 1200, height: 900, docks: both(420) });
+  assert.deepEqual(at1200.left, { px: 40, state: "folded", auto: true });
+  assert.deepEqual(at1200.right, { px: 392, state: "open", auto: false });
+  // opened by hand: the other folds instead
+  const opened = drawDocks({ width: 1200, height: 900, docks: both(420), prefer: "left" });
+  assert.deepEqual([opened.left.state, opened.right.state, opened.right.auto, opened.left.px], ["open", "folded", true, 392]);
+  for (const width of [1200, 1280, 1366, 1440, 1600, 1920]) {
+    for (const size of [280, 420, 640]) {
+      const drawn = drawDocks({ width, height: 900, docks: both(size) });
+      const used = drawn.left.px + drawn.right.px;
+      assert.ok(width - used >= 768, `${width} ${size}`);
+      for (const dock of ["left", "right"]) if (drawn[dock].state === "open") assert.ok(drawn[dock].px >= 280 && drawn[dock].px <= size);
+    }
+  }
+  // folded by hand: a 40 px strip; empty: none, or in Arrange mode 72 px at the sides and 48 at the top and bottom
+  const folded = drawDocks({ width: 1920, height: 900, docks: { left: { count: 2, size: 420, folded: true } } });
+  assert.deepEqual(folded.left, { px: 40, state: "folded", auto: false });
+  const arranging = drawDocks({ width: 1920, height: 900, arranging: true, docks: {} });
+  assert.deepEqual([arranging.left.px, arranging.right.px, arranging.top.px, arranging.bottom.px], [72, 72, 48, 48]);
+  // top and bottom together at most half the height: else the bottom folds
+  const tall = drawDocks({ width: 1920, height: 600, docks: { top: { count: 1, size: 12 }, bottom: { count: 1, size: 12 } } });
+  assert.deepEqual([tall.top.px, tall.bottom.px, tall.bottom.auto], [192, 32, true]);
+  const fits = drawDocks({ width: 1920, height: 1080, docks: { top: { count: 1, size: 12 }, bottom: { count: 1, size: 12 } } });
+  assert.deepEqual([fits.top.px, fits.bottom.px], [192, 192]);
+});
+
+test("folded or open is kept in the browser for each dock, the right one under the NTML sidebar's key", () => {
+  assert.equal(foldKey("right", "1234567"), "vzdv.ids.ntmlSidebar.1234567");
+  assert.equal(foldKey("left", "1234567"), "vzdv.ids.dock.left.folded.1234567");
+  const storage = fakeStorage({ "vzdv.ids.ntmlSidebar.1234567": "folded" });
+  assert.deepEqual(readFolded(storage, "1234567"), { left: false, right: true, top: false, bottom: false });
+  writeFolded(storage, "1234567", "left", true);
+  writeFolded(storage, "1234567", "right", false);
+  assert.deepEqual(readFolded(storage, "1234567"), { left: true, right: false, top: false, bottom: false });
+  assert.equal(storage.data.has("vzdv.ids.ntmlSidebar.1234567"), false);
+  // never in a layout
+  assert.ok(!layoutText(pinPanel(DEFAULT, "charts", "left").layout).includes("fold"));
+  const blocked = fakeStorage({}, { blocked: true });
+  assert.deepEqual(readFolded(blocked, "1234567"), { left: false, right: false, top: false, bottom: false });
+  writeFolded(blocked, "1234567", "left", true);
+  assert.equal(foldMessage("left", true), "Left edge folded.");
+  assert.equal(foldMessage("left", false), "Left edge open.");
+  assert.equal(autoFoldMessage("left"), "The left edge was folded to keep room for the page.");
+});
+
+test("what the message line says of pinned panels (the design's keyboard table)", () => {
+  assert.equal(pinnedMessage("weather", "left", ["charts", "weather"]), "Weather lookup pinned to the left edge, 2 of 2, below Charts lookup.");
+  assert.equal(pinnedMessage("weather", "top", ["charts", "weather"]), "Weather lookup pinned to the top edge, 2 of 2, right of Charts lookup.");
+  assert.equal(pinnedMessage("weather", "left", ["weather"]), "Weather lookup pinned to the left edge, 1 of 1.");
+  assert.equal(dockMoveMessage("weather", "left", ["weather", "charts"], null), "Weather lookup: 1 of 2 on the left edge, above Charts lookup.");
+  assert.equal(dockMoveMessage("weather", "left", ["charts", "weather"], "last"), "Weather lookup is the last panel on the left edge.");
+  assert.equal(dockResizeMessage("weather", "left", { h: 15, w: 8 }, null), "Weather lookup: 15 tall.");
+  assert.equal(dockResizeMessage("weather", "top", { h: 15, w: 8 }, null), "Weather lookup: 8 wide.");
+  assert.equal(pinnedArrowMessage("weather", "left"), "Weather lookup is pinned to the left edge. G takes it back into the grid.");
+  assert.equal(dockedFocusMessage("ntml", "right", ["ntml"], NTML), "NTML: 1 of 1 on the right edge, 30 tall.");
+  assert.equal(handleLabel("ntml", NTML), "NTML, pinned to the right edge, 30 tall");
 });

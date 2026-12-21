@@ -1248,7 +1248,9 @@
     }
     foldSidebar(sidebar, toggle, content, folded);
     toggle.addEventListener("click", () => {
-      folded = !folded;
+      // from the sidebar as it is: NTML's panel in the right dock folds and opens it too, under the same key
+      // (static/ids_layout.js, vzdv-work#105)
+      folded = !("folded" in sidebar.dataset);
       foldSidebar(sidebar, toggle, content, folded);
       try {
         if (folded) storage.setItem(key, "folded");
