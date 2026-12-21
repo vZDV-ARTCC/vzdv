@@ -4601,6 +4601,7 @@ pub(crate) mod tests {
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(html.contains("id=\"ids-filter-traffic\""));
         assert!(html.contains("Show only airports with flight plans"));
+        let mut last = 0;
         for option in [
             "all\">All airports",
             "towered\">Towered only",
@@ -4609,13 +4610,16 @@ pub(crate) mod tests {
             "COS\">COS",
             "RAP\">RAP",
             "CYS\">CYS",
+            "GJT\">GJT",
             "PUB\">PUB",
             "ASE\">ASE",
         ] {
-            assert!(
-                html.contains(&format!("<option value=\"{option}</option>")),
-                "{option}"
-            );
+            let at = html
+                .find(&format!("<option value=\"{option}</option>"))
+                .unwrap_or_else(|| panic!("{option}"));
+            // in this order, GJT between CYS and PUB (vzdv-work#89)
+            assert!(at > last, "{option} out of order");
+            last = at;
         }
         assert!(html.contains(
             "id=\"ids-filter-empty\" class=\"text-muted\" hidden>No airports match this filter"
@@ -4627,7 +4631,8 @@ pub(crate) mod tests {
         let presets: BTreeMap<String, Vec<String>> = serde_json::from_str(&json).unwrap();
         assert_eq!(presets["COS"], ["KCOS", "KAFF", "KFCS", "KFLY"]);
         assert_eq!(presets["PUB"], ["KPUB", "1V6"]);
-        assert_eq!(presets.len(), 7);
+        assert_eq!(presets["GJT"], ["KGJT"]);
+        assert_eq!(presets.len(), 8);
         assert!(html.contains(
             "&quot;COS&quot;:[&quot;KCOS&quot;,&quot;KAFF&quot;,&quot;KFCS&quot;,&quot;KFLY&quot;]"
         ));
