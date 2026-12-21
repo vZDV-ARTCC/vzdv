@@ -1,24 +1,29 @@
 // The IDS overview's panel layout: where each of the page's five panels sits on a grid of 24 columns and
-// 16 px rows (vzdv-work#76), and arranging them (vzdv-work#77). From 1200 px wide, "Arrange" makes the main
-// content a grid of the vendored library gridstack (static/vendor/), whose panels move by mouse, keyboard
-// and touch; "Done" keeps the arrangement in this browser, apart for each controller, and the page is that
-// grid, locked, until "Reset to default" gives today's page back. Narrower, or with nothing saved, the
-// page is today's page and the library is never asked for. A later story keeps a layout per account (#79);
-// the server's check of a saved layout uses the same limits.
+// 16 px rows (vzdv-work#76), arranging them (vzdv-work#77) and resizing them (vzdv-work#78). From 1200 px
+// wide, "Arrange" makes the main content a grid of the vendored library gridstack (static/vendor/), whose
+// panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement in this browser, apart
+// for each controller, and the page is that grid, locked, until "Reset to default" gives today's page back.
+// Narrower, or with nothing saved, the page is today's page and the library is never asked for. A later
+// story keeps a layout per account (#79); the server's check of a saved layout uses the same limits.
 //
 // A layout, format version 1:
 //   {"v": 1, "cols": 24, "panels": {"kden": {"x": 0, "y": 0, "w": 24, "h": 23}, ...}}
 // x and w in columns, y and h in rows, all whole numbers. A removable panel's entry may carry
-// "removed": true (the panel picker, #82); the airport table can never be removed.
+// "removed": true (the panel picker, #82); the airport table can never be removed. A panel's height is the
+// most it may take: locked, a panel with less content is shorter, and the panels under it move up.
 //
-// The functions on plain data (the layout, the browser's copy, packing, the keyboard, the messages) are
-// what `node --test` checks; the page's own part, at the end, runs only in a browser. This file is loaded
-// in the page's head, so that a saved layout hides the panels before the first paint until the grid is on.
+// The functions on plain data (the layout, the browser's copy, packing, the keyboard, the content rule, the
+// messages) are what `node --test` checks; the page's own part, at the end, runs only in a browser. This file
+// is loaded in the page's head, so that a saved layout hides the panels before the first paint until the
+// grid is on.
 (() => {
   const LAYOUT_VERSION = 1;
   const GRID_COLUMNS = 24;
   const MAX_Y = 2000;
   const MAX_H = 500;
+  // a row's height, and the margin around each panel (so a panel of h rows shows h * 16 - 16 px of content)
+  const ROW_HEIGHT = 16;
+  const PANEL_MARGIN = 8;
 
   // the five panels, in the page's order (`data-panel` on /ids); the NTML sidebar is not one
   const PANELS = Object.freeze(["kden", "airports", "plans", "charts", "weather"]);
@@ -30,6 +35,16 @@
     plans: "Flight plans",
     charts: "Charts lookup",
     weather: "Weather lookup",
+  });
+
+  // each panel's smallest size, in columns and rows (the design's table "Smallest sizes"): a resize stops
+  // there, and a saved layout is never smaller
+  const SMALLEST = Object.freeze({
+    kden: Object.freeze({ w: 12, h: 12 }),
+    airports: Object.freeze({ w: 12, h: 18 }),
+    plans: Object.freeze({ w: 14, h: 12 }),
+    charts: Object.freeze({ w: 6, h: 10 }),
+    weather: Object.freeze({ w: 6, h: 10 }),
   });
 
   // today's page in grid form
@@ -56,20 +71,20 @@
     return Math.min(max, Math.max(min, Math.round(value)));
   }
 
-  // One panel's entry, checked: its place and size within the grid, or, when the entry is no object or one
-  // of x, y, w, h is not a finite number, its default place. A "removed" mark stays only on a removable panel
-  // and only as `true`.
+  // One panel's entry, checked: its place and size within the grid, no smaller than its smallest size, or,
+  // when the entry is no object or one of x, y, w, h is not a finite number, its default place. A "removed"
+  // mark stays only on a removable panel and only as `true`.
   function normalizePanel(name, entry) {
     const fallback = { ...DEFAULT_PLACES[name] };
     if (!isObject(entry)) return fallback;
     const values = ["x", "y", "w", "h"].map((key) => entry[key]);
     if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return fallback;
-    const w = clampInteger(entry.w, 1, GRID_COLUMNS);
+    const w = clampInteger(entry.w, SMALLEST[name].w, GRID_COLUMNS);
     const place = {
       x: clampInteger(entry.x, 0, GRID_COLUMNS - w),
       y: clampInteger(entry.y, 0, MAX_Y),
       w,
-      h: clampInteger(entry.h, 1, MAX_H),
+      h: clampInteger(entry.h, SMALLEST[name].h, MAX_H),
     };
     if (entry.removed === true && REMOVABLE_PANELS.includes(name)) place.removed = true;
     return place;
@@ -201,12 +216,13 @@
     return result;
   }
 
-  // `name` put at `to` ({x, y}); each panel it lands on moves down below it (and so on, in reading order),
-  // then all settle upward. What the library does when a panel is moved by its API (`update`).
+  // `name` put at `to` ({x, y}, and {w, h} for a new size); each panel it lands on moves down below it (and
+  // so on, in reading order), then all settle upward. What the library does when a panel is moved or resized
+  // by its API (`update`).
   function movePanel(layout, name, to, names = PANELS) {
     const result = normalizeLayout(layout);
     const places = result.panels;
-    places[name] = { ...places[name], x: to.x, y: to.y };
+    places[name] = { ...places[name], ...to };
     const fixed = [places[name]];
     for (const other of readingOrder(result, names.filter((n) => n !== name))) {
       const place = places[other];
@@ -256,15 +272,129 @@
     return { layout: movePanel(layout, name, { x: self.x, y }, names), edge: null, past };
   }
 
+  const RESIZE_KEYS = Object.freeze({
+    ArrowRight: ["w", 1],
+    ArrowLeft: ["w", -1],
+    ArrowDown: ["h", 1],
+    ArrowUp: ["h", -1],
+  });
+
+  // One press of Shift and an arrow key on a panel's handle in Arrange mode (the design's keyboard table):
+  // Right and Left make it one column wider or narrower, Down and Up one row taller or shorter; the panels
+  // in the way move down, then all settle upward. Gives {layout, limit}: the new layout (the same object
+  // when nothing changes), and why it did not change ("smallest width", "largest width", "right edge",
+  // "smallest height", "largest height"), else null.
+  function keyResize(layout, name, key, names = PANELS) {
+    const self = layout.panels[name];
+    const [side, step] = RESIZE_KEYS[key];
+    if (side === "w") {
+      const w = self.w + step;
+      if (w < SMALLEST[name].w) return { layout, limit: "smallest width" };
+      if (w > GRID_COLUMNS) return { layout, limit: "largest width" };
+      if (self.x + w > GRID_COLUMNS) return { layout, limit: "right edge" };
+      return { layout: movePanel(layout, name, { x: self.x, y: self.y, w }, names), limit: null };
+    }
+    const h = self.h + step;
+    if (h < SMALLEST[name].h) return { layout, limit: "smallest height" };
+    if (h > MAX_H) return { layout, limit: "largest height" };
+    return { layout: movePanel(layout, name, { x: self.x, y: self.y, h }, names), limit: null };
+  }
+
+  // ---- a panel never taller than its content (the design's size rule, vzdv-work#78) ----
+
+  // The rows a panel of `height` rows takes for content `contentPx` px tall: enough for the content, at
+  // most its height, at least one row.
+  function contentRows(contentPx, height) {
+    const rows = Math.ceil((Math.max(0, contentPx) + 2 * PANEL_MARGIN) / ROW_HEIGHT);
+    return Math.max(1, Math.min(height, rows));
+  }
+
+  // The most a panel's inner list (the flight plans, the charts) may take, in px: what a panel of `height`
+  // rows shows, less the rest of its content (`restPx`); never less than three rows, so a list never
+  // vanishes (the whole panel scrolls then).
+  function listHeight(height, restPx) {
+    return Math.max(3 * ROW_HEIGHT, height * ROW_HEIGHT - 2 * PANEL_MARGIN - Math.max(0, restPx));
+  }
+
+  // The layout as the locked page shows it: each panel of `names` `rows[name]` rows tall (contentRows), in
+  // the saved layout's order, settled upward. A panel without rows keeps its height. A new layout.
+  function fitLayout(layout, rows, names = PANELS) {
+    const result = normalizeLayout(layout);
+    for (const name of names) {
+      if (Number.isFinite(rows[name])) result.panels[name].h = Math.max(1, Math.min(result.panels[name].h, Math.round(rows[name])));
+    }
+    // fitted heights may be under the smallest size: placed as given, not normalized again
+    const order = readingOrder(result, names);
+    const placed = [];
+    for (const name of order) {
+      const place = result.panels[name];
+      place.y = Math.max(0, ...placed.filter((other) => sharesColumns(other, place)).map((other) => other.y + other.h));
+      placed.push(place);
+    }
+    return result;
+  }
+
+  // ---- the flight plans' height from before (vzdv-work#72): taken over by the panel on /ids ----
+
+  // #72 kept the list's height in px, for each controller, apart for the overview and an airport's page:
+  // {"overview": 300, "airport": 500} under "vzdv.ids.planHeight.<cid>". On /ids the panel's height replaces
+  // its handle: the overview's height is read once more, the airport page's is left alone.
+  const PLANS_HEIGHT_KEY = "vzdv.ids.planHeight";
+
+  function plansHeightKey(user) {
+    return user ? `${PLANS_HEIGHT_KEY}.${user}` : PLANS_HEIGHT_KEY;
+  }
+
+  // The overview's list height #72 kept in `storage` for this controller, in whole px, or null.
+  function readPlansHeight(storage, user) {
+    try {
+      const saved = JSON.parse(storage?.getItem(plansHeightKey(user)) ?? "null");
+      const height = isObject(saved) ? saved.overview : null;
+      return typeof height === "number" && Number.isFinite(height) && height > 0 ? Math.round(height) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Forget the overview's list height (Reset to default); the airport page's stays.
+  function forgetPlansHeight(storage, user) {
+    try {
+      const key = plansHeightKey(user);
+      const saved = JSON.parse(storage.getItem(key) ?? "null");
+      if (!isObject(saved) || !hasOwn(saved, "overview")) return;
+      delete saved.overview;
+      if (Object.keys(saved).length) storage.setItem(key, JSON.stringify(saved));
+      else storage.removeItem(key);
+    } catch {
+      // nothing was kept, or nothing can be changed
+    }
+  }
+
+  // The Flight plans panel's rows for a list `listPx` px tall under the rest of the panel (`restPx`: its
+  // heading, switches and edges), within its smallest size and the grid's.
+  function plansRows(restPx, listPx) {
+    const rows = Math.ceil((Math.max(0, restPx) + Math.max(0, listPx) + 2 * PANEL_MARGIN) / ROW_HEIGHT);
+    return Math.max(SMALLEST.plans.h, Math.min(MAX_H, rows));
+  }
+
+  // The grid a controller starts from when nothing is saved: the default, with the Flight plans panel
+  // `rows` tall when #72's height is taken over (null: the default's), the panels under it moved to fit.
+  function startLayout(rows = null) {
+    const layout = defaultLayout();
+    if (!Number.isFinite(rows) || rows === layout.panels.plans.h) return layout;
+    const { x, y } = layout.panels.plans;
+    return movePanel(layout, "plans", { x, y, h: clampInteger(rows, SMALLEST.plans.h, MAX_H) });
+  }
+
   // ---- what the message line says (columns and rows spoken from 1; the saved numbers count from 0) ----
 
   const placeText = (place) => `column ${place.x + 1}, row ${place.y + 1}`;
   const sizeText = (place) => `${place.w} wide, ${place.h} tall`;
 
   const MESSAGES = Object.freeze({
-    arrange: "Drag a panel to move it. Nothing is saved until Done.",
-    arrangeTouch: "Press and hold a panel, then drag.",
-    keys: "Arrow keys move it, Esc puts it back.",
+    arrange: "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.",
+    arrangeTouch: "Press and hold a panel or one of its grips, then drag.",
+    keys: "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.",
     saved: "Layout saved",
     notKept: "This browser could not keep the layout.",
     reset: "Layout reset to default",
@@ -290,17 +420,27 @@
     return `${panel}: ${placeText(place)}, ${below ? "below" : "above"} ${PANEL_NAMES[result.past]}.`;
   }
 
+  // After Shift and an arrow key: what `keyResize` gave, and the panel's size now.
+  function resizeMessage(name, result, place) {
+    const panel = PANEL_NAMES[name];
+    if (result.limit === "right edge") return `${panel} is at the right edge.`;
+    if (result.limit) return `${panel} is at its ${result.limit}.`;
+    return `${panel}: ${sizeText(place)}.`;
+  }
+
   // After Esc: the panel is back where it was when it got the focus.
   function putBackMessage(name, place) {
     return `${PANEL_NAMES[name]} put back: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
   const api = {
-    PANELS, REMOVABLE_PANELS, PANEL_NAMES, LAYOUT_VERSION, GRID_COLUMNS, ARROW_KEYS, MESSAGES,
+    PANELS, REMOVABLE_PANELS, PANEL_NAMES, SMALLEST, LAYOUT_VERSION, GRID_COLUMNS, ROW_HEIGHT, PANEL_MARGIN, ARROW_KEYS, MESSAGES,
     defaultLayout, normalizeLayout, parseLayout,
     storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout, clearLayout, layoutWith,
-    readingOrder, packLayout, movePanel, neighbour, keyMove,
-    handleLabel, focusMessage, moveMessage, putBackMessage,
+    readingOrder, packLayout, movePanel, neighbour, keyMove, keyResize,
+    contentRows, listHeight, fitLayout,
+    plansHeightKey, readPlansHeight, forgetPlansHeight, plansRows, startLayout,
+    handleLabel, focusMessage, moveMessage, resizeMessage, putBackMessage,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -311,9 +451,6 @@
   // ---- the page (a browser only) ----
 
   const WIDE = "(min-width: 1200px)";
-  const ROW_HEIGHT = 16;
-  // around each panel, so the grid takes 8 px past the main content on each side (its CSS)
-  const PANEL_MARGIN = 8;
   // the longest the panels wait for the grid on a page load with a saved layout
   const PENDING_MS = 1000;
   const SAVED_MESSAGE_MS = 4000;
@@ -392,17 +529,29 @@
     const errorLine = q("#ids-layout-error");
     const coarse = window.matchMedia("(pointer: coarse)");
     const panelElement = (name) => main.querySelector(`[data-panel="${name}"]`);
+    // a panel's inner list, which follows the panel's height in the grid (the flight plans, the chart list);
+    // in the other panels the whole content scrolls
+    const LISTS = { plans: "#ids-plans-scroll", charts: "#ids-charts-result" };
+    const listOf = (name) => (LISTS[name] ? panelElement(name)?.querySelector(LISTS[name]) : null) ?? null;
 
     let grid = null;
     let gridElement = null;
     let homes = [];
     let items = new Map();
     let names = [];
-    let layout = null; // the layout the grid shows, with the entries of panels it does not
+    let layout = null; // the saved layout the grid shows, with the entries of panels it does not
     let arranging = false;
     let dragging = false;
     let focusSnapshot = null;
     let messageTimer = null;
+    let fitQueued = false;
+    let start = null; // the layout this controller started arranging from, when nothing was saved
+    // each panel's content changing size (a poll, the switches, a lookup) applies the size rules again, in a task
+    // of its own: a change made inside the observer's callback would be one it cannot report in the same frame.
+    // A message, not an animation frame: a page in a background tab keeps its panels fitted too
+    const observer = "ResizeObserver" in window ? new window.ResizeObserver(() => scheduleFit()) : null;
+    const fitChannel = new MessageChannel();
+    fitChannel.port1.onmessage = () => fitNow();
 
     // The message line: shown while the page is a grid, spoken always (role="status").
     function say(text, { hint = "", forMs = 0 } = {}) {
@@ -423,7 +572,36 @@
       const node = items.get(name).item.gridstackNode;
       return { x: node.x, y: node.y, w: node.w, h: node.h };
     };
-    const currentLayout = () => layoutWith(layout, Object.fromEntries(names.map((name) => [name, placeOf(name)])));
+    const samePlace = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+    // the layout being arranged: the grid's places; locked, the saved one (the grid shows it fitted)
+    const currentLayout = () => (arranging ? layoutWith(layout, Object.fromEntries(names.map((name) => [name, placeOf(name)]))) : layout);
+
+    // Today's page: the flight plans list as tall as #72 left it for this controller (its handle is gone from
+    // /ids: the panel's height replaces it), the chart list as before.
+    function todayLists() {
+      const plans = listOf("plans");
+      if (plans) {
+        const height = readPlansHeight(storage, user);
+        plans.style.maxHeight = height ? `${height}px` : "";
+      }
+      const charts = listOf("charts");
+      if (charts) charts.style.maxHeight = "";
+    }
+
+    // The grid a controller starts from when nothing is saved: the default, with the Flight plans panel as
+    // tall as #72's height makes the list. The rest of the panel is measured with the list open, at the
+    // width it has on today's page and in the default grid alike.
+    function startFor() {
+      const height = readPlansHeight(storage, user);
+      const list = listOf("plans");
+      const box = list?.closest("details") ?? null;
+      if (!height || !list || !box) return startLayout();
+      const open = box.open;
+      box.open = true;
+      const rest = box.offsetHeight - list.offsetHeight;
+      box.open = open;
+      return startLayout(plansRows(rest, height));
+    }
 
     // Each panel's handle says the panel's size; the items follow reading order, so Tab does too. The
     // focused item never leaves the document (it would lose the focus): the others move around it.
@@ -486,6 +664,28 @@
       return item;
     }
 
+    // While a panel is dragged or resized: the columns show, and the grid keeps its height, so a page that
+    // got shorter does not scroll under the pointer and run the panel away (the decision record's finding 3).
+    function startMoving() {
+      dragging = true;
+      gridElement.style.setProperty("--ids-layout-hold", `${gridElement.offsetHeight}px`);
+      gridElement.classList.add("ids-layout-moving", "ids-layout-hold");
+    }
+
+    function stopMoving(event, element) {
+      dragging = false;
+      gridElement.classList.remove("ids-layout-moving", "ids-layout-hold");
+      // the grid's height follows its panels again
+      grid.batchUpdate();
+      grid.batchUpdate(false);
+      const handle = element.querySelector(".ids-layout-handle");
+      refreshItems();
+      // after a drag, the keyboard is on the panel moved (its handle's focus says where it is)
+      if (document.activeElement === handle) announceFocus(handle);
+      else handle.focus({ preventScroll: true });
+      fitNow();
+    }
+
     // The page as a grid of `start`, locked: the panels' own nodes move into it (never copied), so the
     // page's script keeps updating them.
     function build(start) {
@@ -504,35 +704,31 @@
         float: false,
         animate: false,
         staticGrid: true,
-        // resizing comes with vzdv-work#78
-        disableResize: true,
+        // the grips: the right edge, the bottom edge and the corner between them, always shown in Arrange
+        // mode; none on the left or the top, where a panel is moved instead
+        resizable: { handles: "e, s, se" },
+        alwaysShowResizeHandle: true,
         // the whole panel is the handle, its name button too (makeItem)
         draggable: { handle: ".ids-layout-item" },
         acceptWidgets: false,
         removable: false,
       }, gridElement);
-      grid.on("dragstart", () => {
-        dragging = true;
-        gridElement.classList.add("ids-layout-moving");
-      });
-      grid.on("dragstop", (event, element) => {
-        dragging = false;
-        gridElement.classList.remove("ids-layout-moving");
-        const handle = element.querySelector(".ids-layout-handle");
-        refreshItems();
-        // after a drag, the keyboard is on the panel moved (its handle's focus says where it is)
-        if (document.activeElement === handle) announceFocus(handle);
-        else handle.focus({ preventScroll: true });
-      });
+      grid.on("dragstart resizestart", startMoving);
+      grid.on("dragstop resizestop", stopMoving);
+      // while a panel is resized its list follows its height
+      grid.on("resize", (event, element) => fitList(element.getAttribute("gs-id"), element.gridstackNode.h));
       grid.on("change", () => {
         if (!dragging) refreshItems();
       });
+      for (const { body } of items.values()) observer?.observe(body);
       refreshItems();
+      fitNow();
     }
 
     // Today's page again: the panels back where they came from, in the same order.
     function teardown() {
       if (!grid) return;
+      observer?.disconnect();
       grid.destroy(false);
       for (const [element, parent, next] of homes.reverse()) parent.insertBefore(element, next);
       gridElement.remove();
@@ -545,18 +741,53 @@
       names = [];
       layout = null;
       dragging = false;
+      start = null;
+      todayLists();
     }
 
-    // The layout `next` on the grid as it is: our own packing gives what the library gives, so it moves
-    // nothing further.
+    // The places `next` on the grid as it is. Our own packing gives what the library gives, so it moves
+    // nothing further; a panel the library still put elsewhere is put again (at most twice more). In Arrange
+    // mode a resize stops at each panel's smallest size; locked, a panel may be shorter (the content rule).
     function show(next) {
-      grid.batchUpdate();
-      for (const name of names) {
-        const { x, y, w, h } = next.panels[name];
-        grid.update(items.get(name).item, { x, y, w, h });
+      for (let pass = 0; pass < 3; pass++) {
+        grid.batchUpdate();
+        for (const name of readingOrder(next, names)) {
+          const { x, y, w, h } = next.panels[name];
+          const smallest = arranging ? SMALLEST[name] : { w: 0, h: 0 };
+          grid.update(items.get(name).item, { x, y, w, h, minW: smallest.w, minH: smallest.h });
+        }
+        grid.batchUpdate(false);
+        if (names.every((name) => samePlace(placeOf(name), next.panels[name]))) break;
       }
-      grid.batchUpdate(false);
       refreshItems();
+    }
+
+    // A panel's inner list follows the panel's height: `height` rows less the rest of its content.
+    function fitList(name, height) {
+      const list = listOf(name);
+      if (!list || !items.has(name)) return;
+      const rest = items.get(name).body.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = `${listHeight(height, rest)}px`;
+    }
+
+    function scheduleFit() {
+      if (!grid || fitQueued) return;
+      fitQueued = true;
+      fitChannel.port2.postMessage(null);
+    }
+
+    // The design's two size rules: in Arrange mode a panel is drawn at its saved size, so what is resized is
+    // what is saved; locked, a panel is never taller than its content, and grows again up to its saved height
+    // when its content does (the panels under it move up and down with it). Nothing moves during a drag.
+    function fitNow() {
+      fitQueued = false;
+      if (!grid || dragging) return;
+      const saved = currentLayout();
+      for (const name of names) fitList(name, saved.panels[name].h);
+      if (arranging) return;
+      const rows = Object.fromEntries(names.map((name) => [name, contentRows(items.get(name).body.offsetHeight, saved.panels[name].h)]));
+      const next = fitLayout(saved, rows, names);
+      if (names.some((name) => !samePlace(placeOf(name), next.panels[name]))) show(next);
     }
 
     function setArranging(on) {
@@ -570,6 +801,24 @@
       doneButton.hidden = !on;
       if (!on) closeMenu();
       focusSnapshot = null;
+      if (!grid) return;
+      // each panel at its saved size while arranging, fitted to its content once locked
+      if (on) {
+        show(layout);
+        holdGripsAlone();
+      }
+      fitNow();
+    }
+
+    // A touch on a grip is the grip's alone. The panel around it is the drag handle too, so each would start
+    // the library's press-and-hold of its own, and the library cancels only one of the two on a swipe: the
+    // other would start a resize 0.3 s into it. The grips are made anew each time Arrange mode starts.
+    function holdGripsAlone() {
+      for (const grip of gridElement.querySelectorAll(":scope > .ids-layout-item > .ui-resizable-handle")) {
+        if (grip.hasAttribute("data-ids-grip")) continue;
+        grip.setAttribute("data-ids-grip", "");
+        grip.addEventListener("touchstart", (event) => event.stopPropagation(), { passive: true });
+      }
     }
 
     function closeMenu() {
@@ -597,8 +846,12 @@
         return;
       }
       if (!wide.matches || arranging) return;
-      // the first press: the page becomes the Default grid
-      if (!grid) build(readLayout(storage, user) ?? defaultLayout());
+      // the first press: the page becomes the Default grid (with #72's list height, if any)
+      if (!grid) {
+        const saved = readLayout(storage, user);
+        if (!saved) start = startFor();
+        build(saved ?? start);
+      }
       setArranging(true);
       say(coarse.matches ? MESSAGES.arrangeTouch : MESSAGES.arrange);
       menuButton.focus();
@@ -607,15 +860,16 @@
     function done() {
       if (!arranging) return;
       const next = currentLayout();
+      // the layout this controller starts from, unchanged, is today's page, not a grid
+      const unchanged = layoutText(next) === layoutText(start ?? startFor());
+      layout = next;
       setArranging(false);
-      // the Default layout unchanged is today's page, not a grid
       let kept = true;
-      if (isDefaultLayout(next)) {
+      if (unchanged) {
         clearLayout(storage, user);
         teardown();
       } else {
         kept = writeLayout(storage, user, next);
-        layout = next;
       }
       say(kept ? MESSAGES.saved : MESSAGES.notKept, { forMs: SAVED_MESSAGE_MS });
       arrangeButton.focus();
@@ -623,8 +877,12 @@
 
     function resetToDefault() {
       clearLayout(storage, user);
+      // the list's height from #72 goes too: the default sizes, on today's page as in the grid
+      forgetPlansHeight(storage, user);
       if (arranging) setArranging(false);
       teardown();
+      todayLists();
+      start = null;
       say(MESSAGES.reset);
       arrangeButton.focus();
     }
@@ -659,24 +917,33 @@
     q("#ids-layout-reset-confirm").addEventListener("click", resetToDefault);
     menuButton.addEventListener("hidden.bs.dropdown", () => askReset(false));
 
-    // The handles: their focus says where the panel is; the arrow keys move it, Esc puts it back.
+    // The handles: their focus says where the panel is; the arrow keys move it, Shift and the arrow keys
+    // resize it, Esc puts it back.
     main.addEventListener("focusin", (event) => {
       const handle = event.target.closest?.(".ids-layout-handle");
       if (handle && arranging) announceFocus(handle);
     });
     main.addEventListener("keydown", (event) => {
       const handle = event.target.closest?.(".ids-layout-handle");
-      if (!handle || !arranging || dragging || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!handle || !arranging || dragging || event.altKey || event.ctrlKey || event.metaKey) return;
       const name = handle.closest(".ids-layout-item").getAttribute("gs-id");
       if (ARROW_KEYS.includes(event.key)) {
         event.preventDefault();
         const current = currentLayout();
-        const result = keyMove(current, name, event.key, names);
-        if (result.layout !== current) show(result.layout);
-        say(moveMessage(name, event.key, result, placeOf(name)));
-      } else if (event.key === "Escape" && focusSnapshot) {
+        if (event.shiftKey) {
+          const result = keyResize(current, name, event.key, names);
+          if (result.layout !== current) show(result.layout);
+          say(resizeMessage(name, result, placeOf(name)));
+        } else {
+          const result = keyMove(current, name, event.key, names);
+          if (result.layout !== current) show(result.layout);
+          say(moveMessage(name, event.key, result, placeOf(name)));
+        }
+        fitNow();
+      } else if (event.key === "Escape" && focusSnapshot && !event.shiftKey) {
         event.preventDefault();
         show(focusSnapshot);
+        fitNow();
         say(putBackMessage(name, placeOf(name)));
       }
     });
@@ -697,11 +964,18 @@
     });
 
     bar.hidden = false;
+    todayLists();
     if (wide.matches) showSaved();
     else endPending();
 
-    // what the browser checks read
-    api.state = () => ({ gridded: !!grid, arranging, dragging, layout: grid ? currentLayout() : null });
+    // what the browser checks read: the saved layout, and the places the grid shows
+    api.state = () => ({
+      gridded: !!grid,
+      arranging,
+      dragging,
+      layout: grid ? currentLayout() : null,
+      shown: grid ? Object.fromEntries(names.map((name) => [name, placeOf(name)])) : null,
+    });
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setUpPage);

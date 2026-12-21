@@ -43,6 +43,9 @@
   .ids-layout-item { container: ids-layout-item / inline-size; }
   .ids-layout-body { display: flow-root; }
   .ids-layout-body #ids-plans { margin-bottom: 0 !important; }
+  /* a panel's inner list follows the panel's height, not the window's (static/ids_layout.js sets its max-height):
+     the flight plans' already scrolls inside itself, the chart list does here (vzdv-work#78) */
+  .ids-layout-body #ids-charts-result { overflow-y: auto; }
   .ids-layout-body summary { cursor: pointer; }
   .ids-layout-body [data-chart-group] > ul { columns: 13rem; column-gap: 1.5rem; }
 
@@ -63,9 +66,29 @@
   .ids-layout-handle:focus-visible { box-shadow: none; }
   .ids-layout-size { margin-left: .5rem; opacity: .75; font-variant-numeric: tabular-nums; }
   @container ids-layout-item (max-width: 15rem) { .ids-layout-size { display: none; } }
-  /* while a panel is dragged: the columns show, the panel lifts, a dashed box says where it lands */
+  /* the resize grips (vzdv-work#78): a short bar in the middle of the right edge (width), one in the middle of the
+     bottom edge (height), an angle in the bottom right corner (both); drawn with borders, not the library's
+     image; on a touch screen 24px to hold, and a swipe on one never scrolls the page. None on the left or top */
+  #ids-page .ids-layout-item > .ui-resizable-handle { display: none; background-image: none; transform: none; color: var(--bs-secondary-color); touch-action: none; }
+  #ids-page.ids-layout-arranging .ids-layout-item > .ui-resizable-handle { display: block; }
+  #ids-page .ids-layout-item > .ui-resizable-handle:hover, #ids-page .ids-layout-item.ui-resizable-resizing > .ui-resizable-handle { color: var(--bs-primary-text-emphasis); }
+  #ids-page .ids-layout-item > .ui-resizable-handle::after { content: ""; position: absolute; background-color: currentColor; border-radius: var(--bs-border-radius-pill); }
+  #ids-page .ids-layout-item > .ui-resizable-e { top: 1rem; bottom: 1rem; right: -3px; left: auto; width: 12px; height: auto; cursor: ew-resize; }
+  #ids-page .ids-layout-item > .ui-resizable-e::after { top: calc(50% - 1rem); right: 4px; width: 4px; height: 2rem; }
+  #ids-page .ids-layout-item > .ui-resizable-s { left: 1rem; right: 1rem; bottom: -3px; top: auto; height: 12px; width: auto; cursor: ns-resize; }
+  #ids-page .ids-layout-item > .ui-resizable-s::after { left: calc(50% - 1rem); bottom: 4px; height: 4px; width: 2rem; }
+  #ids-page .ids-layout-item > .ui-resizable-se { right: 0; bottom: 0; width: 1.125rem; height: 1.125rem; cursor: nwse-resize; border-right: 4px solid currentColor; border-bottom: 4px solid currentColor; border-bottom-right-radius: var(--bs-border-radius); }
+  #ids-page .ids-layout-item > .ui-resizable-se::after { content: none; }
+  @media (pointer: coarse) {
+    #ids-page .ids-layout-item > .ui-resizable-e { width: 24px; }
+    #ids-page .ids-layout-item > .ui-resizable-s { height: 24px; }
+    #ids-page .ids-layout-item > .ui-resizable-se { width: 1.75rem; height: 1.75rem; }
+  }
+  /* while a panel is dragged or resized: the columns show, the panel lifts, a dashed box says where it lands; the
+     grid keeps its height (static/ids_layout.js) */
   .ids-layout-moving { background-image: linear-gradient(to right, var(--bs-border-color-translucent) 1px, transparent 1px); background-size: calc(100% / 24) 100%; }
-  #ids-page .ids-layout-grid > .ids-layout-item.ui-draggable-dragging > .ids-layout-content { opacity: 1; outline-color: var(--bs-primary-text-emphasis); box-shadow: 0 0 0 5px var(--bs-tertiary-bg), var(--bs-box-shadow-lg); }
+  #ids-page .ids-layout-grid.ids-layout-hold { min-height: var(--ids-layout-hold); }
+  #ids-page .ids-layout-grid > .ids-layout-item:is(.ui-draggable-dragging, .ui-resizable-resizing) > .ids-layout-content { opacity: 1; outline-color: var(--bs-primary-text-emphasis); box-shadow: 0 0 0 5px var(--bs-tertiary-bg), var(--bs-box-shadow-lg); }
   #ids-page .ids-layout-grid > .grid-stack-placeholder > .placeholder-content { inset: 3px; border: 2px dashed var(--bs-primary-text-emphasis); border-radius: var(--bs-border-radius); background-color: var(--bs-primary-bg-subtle); }
 </style>
 {#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
@@ -268,7 +291,7 @@
   </span>
   <button type="button" id="ids-layout-done" class="btn btn-sm btn-primary" title="Save this arrangement and lock the page" hidden>Done</button>
   {#- each panel's handle is described by it #}
-  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Escape puts it back.</span>
+  <span id="ids-layout-keys" class="visually-hidden">Arrow keys move it, Shift and arrow keys resize it, Escape puts it back.</span>
 </span>
 {%- endmacro %}
 

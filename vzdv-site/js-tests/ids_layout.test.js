@@ -1,10 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  PANELS, REMOVABLE_PANELS, PANEL_NAMES, LAYOUT_VERSION, GRID_COLUMNS, ARROW_KEYS, MESSAGES, defaultLayout,
+  PANELS, REMOVABLE_PANELS, PANEL_NAMES, SMALLEST, LAYOUT_VERSION, GRID_COLUMNS, ARROW_KEYS, MESSAGES, defaultLayout,
   normalizeLayout, parseLayout, storageKey, savedLayout, layoutText, isDefaultLayout, readLayout, writeLayout,
   clearLayout, layoutWith, readingOrder, packLayout, movePanel, neighbour, keyMove, handleLabel, focusMessage,
-  moveMessage, putBackMessage,
+  moveMessage, putBackMessage, keyResize, resizeMessage, contentRows, listHeight, fitLayout, plansHeightKey,
+  readPlansHeight, forgetPlansHeight, plansRows, startLayout, ROW_HEIGHT, PANEL_MARGIN,
 } = require("../../static/ids_layout.js");
 
 // today's page in grid form (docs/design/ids-layout.md in vzdv-work)
@@ -20,7 +21,7 @@ const DEFAULT = {
   },
 };
 
-// a layout unlike the default in every panel, all within the limits
+// a layout unlike the default in every panel, all within the limits and no smaller than the smallest sizes
 function arranged() {
   return {
     v: 1,
@@ -28,9 +29,9 @@ function arranged() {
     panels: {
       kden: { x: 12, y: 0, w: 12, h: 30 },
       airports: { x: 0, y: 0, w: 12, h: 60 },
-      plans: { x: 12, y: 30, w: 12, h: 30 },
+      plans: { x: 10, y: 60, w: 14, h: 30 },
       charts: { x: 0, y: 60, w: 6, h: 20 },
-      weather: { x: 18, y: 60, w: 6, h: 10 },
+      weather: { x: 12, y: 30, w: 6, h: 10 },
     },
   };
 }
@@ -61,9 +62,27 @@ test("a valid layout is kept", () => {
 
 test("a layout at the grid's limits is kept", () => {
   const layout = arranged();
-  layout.panels.kden = { x: 23, y: 2000, w: 1, h: 500 };
-  layout.panels.airports = { x: 0, y: 0, w: 24, h: 1 };
+  layout.panels.kden = { x: 12, y: 2000, w: 12, h: 500 };
+  layout.panels.airports = { x: 0, y: 0, w: 24, h: 18 };
+  layout.panels.charts = { x: 18, y: 0, w: 6, h: 10 };
   assert.deepEqual(normalizeLayout(layout), layout);
+});
+
+test("each panel's smallest size is the design's; a saved layout is never smaller (vzdv-work#78)", () => {
+  assert.deepEqual(SMALLEST, {
+    kden: { w: 12, h: 12 }, airports: { w: 12, h: 18 }, plans: { w: 14, h: 12 }, charts: { w: 6, h: 10 }, weather: { w: 6, h: 10 },
+  });
+  const layout = arranged();
+  for (const name of PANELS) layout.panels[name] = { x: 23, y: 0, w: 1, h: 1 };
+  const result = normalizeLayout(layout);
+  for (const name of PANELS) {
+    // the smallest size, and still inside the grid: the panel moves left to keep its width
+    assert.deepEqual(result.panels[name], { x: 24 - SMALLEST[name].w, y: 0, w: SMALLEST[name].w, h: SMALLEST[name].h });
+  }
+  // the default is above every smallest size
+  for (const name of PANELS) {
+    assert.ok(DEFAULT.panels[name].w >= SMALLEST[name].w && DEFAULT.panels[name].h >= SMALLEST[name].h);
+  }
 });
 
 test("an unknown panel is dropped, also ntml, which is no panel", () => {
@@ -109,16 +128,17 @@ test("values outside the grid are clamped, fractions rounded", () => {
   const layout = arranged();
   layout.panels.kden = { x: -3, y: -1, w: 0, h: 0 };
   layout.panels.airports = { x: 30, y: 2001, w: 40, h: 501 };
-  layout.panels.plans = { x: 20, y: 30, w: 12, h: 30 };
+  layout.panels.plans = { x: 20, y: 30, w: 14, h: 30 };
   layout.panels.charts = { x: 1.4, y: 60.5, w: 5.6, h: 19.49 };
   layout.panels.weather = { x: 18, y: 1e9, w: 6, h: -1e9 };
   assert.deepEqual(normalizeLayout(layout).panels, {
-    kden: { x: 0, y: 0, w: 1, h: 1 },
+    // up to the smallest size (vzdv-work#78)
+    kden: { x: 0, y: 0, w: 12, h: 12 },
     airports: { x: 0, y: 2000, w: 24, h: 500 },
     // x + w <= 24: the panel keeps its width and moves left
-    plans: { x: 12, y: 30, w: 12, h: 30 },
+    plans: { x: 10, y: 30, w: 14, h: 30 },
     charts: { x: 1, y: 61, w: 6, h: 19 },
-    weather: { x: 18, y: 2000, w: 6, h: 1 },
+    weather: { x: 18, y: 2000, w: 6, h: 10 },
   });
   for (const place of Object.values(normalizeLayout(layout).panels)) {
     for (const value of Object.values(place)) assert.ok(Number.isInteger(value));
@@ -465,7 +485,7 @@ test("the keyboard: any run of arrow keys keeps the panels inside the grid, apar
       const before = layoutText(layout);
       const result = keyMove(layout, name, key, names);
       assertTidy(result.layout, names);
-      // sizes never change (resizing is #78), and a move that moves nothing gives the same object
+      // sizes never change (resizing has its own keys, Shift), and a move that moves nothing gives the same object
       for (const other of names) {
         assert.equal(result.layout.panels[other].w, layout.panels[other].w);
         assert.equal(result.layout.panels[other].h, layout.panels[other].h);
@@ -490,4 +510,235 @@ test("the handle's spoken name holds the panel's name and size; the messages its
     kden: "KDEN corridors and gates", airports: "Airport table", plans: "Flight plans", charts: "Charts lookup", weather: "Weather lookup",
   });
   assert.equal(MESSAGES.saved, "Layout saved");
+});
+
+// ---- vzdv-work#78: resizing, the smallest sizes, the content rule, the take-over from #72 ----
+
+const RESIZE_KEYS = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"];
+
+test("the keyboard: Shift + Right and Left make a panel one column wider or narrower, Down and Up one row taller or shorter", () => {
+  const start = defaultLayout();
+  const narrower = keyResize(start, "kden", "ArrowLeft");
+  assert.equal(narrower.limit, null);
+  assert.deepEqual(place(narrower.layout, "kden"), [0, 0, 23, 23]);
+  assert.equal(resizeMessage("kden", narrower, narrower.layout.panels.kden), "KDEN corridors and gates: 23 wide, 23 tall.");
+  const wider = keyResize(narrower.layout, "kden", "ArrowRight");
+  assert.deepEqual(wider.layout, start);
+  assert.equal(resizeMessage("kden", wider, wider.layout.panels.kden), "KDEN corridors and gates: 24 wide, 23 tall.");
+  // taller: the panels under it move down by the row; shorter: they move up again
+  const taller = keyResize(start, "kden", "ArrowDown");
+  assert.deepEqual(place(taller.layout, "kden"), [0, 0, 24, 24]);
+  assert.deepEqual(place(taller.layout, "airports"), [0, 24, 24, 44]);
+  assert.deepEqual(place(taller.layout, "weather"), [8, 92, 8, 14]);
+  assertTidy(taller.layout);
+  assert.deepEqual(keyResize(taller.layout, "kden", "ArrowUp").layout, start);
+  // a panel growing beside another pushes it below, then all settle
+  const charts = keyResize(start, "charts", "ArrowRight");
+  assert.deepEqual(place(charts.layout, "charts"), [0, 91, 9, 14]);
+  assert.deepEqual(place(charts.layout, "weather"), [8, 105, 8, 14]);
+  assertTidy(charts.layout);
+  // the input is never changed
+  assert.deepEqual(start, DEFAULT);
+});
+
+test("the keyboard: a resize stops at the smallest size, at the grid's width and at the right edge, and says so", () => {
+  for (const name of PANELS) {
+    let layout = defaultLayout();
+    let result;
+    // narrower until it stops: at its smallest width
+    for (let i = 0; i < 30; i++) {
+      result = keyResize(layout, name, "ArrowLeft");
+      if (result.layout === layout) break;
+      layout = result.layout;
+    }
+    assert.equal(layout.panels[name].w, SMALLEST[name].w);
+    assert.equal(result.limit, "smallest width");
+    assert.equal(resizeMessage(name, result, layout.panels[name]), `${PANEL_NAMES[name]} is at its smallest width.`);
+    // shorter until it stops: at its smallest height
+    for (let i = 0; i < 60; i++) {
+      result = keyResize(layout, name, "ArrowUp");
+      if (result.layout === layout) break;
+      layout = result.layout;
+    }
+    assert.equal(layout.panels[name].h, SMALLEST[name].h);
+    assert.equal(result.limit, "smallest height");
+    assert.equal(resizeMessage(name, result, layout.panels[name]), `${PANEL_NAMES[name]} is at its smallest height.`);
+  }
+  assert.equal(resizeMessage("kden", { limit: "smallest width" }, null), "KDEN corridors and gates is at its smallest width.");
+  // 24 columns: the largest width
+  const full = keyResize(defaultLayout(), "airports", "ArrowRight");
+  assert.equal(full.limit, "largest width");
+  assert.equal(resizeMessage("airports", full, null), "Airport table is at its largest width.");
+  // at the right edge, narrower than the grid: no wider
+  const right = defaultLayout();
+  right.panels.weather.x = 16;
+  const edge = keyResize(right, "weather", "ArrowRight");
+  assert.equal(edge.limit, "right edge");
+  assert.equal(edge.layout, right);
+  assert.equal(resizeMessage("weather", edge, null), "Weather lookup is at the right edge.");
+  // 500 rows: the largest height
+  const tall = defaultLayout();
+  tall.panels.weather.h = 500;
+  const tallest = keyResize(tall, "weather", "ArrowDown");
+  assert.equal(tallest.limit, "largest height");
+  assert.equal(resizeMessage("weather", tallest, null), "Weather lookup is at its largest height.");
+});
+
+test("the keyboard: any run of moves and resizes keeps the panels inside the grid, apart, settled, and no smaller than their smallest", () => {
+  let seed = 78;
+  const next = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (const names of [PANELS, ["airports", "plans", "charts", "weather"]]) {
+    let layout = packLayout(defaultLayout(), names);
+    for (let i = 0; i < 600; i++) {
+      const name = names[next(names.length)];
+      const resize = next(2) === 0;
+      const result = resize ? keyResize(layout, name, RESIZE_KEYS[next(4)], names) : keyMove(layout, name, ARROW_KEYS[next(4)], names);
+      assertTidy(result.layout, names);
+      for (const other of PANELS) {
+        assert.ok(result.layout.panels[other].w >= SMALLEST[other].w && result.layout.panels[other].h >= SMALLEST[other].h);
+      }
+      // only the panel resized changes size
+      for (const other of names.filter((n) => n !== name)) {
+        assert.equal(result.layout.panels[other].w, layout.panels[other].w);
+        assert.equal(result.layout.panels[other].h, layout.panels[other].h);
+      }
+      assert.equal(layoutText(packLayout(result.layout, names)), layoutText(result.layout));
+      layout = result.layout;
+    }
+  }
+});
+
+test("saved sizes: a resized layout kept in the browser comes back with its sizes", () => {
+  const storage = fakeStorage();
+  let layout = defaultLayout();
+  for (let i = 0; i < 6; i++) layout = keyResize(layout, "plans", "ArrowLeft").layout;
+  for (let i = 0; i < 4; i++) layout = keyResize(layout, "plans", "ArrowDown").layout;
+  layout = keyResize(layout, "charts", "ArrowLeft").layout;
+  assert.ok(writeLayout(storage, "1234567", layout));
+  const back = readLayout(storage, "1234567");
+  assert.deepEqual(back, layout);
+  assert.deepEqual(place(back, "plans"), [0, 67, 18, 28]);
+  assert.deepEqual(place(back, "charts"), [0, 95, 7, 14]);
+  assert.ok(!isDefaultLayout(back));
+  // reset: the default sizes again
+  clearLayout(storage, "1234567");
+  assert.equal(readLayout(storage, "1234567"), null);
+});
+
+test("the content rule: a panel is never taller than its content, and at most its saved height", () => {
+  // a panel of h rows shows h * 16 - 16 px: the margins are 8 px above and below
+  assert.equal(ROW_HEIGHT, 16);
+  assert.equal(PANEL_MARGIN, 8);
+  assert.equal(contentRows(16 * 23 - 16, 23), 23);
+  assert.equal(contentRows(16 * 23 - 15, 23), 23);
+  assert.equal(contentRows(16 * 10 - 16, 23), 10);
+  assert.equal(contentRows(16 * 10 - 17, 23), 10);
+  assert.equal(contentRows(16 * 10 - 16 + 1, 23), 11);
+  // never taller than saved, never less than a row
+  assert.equal(contentRows(5000, 23), 23);
+  assert.equal(contentRows(0, 23), 1);
+  assert.equal(contentRows(-4, 23), 1);
+  // a closed flight plan list (its summary, about 34 px): 4 rows, whatever is saved
+  assert.equal(contentRows(34, 24), 4);
+  assert.equal(contentRows(34, 60), 4);
+});
+
+test("the content rule: a shorter panel lets the panels under it move up, and they move down when it grows again", () => {
+  const saved = defaultLayout();
+  // the flight plans hold less than their 24 rows: 4 rows (the list closed)
+  const closed = fitLayout(saved, { plans: 4 });
+  assert.deepEqual(place(closed, "plans"), [0, 67, 24, 4]);
+  assert.deepEqual(place(closed, "charts"), [0, 71, 8, 14]);
+  assert.deepEqual(place(closed, "weather"), [8, 71, 8, 14]);
+  assertTidy(closed);
+  // the rows come back: up to the height chosen, not past it
+  const open = fitLayout(saved, { plans: 40 });
+  assert.deepEqual(open, saved);
+  const some = fitLayout(saved, { plans: 15 });
+  assert.deepEqual(place(some, "plans"), [0, 67, 24, 15]);
+  assert.deepEqual(place(some, "charts"), [0, 82, 8, 14]);
+  // the saved layout itself never changes
+  assert.deepEqual(saved, DEFAULT);
+  // several at once, beside each other: each column of panels closes up on its own
+  const arrangedLayout = arranged();
+  const fitted = fitLayout(arrangedLayout, { kden: 5, airports: 20, weather: 3, charts: 20, plans: 30 });
+  assert.deepEqual(place(fitted, "kden"), [12, 0, 12, 5]);
+  assert.deepEqual(place(fitted, "weather"), [12, 5, 6, 3]);
+  assert.deepEqual(place(fitted, "airports"), [0, 0, 12, 20]);
+  assert.deepEqual(place(fitted, "plans"), [10, 20, 14, 30]);
+  assert.deepEqual(place(fitted, "charts"), [0, 20, 6, 20]);
+  assertTidy(fitted);
+  // a panel the page does not show keeps its entry and takes no room
+  const withoutKden = fitLayout(saved, { airports: 10 }, ["airports", "plans", "charts", "weather"]);
+  assert.deepEqual(place(withoutKden, "airports"), [0, 0, 24, 10]);
+  assert.deepEqual(place(withoutKden, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(place(withoutKden, "plans"), [0, 10, 24, 24]);
+});
+
+test("the content rule: an inner list takes what the panel's height leaves it, never less than three rows", () => {
+  // 24 rows: 368 px of content; the summary and switches take 80 px
+  assert.equal(listHeight(24, 80), 288);
+  assert.equal(listHeight(30, 80), 384);
+  // the smallest Flight plans panel, 12 rows
+  assert.equal(listHeight(12, 80), 96);
+  assert.equal(listHeight(12, 400), 48);
+  assert.equal(listHeight(10, -5), 144);
+});
+
+test("the take-over from #72: the overview's list height is read, the airport page's left alone", () => {
+  assert.equal(plansHeightKey("1234567"), "vzdv.ids.planHeight.1234567");
+  assert.equal(plansHeightKey(""), "vzdv.ids.planHeight");
+  const storage = fakeStorage({
+    "vzdv.ids.planHeight.1234567": JSON.stringify({ overview: 300.4, airport: 500 }),
+    "vzdv.ids.planHeight.7654321": JSON.stringify({ airport: 200 }),
+    "vzdv.ids.planHeight.1111111": "not json",
+    "vzdv.ids.planHeight.2222222": JSON.stringify({ overview: -5 }),
+    "vzdv.ids.planHeight.3333333": JSON.stringify([300]),
+  });
+  assert.equal(readPlansHeight(storage, "1234567"), 300);
+  for (const user of ["7654321", "1111111", "2222222", "3333333", "9999999"]) assert.equal(readPlansHeight(storage, user), null);
+  assert.equal(readPlansHeight(fakeStorage({}, { blocked: true }), "1234567"), null);
+  assert.equal(readPlansHeight(null, "1234567"), null);
+  // Reset to default forgets the overview's height; the airport page's stays, other controllers' too
+  forgetPlansHeight(storage, "1234567");
+  assert.deepEqual(JSON.parse(storage.data.get("vzdv.ids.planHeight.1234567")), { airport: 500 });
+  forgetPlansHeight(storage, "7654321");
+  assert.deepEqual(JSON.parse(storage.data.get("vzdv.ids.planHeight.7654321")), { airport: 200 });
+  const only = fakeStorage({ "vzdv.ids.planHeight.1234567": JSON.stringify({ overview: 300 }) });
+  forgetPlansHeight(only, "1234567");
+  assert.equal(only.data.has("vzdv.ids.planHeight.1234567"), false);
+  forgetPlansHeight(fakeStorage({}, { blocked: true }), "1234567");
+});
+
+test("the take-over from #72: the Flight plans panel is as tall as the list #72 left, with the rest of the panel", () => {
+  // 300 px of list under 82 px of summary, switches and edges: 382 px of content, 25 rows
+  assert.equal(plansRows(82, 300), 25);
+  assert.equal(plansRows(82, 302), 25);
+  assert.equal(plansRows(82, 303), 26);
+  // never under the smallest size nor over the grid's
+  assert.equal(plansRows(82, 20), SMALLEST.plans.h);
+  assert.equal(plansRows(82, 1e6), 500);
+  // the start layout: the default with that panel, the lookups under it moved to fit
+  const start = startLayout(30);
+  assert.deepEqual(place(start, "plans"), [0, 67, 24, 30]);
+  assert.deepEqual(place(start, "charts"), [0, 97, 8, 14]);
+  assert.deepEqual(place(start, "weather"), [8, 97, 8, 14]);
+  assertTidy(start);
+  const shorter = startLayout(14);
+  assert.deepEqual(place(shorter, "plans"), [0, 67, 24, 14]);
+  assert.deepEqual(place(shorter, "charts"), [0, 81, 8, 14]);
+  // nothing taken over: the default
+  assert.deepEqual(startLayout(), DEFAULT);
+  assert.deepEqual(startLayout(null), DEFAULT);
+  assert.deepEqual(startLayout(24), DEFAULT);
+  assert.ok(!isDefaultLayout(start));
+});
+
+test("the messages name the grips and Shift + arrow keys", () => {
+  assert.equal(MESSAGES.arrange, "Drag a panel to move it, or its right or bottom edge to resize it. Nothing is saved until Done.");
+  assert.equal(MESSAGES.arrangeTouch, "Press and hold a panel or one of its grips, then drag.");
+  assert.equal(MESSAGES.keys, "Arrow keys move it, Shift + arrow keys resize it, Esc puts it back.");
 });

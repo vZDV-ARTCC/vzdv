@@ -4300,9 +4300,9 @@ pub(crate) mod tests {
             rows.matches("<tr data-key=").count()
         );
         assert!(rows.matches("data-field=\"hide\"").count() > 1);
-        // the box's drag handle under the list, for this controller (vzdv-work#72)
-        assert!(at(rows, "id=\"ids-plans-scroll\"") < at(rows, "id=\"ids-plans-resize\""));
-        assert!(rows.contains("data-plans-box=\"overview\" data-user=\"123\""));
+        // no drag handle under the list here (vzdv-work#72): the panel's height replaces it (vzdv-work#78)
+        assert!(!html.contains("id=\"ids-plans-resize\""));
+        assert!(!html.contains("data-plans-box="));
         // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
         // template the page's script adds rows from
         let headers = |table: &str| -> Vec<String> {
