@@ -22,6 +22,8 @@
   /* a listed layout's name: cut with an ellipsis when long, the whole name in its title (vzdv-work#81) */
   .ids-layout-menu [data-layout-kind] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .ids-layout-menu .ids-layout-own-row > .btn-link { flex: 0 0 auto; }
+  /* "Add airport" at the limit of airport widgets (vzdv-work#106): looks disabled, keeps the focus, and says why */
+  .ids-layout-menu .ids-layout-unavailable { opacity: .65; cursor: not-allowed; }
   /* a layout kept in this browser only, until a save reaches the account (vzdv-work#79): muted, a state, not a warning */
   .ids-layout-local { color: var(--bs-secondary-color); }
   /* the message line after "Snapshot updated": seen only while the page is a grid (on today's page KDEN's tables
@@ -226,6 +228,30 @@
   .ids-layout-pinmenu { min-width: 15rem; }
   .ids-layout-pinmenu .dropdown-item { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
   .ids-layout-pinmenu .dropdown-item > span > .bi { width: 1.25rem; display: inline-block; }
+
+  /* An airport widget (vzdv-work#106; the design's "An airport widget"): the head line (the airport as a link, its
+     weather, its flight plans and the table's charts button), the runways side by side, the issue and the suggestion,
+     the METAR, the ATIS lines and the flight plans. Its forms follow its own width, like every panel's: the runways
+     stack under 15rem; from 30rem the flight plans are a second column. Content taller than the panel scrolls in it */
+  .ids-widget { container-name: ids-widget; }
+  .ids-widget-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .75rem; row-gap: .125rem; margin-bottom: .5rem; }
+  .ids-widget-title { font-size: 1.25rem; font-weight: 400; }
+  .ids-widget-counts { margin-left: auto; white-space: nowrap; }
+  .ids-widget-head > [data-action="charts"] { align-self: center; }
+  .ids-widget-rwys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; margin-bottom: .5rem; }
+  @container ids-widget (max-width: 15rem) { .ids-widget-rwys { grid-template-columns: minmax(0, 1fr); } }
+  .ids-widget-body { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 1.5rem; }
+  @container ids-widget (min-width: 30rem) { .ids-widget-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .ids-widget [data-field="metar"], .ids-widget-plan [data-field="route"] { overflow-wrap: anywhere; }
+  .ids-widget-atis > summary { cursor: pointer; }
+  .ids-widget-plan { padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+  /* the callsign in its side's colour, as in the list (local: purple, ids.styles() and the list's styles) */
+  .ids-widget .ids-fp-local { color: #c29ffa; }
+  .ids-widget [data-field="callsign_cell"] > .ids-plans-callsign { color: inherit; font-size: inherit; line-height: inherit; vertical-align: baseline; user-select: text; }
+  .ids-widget-gates .table { font-size: inherit; }
+  /* in a dock, the first panel's head line keeps clear of the dock's fold control, as the others' do */
+  :is(.ids-dock-left, .ids-dock-right) .ids-layout-item:first-child .ids-widget-head,
+  :is(.ids-dock-top, .ids-dock-bottom) .ids-layout-item:last-child .ids-widget-head { padding-right: 1.5rem; }
 </style>
 {#- the panel layout's module, before the first paint (a saved layout hides the panels until the grid is on);
     the library it asks for only when a grid is wanted (static/vendor/README.md) #}
@@ -473,11 +499,31 @@
           {%- endfor %}
         </span>
       </span>
+      {#- the airport widgets (vzdv-work#106): the ones on the page, each with a remove button, then the airports a
+          widget may show (the 15 with a procedure) and "Add airport"; one already on the page is disabled in the list,
+          and at the limit the list and the button are, and the line says why. static/ids_layout.js fills and keeps it #}
+      <span id="ids-layout-widgets" class="d-block" role="group" aria-labelledby="ids-layout-widgets-title">
+        <span id="ids-layout-widgets-title" class="dropdown-header d-block">Airport details</span>
+        <span id="ids-layout-widget-list" class="d-block"></span>
+        <span class="d-block px-3 pt-1">
+          <span class="input-group input-group-sm">
+            <select id="ids-layout-widget-select" class="form-select" aria-label="Airport to add" aria-describedby="ids-layout-widget-count">
+              {%- for icao in widget_airports or [] %}
+              <option value="{{ icao }}">{{ icao }}</option>
+              {%- endfor %}
+            </select>
+            <button type="button" id="ids-layout-widget-add" class="btn btn-primary">Add airport</button>
+          </span>
+          <span id="ids-layout-widget-count" class="d-block small text-muted mt-1" data-max="{{ max_widgets }}">0 of {{ max_widgets }} airports</span>
+          {#- why "Add airport" was refused (an airport already on the page), in the menu too; the message line says it #}
+          <span id="ids-layout-widget-refused" class="d-block small text-warning mt-1" hidden></span>
+        </span>
+      </span>
       <span class="dropdown-divider d-block" role="separator"></span>
       <button type="button" id="ids-layout-reset" class="dropdown-item"><i class="bi bi-arrow-counterclockwise d-inline-block me-1" aria-hidden="true"></i>Reset to default</button>
       {#- asked in place before it acts #}
       <span id="ids-layout-reset-ask" class="d-block px-3 py-1" hidden>
-        <span class="d-block small mb-2">The page goes back to the one the facility set, on every device you sign in on.<span id="ids-layout-reset-own" hidden> Your own layouts are kept.</span></span>
+        <span class="d-block small mb-2">The page goes back to the one the facility set, on every device you sign in on.<span id="ids-layout-reset-widgets" hidden> Airports you added are removed.</span><span id="ids-layout-reset-own" hidden> Your own layouts are kept.</span></span>
         <button type="button" id="ids-layout-reset-confirm" class="btn btn-sm btn-danger me-2">Reset to default</button><button type="button" id="ids-layout-reset-keep" class="btn btn-sm btn-outline-secondary">Keep my arrangement</button>
       </span>
     </span>
@@ -494,6 +540,92 @@
   <span id="ids-layout-keys-docked-fixed" class="visually-hidden">Arrow keys along the edge change its place there, Shift and arrow keys its size, L, R, T or B pins it to another edge, G takes it back into the grid, Escape puts it back.</span>
 </span>
 {%- endmacro %}
+
+{# An airport widget (vzdv-work#106; the design docs/design/ids-layout-docks.md in vzdv-work, "An airport widget"): the
+   details of an airport's page in a panel, `airport:KASE`, which static/ids_layout.js makes from this template when the
+   controller adds one, and static/ids_page.js fills from the overview's poll (`airports`, and its flight plans from
+   `plans`). No ids: two widgets would repeat them; its parts are `data-field`s under its root, its lists `data-rows`
+   with their rows' templates `data-row`, and its heading's id, given by the script, carries the airport
+   (`ids-airport-KASE-title`). Nothing of it is on the page until a widget is added. #}
+{% macro widget_template() %}
+<template id="ids-widget-template">
+{#- `data-panel` and `data-widget` are given by the script: the template is no panel until a widget is added #}
+<section class="ids-panel ids-widget">
+  {#- `data-key`: the airport, for the table's charts button (static/ids_tools.js) #}
+  <div class="ids-widget-head" data-key="">
+    <h3 class="ids-widget-title mb-0"><a data-field="link" href=""></a><span data-field="plain" hidden></span><span class="visually-hidden"> details</span></h3>
+    <span class="ids-widget-weather">{{ ids.conditions_badge(none, field="conditions") }} <span data-field="wind"></span> <span data-field="altimeter"></span></span>
+    <span class="ids-widget-counts small" title="Flight plans and prefiles: departing, arriving"><span class="ids-fp-dep"><span data-field="departures"></span> dep</span> <span class="ids-fp-arr"><span data-field="arrivals"></span> arr</span></span>
+    <button type="button" class="btn btn-link py-0 px-1 link-body-emphasis" data-field="charts" data-action="charts" title="" aria-label=""><i class="bi bi-file-earmark-text" aria-hidden="true"></i></button>
+  </div>
+  {#- loading, no data, or no longer on the IDS list #}
+  <p data-field="state" class="text-muted small mb-0"></p>
+  <div data-field="body" class="ids-widget-body" hidden>
+    <div class="ids-widget-main">
+      <div class="ids-widget-rwys">
+        <div>
+          <div class="text-body-secondary small">Departures</div>
+          <div class="fs-5 lh-sm"><span data-field="dep_rwys"></span>{{ ids.source_badge(none, none, field="dep_source") }}</div>
+          <div data-field="dep_name" class="text-body-secondary small"></div>
+        </div>
+        <div>
+          <div class="text-body-secondary small">Arrivals</div>
+          <div class="fs-5 lh-sm"><span data-field="arr_rwys"></span>{{ ids.source_badge(none, none, field="arr_source") }}</div>
+          <div data-field="arr_name" class="text-body-secondary small"></div>
+        </div>
+      </div>
+      <p data-field="issue" class="small text-warning mb-1" hidden></p>
+      <p data-field="suggestion" class="mb-1" hidden><span data-field="suggested_flow" class="badge text-wrap text-start text-bg-info" title="Determined from the SOP rules and current winds"></span></p>
+      <p data-field="metar" class="font-monospace small mb-2"></p>
+      {#- a split airport's corridor and gate tables (KDEN), as on its page; only when one is on the list #}
+      {%- if widget_gates %}
+      <div data-field="gates" class="ids-widget-gates small" hidden>
+        <div class="fw-semibold">Departure Corridors</div>
+        <table data-field="dep_table" class="table table-bordered table-sm align-middle mb-2">
+          <thead class="table-dark"><tr><th>Direction</th><th>Runway</th><th>Gates</th></tr></thead>
+          <tbody data-rows="dep"></tbody>
+        </table>
+        <div data-field="arr_part">
+          <div class="fw-semibold">Arrival Gates</div>
+          <p data-field="arr_variant" class="text-muted mb-1" hidden></p>
+          <table data-field="arr_table" class="table table-bordered table-sm align-middle mb-2">
+            <thead class="table-dark"><tr><th>Gate</th><th>Runway</th><th>STARs</th></tr></thead>
+            <tbody data-rows="arr"></tbody>
+          </table>
+        </div>
+      </div>
+      {%- endif %}
+      <div data-rows="atis"></div>
+      <p data-field="atis_empty" class="text-muted small mb-2" hidden>No ATIS online.</p>
+    </div>
+    <div class="ids-widget-plans">
+      <div data-rows="plans"></div>
+      <p data-field="plans_empty" class="text-muted small mb-0" hidden></p>
+    </div>
+  </div>
+  {%- if widget_gates %}
+  <template data-row="dep">{{ ids.departure_row({}) }}</template>
+  <template data-row="arr">{{ ids.arrival_row({}) }}</template>
+  {%- endif %}
+  {#- an ATIS: its kind, letter, preset and time on one line, its text folded under it #}
+  <template data-row="atis"><details class="ids-widget-atis small mb-1" data-key="">
+    <summary><strong data-field="label"></strong> <span data-field="letter" class="badge text-bg-dark"></span> <span data-field="preset" class="text-body-secondary"></span> <span data-field="received" class="text-body-secondary"></span></summary>
+    <p data-field="airport_conditions" class="mb-1 mt-1" hidden></p>
+    <p data-field="notams" class="mb-1" hidden></p>
+    <p data-field="text_atis" class="font-monospace mb-1" hidden></p>
+  </details></template>
+  {#- a flight plan in the list's block form: callsign, departure, arrival and altitude, the route under them; the
+      callsign opens the page's flight plan card #}
+  <template data-row="plans"><div class="ids-widget-plan small" data-key="">
+    <span data-field="callsign_cell" class="fw-semibold"><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog"></button><span data-field="side_text" class="visually-hidden"></span></span>
+    <span data-field="departure"></span> <small data-field="eobt" class="text-body-secondary"></small>
+    <span class="text-body-secondary" aria-hidden="true">→</span> <span data-field="arrival"></span>
+    <span data-field="altitude"></span>
+    <div data-field="route" class="font-monospace"></div>
+  </div></template>
+</section>
+</template>
+{% endmacro %}
 
 {% block body %}
 
@@ -567,6 +699,7 @@
   </div>
   {% if ntml %}{{ ntml_sidebar(ntml, user_info) }}{% endif %}
 </div>
+{{ widget_template() }}
 
 {# every IDS airport's SOPs and LOAs (vzdv-work#86), from the button beside the filters #}
 <div class="modal fade" id="ids-documents-modal" tabindex="-1" aria-labelledby="ids-documents-title" aria-hidden="true">

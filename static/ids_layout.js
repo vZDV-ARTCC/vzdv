@@ -25,6 +25,12 @@
 // without it (#77 to #82) gets it there. Folded or open is no part of a layout: this browser keeps it for
 // each dock.
 //
+// Airport widgets (vzdv-work#106; the decision record's Decision 4): an airport's details as a panel of its own,
+// "airport:KASE": {"x": 0, "y": 105, "w": 8, "h": 24}, after the six, at most four, each airport once. Only the
+// airports the page lists may have one (the server refuses others). It moves, resizes and pins like a panel,
+// carries no "removed" mark (removing it takes its entry out), and a facility layout chosen keeps it. The page's
+// poll asks for their details in its one request: /ids/data?airports=KASE,KEGE.
+//
 // The functions on plain data (the layout, the browser's copy, packing, the keyboard, the content rule, the
 // messages) are what `node --test` checks; the page's own part, at the end, runs only in a browser. This file
 // is loaded in the page's head, so that a saved layout hides the panels before the first paint until the
@@ -74,9 +80,43 @@
     floors = next ?? SMALLEST;
   }
 
+  // ---- airport widgets (vzdv-work#106; the decision record's Decision 4, the design's "An airport widget") ----
+
+  // An airport's details on the dashboard is a panel of its own, named `airport:KASE` with the identifier
+  // `/ids/<airport>` uses: so each airport is there once, and it moves, resizes, pins and is removed like any
+  // panel. At most four. The controller adds them, so a layout without one is complete, and removing one takes its
+  // entry out of the layout (no "removed" mark). Which airports may have one (the 15 with a procedure) comes with the
+  // page; the server refuses any other.
+  const WIDGET_PREFIX = "airport:";
+  const MAX_WIDGETS = 4;
+  const WIDGET_NAME = /^airport:[A-Z0-9]{1,8}$/;
+  // to start, and the smallest (the design's "Sizes")
+  const WIDGET_START = Object.freeze({ w: 8, h: 24 });
+  const WIDGET_SMALLEST = Object.freeze({ w: 6, h: 8 });
+
+  const isWidget = (name) => typeof name === "string" && WIDGET_NAME.test(name);
+  const widgetName = (icao) => `${WIDGET_PREFIX}${icao}`;
+  const widgetAirport = (name) => name.slice(WIDGET_PREFIX.length);
+  // what the page calls a panel: "KASE details" for a widget
+  const panelTitle = (name) => PANEL_NAMES[name] ?? `${widgetAirport(name)} details`;
+  const isRemovable = (name) => REMOVABLE_PANELS.includes(name) || isWidget(name);
+  // a panel's smallest size, and the size a layout is repaired to at the least (`floors`)
+  const smallestOf = (name) => SMALLEST[name] ?? WIDGET_SMALLEST;
+  const floorOf = (name) => floors[name] ?? WIDGET_SMALLEST;
+
+  // The airport widgets a layout holds, in its order.
+  function widgetsOf(layout) {
+    return isObject(layout?.panels) ? Object.keys(layout.panels).filter(isWidget) : [];
+  }
+
+  // Every panel a layout may hold: the six, then its airport widgets.
+  function namesOf(layout) {
+    return [...PANELS, ...widgetsOf(layout)];
+  }
+
   // How far a controller may make the panel `name` at `place` narrower and shorter: its smallest size, or
   // its size now when that is smaller.
-  const resizeFloor = (name, place) => ({ w: Math.min(SMALLEST[name].w, place.w), h: Math.min(SMALLEST[name].h, place.h) });
+  const resizeFloor = (name, place) => ({ w: Math.min(smallestOf(name).w, place.w), h: Math.min(smallestOf(name).h, place.h) });
 
   // today's page in grid form: NTML pinned on the right edge, first, where #83 put its sidebar (its place in
   // the grid, for when it is taken back: column 17, row 1, 8 wide, 30 tall)
@@ -120,19 +160,21 @@
   }
 
   // One panel's entry, checked: its place and size within the grid, no smaller than its floor, or,
-  // when the entry is no object or one of x, y, w, h is not a finite number, its default place. A "removed"
-  // mark stays only on a removable panel and only as `true`.
+  // when the entry is no object or one of x, y, w, h is not a finite number, its default place (an airport
+  // widget has none: null). A "removed" mark stays only on a panel of the six that can be removed, and only as
+  // `true`.
   function normalizePanel(name, entry) {
-    const fallback = { ...DEFAULT_PLACES[name] };
+    const fallback = isWidget(name) ? null : { ...DEFAULT_PLACES[name] };
     if (!isObject(entry)) return fallback;
     const values = ["x", "y", "w", "h"].map((key) => entry[key]);
     if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return fallback;
-    const w = clampInteger(entry.w, floors[name].w, GRID_COLUMNS);
+    const floor = floorOf(name);
+    const w = clampInteger(entry.w, floor.w, GRID_COLUMNS);
     const place = {
       x: clampInteger(entry.x, 0, GRID_COLUMNS - w),
       y: clampInteger(entry.y, 0, MAX_Y),
       w,
-      h: clampInteger(entry.h, floors[name].h, MAX_H),
+      h: clampInteger(entry.h, floor.h, MAX_H),
     };
     if (entry.removed === true && REMOVABLE_PANELS.includes(name)) place.removed = true;
     // pinned (#105): an edge and a place in it, both or neither; a dock that is no edge puts it in the grid
@@ -146,9 +188,10 @@
   // Each dock's panels numbered 0, 1, 2... in their order (their places, then the page's order): two at one
   // place, or a place left empty, are made whole. Changes `panels`.
   function numberDocks(panels) {
+    const all = namesOf({ panels });
     for (const dock of DOCKS) {
-      const names = PANELS.filter((name) => panels[name]?.dock === dock);
-      names.sort((a, b) => panels[a].i - panels[b].i || PANELS.indexOf(a) - PANELS.indexOf(b));
+      const names = all.filter((name) => panels[name]?.dock === dock);
+      names.sort((a, b) => panels[a].i - panels[b].i || all.indexOf(a) - all.indexOf(b));
       names.forEach((name, i) => {
         panels[name].i = i;
       });
@@ -177,7 +220,8 @@
   }
 
   // A layout as it may be used: unknown panels dropped, missing ones at their default place (NTML pinned
-  // right, #105), values clamped into the grid, each dock's panels numbered from 0, the docks' sizes within
+  // right, #105), the airport widgets (#106) after them in their order, at most four, one without a usable
+  // place left out, values clamped into the grid, each dock's panels numbered from 0, the docks' sizes within
   // their limits. Anything that is not a version-1 layout of 24 columns gives the default. Never changes
   // `value`.
   function normalizeLayout(value) {
@@ -186,6 +230,14 @@
     const panels = {};
     for (const name of PANELS) {
       panels[name] = hasOwn(saved, name) ? normalizePanel(name, saved[name]) : { ...DEFAULT_PLACES[name] };
+    }
+    let widgets = 0;
+    for (const name of Object.keys(saved).filter(isWidget)) {
+      if (widgets === MAX_WIDGETS) break;
+      const place = normalizePanel(name, saved[name]);
+      if (!place) continue;
+      panels[name] = place;
+      widgets += 1;
     }
     numberDocks(panels);
     const docks = normalizeDocks(value.docks);
@@ -429,14 +481,17 @@
   // Which of the layouts the menu lists the page shows, to mark it: {kind: "facility" | "own", name}, or
   // null when the arrangement is none of them (a panel was moved by hand). Two alike: the one this browser
   // chose (`chosen`), or else the first listed.
+  // A facility layout is compared without the airport widgets (#106), which choosing one keeps; an own layout
+  // with them, since it holds them.
   function shownLayout(current, { facility = [], own = [], chosen = null } = {}) {
     if (!current) return null;
     const text = layoutText(normalizeLayout(current));
+    const panelsText = layoutText(withoutWidgets(current));
     const listed = [
-      ...facility.map((item) => ({ kind: "facility", name: item.name, layout: item.layout })),
-      ...own.map((item) => ({ kind: "own", name: item.name, layout: ownLayout(own, item.name) })),
+      ...facility.map((item) => ({ kind: "facility", name: item.name, text: layoutText(withoutWidgets(item.layout)) })),
+      ...own.map((item) => ({ kind: "own", name: item.name, text: layoutText(ownLayout(own, item.name)) })),
     ];
-    const alike = listed.filter((item) => layoutText(item.layout) === text);
+    const alike = listed.filter((item) => item.text === (item.kind === "own" ? text : panelsText));
     const pick = alike.find((item) => item.kind === chosen?.kind && item.name === chosen?.name) ?? alike[0];
     return pick ? { kind: pick.kind, name: pick.name } : null;
   }
@@ -519,10 +574,87 @@
 
   // Whether the arrangement `current` is the controller's own, which choosing a facility layout replaces
   // (#80: they are asked first): none of the listed layouts (`facility`, `own`), and not the page they
-  // started from (`start`) with nothing saved.
+  // started from (`start`) with nothing saved. Its airport widgets (#106) do not count: choosing keeps them.
   function isOwnArrangement(current, { facility = [], own = [], saved = null, start = null } = {}) {
     if (!current || shownLayout(current, { facility, own })) return false;
-    return !!saved || layoutText(current) !== layoutText(start ?? defaultLayout());
+    return !!saved || layoutText(withoutWidgets(current)) !== layoutText(start ?? defaultLayout());
+  }
+
+  // ---- airport widgets in a layout (vzdv-work#106) ----
+
+  // A layout without its airport widgets: the panels a facility layout places.
+  function withoutWidgets(layout) {
+    const result = normalizeLayout(layout);
+    for (const name of widgetsOf(result)) delete result.panels[name];
+    return normalizeLayout(result);
+  }
+
+  // `layout` without the widgets of airports that are not in `airports` (no longer on the IDS list), which the
+  // server would refuse.
+  function withListedWidgets(layout, airports) {
+    const result = normalizeLayout(layout);
+    for (const name of widgetsOf(result)) if (!airports.includes(widgetAirport(name))) delete result.panels[name];
+    return normalizeLayout(result);
+  }
+
+  // A document as the server keeps it (#106): the arrangement and each own layout without the widgets of airports
+  // that are not in `airports`.
+  function listedDocument(document, airports) {
+    if (!document) return null;
+    const own = normalizeOwn(document.layouts).map((entry) => ({
+      name: entry.name,
+      ...layoutParts(withListedWidgets({ v: LAYOUT_VERSION, cols: GRID_COLUMNS, panels: entry.panels, docks: entry.docks }, airports)),
+    }));
+    const layout = withListedWidgets(document, airports);
+    return own.length ? normalizeDocument({ ...layout, layouts: own }) : layout;
+  }
+
+  // "Add airport" (the design's "Adding one"): `icao`'s details at the left, under the grid's last panel, 8 wide and
+  // 24 tall. Gives {layout, refused}: refused "unknown" when `icao` is not one of `airports` (those a widget may
+  // show), "limit" with four (what the menu says then), "double" when its widget is on the page already; the layout
+  // is then the same object.
+  function addWidget(layout, icao, airports) {
+    const name = widgetName(icao);
+    if (!airports.includes(icao) || !isWidget(name)) return { layout, refused: "unknown" };
+    if (widgetsOf(layout).length >= MAX_WIDGETS) return { layout, refused: "limit" };
+    if (hasOwn(layout.panels, name)) return { layout, refused: "double" };
+    const result = normalizeLayout(layout);
+    const bottom = Math.max(0, ...gridPanels(result).map((other) => result.panels[other].y + result.panels[other].h));
+    result.panels[name] = { x: 0, y: bottom, ...WIDGET_START };
+    return { layout: packLayout(result), refused: null };
+  }
+
+  // A facility layout chosen keeps the controller's airport widgets (the design's D6: they are not a preset's): a
+  // pinned one stays in its dock after the layout's panels there (in the grid when a top or bottom dock has no room
+  // for it), one in the grid goes under the layout's last panel, in their order. Widgets the preset holds itself
+  // are not taken.
+  function withWidgets(preset, current) {
+    const result = withoutWidgets(preset);
+    const mine = current ? widgetsOf(normalizeLayout(current)) : [];
+    if (!mine.length) return result;
+    const from = normalizeLayout(current).panels;
+    const bottom = Math.max(0, ...gridPanels(result).map((name) => result.panels[name].y + result.panels[name].h));
+    const pinned = mine.filter((name) => DOCKS.includes(from[name].dock)).sort((a, b) => from[a].i - from[b].i);
+    const loose = mine.filter((name) => !DOCKS.includes(from[name].dock)).sort(byPlace(from));
+    pinned.forEach((name, k) => {
+      const place = { ...from[name], i: PANELS.length + k };
+      result.panels[name] = place;
+      if (isSide(place.dock) || flatRoom(result, dockPanels(result, place.dock))) return;
+      delete place.dock;
+      delete place.i;
+      loose.push(name);
+    });
+    const top = Math.min(...loose.map((name) => from[name].y));
+    for (const name of loose) result.panels[name] = { x: from[name].x, y: bottom + from[name].y - top, w: from[name].w, h: from[name].h };
+    // in the order the controller added them
+    for (const name of mine) {
+      const place = result.panels[name];
+      delete result.panels[name];
+      result.panels[name] = place;
+    }
+    const tidy = normalizeLayout(result);
+    tidyDocks(tidy, namesOf(tidy));
+    return packLayout(tidy);
   }
 
   // `base` with the places of the panels in `places` ({name: {x, y, w, h}}), normalized. A panel the
@@ -553,7 +685,7 @@
   const byPlace = (places) => (a, b) => places[a].y - places[b].y || places[a].x - places[b].x;
 
   // The panels in `names` in reading order; a panel pinned to an edge is not in the grid (#105).
-  function readingOrder(layout, names = PANELS) {
+  function readingOrder(layout, names = namesOf(layout)) {
     return names.filter((name) => hasOwn(layout.panels, name) && !isDocked(layout, name)).sort(byPlace(layout.panels));
   }
 
@@ -575,7 +707,7 @@
 
   // Each panel of `names`, in reading order, moves up until it meets the top or a panel above it, and so does
   // each removed panel, with no height. The others stay. A new layout; `layout` is not changed.
-  function packLayout(layout, names = PANELS) {
+  function packLayout(layout, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
     const placed = [];
     for (const name of flowOrder(result, names)) {
@@ -590,7 +722,7 @@
   // so on, in reading order), then all settle upward. What the library does when a panel is moved or resized
   // by its API (`update`). A removed panel (#82) takes no room: it moves down only when a panel now covers
   // its place (lands across it, or at it when that panel came before it in the flow), and pushes nothing.
-  function movePanel(layout, name, to, names = PANELS) {
+  function movePanel(layout, name, to, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
     const order = flowOrder(result, names);
     result.panels[name] = { ...result.panels[name], ...to };
@@ -621,20 +753,25 @@
   // ---- the panel picker (vzdv-work#82): a panel removed keeps its place and size, with a mark ----
 
   // The panels of `names` the layout shows: those it has and has not marked removed, in the grid or pinned.
-  function shownPanels(layout, names = PANELS) {
+  function shownPanels(layout, names = namesOf(layout)) {
     return names.filter((name) => hasOwn(layout.panels, name) && !isRemoved(layout, name));
   }
 
   // The panels of `names` in the grid: shown and not pinned to an edge.
-  function gridPanels(layout, names = PANELS) {
+  function gridPanels(layout, names = namesOf(layout)) {
     return names.filter((name) => hasOwn(layout.panels, name) && !isAway(layout, name));
   }
 
   // `name` removed: its entry keeps its place and size (and its dock) and gets the mark, and the panels in the
   // grid settle upward into its room (those beside it keep their columns). The airport table cannot be removed.
-  function removePanel(layout, name, names = PANELS) {
+  // An airport widget (#106) is the controller's own: removed, its entry goes, and it is added again from the list.
+  function removePanel(layout, name, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
-    if (!REMOVABLE_PANELS.includes(name) || !names.includes(name) || isRemoved(result, name)) return result;
+    if (!isRemovable(name) || !names.includes(name) || !hasOwn(result.panels, name) || isRemoved(result, name)) return result;
+    if (isWidget(name)) {
+      delete result.panels[name];
+      return packLayout(result, gridPanels(result, names));
+    }
     result.panels[name].removed = true;
     return packLayout(result, gridPanels(result, names));
   }
@@ -642,7 +779,7 @@
   // `name` brought back with the size it had, at the place it had: the panels that moved up into its room
   // move down below it again (the design's W2), then all settle upward, so no two overlap. A pinned panel
   // comes back to its place in its dock.
-  function bringBack(layout, name, names = PANELS) {
+  function bringBack(layout, name, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
     if (!isRemoved(result, name)) return result;
     if (isDocked(result, name)) {
@@ -656,7 +793,7 @@
   }
 
   // The nearest panel over `name` (sharing a column, above it), or under it; null when there is none.
-  function neighbour(layout, name, direction, names = PANELS) {
+  function neighbour(layout, name, direction, names = namesOf(layout)) {
     const places = layout.panels;
     const self = places[name];
     const others = names.filter((other) => other !== name && hasOwn(places, other) && !isDocked(layout, other) && sharesColumns(places[other], self));
@@ -677,7 +814,7 @@
   // would fall straight back, panels settling upward). Gives {layout, edge, past}: the new layout (the
   // same object when nothing moves), the edge it is at ("left", "right") when it cannot move sideways, and
   // the panel it moved past (null when there is nothing above or below).
-  function keyMove(layout, name, key, names = PANELS) {
+  function keyMove(layout, name, key, names = namesOf(layout)) {
     const self = layout.panels[name];
     if (key === "ArrowLeft" || key === "ArrowRight") {
       const x = self.x + (key === "ArrowLeft" ? -1 : 1);
@@ -705,7 +842,7 @@
   // in the way move down, then all settle upward. Gives {layout, limit}: the new layout (the same object
   // when nothing changes), and why it did not change ("smallest width", "largest width", "right edge",
   // "smallest height", "largest height"), else null.
-  function keyResize(layout, name, key, names = PANELS) {
+  function keyResize(layout, name, key, names = namesOf(layout)) {
     const self = layout.panels[name];
     const [side, step] = RESIZE_KEYS[key];
     if (side === "w") {
@@ -724,7 +861,7 @@
   // ---- pinning to an edge (vzdv-work#105; the design docs/design/ids-layout-docks.md in vzdv-work) ----
 
   // The panels of `names` pinned to `dock`, in their order there; with `all`, the removed ones too.
-  function dockPanels(layout, dock, names = PANELS, { all = false } = {}) {
+  function dockPanels(layout, dock, names = namesOf(layout), { all = false } = {}) {
     return names
       .filter((name) => hasOwn(layout.panels, name) && layout.panels[name].dock === dock && (all || !isRemoved(layout, name)))
       .sort((a, b) => layout.panels[a].i - layout.panels[b].i);
@@ -784,7 +921,7 @@
   // or another dock (or moved within its own). The grid settles upward into its room. Gives {layout, refused}:
   // refused is "room" when the top or bottom edge cannot fit it at the panels' smallest widths (the layout is
   // then the same object).
-  function pinPanel(layout, name, dock, at = null, names = PANELS) {
+  function pinPanel(layout, name, dock, at = null, names = namesOf(layout)) {
     if (!DOCKS.includes(dock) || !hasOwn(layout.panels, name)) return { layout, refused: null };
     const result = normalizeLayout(layout);
     const others = dockPanels(result, dock, names).filter((other) => other !== name);
@@ -800,7 +937,7 @@
 
   // `name` taken back into the grid (#105): at the place it had there, or at `to` ({x, y}: where it was
   // dropped); the panels it lands on move down, then all settle upward (the design's W2).
-  function unpinPanel(layout, name, names = PANELS, to = null) {
+  function unpinPanel(layout, name, names = namesOf(layout), to = null) {
     const result = normalizeLayout(layout);
     if (!isDocked(result, name)) return result;
     // the flow with it still away: a panel on its row after it is under it once it is back
@@ -820,7 +957,7 @@
   // Down at the sides, Left and Right at the top and bottom), with Shift its size (height at the sides, width
   // at the top and bottom). Gives {layout, kind, limit, end}: kind "place", "size" or "none" (an arrow that
   // means nothing there); limit why a size did not change; end "first" or "last" when it cannot move further.
-  function dockKey(layout, name, key, shift, names = PANELS) {
+  function dockKey(layout, name, key, shift, names = namesOf(layout)) {
     const place = layout.panels[name];
     const dock = place.dock;
     const side = isSide(dock);
@@ -857,7 +994,7 @@
 
   // A panel's height at the side or width at the top or bottom, set by its grip (a drag): within its floor and
   // the room the dock has. A new layout.
-  function dockResize(layout, name, size, names = PANELS) {
+  function dockResize(layout, name, size, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
     const self = result.panels[name];
     if (!isDocked(result, name)) return result;
@@ -991,7 +1128,7 @@
 
   // The layout as the locked page shows it: each panel of `names` `rows[name]` rows tall (contentRows), in
   // the saved layout's order, settled upward. A panel without rows keeps its height. A new layout.
-  function fitLayout(layout, rows, names = PANELS) {
+  function fitLayout(layout, rows, names = namesOf(layout)) {
     const result = normalizeLayout(layout);
     for (const name of names) {
       if (Number.isFinite(rows[name])) result.panels[name].h = Math.max(1, Math.min(result.panels[name].h, Math.round(rows[name])));
@@ -1088,28 +1225,28 @@
 
   // A panel's handle: its spoken name, and where it is pinned.
   function handleLabel(name, place) {
-    if (DOCKS.includes(place.dock)) return `${PANEL_NAMES[name]}, pinned to the ${EDGE_NAMES[place.dock]}, ${dockedSizeText(place.dock, place)}`;
-    return `${PANEL_NAMES[name]}, ${sizeText(place)}`;
+    if (DOCKS.includes(place.dock)) return `${panelTitle(name)}, pinned to the ${EDGE_NAMES[place.dock]}, ${dockedSizeText(place.dock, place)}`;
+    return `${panelTitle(name)}, ${sizeText(place)}`;
   }
 
   // When a panel's handle gets the focus.
   function focusMessage(name, place) {
-    return `${PANEL_NAMES[name]}: ${placeText(place)}, ${sizeText(place)}.`;
+    return `${panelTitle(name)}: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
   // After an arrow key: what `keyMove` gave, and where the panel is now.
   function moveMessage(name, key, result, place) {
-    const panel = PANEL_NAMES[name];
+    const panel = panelTitle(name);
     if (result.edge) return `${panel} is at the ${result.edge} edge.`;
     if (key === "ArrowLeft" || key === "ArrowRight") return `${panel}: ${placeText(place)}.`;
     const below = key === "ArrowDown";
     if (!result.past) return `Nothing ${below ? "below" : "above"} ${panel}.`;
-    return `${panel}: ${placeText(place)}, ${below ? "below" : "above"} ${PANEL_NAMES[result.past]}.`;
+    return `${panel}: ${placeText(place)}, ${below ? "below" : "above"} ${panelTitle(result.past)}.`;
   }
 
   // After Shift and an arrow key: what `keyResize` gave, and the panel's size now.
   function resizeMessage(name, result, place) {
-    const panel = PANEL_NAMES[name];
+    const panel = panelTitle(name);
     if (result.limit === "right edge") return `${panel} is at the right edge.`;
     if (result.limit) return `${panel} is at its ${result.limit}.`;
     return `${panel}: ${sizeText(place)}.`;
@@ -1117,16 +1254,28 @@
 
   // A panel removed, and one brought back (the panel picker).
   function removedMessage(name) {
-    return `${PANEL_NAMES[name]} removed. Bring it back from Layout, Panels.`;
+    if (isWidget(name)) return `${panelTitle(name)} removed. Add it again from Layout, Airport details.`;
+    return `${panelTitle(name)} removed. Bring it back from Layout, Panels.`;
   }
 
+  // An airport widget added (#106), refused, or dropped by "Done" because its airport left the IDS list.
+  const addedMessage = (name, place) => `${panelTitle(name)} added: ${placeText(place)}, ${sizeText(place)}.`;
+  const WIDGET_MESSAGES = Object.freeze({
+    double: (icao) => `${icao} details are on the page already.`,
+    limit: () => `${MAX_WIDGETS} of ${MAX_WIDGETS} airports. Remove one to add another.`,
+    unknown: (icao) => `${icao} is not an airport with details in the IDS.`,
+  });
+  const refusedMessage = (icao, refused) => WIDGET_MESSAGES[refused](icao);
+  const widgetCountText = (count) => `${count} of ${MAX_WIDGETS} airports${count >= MAX_WIDGETS ? ". Remove one to add another." : ""}`;
+  const goneMessage = (names) => names.map((name) => `${panelTitle(name)} removed: ${widgetAirport(name)} is no longer on the IDS list.`).join(" ");
+
   function backMessage(name, place) {
-    return `${PANEL_NAMES[name]} is back: ${placeText(place)}, ${sizeText(place)}.`;
+    return `${panelTitle(name)} is back: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
   // After Esc: the panel is back where it was when it got the focus.
   function putBackMessage(name, place) {
-    return `${PANEL_NAMES[name]} put back: ${placeText(place)}, ${sizeText(place)}.`;
+    return `${panelTitle(name)} put back: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
   // The controller's own layouts (#81) and a listed layout chosen.
@@ -1144,8 +1293,8 @@
     const at = order.indexOf(name);
     const count = `${at + 1} of ${order.length}`;
     const side = isSide(dock);
-    if (at > 0) return { count, next: `${side ? "below" : "right of"} ${PANEL_NAMES[order[at - 1]]}` };
-    if (order.length > 1) return { count, next: `${side ? "above" : "left of"} ${PANEL_NAMES[order[1]]}` };
+    if (at > 0) return { count, next: `${side ? "below" : "right of"} ${panelTitle(order[at - 1])}` };
+    if (order.length > 1) return { count, next: `${side ? "above" : "left of"} ${panelTitle(order[1])}` };
     return { count, next: "" };
   }
 
@@ -1153,39 +1302,39 @@
   // Charts lookup."
   function pinnedMessage(name, dock, order) {
     const { count, next } = dockPlace(name, dock, order);
-    return `${PANEL_NAMES[name]} pinned to the ${EDGE_NAMES[dock]}, ${count}${next ? `, ${next}` : ""}.`;
+    return `${panelTitle(name)} pinned to the ${EDGE_NAMES[dock]}, ${count}${next ? `, ${next}` : ""}.`;
   }
 
   // After G, "Back into the grid" or a drop on the grid.
   function inGridMessage(name, place) {
-    return `${PANEL_NAMES[name]} is back in the grid: ${placeText(place)}, ${sizeText(place)}.`;
+    return `${panelTitle(name)} is back in the grid: ${placeText(place)}, ${sizeText(place)}.`;
   }
 
   // A pinned panel's handle in focus, and its place changed in the dock.
   function dockedFocusMessage(name, dock, order, place) {
     const { count, next } = dockPlace(name, dock, order);
-    return `${PANEL_NAMES[name]}: ${count} on the ${EDGE_NAMES[dock]}${next ? `, ${next}` : ""}, ${dockedSizeText(dock, place)}.`;
+    return `${panelTitle(name)}: ${count} on the ${EDGE_NAMES[dock]}${next ? `, ${next}` : ""}, ${dockedSizeText(dock, place)}.`;
   }
 
   function dockMoveMessage(name, dock, order, end) {
-    if (end) return `${PANEL_NAMES[name]} is the ${end} panel on the ${EDGE_NAMES[dock]}.`;
+    if (end) return `${panelTitle(name)} is the ${end} panel on the ${EDGE_NAMES[dock]}.`;
     const { count, next } = dockPlace(name, dock, order);
-    return `${PANEL_NAMES[name]}: ${count} on the ${EDGE_NAMES[dock]}${next ? `, ${next}` : ""}.`;
+    return `${panelTitle(name)}: ${count} on the ${EDGE_NAMES[dock]}${next ? `, ${next}` : ""}.`;
   }
 
   function dockResizeMessage(name, dock, place, limit) {
-    if (limit) return `${PANEL_NAMES[name]} is at its ${limit}.`;
-    return `${PANEL_NAMES[name]}: ${dockedSizeText(dock, place)}.`;
+    if (limit) return `${panelTitle(name)} is at its ${limit}.`;
+    return `${panelTitle(name)}: ${dockedSizeText(dock, place)}.`;
   }
 
   // An arrow that means nothing there (Left and Right at the sides, Up and Down at the top and bottom).
   function pinnedArrowMessage(name, dock) {
-    return `${PANEL_NAMES[name]} is pinned to the ${EDGE_NAMES[dock]}. G takes it back into the grid.`;
+    return `${panelTitle(name)} is pinned to the ${EDGE_NAMES[dock]}. G takes it back into the grid.`;
   }
 
   // The top or bottom edge cannot take it at the panels' smallest widths.
   function noRoomMessage(name, dock) {
-    return `No room on the ${EDGE_NAMES[dock]} for ${PANEL_NAMES[name]}. Take a panel out of it first.`;
+    return `No room on the ${EDGE_NAMES[dock]} for ${panelTitle(name)}. Take a panel out of it first.`;
   }
 
   // A dock's fold control used, and a dock the window folded.
@@ -1216,6 +1365,9 @@
     flatWidths, pinPanel, unpinPanel, dockKey, dockResize, dockSizeKey, drawDocks, foldKey, readFolded, writeFolded,
     pinnedMessage, inGridMessage, dockedFocusMessage, dockMoveMessage, dockResizeMessage, pinnedArrowMessage,
     noRoomMessage, foldMessage, autoFoldMessage, dockSizeMessage, EDGE_NAMES,
+    WIDGET_PREFIX, MAX_WIDGETS, WIDGET_START, WIDGET_SMALLEST, isWidget, widgetName, widgetAirport, panelTitle, isRemovable,
+    widgetsOf, namesOf, withoutWidgets, withListedWidgets, listedDocument, addWidget, withWidgets,
+    addedMessage, refusedMessage, widgetCountText, goneMessage,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -1355,6 +1507,19 @@
     const coarse = window.matchMedia("(pointer: coarse)");
     // the panels: the main content's five, and NTML beside it (#105)
     const panelElement = (name) => page.querySelector(`[data-panel="${name}"]`);
+    // the airport widgets (#106): the menu's part, the airports a widget may show (its list's), the template a
+    // widget is made from, and the address the page's poll asks (static/ids_page.js reads it each time)
+    const widgetGroup = q("#ids-layout-widgets");
+    const widgetList = q("#ids-layout-widget-list");
+    const widgetSelect = q("#ids-layout-widget-select");
+    const widgetAdd = q("#ids-layout-widget-add");
+    const widgetCount = q("#ids-layout-widget-count");
+    const widgetRefused = q("#ids-layout-widget-refused");
+    const resetWidgets = q("#ids-layout-reset-widgets");
+    const widgetTemplate = document.querySelector("#ids-widget-template");
+    const airports = widgetSelect ? [...widgetSelect.options].map((option) => option.value) : [];
+    const POLL_URL = page.dataset.url;
+    let asked = [];
     // a panel's inner list, which follows the panel's height in the grid (the flight plans, the chart list);
     // in the other panels the whole content scrolls
     const LISTS = { plans: "#ids-plans-scroll", charts: "#ids-charts-result" };
@@ -1508,7 +1673,7 @@
         const { item, handle, size, icon, pinItems } = items.get(name);
         const dock = isDocked(current, name) ? place.dock : null;
         handle.setAttribute("aria-label", handleLabel(name, place));
-        handle.setAttribute("aria-describedby", `ids-layout-keys${dock ? "-docked" : ""}${REMOVABLE_PANELS.includes(name) ? "" : "-fixed"}`);
+        handle.setAttribute("aria-describedby", `ids-layout-keys${dock ? "-docked" : ""}${isRemovable(name) ? "" : "-fixed"}`);
         size.textContent = dock ? dockedSizeText(dock, place) : `${place.w} × ${place.h}`;
         icon.className = `bi ${dock ? "bi-pin-angle-fill" : "bi-arrows-move"} me-1`;
         // a pinned panel's saved height (sides) or width (top, bottom), for the dock's styles
@@ -1550,6 +1715,40 @@
       for (const type of ["mousedown", "pointerdown", "touchstart"]) element.addEventListener(type, (event) => event.stopPropagation(), { passive: true });
     };
 
+    // An airport widget's panel (#106), from the page's template: named for its airport (its heading's id, its
+    // link, its charts button), and "Loading KASE…" until the poll answers; an airport no longer on the IDS list
+    // says so, without a link.
+    function makeWidgetElement(name) {
+      const icao = widgetAirport(name);
+      const element = widgetTemplate.content.firstElementChild.cloneNode(true);
+      const part = (field) => element.querySelector(`[data-field="${field}"]`);
+      element.dataset.panel = name;
+      element.dataset.widget = icao;
+      const title = element.querySelector(".ids-widget-title");
+      title.id = `ids-airport-${icao}-title`;
+      element.setAttribute("aria-labelledby", title.id);
+      element.querySelector(".ids-widget-head").dataset.key = icao;
+      const charts = part("charts");
+      charts.title = `Show ${icao} charts`;
+      charts.setAttribute("aria-label", `Show ${icao} charts`);
+      const listed = airports.includes(icao);
+      const link = part("link");
+      if (listed) {
+        link.href = `/ids/${icao}`;
+        link.textContent = icao;
+      } else {
+        link.remove();
+        part("plain").textContent = icao;
+        part("plain").hidden = false;
+        charts.hidden = true;
+        element.dataset.gone = "true";
+      }
+      element.dataset.state = listed ? "loading" : "gone";
+      part("state").textContent = listed ? `Loading ${icao}…` : `${icao} is no longer on the IDS list. Remove this panel in Arrange.`;
+      part("state").className = listed ? "text-muted small mb-0" : "small mb-0";
+      return element;
+    }
+
     function makeItem(name) {
       const item = document.createElement("div");
       item.className = "grid-stack-item ids-layout-item";
@@ -1558,8 +1757,9 @@
       content.className = "grid-stack-item-content ids-layout-content";
       const body = document.createElement("div");
       body.className = "ids-layout-body";
-      const element = panelElement(name);
-      homes.push([element, element.parentNode, element.nextSibling]);
+      // a widget's panel is the page's while it is on it; the six go back where they came from
+      const element = isWidget(name) ? makeWidgetElement(name) : panelElement(name);
+      if (!isWidget(name)) homes.push([element, element.parentNode, element.nextSibling]);
       body.appendChild(element);
       content.appendChild(body);
       // the name, in the panel's middle while arranging; the whole panel moves it. A button by its role, not
@@ -1570,12 +1770,12 @@
       handle.setAttribute("role", "button");
       handle.tabIndex = 0;
       handle.className = "btn btn-secondary ids-layout-handle";
-      handle.title = PANEL_NAMES[name];
+      handle.title = panelTitle(name);
       const icon = iconElement("bi-arrows-move me-1");
       const size = document.createElement("span");
       size.className = "ids-layout-size";
       size.setAttribute("aria-hidden", "true");
-      handle.append(icon, PANEL_NAMES[name], size);
+      handle.append(icon, panelTitle(name), size);
       tag.appendChild(handle);
       // its middle part pins it to an edge or takes it back (#105): a menu, the way to pin without dragging
       const pinGroup = document.createElement("span");
@@ -1586,7 +1786,7 @@
       pin.dataset.bsToggle = "dropdown";
       pin.setAttribute("aria-expanded", "false");
       pin.setAttribute("aria-haspopup", "menu");
-      pin.setAttribute("aria-label", `Pin ${PANEL_NAMES[name]} to an edge`);
+      pin.setAttribute("aria-label", `Pin ${panelTitle(name)} to an edge`);
       pin.title = "Pin to an edge, or take it back into the grid";
       pin.appendChild(iconElement("bi-pin-angle"));
       const pinMenu = document.createElement("div");
@@ -1618,12 +1818,12 @@
       tag.appendChild(pinGroup);
       // its right part removes the panel (vzdv-work#82); the airport table has none. A <button>, so a press on
       // it starts no drag, and a touch on it is its own (no press-and-hold of the panel around it)
-      if (REMOVABLE_PANELS.includes(name)) {
+      if (isRemovable(name)) {
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "btn btn-secondary ids-layout-remove";
-        remove.setAttribute("aria-label", `Remove ${PANEL_NAMES[name]}`);
-        remove.title = "Remove. Bring it back from Layout, Panels.";
+        remove.setAttribute("aria-label", `Remove ${panelTitle(name)}`);
+        remove.title = isWidget(name) ? "Remove. Add it again from Layout, Airport details." : "Remove. Bring it back from Layout, Panels.";
         remove.appendChild(iconElement("bi-x-lg"));
         remove.addEventListener("click", () => removeNamed(name, { focusNext: true }));
         remove.addEventListener("touchstart", (event) => event.stopPropagation(), { passive: true });
@@ -1740,7 +1940,7 @@
         parts.strip.replaceChildren(
           ...dockPanels(layout, dock, names).map((name) => {
             const label = document.createElement("span");
-            label.textContent = PANEL_NAMES[name];
+            label.textContent = panelTitle(name);
             return label;
           }),
         );
@@ -1844,8 +2044,40 @@
       item.classList.remove("is-held", "ui-draggable", "ui-resizable", "ui-draggable-disabled", "ui-resizable-disabled", "ui-resizable-autohide");
     }
 
+    // The airport widgets `next` holds (#106): a new one gets its panel, one it no longer holds leaves the page
+    // with its panel. Then the poll asks for those there are.
+    function syncWidgets(next) {
+      const wanted = widgetsOf(next);
+      for (const name of names.filter((other) => isWidget(other) && !wanted.includes(other))) {
+        const { item, body, pin } = items.get(name);
+        if (item.gridstackNode) grid.removeWidget(item, false, false);
+        window.bootstrap?.Dropdown.getInstance(pin)?.dispose();
+        observer?.unobserve(body);
+        item.remove();
+        items.delete(name);
+      }
+      names = [...names.filter((other) => !isWidget(other)), ...wanted];
+      for (const name of wanted) {
+        if (items.has(name)) continue;
+        makeItem(name);
+        observer?.observe(items.get(name).body);
+      }
+    }
+
+    // The poll's address (Decision 4, option A): `/ids/data?airports=KASE,KEGE` for the widgets of airports on the
+    // IDS list, exactly the page's own address with none. An airport new to it is asked for at once, not with
+    // the next poll (static/ids_page.js listens for "ids:refresh").
+    function askForWidgets() {
+      const icaos = (layout ? widgetsOf(layout) : []).map(widgetAirport).filter((icao) => airports.includes(icao));
+      page.dataset.url = icaos.length ? `${POLL_URL}?airports=${icaos.join(",")}` : POLL_URL;
+      const fresh = icaos.some((icao) => !asked.includes(icao));
+      asked = icaos;
+      if (fresh) page.dispatchEvent(new CustomEvent("ids:refresh"));
+    }
+
     // The page shows `next`: each panel in the grid at its place, in its dock in its order, or removed (in
-    // the holder). Pin, take back, remove, bring back, a listed layout chosen and Esc all come here.
+    // the holder). Pin, take back, remove, bring back, a listed layout chosen and Esc all come here, and an
+    // airport widget added (#106).
     function applyLayout(next) {
       const wanted = normalizeLayout(next);
       clearTarget();
@@ -1853,6 +2085,7 @@
       // the arrangement wanted
       layout = wanted;
       grid.batchUpdate();
+      syncWidgets(wanted);
       for (const name of names) {
         const { item } = items.get(name);
         if (item.gridstackNode && isAway(wanted, name)) {
@@ -1885,6 +2118,8 @@
       show(wanted);
       holdGripsAlone();
       showSwitches();
+      renderWidgets();
+      askForWidgets();
       renderDocks();
       fitNow();
     }
@@ -1932,7 +2167,7 @@
       const place = layout.panels[name];
       if (!isDocked(layout, name)) return putBackMessage(name, placeOf(name));
       const { count } = dockPlace(name, place.dock, dockPanels(layout, place.dock, names));
-      return `${PANEL_NAMES[name]} put back: ${count} on the ${EDGE_NAMES[place.dock]}.`;
+      return `${panelTitle(name)} put back: ${count} on the ${EDGE_NAMES[place.dock]}.`;
     }
 
     // ---- dragging (the grid's panels by the library, pinned ones by the page) ----
@@ -2180,7 +2415,8 @@
     // page's script keeps updating them. The docks around it, in the order Tab reaches them.
     function build(start) {
       layout = normalizeLayout(start);
-      names = PANELS.filter((name) => panelElement(name));
+      // the six the page has, and the airport widgets the layout holds (#106), made here
+      names = [...PANELS.filter((name) => panelElement(name)), ...(widgetTemplate ? widgetsOf(layout) : [])];
       gridElement = document.createElement("div");
       gridElement.className = "grid-stack ids-layout-grid";
       holder = document.createElement("div");
@@ -2229,6 +2465,7 @@
       renderDocks();
       refreshItems();
       fitNow();
+      askForWidgets();
     }
 
     // Today's page again: the panels back where they came from, in the same order; NTML's fold as this browser
@@ -2269,6 +2506,9 @@
       dragging = false;
       start = null;
       todayLists();
+      // the airport widgets went with the grid (#106): the poll asks what it asked before them
+      page.dataset.url = POLL_URL;
+      asked = [];
     }
 
     // How far the grips may make each panel narrower and shorter, from its size now (resizeFloor). The library
@@ -2389,19 +2629,86 @@
       }
     }
 
+    // "Airport details" (#106): the widgets on the page, each with a remove button; the airports, one already on
+    // the page marked so and disabled; "1 of 4 airports". With four the list is disabled, and "Add airport" says
+    // why when it is pressed (aria-disabled: it keeps the focus and its reason). An airport the list holds stays
+    // chosen after it is added, so adding it again is refused with its message.
+    function renderWidgets() {
+      if (!widgetGroup || !widgetSelect) return;
+      const mine = layout ? widgetsOf(currentLayout()) : [];
+      widgetList.replaceChildren(
+        ...mine.map((name) => {
+          const row = document.createElement("span");
+          row.className = "d-flex align-items-center justify-content-between ps-3 pe-2 ids-layout-widget-row";
+          const label = document.createElement("span");
+          label.textContent = panelTitle(name);
+          const remove = iconButton("bi-x-lg", `Remove ${panelTitle(name)}`, "Remove", () => removeFromMenu(name));
+          row.append(label, remove);
+          return row;
+        }),
+      );
+      for (const option of widgetSelect.options) {
+        const on = mine.includes(widgetName(option.value));
+        option.disabled = on;
+        option.textContent = on ? `${option.value} (on the page)` : option.value;
+      }
+      const full = mine.length >= MAX_WIDGETS;
+      widgetSelect.disabled = full;
+      widgetAdd.setAttribute("aria-disabled", String(full));
+      widgetAdd.classList.toggle("ids-layout-unavailable", full);
+      widgetCount.textContent = widgetCountText(mine.length);
+      showRefused(null);
+    }
+
+    // A refusal under the list, where the menu hides the message line; the count line says the limit already.
+    function showRefused(message) {
+      if (!widgetRefused) return;
+      widgetRefused.textContent = message ?? "";
+      widgetRefused.hidden = !message;
+    }
+
+    // "Add airport": the chosen airport's widget at the left under the grid's last panel; the menu closes, the page
+    // scrolls to it and its name button has the focus. Refused: the message line says why, and the menu stays.
+    function addFromMenu() {
+      if (!arranging || dragging || held) return;
+      const icao = widgetSelect.value;
+      const result = addWidget(currentLayout(), icao, airports);
+      if (result.refused) {
+        say(refusedMessage(icao, result.refused));
+        showRefused(result.refused === "limit" ? null : refusedMessage(icao, result.refused));
+        return;
+      }
+      closeMenu();
+      applyLayout(result.layout);
+      const name = widgetName(icao);
+      items.get(name).item.scrollIntoView({ block: "nearest" });
+      focusHandle(name);
+      focusSnapshot = null;
+      say(addedMessage(name, placeOf(name)));
+    }
+
+    // A widget removed from the menu's list: the keyboard goes on to the next one's remove button, else the list.
+    function removeFromMenu(name) {
+      const at = widgetsOf(currentLayout()).indexOf(name);
+      removeNamed(name);
+      renderWidgets();
+      (widgetList.querySelectorAll("button")[at] ?? widgetSelect).focus();
+    }
+
     // Remove a panel while arranging (its ×, Delete on its name button, or its switch): it is hidden with its
     // place and size kept, and the panels under it move up; a pinned one leaves its dock. From its × or Delete
     // the keyboard goes on to the next panel's name button, or to "Layout" when none is after it.
     function removeNamed(name, { focusNext = false } = {}) {
       if (!arranging || dragging || held || !items.has(name)) return;
       const current = currentLayout();
-      if (!REMOVABLE_PANELS.includes(name) || isRemoved(current, name)) return;
+      if (!isRemovable(name) || isRemoved(current, name)) return;
       const order = tabOrder(current);
       const next = order[order.indexOf(name) + 1] ?? null;
       applyLayout(removePanel(current, name, names));
       if (focusNext) (next ? items.get(next).handle : menuButton).focus({ preventScroll: !next });
       focusSnapshot = null;
-      say(removedMessage(name));
+      // a widget whose airport left the IDS list cannot be added again
+      say(isWidget(name) && !airports.includes(widgetAirport(name)) ? `${panelTitle(name)} removed.` : removedMessage(name));
     }
 
     // Bring a removed panel back while arranging (its switch): the size it had, at the place it had (a pinned
@@ -2416,7 +2723,7 @@
       const place = layout.panels[name];
       if (isDocked(layout, name)) {
         const { count } = dockPlace(name, place.dock, dockPanels(layout, place.dock, names));
-        say(`${PANEL_NAMES[name]} is back: pinned to the ${EDGE_NAMES[place.dock]}, ${count}.`);
+        say(`${panelTitle(name)} is back: pinned to the ${EDGE_NAMES[place.dock]}, ${count}.`);
       } else {
         say(backMessage(name, placeOf(name)));
       }
@@ -2441,8 +2748,10 @@
     function askReset(asking) {
       resetItem.hidden = asking;
       resetAsk.hidden = !asking;
-      // a reset keeps the controller's own layouts (#81), and says so when there are any
+      // a reset keeps the controller's own layouts (#81), and says so when there are any; it removes the airport
+      // widgets (#106), and says so when there are any
       resetOwn.hidden = !own.length;
+      if (resetWidgets) resetWidgets.hidden = !(layout && widgetsOf(currentLayout()).length);
     }
 
     // Every question and field of the menu closed: the reset's, a delete's, a replace's, the name field.
@@ -2658,8 +2967,9 @@
       stopAsking();
       chosen = { kind, name };
       // panels it removes leave the grid with their places kept, panels it shows come back, each at its place
-      // and size, pinned ones in their docks
-      applyLayout(next);
+      // and size, pinned ones in their docks. A facility layout keeps the airport widgets (#106, D6); an own
+      // layout holds its own
+      applyLayout(kind === "facility" ? withWidgets(next, currentLayout()) : next);
       focusSnapshot = null;
       renderMarks();
       say(chosenMessage(name));
@@ -2673,7 +2983,7 @@
         say(dockedFocusMessage(name, place.dock, dockPanels(focusSnapshot, place.dock, names), place), { hint: MESSAGES.keysDocked });
         return;
       }
-      say(focusMessage(name, place), { hint: REMOVABLE_PANELS.includes(name) ? MESSAGES.keys : MESSAGES.keysFixed });
+      say(focusMessage(name, place), { hint: isRemovable(name) ? MESSAGES.keys : MESSAGES.keysFixed });
     }
 
     async function arrange() {
@@ -2702,7 +3012,8 @@
       // no account (no one signed in): the browser's copy is all there is
       if (!user) return Promise.resolve(true);
       const id = ++lastSend;
-      const body = what === "save" ? layoutText(joinDocument(saved, own)) : undefined;
+      // without the widgets of airports no longer on the IDS list (#106), which the server refuses
+      const body = what === "save" ? layoutText(listedDocument(joinDocument(saved, own), airports)) : undefined;
       sync = { pending: what };
       writeSync(storage, user, sync);
       const send = async () => {
@@ -2750,6 +3061,9 @@
 
     async function done() {
       if (!arranging || dragging || held) return;
+      // the widgets of airports no longer on the IDS list (#106) go: the server would refuse them
+      const gone = widgetsOf(currentLayout()).filter((name) => !airports.includes(widgetAirport(name)));
+      if (gone.length) applyLayout(withListedWidgets(currentLayout(), airports));
       const next = currentLayout();
       // the layout this controller starts from, unchanged, is today's page, not a grid; so is the default
       // when own layouts are kept (their document holds the default for today's page)
@@ -2774,7 +3088,7 @@
       if (arranging) return;
       let message = MESSAGES.saved;
       if (!reached) message = kept ? MESSAGES.savedHere : MESSAGES.notKept;
-      say(message, { forMs: SAVED_MESSAGE_MS });
+      say(gone.length ? `${message}. ${goneMessage(gone)}` : message, { forMs: SAVED_MESSAGE_MS });
     }
 
     function resetToDefault() {
@@ -2824,8 +3138,12 @@
     menuButton.addEventListener("hidden.bs.dropdown", stopAsking);
     menuButton.addEventListener("show.bs.dropdown", () => {
       showSwitches();
+      renderWidgets();
       renderOwn();
     });
+    // the airport widgets (#106)
+    widgetAdd?.addEventListener("click", addFromMenu);
+    widgetSelect?.addEventListener("change", () => showRefused(null));
     // the controller's own layouts (#81)
     saveAsItem.addEventListener("click", () => startNaming({ mode: "save" }, saveAsItem));
     q("#ids-layout-name-save").addEventListener("click", saveName);
@@ -3051,6 +3369,8 @@
       unsent,
       shown: grid ? Object.fromEntries(inGrid().map((name) => [name, placeOf(name)])) : null,
       removed: grid ? names.filter((name) => isRemoved(currentLayout(), name)) : null,
+      widgets: grid ? widgetsOf(currentLayout()) : [],
+      pollUrl: page.dataset.url,
       docks: grid ? Object.fromEntries(DOCKS.map((dock) => [dock, dockPanels(currentLayout(), dock, names)])) : null,
       sizes: grid ? Object.fromEntries(DOCKS.map((dock) => [dock, dockSize(layout, dock)])) : null,
       drawn,

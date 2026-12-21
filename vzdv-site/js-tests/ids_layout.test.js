@@ -1848,3 +1848,200 @@ test("what the message line says of pinned panels (the design's keyboard table)"
   assert.equal(dockedFocusMessage("ntml", "right", ["ntml"], NTML), "NTML: 1 of 1 on the right edge, 30 tall.");
   assert.equal(handleLabel("ntml", NTML), "NTML, pinned to the right edge, 30 tall");
 });
+
+// ---- airport widgets (vzdv-work#106) ----
+
+const {
+  MAX_WIDGETS, WIDGET_START, WIDGET_SMALLEST, isWidget, panelTitle, isRemovable, widgetsOf, namesOf, withoutWidgets,
+  withListedWidgets, listedDocument, addWidget, withWidgets, addedMessage, refusedMessage, widgetCountText, goneMessage,
+} = require("../../static/ids_layout.js");
+
+// the 15 airports with a procedure (the design's Q2), as the page lists them
+const AIRPORTS = ["KAPA", "KASE", "KBJC", "KCFO", "KCOS", "KCPR", "KCYS", "KDEN", "KEGE", "KFMN", "KFNL", "KGJT", "KGUR", "KPUB", "KRAP"];
+
+// `icaos` added one after the other to `layout`
+function withAdded(layout, ...icaos) {
+  let result = layout;
+  for (const icao of icaos) {
+    const added = addWidget(result, icao, AIRPORTS);
+    assert.equal(added.refused, null, icao);
+    result = added.layout;
+  }
+  return result;
+}
+
+test("add: a widget lands at the left under the grid's last panel, 8 wide and 24 tall, and says so (AC1)", () => {
+  const added = addWidget(defaultLayout(), "KEGE", AIRPORTS);
+  assert.equal(added.refused, null);
+  assert.deepEqual(added.layout.panels["airport:KEGE"], { x: 0, y: 105, w: 8, h: 24 });
+  assert.deepEqual(WIDGET_START, { w: 8, h: 24 });
+  // the six stay as they were
+  for (const name of PANELS) assert.deepEqual(added.layout.panels[name], defaultLayout().panels[name], name);
+  assert.equal(addedMessage("airport:KEGE", added.layout.panels["airport:KEGE"]), "KEGE details added: column 1, row 106, 8 wide, 24 tall.");
+  assert.equal(panelTitle("airport:KEGE"), "KEGE details");
+  // a second one goes under the first
+  const two = addWidget(added.layout, "KASE", AIRPORTS).layout;
+  assert.deepEqual(two.panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  assert.deepEqual(widgetsOf(two), ["airport:KEGE", "airport:KASE"]);
+  assert.deepEqual(namesOf(two), [...PANELS, "airport:KEGE", "airport:KASE"]);
+  // a removed panel takes no room: with charts and weather removed it lands under the flight plans
+  const fewer = removePanel(removePanel(defaultLayout(), "charts"), "weather");
+  assert.deepEqual(addWidget(fewer, "KEGE", AIRPORTS).layout.panels["airport:KEGE"], { x: 0, y: 91, w: 8, h: 24 });
+});
+
+test("add: the double, the limit and an airport a widget may not show are refused with a message (AC4)", () => {
+  const one = withAdded(defaultLayout(), "KASE");
+  const double = addWidget(one, "KASE", AIRPORTS);
+  assert.equal(double.refused, "double");
+  assert.equal(double.layout, one);
+  assert.equal(refusedMessage("KASE", "double"), "KASE details are on the page already.");
+  const four = withAdded(one, "KEGE", "KAPA", "KDEN");
+  assert.equal(widgetsOf(four).length, MAX_WIDGETS);
+  const fifth = addWidget(four, "KCOS", AIRPORTS);
+  assert.equal(fifth.refused, "limit");
+  assert.equal(fifth.layout, four);
+  assert.equal(refusedMessage("KCOS", "limit"), "4 of 4 airports. Remove one to add another.");
+  // at the limit the limit is what is said, as the menu says it
+  assert.equal(addWidget(four, "KASE", AIRPORTS).refused, "limit");
+  assert.equal(widgetCountText(1), "1 of 4 airports");
+  assert.equal(widgetCountText(4), "4 of 4 airports. Remove one to add another.");
+  for (const icao of ["KRIL", "KXYZ", "kase", "", "<b>"]) {
+    const unknown = addWidget(one, icao, AIRPORTS);
+    assert.equal(unknown.refused, "unknown", icao);
+    assert.equal(unknown.layout, one);
+  }
+  assert.equal(refusedMessage("KRIL", "unknown"), "KRIL is not an airport with details in the IDS.");
+});
+
+test("a widget is saved and restored with its place, in its order, at most four, each once (AC5)", () => {
+  let layout = withAdded(defaultLayout(), "KASE", "KEGE");
+  layout = movePanel(layout, "airport:KEGE", { x: 8, y: 105 });
+  layout = pinPanel(layout, "airport:KASE", "left").layout;
+  layout = keyResize(layout, "airport:KEGE", "ArrowLeft").layout;
+  const text = layoutText(layout);
+  const back = savedLayout(text);
+  assert.deepEqual(back, layout);
+  assert.equal(layoutText(back), text);
+  assert.deepEqual(back.panels["airport:KASE"], { x: 0, y: 105, w: 8, h: 24, dock: "left", i: 0 });
+  assert.deepEqual(back.panels["airport:KEGE"], { x: 8, y: 105, w: 7, h: 24 });
+  // the six first, then the widgets in their order, whatever order the text has
+  const kept = JSON.parse(text);
+  assert.deepEqual(Object.keys(kept.panels), [...PANELS, "airport:KASE", "airport:KEGE"]);
+  const shuffled = { ...kept, panels: { "airport:KEGE": kept.panels["airport:KEGE"], ...kept.panels } };
+  assert.deepEqual(Object.keys(normalizeLayout(shuffled).panels), [...PANELS, "airport:KEGE", "airport:KASE"]);
+  // a fifth is dropped, a name that is no airport's is unknown, a widget without a place is left out,
+  // a "removed" mark is not kept, a size under the smallest is repaired
+  const place = { x: 0, y: 200, w: 8, h: 24 };
+  const many = normalizeLayout({
+    ...DEFAULT,
+    panels: {
+      ...DEFAULT.panels,
+      "airport:KAPA": place,
+      "airport:kase": place,
+      "airport:": place,
+      "airport:KBJC": { x: 0, y: "200", w: 8, h: 24 },
+      "airport:KCOS": { ...place, removed: true },
+      "airport:KDEN": { x: 0, y: 200, w: 2, h: 2 },
+      "airport:KEGE": place,
+      "airport:KGJT": place,
+    },
+  });
+  assert.deepEqual(widgetsOf(many), ["airport:KAPA", "airport:KCOS", "airport:KDEN", "airport:KEGE"]);
+  assert.equal(many.panels["airport:KCOS"].removed, undefined);
+  assert.deepEqual(many.panels["airport:KDEN"], { x: 0, y: 200, w: WIDGET_SMALLEST.w, h: WIDGET_SMALLEST.h });
+  assert.equal(isWidget("airport:KASE"), true);
+  assert.equal(isWidget("airport:kase"), false);
+  assert.equal(isWidget("kden"), false);
+});
+
+test("a widget moves, resizes, pins and is removed like a panel; removed, it can be added again (AC3)", () => {
+  let layout = withAdded(defaultLayout(), "KASE", "KEGE");
+  // moved by its keys: up above the charts lookup, the panels it lands on move down
+  const up = keyMove(layout, "airport:KEGE", "ArrowUp");
+  assert.equal(up.past, "airport:KASE");
+  layout = up.layout;
+  assert.deepEqual(layout.panels["airport:KEGE"], { x: 0, y: 105, w: 8, h: 24 });
+  assert.deepEqual(layout.panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  // its smallest size is 6 x 8
+  let small = layout;
+  for (let k = 0; k < 30; k++) small = keyResize(small, "airport:KASE", "ArrowUp").layout;
+  for (let k = 0; k < 30; k++) small = keyResize(small, "airport:KASE", "ArrowLeft").layout;
+  assert.deepEqual(small.panels["airport:KASE"], { x: 0, y: 129, w: 6, h: 8 });
+  assert.equal(keyResize(small, "airport:KASE", "ArrowUp").limit, "smallest height");
+  assert.equal(keyResize(small, "airport:KASE", "ArrowLeft").limit, "smallest width");
+  // pinned to an edge and back
+  const pinned = pinPanel(layout, "airport:KASE", "bottom").layout;
+  assert.deepEqual(dockPanels(pinned, "bottom"), ["airport:KASE"]);
+  assert.equal(pinnedMessage("airport:KASE", "bottom", dockPanels(pinned, "bottom")), "KASE details pinned to the bottom edge, 1 of 1.");
+  assert.deepEqual(unpinPanel(pinned, "airport:KASE").panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  // removed: its entry goes (no mark), the panels under it move up, and it can be added again
+  assert.equal(isRemovable("airport:KASE"), true);
+  const removed = removePanel(layout, "airport:KEGE");
+  assert.deepEqual(widgetsOf(removed), ["airport:KASE"]);
+  assert.deepEqual(removed.panels["airport:KASE"], { x: 0, y: 105, w: 8, h: 24 });
+  assert.equal(removedMessage("airport:KEGE"), "KEGE details removed. Add it again from Layout, Airport details.");
+  assert.equal(addWidget(removed, "KEGE", AIRPORTS).refused, null);
+  // a pinned widget removed leaves its dock, whose others are numbered again
+  const two = pinPanel(pinPanel(layout, "airport:KASE", "left").layout, "airport:KEGE", "left").layout;
+  const left = removePanel(two, "airport:KASE");
+  assert.deepEqual(dockPanels(left, "left"), ["airport:KEGE"]);
+  assert.equal(left.panels["airport:KEGE"].i, 0);
+});
+
+test("a facility layout chosen keeps the widgets; an own layout holds its own; reset has none (D6)", () => {
+  const facility = facilityLayouts(JSON.stringify({ layouts: [{ name: "Tower", layout: { v: 1, cols: 24, panels: { kden: { x: 0, y: 0, w: 12, h: 23 }, airports: { x: 12, y: 0, w: 12, h: 44 } } } }] })).layouts;
+  const tower = facility[0].layout;
+  let mine = withAdded(defaultLayout(), "KASE", "KEGE", "KAPA");
+  mine = pinPanel(mine, "airport:KEGE", "left").layout;
+  mine = pinPanel(mine, "ntml", "left").layout;
+  const chosen = withWidgets(tower, mine);
+  // the preset's panels as it places them
+  for (const name of PANELS) assert.deepEqual(chosen.panels[name], tower.panels[name], name);
+  // the pinned widget in its dock (the preset pins NTML right), the others under the preset's last panel, in their order
+  assert.deepEqual(dockPanels(chosen, "left"), ["airport:KEGE"]);
+  const bottom = Math.max(...gridPanels(tower).map((name) => tower.panels[name].y + tower.panels[name].h));
+  assert.deepEqual(chosen.panels["airport:KASE"], { x: 0, y: bottom, w: 8, h: 24 });
+  assert.deepEqual(chosen.panels["airport:KAPA"], { x: 0, y: bottom + 24, w: 8, h: 24 });
+  // marked as the preset: the widgets do not count
+  assert.deepEqual(shownLayout(chosen, { facility }), { kind: "facility", name: "Tower" });
+  assert.equal(isOwnArrangement(withAdded(defaultLayout(), "KASE"), { facility }), false);
+  // a widget a preset holds is not taken
+  const presetWith = { ...tower, panels: { ...tower.panels, "airport:KDEN": { x: 0, y: 300, w: 8, h: 24 } } };
+  assert.deepEqual(widgetsOf(withWidgets(presetWith, null)), []);
+  // an own layout holds its widgets, and is marked only with them
+  const own = saveOwn([], "Approach", chosen).own;
+  assert.deepEqual(widgetsOf(ownLayout(own, "Approach")), ["airport:KASE", "airport:KEGE", "airport:KAPA"]);
+  assert.deepEqual(shownLayout(chosen, { own }), { kind: "own", name: "Approach" });
+  assert.equal(shownLayout(withoutWidgets(chosen), { own }), null);
+  // a top or bottom edge with no room for it: the widget goes into the grid
+  let top = defaultLayout();
+  for (const name of ["kden", "airports"]) top = pinPanel(top, name, "top").layout;
+  assert.deepEqual(dockPanels(top, "top"), ["kden", "airports"]);
+  let wide = withAdded(defaultLayout(), "KASE");
+  wide = pinPanel(wide, "airport:KASE", "top").layout;
+  const kept = withWidgets(top, wide);
+  assert.equal(kept.panels["airport:KASE"].dock, undefined);
+  assert.deepEqual(dockPanels(kept, "top"), ["kden", "airports"]);
+  assert.ok(gridPanels(kept).includes("airport:KASE"));
+});
+
+test("a widget whose airport left the IDS list is dropped from what the server keeps, in each own layout too (AC7)", () => {
+  const layout = withAdded(defaultLayout(), "KASE", "KGUR");
+  const listed = AIRPORTS.filter((icao) => icao !== "KGUR");
+  assert.deepEqual(widgetsOf(withListedWidgets(layout, listed)), ["airport:KASE"]);
+  const document = joinDocument(layout, saveOwn([], "Mine", layout).own);
+  const sent = listedDocument(document, listed);
+  assert.deepEqual(widgetsOf(sent), ["airport:KASE"]);
+  assert.deepEqual(widgetsOf(ownLayout(sent.layouts, "Mine")), ["airport:KASE"]);
+  assert.deepEqual(listedDocument(document, AIRPORTS), normalizeDocument(document));
+  assert.equal(goneMessage(["airport:KGUR"]), "KGUR details removed: KGUR is no longer on the IDS list.");
+});
+
+test("the largest document with four widgets in every layout is within the server's limit", () => {
+  let layout = withAdded(defaultLayout(), "KAPA", "KASE", "KBJC", "KCFO");
+  for (const name of namesOf(layout)) layout = pinPanel(layout, name, "left").layout;
+  let own = [];
+  for (let k = 0; k < 10; k++) own = saveOwn(own, `${"𝄞".repeat(39)}${k}`, layout).own;
+  const text = layoutText(joinDocument(layout, own));
+  assert.ok(new TextEncoder().encode(text).length < 16 * 1024, String(text.length));
+});

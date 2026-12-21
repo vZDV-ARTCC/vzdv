@@ -15,7 +15,7 @@
 //! later load.
 
 use crate::{
-    endpoints::ids::{access_denied, roster_access},
+    endpoints::ids::{MAX_WIDGETS, access_denied, roster_access, widget_airport},
     shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo},
 };
 use axum::{
@@ -27,10 +27,15 @@ use axum::{
 use chrono::{DateTime, Utc};
 use log::{error, warn};
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{self, MapAccess, Visitor},
+    ser::SerializeMap,
+};
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
 use std::{
+    fmt,
     ops::RangeInclusive,
     sync::{
         Arc,
@@ -38,10 +43,11 @@ use std::{
     },
 };
 use tower_sessions::Session;
-use vzdv::sql;
+use vzdv::{config::ConfigIDS, sql};
 
 /// The largest body a save may have (a layout is about 500 bytes; the largest document the
-/// check allows, with ten named layouts and every panel pinned, is 7,857 bytes).
+/// check allows, with ten named layouts, every panel pinned and four airport widgets in each,
+/// is 10,805 bytes).
 const MAX_BODY: usize = 16 * 1024;
 /// The layout format the page writes (`static/ids_layout.js`), and its limits.
 const LAYOUT_VERSION: u32 = 1;
@@ -98,8 +104,11 @@ struct Named {
     docks: Option<Docks>,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// The panels of a layout: the page's six by their names, then the controller's airport widgets
+/// (vzdv-work#106), each named `airport:` and the airport's identifier, `airport:KASE`, in the
+/// order the page wrote them. Written in that order; any other name is refused, and so is a name
+/// twice.
+#[derive(Debug, PartialEq)]
 struct Panels {
     kden: Place,
     /// The airport table can never be removed, so its entry has no `removed` mark.
@@ -109,8 +118,104 @@ struct Panels {
     weather: Place,
     /// NTML, a panel since #105. A layout saved before has none, and the page pins NTML on
     /// the right edge, its default place.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     ntml: Option<Place>,
+    /// The airport widgets (#106), by the airport's identifier. A widget removed leaves the
+    /// layout, so its entry has no `removed` mark either.
+    widgets: Vec<(String, FixedPlace)>,
+}
+
+/// A widget's panel name is this and the airport's identifier.
+const WIDGET_PREFIX: &str = "airport:";
+/// The page's panels by name, for the message that refuses another.
+const PANEL_FIELDS: &[&str] = &[
+    "kden",
+    "airports",
+    "plans",
+    "charts",
+    "weather",
+    "ntml",
+    "airport:<identifier>",
+];
+
+impl<'de> Deserialize<'de> for Panels {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PanelsVisitor;
+
+        impl<'de> Visitor<'de> for PanelsVisitor {
+            type Value = Panels;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("the panels of /ids")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Panels, A::Error> {
+                fn once<'de, T: Deserialize<'de>, A: MapAccess<'de>>(
+                    slot: &mut Option<T>,
+                    name: &'static str,
+                    map: &mut A,
+                ) -> Result<(), A::Error> {
+                    if slot.is_some() {
+                        return Err(de::Error::duplicate_field(name));
+                    }
+                    *slot = Some(map.next_value()?);
+                    Ok(())
+                }
+                let (mut kden, mut airports, mut plans, mut charts, mut weather, mut ntml) =
+                    (None, None, None, None, None, None);
+                let mut widgets: Vec<(String, FixedPlace)> = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kden" => once(&mut kden, "kden", &mut map)?,
+                        "airports" => once(&mut airports, "airports", &mut map)?,
+                        "plans" => once(&mut plans, "plans", &mut map)?,
+                        "charts" => once(&mut charts, "charts", &mut map)?,
+                        "weather" => once(&mut weather, "weather", &mut map)?,
+                        "ntml" => once(&mut ntml, "ntml", &mut map)?,
+                        other => {
+                            let Some(icao) = other.strip_prefix(WIDGET_PREFIX) else {
+                                return Err(de::Error::unknown_field(other, PANEL_FIELDS));
+                            };
+                            if widgets.iter().any(|(known, _)| known == icao) {
+                                return Err(de::Error::custom(format_args!(
+                                    "duplicate panel `{other}`"
+                                )));
+                            }
+                            widgets.push((icao.to_owned(), map.next_value()?));
+                        }
+                    }
+                }
+                Ok(Panels {
+                    kden: kden.ok_or_else(|| de::Error::missing_field("kden"))?,
+                    airports: airports.ok_or_else(|| de::Error::missing_field("airports"))?,
+                    plans: plans.ok_or_else(|| de::Error::missing_field("plans"))?,
+                    charts: charts.ok_or_else(|| de::Error::missing_field("charts"))?,
+                    weather: weather.ok_or_else(|| de::Error::missing_field("weather"))?,
+                    ntml,
+                    widgets,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(PanelsVisitor)
+    }
+}
+
+impl Serialize for Panels {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("kden", &self.kden)?;
+        map.serialize_entry("airports", &self.airports)?;
+        map.serialize_entry("plans", &self.plans)?;
+        map.serialize_entry("charts", &self.charts)?;
+        map.serialize_entry("weather", &self.weather)?;
+        if let Some(ntml) = &self.ntml {
+            map.serialize_entry("ntml", ntml)?;
+        }
+        for (icao, place) in &self.widgets {
+            map.serialize_entry(&format!("{WIDGET_PREFIX}{icao}"), place)?;
+        }
+        map.end()
+    }
 }
 
 /// One of the four edges a panel may be pinned to.
@@ -162,7 +267,9 @@ struct Place {
     i: Option<u32>,
 }
 
-/// The airport table's place and size, and its dock: it can be pinned like the others.
+/// The place and size of a panel that is never marked removed, and its dock: the airport table's,
+/// which can be pinned like the others, and an airport widget's (#106), which leaves the layout
+/// when it is removed.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct FixedPlace {
@@ -242,15 +349,15 @@ impl FixedPlace {
 }
 
 impl Layout {
-    /// Why this layout cannot be kept, if it cannot.
-    fn problem(&self) -> Option<String> {
+    /// Why this layout cannot be kept, if it cannot. `ids_config`: the airports a widget may show.
+    fn problem(&self, ids_config: &ConfigIDS) -> Option<String> {
         if self.v != LAYOUT_VERSION {
             return Some(format!("format version {} is not {LAYOUT_VERSION}", self.v));
         }
         if self.cols != GRID_COLUMNS {
             return Some(format!("{} columns is not {GRID_COLUMNS}", self.cols));
         }
-        if let Some(problem) = self.panels.problem() {
+        if let Some(problem) = self.panels.problem(ids_config) {
             return Some(problem);
         }
         if let Some(problem) = self.docks.as_ref().and_then(Docks::problem) {
@@ -274,7 +381,7 @@ impl Layout {
             }
             if let Some(problem) = named
                 .panels
-                .problem()
+                .problem(ids_config)
                 .or_else(|| named.docks.as_ref().and_then(Docks::problem))
             {
                 return Some(format!("named layout {}: {problem}", i + 1));
@@ -285,25 +392,50 @@ impl Layout {
 }
 
 impl Panels {
-    /// Each panel's entry, in the page's order.
-    fn spots(&self) -> Vec<(&'static str, Spot)> {
+    /// Each panel's entry, in the page's order, its widgets last.
+    fn spots(&self) -> Vec<(String, Spot)> {
         let mut spots = vec![
-            ("kden", self.kden.spot()),
-            ("airports", self.airports.spot()),
-            ("plans", self.plans.spot()),
-            ("charts", self.charts.spot()),
-            ("weather", self.weather.spot()),
+            ("kden".to_owned(), self.kden.spot()),
+            ("airports".to_owned(), self.airports.spot()),
+            ("plans".to_owned(), self.plans.spot()),
+            ("charts".to_owned(), self.charts.spot()),
+            ("weather".to_owned(), self.weather.spot()),
         ];
         if let Some(ntml) = &self.ntml {
-            spots.push(("ntml", ntml.spot()));
+            spots.push(("ntml".to_owned(), ntml.spot()));
+        }
+        for (icao, place) in &self.widgets {
+            spots.push((format!("{WIDGET_PREFIX}{icao}"), place.spot()));
         }
         spots
     }
 
-    /// Why these panels cannot be kept, if they cannot: one is not within the grid, is pinned
-    /// without its position in the dock (or has a position without a dock), is past a dock's
-    /// sixteenth place, or is at a place in a dock another panel has.
-    fn problem(&self) -> Option<String> {
+    /// Why these panels cannot be kept, if they cannot: more than four airport widgets, or one
+    /// for an airport a widget may not show (not one of `ids_config`'s); a panel not within the
+    /// grid, pinned without its position in the dock (or with a position without a dock), past a
+    /// dock's sixteenth place, or at a place in a dock another panel has.
+    fn problem(&self, ids_config: &ConfigIDS) -> Option<String> {
+        if self.widgets.len() > MAX_WIDGETS {
+            return Some(format!(
+                "{} airport details is more than {MAX_WIDGETS}",
+                self.widgets.len()
+            ));
+        }
+        if let Some((icao, _)) = self
+            .widgets
+            .iter()
+            .find(|(icao, _)| !widget_airport(ids_config, icao))
+        {
+            // only a short plain form of what was sent goes back
+            let shown: String = icao
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(8)
+                .collect();
+            return Some(format!(
+                "panel {WIDGET_PREFIX}{shown} is not an airport with details in the IDS"
+            ));
+        }
         let spots = self.spots();
         for (k, (name, spot)) in spots.iter().enumerate() {
             if !within_grid(spot) {
@@ -502,7 +634,7 @@ async fn save_layout(
             return Ok(refused(status, rejection.body_text()));
         }
     };
-    if let Some(problem) = layout.problem() {
+    if let Some(problem) = layout.problem(&state.ids_config) {
         return Ok(refused(
             StatusCode::BAD_REQUEST,
             format!("Not a layout this page can keep: {problem}."),
@@ -562,7 +694,7 @@ mod tests {
     use super::*;
     use crate::endpoints::{
         auth::tests::SITE,
-        ids::tests::{body_text, register_user, state_where, user},
+        ids::tests::{body_text, counted_pool, register_user, state_where, statements, user},
     };
     use axum::{
         body::Body,
@@ -604,7 +736,22 @@ mod tests {
 
     impl Site {
         async fn new() -> Self {
-            let state = state_where(|state| state.config.hosted_domain = SITE.to_owned()).await;
+            Self::with(None).await
+        }
+
+        /// The site on the database `db` (one whose statements a test counts).
+        async fn with_db(db: sqlx::SqlitePool) -> Self {
+            Self::with(Some(db)).await
+        }
+
+        async fn with(db: Option<sqlx::SqlitePool>) -> Self {
+            let state = state_where(move |state| {
+                state.config.hosted_domain = SITE.to_owned();
+                if let Some(db) = db {
+                    state.db = db;
+                }
+            })
+            .await;
             register_user(&state, true, "ZDV").await;
             sqlx::query(sql::INSERT_USER_SIMPLE)
                 .bind(OTHER_CID)
@@ -1504,7 +1651,7 @@ mod tests {
     /// AC6 (#81): the largest document the check allows (ten named layouts with 40 four-byte
     /// characters each, every removable panel removed, the largest numbers) is well within the
     /// 16 KB a save may have; with #105 every panel is also pinned, NTML too, and each layout
-    /// sets the four docks' sizes.
+    /// sets the four docks' sizes; with #106 each also holds four airport widgets, pinned.
     #[tokio::test]
     async fn the_largest_document_fits_the_limit() {
         let site = Site::new().await;
@@ -1522,6 +1669,10 @@ mod tests {
                 panels[name]["dock"] = json!("bottom");
                 panels[name]["i"] = json!(MAX_DOCK_INDEX as usize - i);
             }
+            // #106: four airport widgets, pinned too
+            for (i, icao) in ["KAPA", "KASE", "KBJC", "KCFO"].into_iter().enumerate() {
+                panels[format!("airport:{icao}")] = json!({"x": 0, "y": MAX_Y, "w": GRID_COLUMNS, "h": MAX_H, "dock": "top", "i": MAX_DOCK_INDEX as usize - i});
+            }
             panels
         };
         let docks = json!({"left": {"size": 640}, "right": {"size": 640}, "top": {"size": 24}, "bottom": {"size": 24}});
@@ -1532,7 +1683,7 @@ mod tests {
                 .collect(),
         );
         let text = document.to_string();
-        assert_eq!(text.len(), 7857);
+        assert_eq!(text.len(), 10805);
         assert!(text.len() < MAX_BODY * 2 / 3);
         assert_eq!(
             site.put(Some(&cookie), text.clone()).await.status(),
@@ -1786,7 +1937,7 @@ mod tests {
             assert_eq!(preset["name"], json!(name));
             // the same check as a controller's save: the server would keep it as it is
             let layout: Layout = serde_json::from_value(preset["layout"].clone()).unwrap();
-            assert_eq!(layout.problem(), None, "{name}");
+            assert_eq!(layout.problem(&shipped_ids()), None, "{name}");
             let mut expected = serde_json::Map::new();
             for (panel, [x, y, w, h]) in places {
                 expected.insert(panel.into(), json!({"x": x, "y": y, "w": w, "h": h}));
@@ -1826,5 +1977,203 @@ mod tests {
             .replace("&#x2f;", "/")
             .replace("&amp;", "&");
         assert_eq!(unescaped, PRESETS);
+    }
+
+    /// The airports of `ids.json` as the repo ships it.
+    fn shipped_ids() -> ConfigIDS {
+        serde_json::from_str(include_str!("../../../ids.json")).unwrap()
+    }
+
+    /// `PAGE_TEXT` with airport widgets after its panels, each `(identifier, place)`.
+    fn with_widgets(widgets: &[(&str, &str)]) -> String {
+        let entries: String = widgets
+            .iter()
+            .map(|(icao, place)| format!(r#","airport:{icao}":{place}"#))
+            .collect();
+        page_text_with(
+            r#""weather":{"x":12,"y":30,"w":6,"h":10}"#,
+            &format!(r#""weather":{{"x":12,"y":30,"w":6,"h":10}}{entries}"#),
+        )
+    }
+
+    /// vzdv-work#106 AC5: airport widgets are panels of the layout, `airport:` and the airport's
+    /// identifier, in a grid place or pinned; they are kept as the page wrote them, after the
+    /// six panels, and the page gets them back (a reload, another device).
+    #[tokio::test]
+    async fn airport_widgets_are_kept_and_read_back() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let text = with_widgets(&[
+            ("KASE", r#"{"x":0,"y":91,"w":8,"h":24}"#),
+            ("KEGE", r#"{"x":8,"y":91,"w":8,"h":24,"dock":"left","i":0}"#),
+            ("KDEN", r#"{"x":16,"y":91,"w":6,"h":8}"#),
+            ("KAPA", r#"{"x":0,"y":115,"w":8,"h":24}"#),
+        ]);
+        assert_eq!(
+            site.put(Some(&cookie), text.clone()).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0, text);
+        let page = site
+            .send("GET", "/ids", Some(&cookie), &[], Body::empty())
+            .await;
+        let (state, layout, _) = account_attributes(&body_text(page).await);
+        assert_eq!(state, "ok");
+        assert_eq!(layout, text);
+        // in a named layout too (#81: the same document)
+        let named = with_named(json!([{"name": "Approach", "panels": {
+            "kden": {"x": 0, "y": 0, "w": 24, "h": 23},
+            "airports": {"x": 0, "y": 23, "w": 24, "h": 44},
+            "plans": {"x": 0, "y": 67, "w": 24, "h": 24},
+            "charts": {"x": 0, "y": 91, "w": 8, "h": 14},
+            "weather": {"x": 8, "y": 91, "w": 8, "h": 14},
+            "airport:KASE": {"x": 0, "y": 105, "w": 8, "h": 24, "dock": "left", "i": 0},
+        }}]));
+        assert_eq!(
+            site.put(Some(&cookie), named.clone()).await.status(),
+            StatusCode::OK
+        );
+        let stored: serde_json::Value =
+            serde_json::from_str(&site.stored(CID).await.unwrap().0).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::from_str::<serde_json::Value>(&named).unwrap()
+        );
+        assert!(
+            site.stored(CID)
+                .await
+                .unwrap()
+                .0
+                .contains(r#""airport:KASE":{"x":0,"y":105"#)
+        );
+        site.assert_other_untouched().await;
+    }
+
+    /// vzdv-work#106 AC4, AC5: a widget is refused (400) for an airport a widget may not show
+    /// (one without a procedure, one not in the IDS at all, a wrong case), a fifth, a widget
+    /// twice, or a widget marked removed (a removed widget leaves the layout); in a named layout
+    /// too. Nothing is stored.
+    #[tokio::test]
+    async fn a_widget_for_an_airport_not_on_the_list_is_refused() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let place = r#"{"x":0,"y":91,"w":8,"h":24}"#;
+        let five: Vec<(&str, &str)> = ["KAPA", "KASE", "KBJC", "KCFO", "KCOS"]
+            .into_iter()
+            .map(|icao| (icao, place))
+            .collect();
+        let invalid: Vec<(&str, String)> = vec![
+            (
+                "an airport without a procedure",
+                with_widgets(&[("KRIL", place)]),
+            ),
+            (
+                "an airport not in the IDS",
+                with_widgets(&[("KXYZ", place)]),
+            ),
+            ("a lower-case identifier", with_widgets(&[("kase", place)])),
+            ("no identifier", with_widgets(&[("", place)])),
+            ("markup", with_widgets(&[("<b>", place)])),
+            ("a fifth", with_widgets(&five)),
+            (
+                "a widget twice",
+                with_widgets(&[("KASE", place), ("KASE", place)]),
+            ),
+            (
+                "a widget marked removed",
+                with_widgets(&[("KASE", r#"{"x":0,"y":91,"w":8,"h":24,"removed":true}"#)]),
+            ),
+            (
+                "a widget outside the grid",
+                with_widgets(&[("KASE", r#"{"x":20,"y":91,"w":8,"h":24}"#)]),
+            ),
+            (
+                "a widget at another panel's place in a dock",
+                with_widgets(&[
+                    ("KASE", r#"{"x":0,"y":91,"w":8,"h":24,"dock":"left","i":0}"#),
+                    ("KEGE", r#"{"x":0,"y":91,"w":8,"h":24,"dock":"left","i":0}"#),
+                ]),
+            ),
+            (
+                "in a named layout",
+                with_named(json!([{"name": "Approach", "panels": {
+                    "kden": {"x": 0, "y": 0, "w": 24, "h": 23},
+                    "airports": {"x": 0, "y": 23, "w": 24, "h": 44},
+                    "plans": {"x": 0, "y": 67, "w": 24, "h": 24},
+                    "charts": {"x": 0, "y": 91, "w": 8, "h": 14},
+                    "weather": {"x": 8, "y": 91, "w": 8, "h": 14},
+                    "airport:KRIL": {"x": 0, "y": 105, "w": 8, "h": 24},
+                }}])),
+            ),
+        ];
+        for (what, body) in invalid {
+            let response = site.put(Some(&cookie), body).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{what}");
+            let error = json_body(response).await["error"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert!(!error.contains('<'), "{what}: {error}");
+            assert_eq!(site.stored(CID).await, None, "{what}");
+        }
+        // four, the limit, are kept
+        assert_eq!(
+            site.put(Some(&cookie), with_widgets(&five[..4]))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        site.assert_other_untouched().await;
+    }
+
+    /// vzdv-work#106 AC6 (the decision record's Decision 4, option A): a poll runs the same
+    /// statements with no widget, one, two or four, through the site's whole router: the
+    /// session's and the roster's, and none for the airports' details, which come from the
+    /// snapshot in memory; the answers say which airports they carry.
+    #[tokio::test]
+    async fn a_poll_runs_the_same_statements_with_any_number_of_widgets() {
+        let (db, tag) = counted_pool().await;
+        let site = Site::with_db(db).await;
+        let cookie = site.controller().await;
+        // the first poll builds the snapshot; the polls measured find it fresh, as a page's
+        // polls do between the rebuilds (once a minute, by the site's own task)
+        let warm = site
+            .send("GET", "/ids/data", Some(&cookie), &[], Body::empty())
+            .await;
+        assert_eq!(warm.status(), StatusCode::OK);
+        // a statement as sqlx logs it, without its counts and time
+        let plain = |statement: &String| {
+            statement
+                .split(" rows_affected=")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let mut runs = Vec::new();
+        for (path, airports) in [
+            ("/ids/data", 0),
+            ("/ids/data?airports=KASE", 1),
+            ("/ids/data?airports=KASE,KEGE", 2),
+            ("/ids/data?airports=KDEN,KASE,KEGE,KAPA", 4),
+            ("/ids/data", 0),
+        ] {
+            let before = statements(&tag).len();
+            let response = site
+                .send("GET", path, Some(&cookie), &[], Body::empty())
+                .await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let data: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+            let carried = data
+                .get("airports")
+                .map_or(0, |airports| airports.as_object().unwrap().len());
+            assert_eq!(carried, airports, "{path}");
+            let run: Vec<String> = statements(&tag)[before..].iter().map(plain).collect();
+            runs.push((path, run));
+        }
+        let (_, first) = &runs[0];
+        assert_eq!(first.len(), 2, "the session's and the roster's: {first:#?}");
+        for (path, run) in &runs {
+            assert_eq!(run, first, "{path}");
+        }
     }
 }

@@ -430,6 +430,165 @@
     }
   }
 
+  // ---- airport widgets on the overview (vzdv-work#106; the decision record's Decision 4, option A) ----
+  // A widget (`[data-widget]`, made by static/ids_layout.js from the page's #ids-widget-template) shows an airport's
+  // details from the poll's `airports`, which the page asks for with `?airports=` in its `data-url` (static/ids_layout.js
+  // sets it), and the airport's flight plans from the poll's own `plans`, less those hidden in the list. Its lists
+  // are `[data-rows]`, their rows' templates `[data-row]`. A widget whose data cannot be read says so, and the page and
+  // the other widgets go on.
+  const WIDGET_SECTIONS = [
+    { name: "dep", rows: (detail) => detail.dep_rows, key: "corridor", shape: SHAPES.dep, update: updateDepartureRow },
+    { name: "arr", rows: (detail) => detail.arr_rows, key: "key", shape: SHAPES.arr, update: updateArrivalRow, ordered: true },
+    { name: "atis", rows: (detail) => detail.atis, key: "atis_type", shape: SHAPES.atis, update: updateAtisRow },
+  ];
+  const WIDGET_STATES = {
+    loading: (icao) => `Loading ${icao}…`,
+    nodata: (icao) => `No data for ${icao} right now. It is asked for again with the next update.`,
+    gone: (icao) => `${icao} is no longer on the IDS list. Remove this panel in Arrange.`,
+  };
+  const FEED_UNKNOWN = "Unknown: the VATSIM data feed can't be read right now.";
+
+  // The element under `root` whose attribute `name` is `value`.
+  const withAttribute = (root, name, value) => root.querySelectorAll(`[${name}="${value}"]`)[0] ?? null;
+
+  // The airports a poll's address asks details for: `?airports=KASE,KEGE`.
+  function askedAirports(url) {
+    const query = String(url ?? "").split("?")[1] ?? "";
+    for (const part of query.split("&")) {
+      const [name, value = ""] = part.split("=");
+      if (name === "airports") return decodeURIComponent(value).split(",").filter(Boolean);
+    }
+    return [];
+  }
+
+  // Whether an airport's details can be shown: an airport page's detail, of this airport, with lists of rows.
+  function readableWidget(detail, icao) {
+    if (!matchesShape(detail, SHAPES.detail) || detail.icao !== icao) return false;
+    return WIDGET_SECTIONS.every((section) => {
+      const rows = section.rows(detail);
+      const keys = new Set();
+      return Array.isArray(rows) && rows.every((row) => {
+        const fine = matchesShape(row, section.shape) && !!row[section.key] && !keys.has(row[section.key]);
+        keys.add(row[section.key]);
+        return fine;
+      });
+    });
+  }
+
+  // A widget's line instead of its details: just added (`loading`), its data could not be read (`nodata`), its
+  // airport is no longer on the IDS list (`gone`).
+  function showWidgetState(widget, state) {
+    widget.dataset.state = state;
+    const line = field(widget, "state");
+    setText(line, WIDGET_STATES[state](widget.dataset.widget));
+    setClass(line, state === "loading" ? "text-muted small mb-0" : "small mb-0");
+    setHidden(line, false);
+    setHidden(field(widget, "body"), true);
+  }
+
+  // A widget's details, updated in place.
+  function updateWidget(widget, detail, plans) {
+    widget.dataset.state = "shown";
+    setHidden(field(widget, "state"), true);
+    setHidden(field(widget, "body"), false);
+    updateConditions(field(widget, "conditions"), detail.conditions);
+    setText(field(widget, "wind"), detail.wind);
+    setText(field(widget, "altimeter"), detail.altimeter);
+    for (const key of ["departures", "arrivals"]) updateCount(field(widget, key), detail[key]);
+    for (const side of ["dep", "arr"]) {
+      setText(field(widget, `${side}_rwys`), detail[`${side}_rwys`] || "—");
+      updateSourceBadge(field(widget, `${side}_source`), detail[`${side}_source`], detail.match_icao);
+      setText(field(widget, `${side}_name`), detail[`${side}_name`] || "—");
+    }
+    setOptionalText(field(widget, "issue"), detail.issue);
+    setHidden(field(widget, "suggestion"), !detail.suggestion);
+    setText(field(widget, "suggested_flow"), detail.suggestion ? `Suggested: ${detail.suggestion}` : "");
+    setClass(field(widget, "suggested_flow"), detail.suggestion_differs ? "badge text-wrap text-start text-bg-warning" : "badge text-wrap text-start text-bg-info");
+    const metar = field(widget, "metar");
+    updateMetar(metar, detail.metar_parts, "No METAR");
+    setClass(metar, detail.metar_parts.length ? "font-monospace small mb-2" : "text-muted small mb-2");
+    // a split airport's corridor and gate tables, as on its page (the template has them when the list has one)
+    const gates = field(widget, "gates");
+    for (const section of WIDGET_SECTIONS) {
+      const rows = withAttribute(widget, "data-rows", section.name);
+      if (!rows) continue;
+      const template = withAttribute(widget, "data-row", section.name);
+      reconcileRows(rows, section.rows(detail), section.key, () => template.content.firstElementChild.cloneNode(true),
+        section.update, section.ordered);
+    }
+    if (gates) {
+      setHidden(gates, !detail.is_split);
+      setHidden(field(widget, "dep_table"), detail.dep_rows.length === 0);
+      setHidden(field(widget, "arr_part"), detail.arr_rows.length === 0);
+      setOptionalText(field(widget, "arr_variant"), detail.arr_variant && `Half for this weather: ${detail.arr_variant}`);
+    }
+    setHidden(field(widget, "atis_empty"), detail.atis.length > 0);
+    updateWidgetPlans(widget, plans);
+  }
+
+  // A widget's flight plans: the poll's plans that depart or arrive at its airport, in their order (by EOBT), the
+  // callsign in its side's colour there; none known while the VATSIM data feed can't be read.
+  function updateWidgetPlans(widget, plans) {
+    const icao = widget.dataset.widget;
+    const known = Array.isArray(plans);
+    widget.dataset.plansKnown = String(known);
+    const own = known ? plans.filter((plan) => plan.dep_airport === icao || plan.arr_airport === icao) : [];
+    const template = withAttribute(widget, "data-row", "plans");
+    reconcileRows(withAttribute(widget, "data-rows", "plans"), own, "key", () => template.content.firstElementChild.cloneNode(true),
+      (row, plan) => {
+        updatePlanRow(row, plan);
+        markPlanSide(row, plan.dep_airport === icao, plan.arr_airport === icao, true, plan.local);
+      }, true);
+  }
+
+  // The plans hidden in the list (vzdv-work#56) are left out of the widgets too; a widget that lists none says why.
+  function filterWidgetPlans(page) {
+    const widgets = page.querySelectorAll("[data-widget]");
+    if (!widgets.length) return;
+    const hiding = hidingStates.get(page);
+    const marks = hiding ? readHiddenPlans(hiding) : new Map();
+    for (const widget of widgets) {
+      if (widget.dataset.state !== "shown") continue;
+      const icao = widget.dataset.widget;
+      const rows = withAttribute(widget, "data-rows", "plans").children;
+      let shown = 0;
+      for (const row of rows) {
+        const hidden = marks.has(planKey(row));
+        setHidden(row, hidden);
+        if (!hidden) shown++;
+      }
+      const known = widget.dataset.plansKnown === "true";
+      const why = !known ? FEED_UNKNOWN : rows.length ? `The flight plans for ${icao} are hidden in the list.` : `No flight plans for ${icao}.`;
+      setOptionalText(field(widget, "plans_empty"), shown ? "" : why);
+    }
+  }
+
+  // Each widget from a poll's answer to the address that asked for `asked`: its details, or that they cannot be read.
+  // A widget added after that question was asked waits for the next answer; one whose airport left the list says so.
+  function updateWidgets(page, data, asked) {
+    const airports = data.airports !== null && typeof data.airports === "object" ? data.airports : {};
+    for (const widget of page.querySelectorAll("[data-widget]")) {
+      const icao = widget.dataset.widget;
+      if (widget.dataset.gone === "true") {
+        showWidgetState(widget, "gone");
+        continue;
+      }
+      if (!asked.includes(icao)) continue;
+      const detail = Object.hasOwn(airports, icao) ? airports[icao] : null;
+      if (readableWidget(detail, icao)) updateWidget(widget, detail, data.plans);
+      else showWidgetState(widget, "nodata");
+    }
+    filterWidgetPlans(page);
+  }
+
+  // A poll that failed: a widget still waiting for its first data says it has none; the others keep theirs, as the
+  // rest of the page does, under the page's warning.
+  function failWidgets(page, asked) {
+    for (const widget of page.querySelectorAll("[data-widget]")) {
+      if (widget.dataset.state === "loading" && asked.includes(widget.dataset.widget)) showWidgetState(widget, "nodata");
+    }
+  }
+
   function validateSnapshot(data, mode) {
     if (!data || !isString(data.updated_at) || !Number.isFinite(Date.parse(data.updated_at)) ||
         !nullableString(data.warning) || !Object.hasOwn(SECTIONS, mode)) {
@@ -462,7 +621,8 @@
     }
   }
 
-  function applySnapshot(page, data) {
+  // `asked`: the airports the poll's address asked details for (vzdv-work#106); by default those it carries.
+  function applySnapshot(page, data, { asked = null } = {}) {
     const mode = page.dataset.mode;
     validateSnapshot(data, mode);
     for (const section of SECTIONS[mode]) {
@@ -494,6 +654,8 @@
         const notes = page.querySelector("#ids-ntml-read-as-notes");
         if (notes) setText(notes, data.ntml.read_as_notes);
       }
+      const carried = data.airports !== null && typeof data.airports === "object" ? Object.keys(data.airports) : [];
+      updateWidgets(page, data, asked ?? carried);
     }
     const card = planCards.get(page);
     if (card) {
@@ -685,6 +847,7 @@
   // its side at the airports shown (vzdv-work#85): one between two of them departs, as one there
   // and back does.
   function filterPlans(page) {
+    filterWidgetPlans(page);
     const list = page.querySelector("#ids-plans");
     const body = page.querySelector("#ids-plans-rows");
     if (!list || !body) return;
@@ -937,6 +1100,8 @@
       const callsign = event.target.closest?.('[data-field="callsign"]');
       let row = callsign;
       while (row && row.parentNode !== body) row = row.parentNode;
+      // or in an airport widget's list (vzdv-work#106)
+      row ??= callsign?.closest?.('[data-widget] [data-rows="plans"] > [data-key]') ?? null;
       if (!row) return;
       card.key = row.dataset.key;
       card.opener = callsign;
@@ -1267,6 +1432,8 @@
     let controller = null;
     let running = false;
     let stopped = false;
+    // a refresh asked for while one runs (an airport widget added, vzdv-work#106): it follows at once
+    let again = false;
     let serverWarning = page.dataset.warning || "";
 
     function showWarning(failure = "") {
@@ -1291,6 +1458,9 @@
       clearTimer();
       running = true;
       controller = new environment.AbortController();
+      // the address is read each time: static/ids_layout.js adds the airport widgets' airports to it
+      const url = page.dataset.url;
+      const asked = askedAirports(url);
       try {
         const deadline = new Promise((resolve, reject) => {
           timer = environment.setTimeout(() => {
@@ -1299,7 +1469,7 @@
           }, REQUEST_TIMEOUT);
         });
         const request = async () => {
-          const response = await environment.fetch(page.dataset.url, {
+          const response = await environment.fetch(url, {
             headers: { Accept: "application/json" },
             credentials: "same-origin",
             cache: "no-store",
@@ -1316,18 +1486,32 @@
           document.removeEventListener("visibilitychange", visibilityChanged);
           showWarning("IDS access or session expired. Sign in or confirm roster access, then reload. Automatic updates stopped.");
         } else {
-          applySnapshot(page, result.data);
+          applySnapshot(page, result.data, { asked });
           serverWarning = result.data.warning || "";
           showWarning();
         }
       } catch (error) {
-        if (!stopped) showWarning("IDS refresh failed. Retrying automatically.");
+        if (!stopped) {
+          showWarning("IDS refresh failed. Retrying automatically.");
+          failWidgets(page, asked);
+        }
       } finally {
         clearTimer();
         controller = null;
         running = false;
-        schedule();
+        if (again && !stopped) {
+          again = false;
+          refresh();
+        } else {
+          schedule();
+        }
       }
+    }
+
+    // At once, not with the next poll: after the one running, if one is.
+    function refreshSoon() {
+      if (running) again = true;
+      else refresh();
     }
 
     function visibilityChanged() {
@@ -1346,8 +1530,10 @@
     }
 
     document.addEventListener("visibilitychange", visibilityChanged);
+    // static/ids_layout.js asks for one when an airport widget is added or shown (vzdv-work#106)
+    page.addEventListener("ids:refresh", refreshSoon);
     schedule();
-    return { refresh, stop };
+    return { refresh, refreshSoon, stop };
   }
 
   if (typeof module !== "undefined" && module.exports) {
