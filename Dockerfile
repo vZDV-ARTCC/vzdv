@@ -7,7 +7,11 @@ FROM rust:1.94.0-slim-trixie AS build
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev
 WORKDIR /build
-COPY . .
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY vzdv ./vzdv
+COPY vzdv-site ./vzdv-site
+COPY vzdv-bot ./vzdv-bot
+COPY vzdv-tasks ./vzdv-tasks
 # the image's own toolchain, without the lint components rust-toolchain.toml adds
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 RUN grep -qx "channel = \"$RUST_VERSION\"" rust-toolchain.toml \

@@ -79,10 +79,12 @@ check_mounts() {
 	EOF
 }
 
-# Start what `current` names, and wait until it runs. The backup isn't waited for: a
-# deploy shouldn't depend on the bucket.
+# Start what `current` names, and wait until it runs. The site goes first and alone, as
+# Compose starts nothing until everything it replaces has stopped, and the tasks may take
+# a while. The backup isn't waited for: a deploy shouldn't depend on the bucket.
 start() {
-	remote compose up -d --no-build --wait --wait-timeout 90 site bot tasks proxy &&
+	remote compose up -d --no-build --wait --wait-timeout 60 site &&
+		remote compose up -d --no-build --wait --wait-timeout 90 bot tasks proxy &&
 		remote compose up -d --no-build backup
 }
 
