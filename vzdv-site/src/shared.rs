@@ -30,6 +30,7 @@ use vzdv::{
     config::Config,
     controller_can_see,
     email::{self, send_mail},
+    roster_log::{self, RosterWatch},
     sql::{self, Controller, SopInitial},
     vatusa::VatusaError,
 };
@@ -438,13 +439,53 @@ pub async fn record_log(message: String, db: &Pool<Sqlite>, log: bool) -> Result
     Ok(())
 }
 
+/// Logs what a staff member's request changes in a controller's record.
+///
+/// Start it before the change, and log right after each write to the DB, before anything
+/// else that can end the request with an error.
+pub struct StaffChange<'a> {
+    db: &'a Pool<Sqlite>,
+    cid: u32,
+    cause: String,
+    watch: RosterWatch,
+}
+
+impl<'a> StaffChange<'a> {
+    /// `by` is the staff member, `cid` the controller and `route` what was requested.
+    pub async fn start(db: &'a Pool<Sqlite>, by: u32, cid: u32, route: &str) -> Self {
+        Self {
+            db,
+            cid,
+            cause: format!("staff {by} with {route}"),
+            watch: RosterWatch::start(db, cid).await,
+        }
+    }
+
+    /// Log what is different in the DB since the start, or since the last call.
+    pub async fn log(&mut self) {
+        self.watch.log(self.db, &self.cause).await;
+    }
+
+    /// Log that VATUSA took the change, which the DB only gets if nothing fails after it.
+    pub fn log_vatusa_accepted(&self, what: &str) {
+        info!(
+            "{} {} {what} at VATUSA by {}.",
+            roster_log::PREFIX,
+            self.cid,
+            self.cause
+        );
+    }
+}
+
 /// Remove a controller from the facility roster, either home or visiting.
 ///
 /// This method updates VATUSA and the DB, but communicating success/failure
 /// to the user initiating this action is the calling code's responsibility.
+/// `route` is the request that asked for it, for the log.
 pub async fn remove_controller_from_roster(
     cid: u32,
     remover: u32,
+    route: &str,
     reason: &str,
     db: &Pool<Sqlite>,
     config: &Config,
@@ -465,6 +506,7 @@ pub async fn remove_controller_from_roster(
         return Err(AppError::RosterRemovalError("off-roster controller"));
     }
     let home_controller = controller.home_facility == "ZDV";
+    let mut change = StaffChange::start(db, remover, cid, route).await;
     // update VATUSA
     if home_controller {
         vatusa::remove_home_controller(
@@ -474,10 +516,12 @@ pub async fn remove_controller_from_roster(
             &config.vatsim.vatusa_api_key,
         )
         .await?;
+        change.log_vatusa_accepted("removed from the home roster");
     } else {
         vatusa::remove_visiting_controller(cid, reason, &config.vatsim.vatusa_api_key)
             .await
             .map_err(|_| AppError::RosterRemovalError("error with VATUSA"))?;
+        change.log_vatusa_accepted("removed from the visiting roster");
         // emails must be sent for removing visiting controllers, as VATUSA does not notify
         let controller_info =
             vatusa::get_controller_info(cid, Some(&config.vatsim.vatusa_api_key)).await?;
@@ -505,6 +549,7 @@ pub async fn remove_controller_from_roster(
         .bind(cid)
         .execute(db)
         .await?;
+    change.log().await;
     record_log(
         format!(
             "{remover} removed {cid} from {} roster: {reason}",
