@@ -392,6 +392,11 @@ impl RouteRules {
         loaded
     }
 
+    /// The rule with this id.
+    pub fn rule(&self, id: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.id == id)
+    }
+
     /// The file a [`Rule::file`] names.
     pub fn file(&self, name: &str) -> Option<&RuleFile> {
         self.files.iter().find(|file| file.name == name)

@@ -76,14 +76,14 @@ fn summary(rules: &RouteRules) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use vzdv::{
         ids_documents::DEFAULT_IDS_DOCUMENTS_FILE_NAME,
         routes::check::{Plan, Verdict, VerdictLevel},
     };
 
-    fn loaded(ids_config_path: &str) -> Checker {
+    pub(crate) fn loaded(ids_config_path: &str) -> Checker {
         let root = Path::new("..");
         let ids = ConfigIDS::load_from_disk(&root.join("ids.json")).unwrap();
         let documents = root.join(DEFAULT_IDS_DOCUMENTS_FILE_NAME);

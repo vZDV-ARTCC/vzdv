@@ -5,6 +5,7 @@ use crate::{
         ids_layout,
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
+        ids_routes::{self, RouteChecks},
         ids_traffic::{
             AirportMatcher, AirportPlan, Feed, FeedRead, FlightPlanCounts, ListedPlan, TrafficState,
         },
@@ -54,7 +55,7 @@ use vzdv::{
 const MAX_ATIS_TEXT: usize = 8 * 1024;
 /// How long a fresh vATIS update counts as online before the VATSIM feed lists the station.
 const ATIS_GRACE: TimeDelta = TimeDelta::minutes(5);
-const FEED_CACHE_KEY: &str = "VATSIM_FEED_IDS";
+pub(super) const FEED_CACHE_KEY: &str = "VATSIM_FEED_IDS";
 
 /// An IDS update POSTed by vATIS. Its client-side timestamp is ignored.
 #[derive(Debug, Deserialize)]
@@ -1002,9 +1003,9 @@ struct CachedSnapshot {
 }
 
 #[derive(Clone)]
-struct IdsSnapshot {
-    updated_at: DateTime<Utc>,
-    warning: Option<String>,
+pub(super) struct IdsSnapshot {
+    pub(super) updated_at: DateTime<Utc>,
+    pub(super) warning: Option<String>,
     /// Airports with a procedure and the listed ones without, in the table's
     /// default order: most flight plans first, then by identifier.
     rows: Vec<IdsRow>,
@@ -1014,7 +1015,11 @@ struct IdsSnapshot {
     estimates: HashMap<String, EstimateDetail>,
     /// The flight plans the table's counts count, by callsign, for the list
     /// under it; `None` while the feed can't be read.
-    plans: Option<Vec<ListedPlan>>,
+    pub(super) plans: Option<Vec<ListedPlan>>,
+    /// The current flows of the airports with a procedure.
+    pub(super) flows: HashMap<String, ResolvedFlow>,
+    /// What the route rules say about `plans`, for the route validation page.
+    pub(super) routes: Arc<RouteChecks>,
     /// The NTML panel and log; `None` when the feed is off.
     ntml: Option<Arc<NtmlView>>,
 }
@@ -1115,6 +1120,8 @@ fn build_snapshot(
         plans: traffic
             .flight_plans()
             .map(|plans| plans.iter().map(ListedPlan::of).collect()),
+        flows,
+        routes: Arc::default(),
         ntml: None,
     }
 }
@@ -1144,7 +1151,7 @@ async fn ntml_view(state: &AppState, now: DateTime<Utc>) -> Option<Arc<NtmlView>
     }
 }
 
-async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
+pub(super) async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
     let cache = &state.ids_cache;
     if let Some(snapshot) = cache.fresh().await {
         return Ok(snapshot);
@@ -1232,6 +1239,7 @@ async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
         now,
     );
     snapshot.ntml = ntml_view(state, now).await;
+    snapshot.routes = Arc::new(ids_routes::check_plans(state, &snapshot).await);
     let snapshot = Arc::new(snapshot);
     *cache.current.write().await = Some(CachedSnapshot {
         inserted: Instant::now(),
@@ -1353,7 +1361,7 @@ async fn data_airport(
 }
 
 /// Which page an airport has.
-enum AirportPage {
+pub(super) enum AirportPage {
     /// An airport in `ids.json`.
     Procedure,
     /// Any other config airport: weather, a runway estimate and charts.
@@ -1361,7 +1369,7 @@ enum AirportPage {
 }
 
 impl AirportPage {
-    fn of(state: &AppState, icao: &str) -> Option<Self> {
+    pub(super) fn of(state: &AppState, icao: &str) -> Option<Self> {
         let facility = Facility::of(state);
         if facility.procedures.0.contains_key(icao) {
             Some(Self::Procedure)
@@ -1419,7 +1427,7 @@ async fn page_airport(
 }
 
 /// The facility's documents, from the resources page's table.
-async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
+pub(super) async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
     Ok(sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?)
@@ -1471,9 +1479,9 @@ pub fn warn_documents_gaps(state: &AppState) {
     }
 }
 
-/// The list's filter choices for the overview page: the TRACON presets by
-/// name, with the IDS identifiers of their airports.
-fn filter_presets() -> (Vec<&'static str>, String) {
+/// The list's filter choices for the overview and the route validation page: the
+/// TRACON presets by name, with the IDS identifiers of their airports.
+pub(super) fn filter_presets() -> (Vec<&'static str>, String) {
     let names = TRACON_PRESETS.iter().map(|preset| preset.name).collect();
     let idents: BTreeMap<&str, Vec<String>> = TRACON_PRESETS
         .iter()
@@ -1690,6 +1698,8 @@ pub(crate) mod tests {
             ids_cache: IdsCache::default(),
             ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
             vatis_keys: VatisKeys::from_jwks(TEST_JWKS),
+            // the shipped rules
+            route_checker: crate::route_checker::tests::loaded("../ids.json"),
             // never read unless a test starts its task
             weather_warnings: Default::default(),
             db,
@@ -1735,7 +1745,7 @@ pub(crate) mod tests {
     }
 
     /// Stub the latest read of the VATSIM feed.
-    fn set_feed(state: &AppState, read: &FeedRead) {
+    pub(crate) fn set_feed(state: &AppState, read: &FeedRead) {
         state.cache.insert(
             FEED_CACHE_KEY.into(),
             CacheEntry::new(serde_json::to_string(read).unwrap()),
@@ -1743,7 +1753,11 @@ pub(crate) mod tests {
     }
 
     /// Read a feed sample the way the site reads the VATSIM feed.
-    fn feed_read(state: &AppState, feed: serde_json::Value, read_at: DateTime<Utc>) -> FeedRead {
+    pub(crate) fn feed_read(
+        state: &AppState,
+        feed: serde_json::Value,
+        read_at: DateTime<Utc>,
+    ) -> FeedRead {
         let feed: Feed = serde_json::from_value(feed).unwrap();
         let matcher = AirportMatcher::new(&state.config.airports.all, &state.runways);
         FeedRead::new(&feed, &matcher, read_at)
@@ -1840,13 +1854,13 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    async fn response_json(response: Response) -> serde_json::Value {
+    pub(crate) async fn response_json(response: Response) -> serde_json::Value {
         assert_eq!(response.headers()["content-type"], "application/json");
         assert_eq!(response.headers()["cache-control"], "private, no-store");
         serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap()).unwrap()
     }
 
-    async fn expire(state: &AppState) {
+    pub(crate) async fn expire(state: &AppState) {
         state
             .ids_cache
             .current
@@ -3653,7 +3667,7 @@ pub(crate) mod tests {
         snapshot.rows.iter().map(|row| row.icao.as_str()).collect()
     }
 
-    async fn roster_session(state: &AppState) -> Session {
+    pub(crate) async fn roster_session(state: &AppState) -> Session {
         register_user(state, true, "ZDV").await;
         let session = session();
         session
@@ -3665,7 +3679,7 @@ pub(crate) mod tests {
 
     /// Put the facility's SOPs and LOAs (the resources page's, December 2026)
     /// in the resource table.
-    async fn insert_facility_documents(state: &AppState) {
+    pub(crate) async fn insert_facility_documents(state: &AppState) {
         for line in include_str!("../../../vzdv/tests/data/facility_documents.tsv").lines() {
             let [category, name, file_name, updated] =
                 line.split('\t').collect::<Vec<_>>().try_into().unwrap();
@@ -3687,7 +3701,7 @@ pub(crate) mod tests {
     }
 
     /// The page's HTML with each run of whitespace as one space.
-    fn squeezed(html: &str) -> String {
+    pub(crate) fn squeezed(html: &str) -> String {
         html.split_whitespace().join(" ")
     }
 
