@@ -2,7 +2,8 @@
 //!
 //! [`rules`] reads the rules, one JSON file per document in `ids_routes/` at
 //! the repository root, and documents their format. [`parse`] reads a filed
-//! route.
+//! route. [`aircraft`] tells an aircraft type's engine class.
 
+pub mod aircraft;
 pub mod parse;
 pub mod rules;
