@@ -5633,7 +5633,7 @@ pub(crate) mod tests {
             let data = response_json(request(&state, &session, "/ids/data").await).await;
             assert_eq!(
                 data["weather_warnings"],
-                json!({"state": "unavailable", "read_at": null, "warnings": []})
+                json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
             );
         }
         // one request per endpoint: no retry, and none from the reads
@@ -5702,7 +5702,7 @@ pub(crate) mod tests {
         let before = response_json(request(&state, &session, "/ids/data").await).await;
         assert_eq!(
             before["weather_warnings"],
-            json!({"state": "unavailable", "read_at": null, "warnings": []})
+            json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
         );
         assert!(stub.seen().is_empty());
 
@@ -5740,7 +5740,10 @@ pub(crate) mod tests {
         // the one new field: the list, each warning without its area
         assert_eq!(fields_of(&last), DATA_FIELDS);
         let field = &last["weather_warnings"];
-        assert_eq!(fields_of(field), ["read_at", "state", "warnings"]);
+        assert_eq!(
+            fields_of(field),
+            ["message", "read_at", "state", "warnings"]
+        );
         let read_at: DateTime<Utc> = serde_json::from_value(field["read_at"].clone()).unwrap();
         assert!(read_at >= now);
         let warnings = field["warnings"].as_array().unwrap();
@@ -5750,17 +5753,21 @@ pub(crate) mod tests {
             assert_eq!(
                 fields_of(warning),
                 [
+                    "altitude",
                     "center",
                     "ends",
                     "hazard",
                     "high_ft",
                     "id",
                     "issued",
+                    "key",
                     "kind",
                     "low_ft",
                     "qualifier",
                     "raw_text",
                     "starts",
+                    "title",
+                    "until",
                     "zdv"
                 ]
             );
@@ -5818,7 +5825,7 @@ pub(crate) mod tests {
         assert_eq!(fields_of(&unavailable), DATA_FIELDS);
         assert_eq!(
             unavailable["weather_warnings"],
-            json!({"state": "unavailable", "read_at": null, "warnings": []})
+            json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
         );
         assert_eq!(unavailable["rows"].as_array().unwrap().len(), 15);
 
