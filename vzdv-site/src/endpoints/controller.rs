@@ -3,8 +3,8 @@
 use crate::{
     flashed_messages::{MessageLevel, drain_flashed_messages, push_flashed_message},
     shared::{
-        AppError, AppState, SESSION_USER_INFO_KEY, UserInfo, js_timestamp_to_utc, post_audit,
-        record_log, reject_if_not_in, remove_controller_from_roster,
+        AppError, AppState, SESSION_USER_INFO_KEY, StaffChange, UserInfo, js_timestamp_to_utc,
+        post_audit, record_log, reject_if_not_in, remove_controller_from_roster,
     },
     vatusa::{
         self, NewTrainingRecord, TrainingDataType, TrainingRecord, get_training_records,
@@ -274,16 +274,22 @@ async fn api_unlink_discord(
     if let Some(redirect) = reject_if_not_in(&state, &user_info, PermissionsGroup::Admin).await {
         return Ok(redirect);
     }
+    let by_cid = user_info.unwrap().cid;
+    let mut change = StaffChange::start(
+        &state.db,
+        by_cid,
+        cid,
+        "POST /controller/{cid}/discord/unlink",
+    )
+    .await;
     sqlx::query(sql::UNSET_CONTROLLER_DISCORD_ID)
         .bind(cid)
         .execute(&state.db)
         .await?;
+    change.log().await;
     push_flashed_message(session, MessageLevel::Info, "Discord unlinked").await?;
     record_log(
-        format!(
-            "{} unlinked Discord account from {cid}",
-            user_info.unwrap().cid
-        ),
+        format!("{by_cid} unlinked Discord account from {cid}"),
         &state.db,
         true,
     )
@@ -324,18 +330,18 @@ async fn post_change_ois(
     }
 
     // update
+    let by_cid = user_info.unwrap().cid;
+    let mut change = StaffChange::start(&state.db, by_cid, cid, "POST /controller/{cid}/ois").await;
     sqlx::query(sql::UPDATE_CONTROLLER_OIS)
         .bind(cid)
         .bind(&initials)
         .execute(&state.db)
         .await?;
+    change.log().await;
 
     push_flashed_message(session, MessageLevel::Info, "Operating initials updated").await?;
     record_log(
-        format!(
-            "{} updated OIs for {cid} to: '{initials}'",
-            user_info.unwrap().cid,
-        ),
+        format!("{by_cid} updated OIs for {cid} to: '{initials}'"),
         &state.db,
         true,
     )
@@ -364,6 +370,8 @@ async fn post_change_certs(
     }
 
     let by_cid = user_info.unwrap().cid;
+    let mut change =
+        StaffChange::start(&state.db, by_cid, cid, "POST /controller/{cid}/certs").await;
     let db_certs: Vec<Certification> = sqlx::query_as(sql::GET_ALL_CERTIFICATIONS_FOR)
         .bind(cid)
         .fetch_all(&state.db)
@@ -394,6 +402,7 @@ async fn post_change_certs(
             }
         }
     }
+    change.log().await;
     record_log(
         format!("{by_cid} updated certs for {cid}"),
         &state.db,
@@ -445,6 +454,13 @@ async fn post_new_solo_cert(
     let now = Utc::now();
     let expiration = now.checked_add_days(chrono::Days::new(45)).unwrap();
     let position = new_solo_form.position.to_uppercase();
+    let mut change = StaffChange::start(
+        &state.db,
+        user_info.cid,
+        cid,
+        "POST /controller/{cid}/certs/solo",
+    )
+    .await;
     sqlx::query(sql::CREATE_SOLO_CERT)
         .bind(cid)
         .bind(user_info.cid)
@@ -454,6 +470,7 @@ async fn post_new_solo_cert(
         .bind(expiration)
         .execute(&state.db)
         .await?;
+    change.log().await;
 
     // only permit VATUSA reporting for the training staff who can do so (INS+ & S3+ MTRs)
     if new_solo_form.report.is_some() && training_perms.can_grant_rating_solos {
@@ -513,10 +530,18 @@ async fn api_delete_solo_cert(
         }
     };
 
+    let mut change = StaffChange::start(
+        &state.db,
+        user_info.cid,
+        cid,
+        "DELETE /controller/{cid}/certs/solo/{cert_id}",
+    )
+    .await;
     sqlx::query(sql::DELETE_SOLO_CERT)
         .bind(matching.id)
         .execute(&state.db)
         .await?;
+    change.log().await;
     // only report to VATUSA if this was reported originally (and this user has permission to do so)
     if matching.reported && training_perms.can_grant_rating_solos {
         debug!("Deleting solo cert from VATUSA");
@@ -608,11 +633,19 @@ async fn post_edit_solo_cert(
     .await?;
 
     // update DB
+    let mut change = StaffChange::start(
+        &state.db,
+        user_info.cid,
+        cid,
+        "POST /controller/{cid}/certs/solo/edit",
+    )
+    .await;
     sqlx::query(sql::UPDATE_SOLO_CERT_EXPIRATION)
         .bind(matching.id)
         .bind(expiration_date)
         .execute(&state.db)
         .await?;
+    change.log().await;
 
     // report to VATUSA if needed
     if matching.reported {
@@ -1012,11 +1045,19 @@ async fn post_set_roles(
         .iter()
         .join(",");
 
+    let mut change = StaffChange::start(
+        &state.db,
+        user_info.cid,
+        cid,
+        "POST /controller/{cid}/roles",
+    )
+    .await;
     sqlx::query(sql::SET_CONTROLLER_ROLES)
         .bind(cid)
         .bind(&new_roles)
         .execute(&state.db)
         .await?;
+    change.log().await;
     push_flashed_message(session, MessageLevel::Info, "Roles updated").await?;
     let message = format!(
         "{} is setting roles for {cid} to '{}'; was '{}'",
@@ -1050,6 +1091,7 @@ async fn post_remove_controller(
     match remove_controller_from_roster(
         cid,
         user_info.cid,
+        "POST /controller/{cid}/remove",
         &removal_form.reason,
         &state.db,
         &state.config,
@@ -1106,6 +1148,8 @@ async fn post_loa(
         return Ok(Redirect::to(&format!("/controller/{cid}")));
     }
 
+    let mut change =
+        StaffChange::start(&state.db, user_info.cid, cid, "POST /controller/{cid}/loa").await;
     if loa_form.loa.is_empty() {
         let dt: Option<String> = None;
         sqlx::query(sql::CONTROLLER_UPDATE_LOA)
@@ -1121,6 +1165,7 @@ async fn post_loa(
             .execute(&state.db)
             .await?;
     }
+    change.log().await;
     record_log(
         format!(
             "{} updated LOA for {cid} to: {}",
