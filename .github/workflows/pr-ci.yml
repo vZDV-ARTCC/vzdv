@@ -44,3 +44,16 @@ jobs:
 
       - name: JS Tests
         run: node --test vzdv-site/js-tests/ids_page.test.js vzdv-site/js-tests/ids_tools.test.js vzdv-site/js-tests/ids_layout.test.js vzdv-site/js-tests/splits.test.js
+
+  # the images `just deploy` sends; only built and checked here, never published
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build Images
+        run: docker/deploy.sh images
+
+      - name: Check Images
+        run: docker/check-images.sh
