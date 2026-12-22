@@ -92,7 +92,7 @@ function table(flights, typed) {
   ];
 }
 
-function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules = true, wide = true, address } = {}) {
+function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules = true, wide = true, address, blocked = false } = {}) {
   const store = new Map(saved === undefined ? [] : [[FILTER_STORAGE_KEY, saved]]);
   const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
   const window = element("window");
@@ -124,7 +124,8 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules 
     ...tabs,
     element("div", { id: "ids-rv-list" }, table(flights, typed)),
   ]);
-  setUp(page, { storage, location, history, window });
+  // with storage blocked the page has none
+  setUp(page, { storage: blocked ? null : storage, location, history, window });
   const find = (selector) => page.querySelector(selector);
   return {
     page, select, storage, location, history, window, tabs, button, find,
@@ -159,7 +160,7 @@ test("starts at the flights with a finding, with the count of every level", () =
   assert.deepEqual(page.number("could_not_validate"), ["1", "1"]);
   assert.deepEqual(page.number("all"), ["5", "5"]);
   assert.deepEqual(["invalid", "warning", "preferred_route", "checked"].map((key) => page.number(key)[0]), ["1", "1", "1", "1"]);
-  assert.equal(page.find("[data-count-where]").textContent, "");
+  assert.equal(page.find("[data-count-where]").textContent, "on the IDS lists");
 });
 
 test("a tab is chosen by a click and with the arrow keys, Home and End", () => {
@@ -197,7 +198,7 @@ test("lists and counts the flights of the airports chosen on the overview, at ei
   assert.deepEqual(page.shown(), ["TST101", "TST102", "TST103"]);
   assert.deepEqual(page.number("all"), ["3", "3"]);
   assert.deepEqual(page.number("could_not_validate"), ["0", "0"]);
-  assert.equal(page.find("[data-count-where]").textContent, " for D01");
+  assert.equal(page.find("[data-count-where]").textContent, "to or from the airports of D01");
   // nothing is written until something is chosen
   assert.deepEqual(page.saved(), { traffic: false, set: "D01" });
 });
@@ -207,7 +208,7 @@ test("a choice here is the overview's at its next load, with its other switch as
   page.choose("towered");
   assert.deepEqual(page.saved(), { traffic: false, set: "towered" });
   assert.deepEqual(page.number("all"), ["4", "4"]);
-  assert.equal(page.find("[data-count-where]").textContent, " for towered airports");
+  assert.equal(page.find("[data-count-where]").textContent, "to or from towered airports");
   page.choose("COS");
   assert.deepEqual(page.number("all"), ["1", "1"]);
   assert.equal(page.find("[data-count-noun]").textContent, "flight plan");
@@ -237,7 +238,7 @@ test("the airport of the address comes before the kept choice and is never kept"
   const page = fixture({ airport: "KASE", saved, address });
   assert.equal(page.select.value, "airport");
   assert.deepEqual(page.shown(), ["TST103"]);
-  assert.equal(page.find("[data-count-where]").textContent, " for KASE");
+  assert.equal(page.find("[data-count-where]").textContent, "to or from KASE");
   assert.deepEqual(page.saved(), { traffic: true, set: "COS" });
   assert.equal(page.location.href, address);
 
@@ -259,6 +260,34 @@ test("the airport of the address comes before the kept choice and is never kept"
   assert.deepEqual(page.shown(), ["TST103"]);
 });
 
+test("one airport, the airports of a TRACON or all, with and without storage; a typed route is under each", () => {
+  const flights = [
+    { key: "TST201", dep: "KDEN", arr: "", level: "invalid" },
+    { key: "TST202", dep: "KCOS", arr: "", level: "invalid" },
+    { key: "TST203", dep: "KGJT", arr: "KDEN", level: "invalid" },
+    { key: "TST204", dep: "", arr: "KGJT", level: "invalid" },
+  ];
+  const typed = (page) => page.find("#ids-rv-typed").children.length === 1 && !page.find("table").hidden;
+  const all = flights.map((flight) => flight.key);
+  for (const blocked of [false, true]) {
+    // from the link on KDEN's page, and with the dropdown all of them again
+    const page = fixture({ flights, typed: true, airport: "KDEN", blocked });
+    assert.deepEqual(page.shown(), ["TST201", "TST203"]);
+    assert.ok(typed(page));
+    for (const [set, shown] of [["all", all], ["D01", ["TST201", "TST203"]], ["COS", ["TST202"]], ["GJT", ["TST203", "TST204"]], ["all", all]]) {
+      page.choose(set);
+      assert.deepEqual(page.shown(), shown, set);
+      assert.deepEqual(page.number("all"), [String(shown.length), String(shown.length)]);
+      assert.ok(typed(page));
+      assert.equal(page.saved()?.set, blocked ? undefined : set);
+    }
+    // and from the button on /ids, with the choice made there
+    const next = fixture({ flights, saved: JSON.stringify({ traffic: true, set: "D01" }), blocked });
+    assert.equal(next.select.value, blocked ? "all" : "D01");
+    assert.deepEqual(next.shown(), blocked ? all : ["TST201", "TST203"]);
+  }
+});
+
 test("a refresh keeps the tab, the airports and the typed route, and counts anew", () => {
   const page = fixture({ typed: true });
   page.choose("COS");
@@ -274,7 +303,7 @@ test("a refresh keeps the tab, the airports and the typed route, and counts anew
   assert.deepEqual(page.number("findings"), ["1"]);
   assert.equal(page.tabs[2].attributes["aria-selected"], "true");
   assert.equal(page.find("#ids-rv-typed").children.length, 1);
-  assert.equal(page.find("[data-count-where]").textContent, " for COS");
+  assert.equal(page.find("[data-count-where]").textContent, "to or from the airports of COS");
 });
 
 test("a typed route shows on every tab and for all airports, and counts as no flight", () => {
@@ -286,13 +315,13 @@ test("a typed route shows on every tab and for all airports, and counts as no fl
   assert.equal(page.empty()[0], "No filed route breaks a confirmed rule right now.");
   page.choose("GJT");
   assert.equal(page.find("table").hidden, false);
-  assert.deepEqual(page.empty(), ["No flight plans for GJT."]);
+  assert.deepEqual(page.empty(), ["No flight plans to or from the airports of GJT."]);
   assert.equal(fixture({ flights: [FLIGHTS[4]] }).find("table").hidden, true);
 });
 
 test("a tab without flights says why", () => {
   assert.deepEqual(fixture({ flights: [] }).empty(), ["No flight plans on the IDS lists."]);
-  assert.deepEqual(fixture({ flights: [], airport: "KASE" }).empty(), ["No flight plans for KASE."]);
+  assert.deepEqual(fixture({ flights: [], airport: "KASE" }).empty(), ["No flight plans to or from KASE."]);
   const page = fixture({ flights: [FLIGHTS[3], FLIGHTS[3], FLIGHTS[4]] });
   assert.deepEqual(page.empty(), [
     "No filed route breaks a confirmed rule right now.",
@@ -303,7 +332,7 @@ test("a tab without flights says why", () => {
   checked.tabs[1].dispatch("click");
   assert.deepEqual(checked.empty(), ["Each of these flight plans was checked against at least one rule."]);
   const counts = { all: 23, could_not_validate: 23 };
-  assert.deepEqual(emptyText({ known: true, rules: false, tab: "findings", counts, where: "" }), [
+  assert.deepEqual(emptyText({ known: true, rules: false, tab: "findings", counts, where: "on the IDS lists" }), [
     "No findings: no rules loaded.", "All 23 flight plans are under “Could not validate”.",
   ]);
   assert.equal(fixture({ rules: false, flights: [FLIGHTS[4]] }).empty()[1], "The flight plan is under “Could not validate”.");

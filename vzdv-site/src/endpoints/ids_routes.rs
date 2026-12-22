@@ -796,7 +796,7 @@ mod tests {
         let order: Vec<&str> = blocks[1..].iter().map(|block| &block[11..17]).collect();
         assert_eq!(order, ["TST101", "TST102", "TST103", "TST104", "TST105"]);
 
-        assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> on the IDS lists<span data-count-where></span>: <strong><span data-count=\"invalid\">1</span></strong> Invalid, <strong><span data-count=\"warning\">0</span></strong> Warning, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route, <strong><span data-count=\"checked\">1</span></strong> Checked, <strong><span data-count=\"could_not_validate\">3</span></strong> Could not validate."), "{html}");
+        assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>: <strong><span data-count=\"invalid\">1</span></strong> Invalid, <strong><span data-count=\"warning\">0</span></strong> Warning, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route, <strong><span data-count=\"checked\">1</span></strong> Checked, <strong><span data-count=\"could_not_validate\">3</span></strong> Could not validate."), "{html}");
         assert!(html.contains("Checked against 18 confirmed rules from 3 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign

@@ -135,7 +135,7 @@
 
 {% macro counts(list, oob=false) -%}
 <span id="ids-rv-counts"{% if oob %} hx-swap-oob="true"{% endif %}>
-{{- number(list.counts, "all") }} <span data-count-noun>flight plan{{ "s" if not list.counts or list.counts.all != 1 }}</span> on the IDS lists<span data-count-where></span>:
+{{- number(list.counts, "all") }} <span data-count-noun>flight plan{{ "s" if not list.counts or list.counts.all != 1 }}</span> <span data-count-where>on the IDS lists</span>:
 {%- for key, name in [("invalid", "Invalid"), ("warning", "Warning"), ("preferred_route", "Preferred route"), ("checked", "Checked"), ("could_not_validate", "Could not validate")] %} <strong>{{ number(list.counts, key) }}</strong> {{ name }}{{ "." if loop.last else "," }}{% endfor -%}
 </span>
 {%- endmacro %}

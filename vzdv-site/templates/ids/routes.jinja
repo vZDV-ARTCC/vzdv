@@ -16,8 +16,7 @@
   <div class="alert alert-warning" role="alert"><strong>No rules loaded.</strong> No route can be checked, so every flight plan reads “Could not validate”. The site's log names the file and the error.</div>
   {% endif %}
 
-  <div class="d-flex flex-wrap align-items-center justify-content-between column-gap-3 row-gap-1 mb-1 small">
-    <p class="mb-0">{{ rv.counts(list) }}</p>
+  <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mb-1 small">
     {# the choice of the airports on /ids, kept in this browser for both (static/ids_routes.js); without the script
        every flight is listed, so there is nothing to choose #}
     <select id="ids-rv-airports" class="form-select form-select-sm w-auto" aria-label="Airports to list" data-presets="{{ presets_json }}" data-towered="{{ towered_json }}" data-airport="{{ airport or '' }}" autocomplete="off" hidden>
@@ -30,6 +29,7 @@
       <option value="{{ preset }}">{{ preset }}</option>
       {% endfor %}
     </select>
+    <p class="mb-0">{{ rv.counts(list) }}</p>
   </div>
   <p class="small text-body-secondary">
     Checked against {{ rules.confirmed }} confirmed rule{{ "s" if rules.confirmed != 1 }} from {{ rules.documents }} document{{ "s" if rules.documents != 1 }}.

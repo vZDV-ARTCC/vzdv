@@ -36,11 +36,11 @@
   // The airports whose flights the dropdown lists, null for all, and how the texts name them.
   function chosenAirports(select) {
     const set = select.value;
-    if (set === ADDRESS_AIRPORT) return { airports: [select.dataset.airport], where: ` for ${select.dataset.airport}` };
-    if (set === "towered") return { airports: parsed(select.dataset.towered, []), where: " for towered airports" };
+    if (set === ADDRESS_AIRPORT) return { airports: [select.dataset.airport], where: `to or from ${select.dataset.airport}` };
+    if (set === "towered") return { airports: parsed(select.dataset.towered, []), where: "to or from towered airports" };
     const presets = parsed(select.dataset.presets, {});
-    if (Object.hasOwn(presets, set)) return { airports: presets[set], where: ` for ${set}` };
-    return { airports: null, where: "" };
+    if (Object.hasOwn(presets, set)) return { airports: presets[set], where: `to or from the airports of ${set}` };
+    return { airports: null, where: "on the IDS lists" };
   }
 
   const plans = (count) => `${count} flight plan${count === 1 ? "" : "s"}`;
@@ -48,7 +48,7 @@
   // What stands in the place of a tab without flights: a line, and what explains it.
   function emptyText({ known, rules, tab, counts, where }) {
     if (!known) return ["Unknown: the VATSIM data feed can't be read right now.", ""];
-    if (counts.all === 0) return [where ? `No flight plans${where}.` : "No flight plans on the IDS lists.", ""];
+    if (counts.all === 0) return [`No flight plans ${where}.`, ""];
     const unknown = counts.could_not_validate;
     if (tab === "could_not_validate") return ["Each of these flight plans was checked against at least one rule.", ""];
     if (!rules) {
