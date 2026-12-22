@@ -205,8 +205,8 @@
   @container ids-kden (min-width: 1135px) {
     #ids-kden .ids-tables { grid-template-columns: repeat(2, minmax(0, max-content)); }
   }
-  /* where the main content is wide, the area `kden` (the weather warnings over KDEN's tables, `.ids-head-panels`
-     in ids/base.jinja) takes the width of KDEN's tables, beside the title */
+  /* where the main content is wide, the area `kden` (the weather warnings over KDEN's tables, ids/base.jinja)
+     takes the width of KDEN's tables, beside the title */
   @container ids-main (min-width: 1335px) {
     .ids-head {
       grid-template-columns: fit-content(18rem) minmax(0, max-content) minmax(0, 1fr); grid-template-rows: auto .5rem 1fr auto auto;
