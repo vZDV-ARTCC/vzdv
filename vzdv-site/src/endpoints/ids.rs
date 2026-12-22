@@ -3067,7 +3067,7 @@ pub(crate) mod tests {
     static CAPTURE: Capture = Capture;
 
     /// Send log lines, debug and up, to [`LINES`]; safe to call from every test.
-    fn capture_logs() {
+    pub(crate) fn capture_logs() {
         static INSTALL: std::sync::Once = std::sync::Once::new();
         INSTALL.call_once(|| {
             log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
@@ -3076,7 +3076,7 @@ pub(crate) mod tests {
     }
 
     /// The captured log lines that mention `needle`.
-    fn logged(needle: &str) -> Vec<String> {
+    pub(crate) fn logged(needle: &str) -> Vec<String> {
         LINES
             .lock()
             .unwrap()
