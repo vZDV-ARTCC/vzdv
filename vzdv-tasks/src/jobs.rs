@@ -10,10 +10,17 @@
 use log::{error, warn};
 use std::{
     future::{Future, Ready},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
-use tokio::{sync::Semaphore, task::JoinHandle};
+use tokio::{
+    sync::Semaphore,
+    task::JoinHandle,
+    time::{Instant, timeout_at},
+};
+
+/// The guard of every job made with [`guarded`], for [`finish`].
+static GUARDS: Mutex<Vec<(&str, Arc<Semaphore>)>> = Mutex::new(Vec::new());
 
 /// How one start of a guarded job ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,10 +52,32 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let guard = Arc::new(Semaphore::new(1));
+    GUARDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((name, Arc::clone(&guard)));
     move || {
         // The run goes on without us; it logs its own timeout.
         drop(start(name, timeout, &guard, &mut job));
         std::future::ready(())
+    }
+}
+
+/// Before the process exits: let no job start any more, and wait up to `wait`, for all of
+/// them together, for the ones still running.
+pub async fn finish(wait: Duration) {
+    let guards = std::mem::take(&mut *GUARDS.lock().unwrap_or_else(PoisonError::into_inner));
+    finish_all(&guards, wait).await;
+}
+
+/// Take the permit of every guard for good, as it comes free, until `wait` has passed.
+async fn finish_all(guards: &[(&str, Arc<Semaphore>)], wait: Duration) {
+    let deadline = Instant::now() + wait;
+    for (name, guard) in guards {
+        match timeout_at(deadline, guard.acquire()).await {
+            Ok(permit) => permit.expect("a guard is never closed").forget(),
+            Err(_) => warn!("job '{name}' is still running, stopping anyway"),
+        }
     }
 }
 
@@ -267,6 +296,34 @@ pub(crate) mod tests {
             warnings.iter().all(|line| line.starts_with("WARN")
                 && line.contains("still running, skipping this run"))
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn finish_waits_for_short_jobs_and_lets_none_start() {
+        const SHORT: &str = "stop short job";
+        const LONG: &str = "stop long job";
+        capture_logs();
+        let (started, finished) = (Arc::default(), Arc::default());
+        let mut short = counted_job(Duration::from_secs(2), &started, &finished);
+        let mut long = counted_job(Duration::from_secs(600), &started, &finished);
+        let guards = [
+            (LONG, Arc::new(Semaphore::new(1))),
+            (SHORT, Arc::new(Semaphore::new(1))),
+        ];
+        let hour = Duration::from_secs(3600);
+        let _long = start(LONG, hour, &guards[0].1, &mut long);
+        let _short = start(SHORT, hour, &guards[1].1, &mut short);
+
+        let before = Instant::now();
+        finish_all(&guards, Duration::from_secs(10)).await;
+
+        assert_eq!(before.elapsed(), Duration::from_secs(10));
+        assert_eq!(finished.load(SeqCst), 1, "the short job ended");
+        assert!(logged(SHORT).is_empty());
+        assert_eq!(logged(LONG).len(), 1);
+        let again = start(SHORT, hour, &guards[1].1, &mut short).await.unwrap();
+        assert_eq!(again, Outcome::Skipped);
+        assert_eq!(started.load(SeqCst), 2);
     }
 
     #[tokio::test]

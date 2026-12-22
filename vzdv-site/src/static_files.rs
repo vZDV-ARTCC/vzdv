@@ -82,8 +82,8 @@ async fn cache_control(request: Request, next: Next) -> Response {
 
 /// The URL of a static file, versioned by its modification time.
 ///
-/// One `stat` per link per render, with no cache, so `just deploy-static` takes effect
-/// at once without restarting the site.
+/// One `stat` per link per render, with no cache, so an edited file takes effect at once
+/// without restarting the site.
 pub fn static_url(path: String) -> String {
     static_url_in(Path::new(STATIC_DIR), &path)
 }

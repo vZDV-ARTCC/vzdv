@@ -17,6 +17,7 @@ use vatsim_utils::{
 use vzdv::{
     GENERAL_HTTP_CLIENT,
     config::Config,
+    db::begin_write,
     position_in_facility_airspace,
     sql::{self, ControllerActivityManualAdjustment},
     vatsim::{VatsimCallError, feed::feed, vatsim_call},
@@ -258,7 +259,7 @@ async fn true_up_single_activity(
     }
 
     // transaction for these queries
-    let mut tx = db.begin().await?;
+    let mut tx = begin_write(db).await?;
 
     // See if we made any manual adjustments to a controller's time due to the api bug
     let manual_adjustments: Vec<ControllerActivityManualAdjustment> =

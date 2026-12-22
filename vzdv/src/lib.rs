@@ -8,7 +8,7 @@ use fern::{
     colors::{Color, ColoredLevelConfig},
 };
 use itertools::Itertools;
-use log::{debug, error};
+use log::{debug, error, warn};
 use reqwest::ClientBuilder;
 use sql::Controller;
 use sqlx::{Pool, Row, Sqlite, sqlite::SqliteRow};
@@ -363,6 +363,41 @@ pub fn controller_can_see(controller: &Option<Controller>, team: PermissionsGrou
     }
 }
 
+/// Directory the programs write their log files to, and the site's logs page reads them
+/// from: `VZDV_LOG_DIR`, or the working directory without it.
+pub fn log_dir() -> PathBuf {
+    std::env::var_os("VZDV_LOG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+/// Wait until the process is asked to stop: SIGTERM (`docker stop`, systemd) or Ctrl+C.
+pub async fn shutdown_signal() {
+    // https://github.com/tokio-rs/axum/blob/main/examples/graceful-shutdown/src/main.rs
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install signal handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    warn!("Got terminate signal");
+}
+
 /// Setup logging, load the config, connect to the DB; return config and DB.
 ///
 /// Exit the process with an error code if anything goes wrong.
@@ -450,7 +485,8 @@ pub async fn general_setup(
                     ))
                 })
                 .chain(
-                    fern::log_file(format!("{binary_name}.log")).expect("Could not open log file"),
+                    fern::log_file(log_dir().join(format!("{binary_name}.log")))
+                        .expect("Could not open log file"),
                 ),
         )
         .apply()
