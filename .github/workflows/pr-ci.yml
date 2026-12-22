@@ -6,6 +6,11 @@ on:
       - master
       - pre-release
       - ids
+  # A pull request can use its own caches and pre-release's, but no other pull request's:
+  # this run makes the ones a new pull request starts with.
+  push:
+    branches:
+      - pre-release
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -52,8 +57,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # The build job's cache is no use here: that is compiled outside the image, with
+      # another system's libraries.
+      - name: Cache Rust Dependencies
+        id: cargo
+        uses: actions/cache@v6
+        with:
+          path: /tmp/cargo
+          key: images-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '*/Cargo.toml') }}
+
+      - name: Load Cache into Docker
+        if: steps.cargo.outputs.cache-hit == 'true'
+        run: docker build -f docker/cargo-cache.Dockerfile --target load /tmp/cargo
+
       - name: Build Images
         run: docker/deploy.sh images
 
       - name: Check Images
         run: docker/check-images.sh
+
+      - name: Save Cache from Docker
+        if: steps.cargo.outputs.cache-hit != 'true'
+        run: docker build -f docker/cargo-cache.Dockerfile --target save --output /tmp/cargo .
