@@ -33,6 +33,7 @@ use vatsim_utils::rest_api::get_ratings_times;
 use vzdv::{
     GENERAL_HTTP_CLIENT, PermissionsGroup,
     aviation::parse_metar,
+    db::begin_write,
     kden::{determine_runway_config, fetch_runway_assignments, wind_components},
     splits::{ConfigSplits, SectorSplit, SectorsConfig},
     sql::EnrouteSectorSplit,
@@ -693,7 +694,7 @@ async fn post_delete_split(
         let Some((split_id,)) = split_id else {
             return Ok(Redirect::to("/"));
         };
-        let mut tx = state.db.begin().await?;
+        let mut tx = begin_write(&state.db).await?;
         // delete from event assignments first
         sqlx::query("DELETE FROM event_enroute_sector_split_assignment WHERE split_id = $1")
             .bind(split_id)

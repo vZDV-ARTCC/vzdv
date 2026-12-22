@@ -24,7 +24,6 @@ use std::{
     time::Duration,
 };
 use thousands::Separable;
-use tokio::signal;
 use tower::ServiceBuilder;
 use tower_http::timeout::TimeoutLayer;
 use tower_sessions::{Expiry, SessionManagerLayer};
@@ -35,6 +34,7 @@ use vzdv::{
     general_setup,
     ids_documents::{DEFAULT_IDS_DOCUMENTS_FILE_NAME, IdsDocuments},
     runways::RunwayData,
+    shutdown_signal,
     splits::SectorsConfig,
 };
 
@@ -270,33 +270,6 @@ fn load_router(
         .fallback(endpoints::page_404)
 }
 
-// https://github.com/tokio-rs/axum/blob/main/examples/graceful-shutdown/src/main.rs
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-        warn!("Got terminate signal");
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("failed to install signal handler")
-            .recv()
-            .await;
-        warn!("Got terminate signal");
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
-}
-
 /// Entrypoint.
 #[tokio::main]
 async fn main() {
@@ -446,7 +419,7 @@ async fn main() {
     let _ = ids_updates.await;
     let _ = vatis_key_updates.await;
     let _ = weather_warning_updates.await;
-    db.close().await;
+    vzdv::db::close(&db).await;
 }
 
 #[cfg(test)]

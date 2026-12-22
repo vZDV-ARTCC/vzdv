@@ -5,7 +5,7 @@ use clokwerk::{AsyncScheduler, TimeUnits};
 use log::{debug, error, info, warn};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
-use vzdv::general_setup;
+use vzdv::{general_setup, shutdown_signal};
 
 mod activity;
 mod atis;
@@ -19,6 +19,10 @@ mod traffic_tracking;
 
 /// How often the full activity true-up runs, in hours. It also runs once at start-up.
 const FULL_ACTIVITY_SYNC_HOURS: u32 = 2;
+
+/// Longest wait, when stopping, for the jobs still running. With `vzdv::db::close`'s own,
+/// it has to fit in the `stop_grace_period` of `compose.yaml`.
+const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// vZDV task runner.
 #[derive(Parser)]
@@ -281,13 +285,24 @@ async fn main() {
         ));
     }
 
-    info!("Waiting 5 seconds before kicking off the scheduler");
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    info!("Starting scheduler");
+    let run_scheduler = async {
+        info!("Waiting 5 seconds before kicking off the scheduler");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        info!("Starting scheduler");
 
-    // poll the scheduler
-    loop {
-        scheduler.run_pending().await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // poll the scheduler
+        loop {
+            scheduler.run_pending().await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::select! {
+        () = run_scheduler => {},
+        () = shutdown_signal() => {},
     }
+
+    // let a short job end, so it isn't cut between sending an email and writing it down;
+    // a long one (the full activity sync) is cut, and starts over at the next start
+    jobs::finish(STOP_TIMEOUT).await;
+    vzdv::db::close(&db).await;
 }

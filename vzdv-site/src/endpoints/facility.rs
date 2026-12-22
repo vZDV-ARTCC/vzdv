@@ -941,7 +941,7 @@ mod tests {
         db.execute(sql::CREATE_TABLES).await.unwrap();
 
         // 2,010 controllers: 17 with roles (every 120th row), 245 with '' (every 8th), the rest NULL.
-        let mut tx = db.begin().await.unwrap();
+        let mut tx = vzdv::db::begin_write(&db).await.unwrap();
         for i in 0..2010_u32 {
             let roles = if i % 120 == 7 && i / 120 < 17 {
                 Some(ROLES[(i / 120) as usize])

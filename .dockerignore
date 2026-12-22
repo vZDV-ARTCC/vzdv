@@ -1,0 +1,25 @@
+# Only what the images are built from. Everything else (vzdv.toml, databases, uploads,
+# logs, .git) never reaches the build, so it can't end up in an image.
+*
+
+!Cargo.lock
+!Cargo.toml
+!rust-toolchain.toml
+!vzdv
+!vzdv-bot
+!vzdv-site
+!vzdv-tasks
+
+!ids.json
+!ids_documents.json
+!runways.json
+!splits.json
+!static
+
+!docker/Caddyfile
+!docker/backup.sh
+
+**/*.sqlite*
+**/*.log
+**/vzdv.toml
+**/target

@@ -26,6 +26,7 @@ serde_json = "1.0.140"
 clokwerk = "0.4.0"
 
 [dev-dependencies]
+tokio = { version = "1.43.0", features = ["test-util"] }
 # the site's session store, to test the session purge against it
 tower-sessions = "0.14.0"
 tower-sessions-sqlx-store = { version = "0.15.0", features = ["sqlite"] }
