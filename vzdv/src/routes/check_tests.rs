@@ -834,8 +834,11 @@ fn a_conflict_is_logged_once_for_two_checks_with_both_rules_and_the_airports() {
     ];
     for checker in [checker_of(&files), checker_of(&files)] {
         for legs in ["KDEN KCOS", "KDEN KPUB"] {
-            let verdict = checker.check_once(&plan(legs, "B738/L", "SLEEK2"));
-            assert_not_validated(&verdict, "Two rules disagree.");
+            // a typed route's conflict isn't logged: nothing typed is
+            let typed = checker.check_once(&plan("KDEN KAFF", "B738/L", "SLEEK2"));
+            assert_not_validated(&typed, "Two rules disagree.");
+            let verdicts = checker.check_all(&[plan(legs, "B738/L", "SLEEK2")]);
+            assert_not_validated(&verdicts[0], "Two rules disagree.");
         }
     }
     let logged = logged.lock().unwrap();

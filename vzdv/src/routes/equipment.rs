@@ -30,7 +30,10 @@ pub fn rnav(suffix: &str, codes: &str) -> Result<bool, String> {
     if codes.is_empty() {
         return Err("no equipment filed".to_string());
     }
-    let not_known = || Err(format!("equipment {codes} does not tell RNAV"));
+    let not_known = || {
+        let codes = codes.trim_start_matches('-');
+        Err(format!("equipment {codes} does not tell RNAV"))
+    };
     // the wake category goes; the transponder's codes are after the slash
     let Some((_, after_wake)) = codes.split_once('-') else {
         return not_known();

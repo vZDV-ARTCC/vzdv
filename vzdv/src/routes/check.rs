@@ -19,7 +19,8 @@
 //!    under `set_aside`. An `allows` rule of an LOA sets aside every SOP rule
 //!    with a route requirement at the same place.
 //! 2. Any other two that contradict both give a finding marked `conflict`, and
-//!    neither judges. The log names each such pair once.
+//!    neither judges. The log names each such pair once, for a plan of
+//!    [`Checker::check_all`]; nothing of a route someone typed is logged.
 //!
 //! Rules that don't contradict each judge for themselves.
 //!
@@ -162,7 +163,8 @@ pub struct NotApplied {
 }
 
 /// The rules and what they need, and the verdicts of the last [`Self::check_all`].
-#[derive(Debug)]
+/// The default has no rules.
+#[derive(Debug, Default)]
 pub struct Checker {
     rules: RouteRules,
     aircraft: Option<AircraftTypes>,
@@ -222,7 +224,7 @@ impl Checker {
                 }
                 let (plan, verdict) = kept
                     .remove_entry(plan)
-                    .unwrap_or_else(|| (plan.clone(), Arc::new(self.evaluate(plan))));
+                    .unwrap_or_else(|| (plan.clone(), Arc::new(self.evaluate(plan, true))));
                 used.insert(plan, verdict.clone());
                 verdict
             })
@@ -231,9 +233,10 @@ impl Checker {
         verdicts
     }
 
-    /// The verdict of one plan, like a route someone typed. Nothing is kept.
+    /// The verdict of one plan, like a route someone typed. Nothing of it is
+    /// kept or logged.
     pub fn check_once(&self, plan: &Plan) -> Verdict {
-        self.evaluate(plan)
+        self.evaluate(plan, false)
     }
 
     /// How many plans were evaluated so far.
@@ -241,7 +244,7 @@ impl Checker {
         self.evaluations.load(Ordering::Relaxed)
     }
 
-    fn evaluate(&self, plan: &Plan) -> Verdict {
+    fn evaluate(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
         let mut verdict = Verdict {
             level: VerdictLevel::CouldNotValidate,
@@ -310,7 +313,9 @@ impl Checker {
         for (a, b) in (0..judges.len()).tuple_combinations() {
             if contradict(judges[a].2, judges[b].2) {
                 in_conflict.extend([a, b]);
-                log_conflict(judges[a].0, judges[b].0, &flight);
+                if log_conflicts {
+                    log_conflict(judges[a].0, judges[b].0, &flight);
+                }
             }
         }
 
@@ -352,8 +357,8 @@ impl Checker {
         } else if verdict.checked > 0 {
             (VerdictLevel::Checked, None)
         } else {
-            let reason = if !verdict.not_applied.is_empty() {
-                not_applied_text(&verdict.not_applied)
+            let reason = if let Some(not_applied) = verdict.not_applied_text() {
+                not_applied
             } else if !verdict.set_aside.is_empty() {
                 format!("An LOA sets every rule for {} aside.", legs())
             } else {
@@ -646,14 +651,18 @@ fn in_common(names: &[RouteName], sequence: &[Name]) -> Vec<Vec<usize>> {
     common
 }
 
-/// `2 rules not applied: no equipment filed; no aircraft type filed.`
-fn not_applied_text(not_applied: &[NotApplied]) -> String {
-    let rules = match not_applied.len() {
-        1 => "1 rule".to_string(),
-        count => format!("{count} rules"),
-    };
-    let reasons = not_applied.iter().map(|rule| &rule.reason).unique();
-    format!("{rules} not applied: {}.", reasons.format("; "))
+impl Verdict {
+    /// `2 rules not applied: no equipment filed; no aircraft type filed.` None
+    /// when each rule could be told to be for the flight or not.
+    pub fn not_applied_text(&self) -> Option<String> {
+        let rules = match self.not_applied.len() {
+            0 => return None,
+            1 => "1 rule".to_string(),
+            count => format!("{count} rules"),
+        };
+        let reasons = self.not_applied.iter().map(|rule| &rule.reason).unique();
+        Some(format!("{rules} not applied: {}.", reasons.format("; ")))
+    }
 }
 
 /// What the rule and its document give a finding.
