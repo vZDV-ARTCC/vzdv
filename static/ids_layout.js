@@ -1,6 +1,7 @@
 // The IDS overview's panel layout: where each of the page's panels (the main content's six, the weather warnings
-// among them since vzdv-work#108, NTML since vzdv-work#105, and up to four airport widgets since vzdv-work#106) sits on a grid of 24 columns and
-// 16 px rows (vzdv-work#76), arranging them (vzdv-work#77) and resizing them (vzdv-work#78). From 1200 px
+// among them since vzdv-work#108, NTML since vzdv-work#105, and up to four airport widgets since
+// vzdv-work#106) sits on a grid of 24 columns and 16 px rows (vzdv-work#76), arranging them (vzdv-work#77)
+// and resizing them (vzdv-work#78). From 1200 px
 // wide, "Arrange" makes the main content a grid of the vendored library gridstack (static/vendor/), whose
 // panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement, and the page is that
 // grid, locked, until "Reset to default" gives today's page back. Narrower, or with nothing saved, the page
@@ -126,8 +127,8 @@
   // its size now when that is smaller.
   const resizeFloor = (name, place) => ({ w: Math.min(smallestOf(name).w, place.w), h: Math.min(smallestOf(name).h, place.h) });
 
-  // today's page in grid form: the weather warnings first (#108); NTML pinned on the right edge, first, where #83 put its sidebar (its place in
-  // the grid, for when it is taken back: column 17, row 1, 8 wide, 30 tall)
+  // today's page in grid form: the weather warnings at the top (#108), and NTML pinned on the right edge, first,
+  // where #83 put its sidebar (its place in the grid, for when it is taken back: column 17, row 1, 8 wide, 30 tall)
   const DEFAULT_PLACES = Object.freeze({
     warnings: Object.freeze({ x: 0, y: 0, w: 24, h: 12 }),
     kden: Object.freeze({ x: 0, y: 12, w: 24, h: 23 }),
@@ -241,8 +242,8 @@
   }
 
   // A layout as it may be used: unknown panels dropped, missing ones at their default place (NTML pinned
-  // right, #105; the weather warnings at the top, the others moved down for them, #108), the airport widgets (#106) after them in their order, at most four, one without a usable
-  // place left out, values clamped into the grid, each dock's panels numbered from 0, the docks' sizes within
+  // right, #105; the weather warnings at the top, the others moved down for them, #108), the airport widgets
+  // (#106) after them in their order, at most four, one without a usable place left out, values clamped into the grid, each dock's panels numbered from 0, the docks' sizes within
   // their limits. Anything that is not a version-1 layout of 24 columns gives the default. Never changes
   // `value`.
   function normalizeLayout(value) {

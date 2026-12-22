@@ -1467,7 +1467,8 @@ mod tests {
 
     // ---- vzdv-work#81: the controller's own named layouts, in the same document ----
 
-    /// Five panels as the page wrote them before NTML and the weather warnings were panels, `removed` marking the panels it names.
+    /// Five panels as the page wrote them before NTML and the weather warnings were panels,
+    /// `removed` marking the panels it names.
     fn panels(removed: &[&str]) -> serde_json::Value {
         let mut panels = json!({
             "kden": {"x": 0, "y": 0, "w": 24, "h": 23},

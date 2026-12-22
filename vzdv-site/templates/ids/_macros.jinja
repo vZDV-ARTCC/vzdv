@@ -183,7 +183,6 @@
   }
   .ids-head > .ids-head-title { grid-area: title; }
   .ids-head > .ids-head-clock { grid-area: clock; }
-  .ids-head > #ids-kden { grid-area: kden; }
   .ids-head > .ids-head-alerts { grid-area: warning; }
   .ids-head > [data-panel="airports"] {
     grid-column: 1 / -1; grid-row: filters-start / table-end; container-type: normal; pointer-events: none;
@@ -206,16 +205,14 @@
   @container ids-kden (min-width: 1135px) {
     #ids-kden .ids-tables { grid-template-columns: repeat(2, minmax(0, max-content)); }
   }
-  /* where the main content is wide, KDEN's tables take their own width beside the title (so they are no
-     container there: one would have no width of its own) */
+  /* where the main content is wide, the area `kden` (the weather warnings over KDEN's tables, `.ids-head-panels`
+     in ids/base.jinja) takes the width of KDEN's tables, beside the title */
   @container ids-main (min-width: 1335px) {
     .ids-head {
       grid-template-columns: fit-content(18rem) minmax(0, max-content) minmax(0, 1fr); grid-template-rows: auto .5rem 1fr auto auto;
       grid-template-areas: "title kden clock" ". kden ." "filters kden ." "warning warning warning" "table table table"; align-items: start;
     }
     .ids-head > [data-panel="airports"] > #ids-filters { grid-column: 1; }
-    .ids-head > #ids-kden { container-type: normal; }
-    .ids-head > #ids-kden .ids-tables { grid-template-columns: repeat(2, minmax(0, max-content)); }
   }
 
   /* The NTML sidebar: its head, then the line with the last message, then its lists, which scroll inside it */
