@@ -9,7 +9,7 @@
 //! request. A write from another site is refused by the site-wide check (`csrf`) before it
 //! gets here; these routes also take only a JSON body.
 //!
-//! Besides the page's six panels, a layout may hold up to [`MAX_WIDGETS`] airport widgets
+//! Besides the page's seven panels, a layout may hold up to [`MAX_WIDGETS`] airport widgets
 //! (vzdv-work#106), each for an airport of `ids.json`; a save with any other is refused (400).
 //! Their details come with the poll, which still reads no layout.
 //!
@@ -51,8 +51,8 @@ use vzdv::{config::ConfigIDS, sql};
 
 /// The largest body a save may have (a layout is about 500 bytes; the largest document the
 /// check allows, with ten named layouts, every panel pinned and four airport widgets in each,
-/// is 10,805 bytes).
-const MAX_BODY: usize = 16 * 1024;
+/// is 11,685 bytes: under two thirds of this).
+const MAX_BODY: usize = 18 * 1024;
 /// The layout format the page writes (`static/ids_layout.js`), and its limits.
 const LAYOUT_VERSION: u32 = 1;
 const GRID_COLUMNS: u32 = 24;
@@ -108,12 +108,15 @@ struct Named {
     docks: Option<Docks>,
 }
 
-/// The panels of a layout: the page's six by their names, then the controller's airport widgets
+/// The panels of a layout: the page's seven by their names, then the controller's airport widgets
 /// (vzdv-work#106), each named `airport:` and the airport's identifier, `airport:KASE`, in the
 /// order the page wrote them. Written in that order; any other name is refused, and so is a name
 /// twice.
 #[derive(Debug, PartialEq)]
 struct Panels {
+    /// The weather warnings, a panel since vzdv-work#108 (`weather` is the weather lookup). A
+    /// layout saved before has none, and the page puts them at the top, their default place.
+    warnings: Option<Place>,
     kden: Place,
     /// The airport table can never be removed, so its entry has no `removed` mark.
     airports: FixedPlace,
@@ -132,6 +135,7 @@ struct Panels {
 const WIDGET_PREFIX: &str = "airport:";
 /// The page's panels by name, for the message that refuses another.
 const PANEL_FIELDS: &[&str] = &[
+    "warnings",
     "kden",
     "airports",
     "plans",
@@ -164,11 +168,12 @@ impl<'de> Deserialize<'de> for Panels {
                     *slot = Some(map.next_value()?);
                     Ok(())
                 }
-                let (mut kden, mut airports, mut plans, mut charts, mut weather, mut ntml) =
-                    (None, None, None, None, None, None);
+                let (mut warnings, mut kden, mut airports, mut plans) = (None, None, None, None);
+                let (mut charts, mut weather, mut ntml) = (None, None, None);
                 let mut widgets: Vec<(String, FixedPlace)> = Vec::new();
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
+                        "warnings" => once(&mut warnings, "warnings", &mut map)?,
                         "kden" => once(&mut kden, "kden", &mut map)?,
                         "airports" => once(&mut airports, "airports", &mut map)?,
                         "plans" => once(&mut plans, "plans", &mut map)?,
@@ -189,6 +194,7 @@ impl<'de> Deserialize<'de> for Panels {
                     }
                 }
                 Ok(Panels {
+                    warnings,
                     kden: kden.ok_or_else(|| de::Error::missing_field("kden"))?,
                     airports: airports.ok_or_else(|| de::Error::missing_field("airports"))?,
                     plans: plans.ok_or_else(|| de::Error::missing_field("plans"))?,
@@ -207,6 +213,9 @@ impl<'de> Deserialize<'de> for Panels {
 impl Serialize for Panels {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
+        if let Some(warnings) = &self.warnings {
+            map.serialize_entry("warnings", warnings)?;
+        }
         map.serialize_entry("kden", &self.kden)?;
         map.serialize_entry("airports", &self.airports)?;
         map.serialize_entry("plans", &self.plans)?;
@@ -398,13 +407,17 @@ impl Layout {
 impl Panels {
     /// Each panel's entry, in the page's order, its widgets last.
     fn spots(&self) -> Vec<(String, Spot)> {
-        let mut spots = vec![
+        let mut spots = Vec::new();
+        if let Some(warnings) = &self.warnings {
+            spots.push(("warnings".to_owned(), warnings.spot()));
+        }
+        spots.extend([
             ("kden".to_owned(), self.kden.spot()),
             ("airports".to_owned(), self.airports.spot()),
             ("plans".to_owned(), self.plans.spot()),
             ("charts".to_owned(), self.charts.spot()),
             ("weather".to_owned(), self.weather.spot()),
-        ];
+        ]);
         if let Some(ntml) = &self.ntml {
             spots.push(("ntml".to_owned(), ntml.spot()));
         }
@@ -1136,13 +1149,13 @@ mod tests {
         site.assert_other_untouched().await;
     }
 
-    /// AC8: a body over 16 KB, one that is not JSON, or not a valid layout, is refused.
+    /// AC8: a body over 18 KB, one that is not JSON, or not a valid layout, is refused.
     #[tokio::test]
     async fn a_body_over_the_limit_or_not_a_valid_layout_is_refused() {
         let site = Site::new().await;
         let cookie = site.controller().await;
 
-        // 16 KB is accepted (the same layout, padded with spaces); one byte more is not
+        // 18 KB is accepted (the same layout, padded with spaces); one byte more is not
         let padded = |length: usize| format!("{PAGE_TEXT:<length$}");
         assert_eq!(padded(MAX_BODY).len(), MAX_BODY);
         let response = site.put(Some(&cookie), padded(MAX_BODY + 1)).await;
@@ -1454,7 +1467,7 @@ mod tests {
 
     // ---- vzdv-work#81: the controller's own named layouts, in the same document ----
 
-    /// Five panels as the page writes them, `removed` marking the panels it names.
+    /// Five panels as the page wrote them before NTML and the weather warnings were panels, `removed` marking the panels it names.
     fn panels(removed: &[&str]) -> serde_json::Value {
         let mut panels = json!({
             "kden": {"x": 0, "y": 0, "w": 24, "h": 23},
@@ -1527,6 +1540,76 @@ mod tests {
                 .status(),
             StatusCode::OK
         );
+        assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT);
+        site.assert_other_untouched().await;
+    }
+
+    /// #108: the weather warnings are a seventh panel, removed, pinned or in the grid, in the
+    /// layout and in a named one, and written first; a layout from before, without them, is kept
+    /// as it is; a panel of another name is refused as before.
+    #[tokio::test]
+    async fn the_weather_warnings_are_a_panel_and_a_layout_without_them_is_kept() {
+        let site = Site::new().await;
+        let cookie = site.controller().await;
+        let with = |name: &str, entry: serde_json::Value| {
+            let mut document: serde_json::Value = serde_json::from_str(PAGE_TEXT).unwrap();
+            document["panels"][name] = entry;
+            document
+        };
+        for entry in [
+            json!({"x": 0, "y": 0, "w": 24, "h": 12}),
+            json!({"x": 0, "y": 90, "w": 6, "h": 6, "removed": true}),
+            json!({"x": 0, "y": 0, "w": 24, "h": 12, "dock": "left", "i": 0}),
+        ] {
+            let mut document = with("warnings", entry.clone());
+            document["layouts"] = json!([{"name": "Mine", "panels": document["panels"].clone()}, {"name": "Before", "panels": panels(&[])}]);
+            let response = site.put(Some(&cookie), document.to_string()).await;
+            assert_eq!(response.status(), StatusCode::OK, "{entry}");
+            let text = site.stored(CID).await.unwrap().0;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                document
+            );
+            assert!(
+                text.starts_with(r#"{"v":1,"cols":24,"panels":{"warnings":{"#),
+                "{text}"
+            );
+        }
+        // without them, as it came
+        assert_eq!(
+            site.put(Some(&cookie), PAGE_TEXT).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT);
+        // checked like any panel, once, and by this name only
+        let place = json!({"x": 0, "y": 0, "w": 24, "h": 12});
+        let twice = PAGE_TEXT.replace(
+            r#""panels":{"#,
+            &format!(r#""panels":{{"warnings":{place},"warnings":{place},"#),
+        );
+        for (what, body) in [
+            (
+                "outside the grid",
+                with("warnings", json!({"x": 1, "y": 0, "w": 24, "h": 12})).to_string(),
+            ),
+            (
+                "in a dock without a place",
+                with(
+                    "warnings",
+                    json!({"x": 0, "y": 0, "w": 24, "h": 12, "dock": "top"}),
+                )
+                .to_string(),
+            ),
+            ("twice", twice),
+            ("another name", with("warning", place.clone()).to_string()),
+            (
+                "another name",
+                with("weather_warnings", place.clone()).to_string(),
+            ),
+        ] {
+            let status = site.put(Some(&cookie), body).await.status();
+            assert!(status.is_client_error(), "{what}: {status}");
+        }
         assert_eq!(site.stored(CID).await.unwrap().0, PAGE_TEXT);
         site.assert_other_untouched().await;
     }
@@ -1654,7 +1737,7 @@ mod tests {
 
     /// AC6 (#81): the largest document the check allows (ten named layouts with 40 four-byte
     /// characters each, every removable panel removed, the largest numbers) is well within the
-    /// 16 KB a save may have; with #105 every panel is also pinned, NTML too, and each layout
+    /// 18 KB a save may have; with #105 every panel is also pinned, NTML too, and each layout
     /// sets the four docks' sizes; with #106 each also holds four airport widgets, pinned.
     #[tokio::test]
     async fn the_largest_document_fits_the_limit() {
@@ -1662,9 +1745,11 @@ mod tests {
         let cookie = site.controller().await;
         let largest = || {
             let mut panels = panels(&["kden", "plans", "charts", "weather"]);
-            for (i, name) in ["kden", "airports", "plans", "charts", "weather", "ntml"]
-                .into_iter()
-                .enumerate()
+            for (i, name) in [
+                "warnings", "kden", "airports", "plans", "charts", "weather", "ntml",
+            ]
+            .into_iter()
+            .enumerate()
             {
                 panels[name] = json!({"x": 0, "y": MAX_Y, "w": GRID_COLUMNS, "h": MAX_H});
                 if name != "airports" {
@@ -1687,7 +1772,7 @@ mod tests {
                 .collect(),
         );
         let text = document.to_string();
-        assert_eq!(text.len(), 10805);
+        assert_eq!(text.len(), 11685);
         assert!(text.len() < MAX_BODY * 2 / 3);
         assert_eq!(
             site.put(Some(&cookie), text.clone()).await.status(),
@@ -1899,7 +1984,8 @@ mod tests {
     }
 
     /// #80: the presets file, as the design draws it (in grid units), in the order the menu lists
-    /// it, each a layout the server's own check keeps; #105: NTML pinned right in each.
+    /// it, each a layout the server's own check keeps; #105: NTML pinned right in each; #108: the
+    /// weather warnings at the top of each, the design's rows 12 further down.
     #[test]
     fn the_presets_are_the_designs_three_and_each_passes_the_check() {
         let file: serde_json::Value = serde_json::from_str(PRESETS).unwrap();
@@ -1908,31 +1994,34 @@ mod tests {
             (
                 "Default",
                 [
-                    ("kden", [0, 0, 24, 23]),
-                    ("airports", [0, 23, 24, 44]),
-                    ("plans", [0, 67, 24, 24]),
-                    ("charts", [0, 91, 8, 14]),
-                    ("weather", [8, 91, 8, 14]),
+                    ("warnings", [0, 0, 24, 12]),
+                    ("kden", [0, 12, 24, 23]),
+                    ("airports", [0, 35, 24, 44]),
+                    ("plans", [0, 79, 24, 24]),
+                    ("charts", [0, 103, 8, 14]),
+                    ("weather", [8, 103, 8, 14]),
                 ],
             ),
             (
                 "KDEN focus",
                 [
-                    ("kden", [0, 0, 12, 23]),
-                    ("airports", [0, 23, 12, 20]),
-                    ("plans", [12, 0, 12, 55]),
-                    ("charts", [0, 43, 6, 12]),
-                    ("weather", [6, 43, 6, 12]),
+                    ("warnings", [0, 0, 24, 12]),
+                    ("kden", [0, 12, 12, 23]),
+                    ("airports", [0, 35, 12, 20]),
+                    ("plans", [12, 12, 12, 55]),
+                    ("charts", [0, 55, 6, 12]),
+                    ("weather", [6, 55, 6, 12]),
                 ],
             ),
             (
                 "Center",
                 [
-                    ("kden", [0, 52, 24, 23]),
-                    ("airports", [0, 0, 24, 26]),
-                    ("plans", [0, 26, 15, 26]),
-                    ("charts", [15, 35, 9, 17]),
-                    ("weather", [15, 26, 9, 9]),
+                    ("warnings", [0, 0, 24, 12]),
+                    ("kden", [0, 64, 24, 23]),
+                    ("airports", [0, 12, 24, 26]),
+                    ("plans", [0, 38, 15, 26]),
+                    ("charts", [15, 47, 9, 17]),
+                    ("weather", [15, 38, 9, 9]),
                 ],
             ),
         ];

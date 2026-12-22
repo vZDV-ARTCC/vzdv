@@ -247,6 +247,8 @@
   /* the pin button in a tile's button group (name, pin, remove), its menu, and a pinned tile's filled pin */
   .ids-layout-pin { flex: 0 0 auto; border-left-color: var(--bs-border-color) !important; }
   .ids-layout-pinmenu { min-width: 15rem; }
+  /* a tile's open pin menu can reach past the tile (the weather warnings' is short): over its grips and the next tiles */
+  .ids-layout-item:has(.ids-layout-pinmenu.show), .ids-layout-tag:has(.ids-layout-pinmenu.show) { z-index: 110; }
   .ids-layout-pinmenu .dropdown-item { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
   .ids-layout-pinmenu .dropdown-item > span > .bi { width: 1.25rem; display: inline-block; }
 
@@ -549,7 +551,7 @@
             <label class="form-check-label flex-grow-1" for="ids-layout-show-airports">Airport table</label>
             <span id="ids-layout-always" class="small text-muted">always shown</span>
           </span>
-          {%- for name, label in [("kden", "KDEN corridors and gates"), ("plans", "Flight plans"), ("charts", "Charts lookup"), ("weather", "Weather lookup"), ("ntml", "NTML")] %}
+          {%- for name, label in [("warnings", "Weather warnings"), ("kden", "KDEN corridors and gates"), ("plans", "Flight plans"), ("charts", "Charts lookup"), ("weather", "Weather lookup"), ("ntml", "NTML")] %}
           <span class="form-check form-switch d-block" data-panel-switch="{{ name }}">
             <input class="form-check-input" type="checkbox" role="switch" id="ids-layout-show-{{ name }}" data-panel-name="{{ name }}" checked>
             <label class="form-check-label" for="ids-layout-show-{{ name }}">{{ label }}</label>

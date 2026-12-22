@@ -1,5 +1,5 @@
-// The IDS overview's panel layout: where each of the page's panels (the main content's five, NTML since
-// vzdv-work#105, and up to four airport widgets since vzdv-work#106) sits on a grid of 24 columns and
+// The IDS overview's panel layout: where each of the page's panels (the main content's six, the weather warnings
+// among them since vzdv-work#108, NTML since vzdv-work#105, and up to four airport widgets since vzdv-work#106) sits on a grid of 24 columns and
 // 16 px rows (vzdv-work#76), arranging them (vzdv-work#77) and resizing them (vzdv-work#78). From 1200 px
 // wide, "Arrange" makes the main content a grid of the vendored library gridstack (static/vendor/), whose
 // panels move and resize by mouse, keyboard and touch; "Done" keeps the arrangement, and the page is that
@@ -9,7 +9,7 @@
 // same limits; /ids gives the page the account's copy), and in this browser, apart for each controller.
 //
 // A layout, format version 1:
-//   {"v": 1, "cols": 24, "panels": {"kden": {"x": 0, "y": 0, "w": 24, "h": 23}, ...}}
+//   {"v": 1, "cols": 24, "panels": {"warnings": {"x": 0, "y": 0, "w": 24, "h": 12}, "kden": {"x": 0, "y": 12, ...}, ...}}
 // x and w in columns, y and h in rows, all whole numbers. A removable panel's entry may carry
 // "removed": true (the panel picker, #82); the airport table can never be removed. A panel's height is the
 // most it may take: locked, a panel with less content is shorter, and the panels under it move up. The
@@ -26,8 +26,12 @@
 // without it (#77 to #82) gets it there. Folded or open is no part of a layout: this browser keeps it for
 // each dock.
 //
+// The weather warnings (vzdv-work#108, the panel "warnings"; "weather" is the weather lookup): a layout saved
+// before them has no entry. It gets them at the top, at their default size, and every panel it has in the grid
+// moves down by as many rows, so the arrangement under them is as it was. With an entry they stay where it says.
+//
 // Airport widgets (vzdv-work#106; the decision record's Decision 4): an airport's details as a panel of its own,
-// "airport:KASE": {"x": 0, "y": 105, "w": 8, "h": 24}, after the six, at most four, each airport once. Only the
+// "airport:KASE": {"x": 0, "y": 117, "w": 8, "h": 24}, after the seven, at most four, each airport once. Only the
 // airports the page lists may have one (the server refuses others). It moves, resizes and pins like a panel,
 // carries no "removed" mark (removing it takes its entry out), and a facility layout chosen keeps it. The page's
 // poll asks for their details in its one request: /ids/data?airports=KASE,KEGE.
@@ -45,11 +49,13 @@
   const ROW_HEIGHT = 16;
   const PANEL_MARGIN = 8;
 
-  // the six panels, in the page's order (`data-panel` on /ids); NTML is one since vzdv-work#105
-  const PANELS = Object.freeze(["kden", "airports", "plans", "charts", "weather", "ntml"]);
-  const REMOVABLE_PANELS = Object.freeze(["kden", "plans", "charts", "weather", "ntml"]);
+  // the seven panels, in the page's order (`data-panel` on /ids); NTML is one since vzdv-work#105, the weather
+  // warnings since vzdv-work#108 (`weather` is the weather lookup)
+  const PANELS = Object.freeze(["warnings", "kden", "airports", "plans", "charts", "weather", "ntml"]);
+  const REMOVABLE_PANELS = Object.freeze(["warnings", "kden", "plans", "charts", "weather", "ntml"]);
   // what the page calls them (docs/design/ids-layout.md in vzdv-work)
   const PANEL_NAMES = Object.freeze({
+    warnings: "Weather warnings",
     kden: "KDEN corridors and gates",
     airports: "Airport table",
     plans: "Flight plans",
@@ -61,6 +67,7 @@
   // each panel's smallest size, in columns and rows (the design's table "Smallest sizes"): a resize stops
   // there, and a saved layout is never smaller, unless a facility layout makes that panel smaller (`floors`)
   const SMALLEST = Object.freeze({
+    warnings: Object.freeze({ w: 6, h: 6 }),
     kden: Object.freeze({ w: 12, h: 12 }),
     airports: Object.freeze({ w: 12, h: 18 }),
     plans: Object.freeze({ w: 14, h: 12 }),
@@ -110,7 +117,7 @@
     return isObject(layout?.panels) ? Object.keys(layout.panels).filter(isWidget) : [];
   }
 
-  // Every panel a layout may hold: the six, then its airport widgets.
+  // Every panel a layout may hold: the seven, then its airport widgets.
   function namesOf(layout) {
     return [...PANELS, ...widgetsOf(layout)];
   }
@@ -119,14 +126,15 @@
   // its size now when that is smaller.
   const resizeFloor = (name, place) => ({ w: Math.min(smallestOf(name).w, place.w), h: Math.min(smallestOf(name).h, place.h) });
 
-  // today's page in grid form: NTML pinned on the right edge, first, where #83 put its sidebar (its place in
+  // today's page in grid form: the weather warnings first (#108); NTML pinned on the right edge, first, where #83 put its sidebar (its place in
   // the grid, for when it is taken back: column 17, row 1, 8 wide, 30 tall)
   const DEFAULT_PLACES = Object.freeze({
-    kden: Object.freeze({ x: 0, y: 0, w: 24, h: 23 }),
-    airports: Object.freeze({ x: 0, y: 23, w: 24, h: 44 }),
-    plans: Object.freeze({ x: 0, y: 67, w: 24, h: 24 }),
-    charts: Object.freeze({ x: 0, y: 91, w: 8, h: 14 }),
-    weather: Object.freeze({ x: 8, y: 91, w: 8, h: 14 }),
+    warnings: Object.freeze({ x: 0, y: 0, w: 24, h: 12 }),
+    kden: Object.freeze({ x: 0, y: 12, w: 24, h: 23 }),
+    airports: Object.freeze({ x: 0, y: 35, w: 24, h: 44 }),
+    plans: Object.freeze({ x: 0, y: 79, w: 24, h: 24 }),
+    charts: Object.freeze({ x: 0, y: 103, w: 8, h: 14 }),
+    weather: Object.freeze({ x: 8, y: 103, w: 8, h: 14 }),
     ntml: Object.freeze({ x: 16, y: 0, w: 8, h: 30, dock: "right", i: 0 }),
   });
 
@@ -160,15 +168,16 @@
     return Math.min(max, Math.max(min, Math.round(value)));
   }
 
+  // Whether an entry says where its panel is: x, y, w and h, each a finite number.
+  const hasPlace = (entry) =>
+    isObject(entry) && ["x", "y", "w", "h"].every((key) => typeof entry[key] === "number" && Number.isFinite(entry[key]));
+
   // One panel's entry, checked: its place and size within the grid, no smaller than its floor, or,
   // when the entry is no object or one of x, y, w, h is not a finite number, its default place (an airport
-  // widget has none: null). A "removed" mark stays only on a panel of the six that can be removed, and only as
+  // widget has none: null). A "removed" mark stays only on a panel of the seven that can be removed, and only as
   // `true`.
   function normalizePanel(name, entry) {
-    const fallback = isWidget(name) ? null : { ...DEFAULT_PLACES[name] };
-    if (!isObject(entry)) return fallback;
-    const values = ["x", "y", "w", "h"].map((key) => entry[key]);
-    if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return fallback;
+    if (!hasPlace(entry)) return isWidget(name) ? null : { ...DEFAULT_PLACES[name] };
     const floor = floorOf(name);
     const w = clampInteger(entry.w, floor.w, GRID_COLUMNS);
     const place = {
@@ -184,6 +193,17 @@
       place.i = entry.i;
     }
     return place;
+  }
+
+  // A layout saved before the weather warnings (vzdv-work#108), which `saved` has no entry for: they are at the top
+  // (their default place), and each panel `saved` places in the grid, a removed one too, moves down by their rows. A
+  // pinned panel stays as it is, and so does one at its default place, which counts them already. Changes `panels`.
+  function makeRoomForWarnings(panels, saved) {
+    if (hasOwn(saved, "warnings")) return;
+    for (const [name, place] of Object.entries(panels)) {
+      if (!hasOwn(saved, name) || !hasPlace(saved[name]) || DOCKS.includes(place.dock)) continue;
+      place.y = Math.min(MAX_Y, place.y + DEFAULT_PLACES.warnings.h);
+    }
   }
 
   // Each dock's panels numbered 0, 1, 2... in their order (their places, then the page's order): two at one
@@ -221,7 +241,7 @@
   }
 
   // A layout as it may be used: unknown panels dropped, missing ones at their default place (NTML pinned
-  // right, #105), the airport widgets (#106) after them in their order, at most four, one without a usable
+  // right, #105; the weather warnings at the top, the others moved down for them, #108), the airport widgets (#106) after them in their order, at most four, one without a usable
   // place left out, values clamped into the grid, each dock's panels numbered from 0, the docks' sizes within
   // their limits. Anything that is not a version-1 layout of 24 columns gives the default. Never changes
   // `value`.
@@ -240,6 +260,7 @@
       panels[name] = place;
       widgets += 1;
     }
+    makeRoomForWarnings(panels, saved);
     numberDocks(panels);
     const docks = normalizeDocks(value.docks);
     return docks ? { v: LAYOUT_VERSION, cols: GRID_COLUMNS, panels, docks } : { v: LAYOUT_VERSION, cols: GRID_COLUMNS, panels };
@@ -1607,7 +1628,7 @@
     const live = q("#ids-layout-live");
     const errorLine = q("#ids-layout-error");
     const coarse = window.matchMedia("(pointer: coarse)");
-    // the panels: the main content's five, and NTML beside it (#105)
+    // the panels: the main content's six, and NTML beside it (#105)
     const panelElement = (name) => page.querySelector(`[data-panel="${name}"]`);
     // the airport widgets (#106): the menu's part, the airports a widget may show (its list's), the template a
     // widget is made from, and the address the page's poll asks (static/ids_page.js reads it each time)
@@ -1866,7 +1887,7 @@
       content.className = "grid-stack-item-content ids-layout-content";
       const body = document.createElement("div");
       body.className = "ids-layout-body";
-      // a widget's panel is the page's while it is on it; the six go back where they came from
+      // a widget's panel is the page's while it is on it; the page's own go back where they came from
       const element = isWidget(name) ? makeWidgetElement(name) : panelElement(name);
       if (!isWidget(name)) homes.push([element, element.parentNode, element.nextSibling]);
       body.appendChild(element);
@@ -2549,7 +2570,7 @@
     // page's script keeps updating them. The docks around it, in the order Tab reaches them.
     function build(start) {
       layout = normalizeLayout(start);
-      // the six the page has, and the airport widgets the layout holds (#106), made here
+      // the panels the page has, and the airport widgets the layout holds (#106), made here
       names = [...PANELS.filter((name) => panelElement(name)), ...(widgetTemplate ? widgetsOf(layout) : [])];
       gridElement = document.createElement("div");
       gridElement.className = "grid-stack ids-layout-grid";

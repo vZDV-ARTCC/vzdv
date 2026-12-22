@@ -23,14 +23,18 @@ const DEFAULT = {
   v: 1,
   cols: 24,
   panels: {
-    kden: { x: 0, y: 0, w: 24, h: 23 },
-    airports: { x: 0, y: 23, w: 24, h: 44 },
-    plans: { x: 0, y: 67, w: 24, h: 24 },
-    charts: { x: 0, y: 91, w: 8, h: 14 },
-    weather: { x: 8, y: 91, w: 8, h: 14 },
+    warnings: { x: 0, y: 0, w: 24, h: 12 },
+    kden: { x: 0, y: 12, w: 24, h: 23 },
+    airports: { x: 0, y: 35, w: 24, h: 44 },
+    plans: { x: 0, y: 79, w: 24, h: 24 },
+    charts: { x: 0, y: 103, w: 8, h: 14 },
+    weather: { x: 8, y: 103, w: 8, h: 14 },
     ntml: { ...NTML },
   },
 };
+
+// the weather warnings (vzdv-work#108) pinned away, for the layouts here whose numbers are the other panels'
+const WARNINGS = Object.freeze({ x: 0, y: 0, w: 24, h: 12, dock: "bottom", i: 0 });
 
 // a layout unlike the default in every panel, all within the limits and no smaller than the smallest sizes
 function arranged() {
@@ -38,6 +42,7 @@ function arranged() {
     v: 1,
     cols: 24,
     panels: {
+      warnings: { ...WARNINGS },
       kden: { x: 12, y: 0, w: 12, h: 30 },
       airports: { x: 0, y: 0, w: 12, h: 60 },
       plans: { x: 10, y: 60, w: 14, h: 30 },
@@ -50,9 +55,11 @@ function arranged() {
 
 test("the panels, the removable ones, the format version and the grid's columns", () => {
   // NTML is a panel since #105, and can be removed like the others
-  assert.deepEqual(PANELS, ["kden", "airports", "plans", "charts", "weather", "ntml"]);
-  assert.deepEqual(REMOVABLE_PANELS, ["kden", "plans", "charts", "weather", "ntml"]);
+  // and the weather warnings are one since #108 (`weather` is the weather lookup)
+  assert.deepEqual(PANELS, ["warnings", "kden", "airports", "plans", "charts", "weather", "ntml"]);
+  assert.deepEqual(REMOVABLE_PANELS, ["warnings", "kden", "plans", "charts", "weather", "ntml"]);
   assert.equal(PANEL_NAMES.ntml, "NTML");
+  assert.equal(PANEL_NAMES.warnings, "Weather warnings");
   assert.ok(!REMOVABLE_PANELS.includes("airports"));
   assert.equal(LAYOUT_VERSION, 1);
   assert.equal(GRID_COLUMNS, 24);
@@ -84,7 +91,7 @@ test("a layout at the grid's limits is kept", () => {
 test("each panel's smallest size is the design's; a saved layout is never smaller (vzdv-work#78)", () => {
   assert.deepEqual(SMALLEST, {
     kden: { w: 12, h: 12 }, airports: { w: 12, h: 18 }, plans: { w: 14, h: 12 }, charts: { w: 6, h: 10 }, weather: { w: 6, h: 10 },
-    ntml: { w: 6, h: 12 },
+    ntml: { w: 6, h: 12 }, warnings: { w: 6, h: 6 },
   });
   const layout = arranged();
   for (const name of PANELS) layout.panels[name] = { x: 23, y: 0, w: 1, h: 1 };
@@ -116,8 +123,8 @@ test("a panel missing from a saved layout gets its default place", () => {
   delete layout.panels.plans;
   delete layout.panels.weather;
   const expected = arranged();
-  expected.panels.plans = { x: 0, y: 67, w: 24, h: 24 };
-  expected.panels.weather = { x: 8, y: 91, w: 8, h: 14 };
+  expected.panels.plans = { x: 0, y: 79, w: 24, h: 24 };
+  expected.panels.weather = { x: 8, y: 103, w: 8, h: 14 };
   assert.deepEqual(normalizeLayout(layout), expected);
   // no panels at all: each at its default place
   assert.deepEqual(normalizeLayout({ v: 1, cols: 24, panels: {} }), DEFAULT);
@@ -131,6 +138,7 @@ test("a panel whose entry is no object, or has a value that is no number, gets i
   layout.panels.plans = { x: "12", y: 30, w: 12, h: 30 };
   layout.panels.charts = { x: 0, y: 60, w: 6 };
   layout.panels.weather = { x: 18, y: NaN, w: 6, h: 10 };
+  layout.panels.warnings = { x: 0, y: 0, w: 24 };
   assert.deepEqual(normalizeLayout(layout), DEFAULT);
   const list = arranged();
   list.panels.kden = [0, 0, 24, 23];
@@ -145,6 +153,7 @@ test("values outside the grid are clamped, fractions rounded", () => {
   layout.panels.charts = { x: 1.4, y: 60.5, w: 5.6, h: 19.49 };
   layout.panels.weather = { x: 18, y: 1e9, w: 6, h: -1e9 };
   assert.deepEqual(normalizeLayout(layout).panels, {
+    warnings: { ...WARNINGS },
     // up to the smallest size (vzdv-work#78)
     kden: { x: 0, y: 0, w: 12, h: 12 },
     airports: { x: 0, y: 2000, w: 24, h: 500 },
@@ -350,7 +359,7 @@ test("a damaged layout, or one of an older or newer version, is none: the page i
   const partly = arranged();
   partly.panels.kden = "left";
   partly.panels.ntml = "right";
-  assert.deepEqual(savedLayout(JSON.stringify(partly)).panels, { ...arranged().panels, kden: { x: 0, y: 0, w: 24, h: 23 } });
+  assert.deepEqual(savedLayout(JSON.stringify(partly)).panels, { ...arranged().panels, kden: { x: 0, y: 12, w: 24, h: 23 } });
   // the prototype's key, without the version, is never read
   assert.equal(readLayout(fakeStorage({ "vzdv.ids.layout.1234567": text }), "1234567"), null);
   // a browser that keeps nothing: no layout, nothing kept, no error
@@ -388,17 +397,17 @@ test("panels settle upward in reading order", () => {
   loose.panels.charts = { x: 0, y: 200, w: 8, h: 14 };
   loose.panels.weather = { x: 16, y: 300, w: 8, h: 14 };
   const packed = packLayout(loose);
-  assert.deepEqual(place(packed, "kden"), [0, 0, 24, 23]);
-  assert.deepEqual(place(packed, "airports"), [0, 23, 24, 44]);
-  assert.deepEqual(place(packed, "plans"), [0, 67, 24, 24]);
-  assert.deepEqual(place(packed, "charts"), [0, 91, 8, 14]);
-  assert.deepEqual(place(packed, "weather"), [16, 91, 8, 14]);
+  assert.deepEqual(place(packed, "kden"), [0, 12, 24, 23]);
+  assert.deepEqual(place(packed, "airports"), [0, 35, 24, 44]);
+  assert.deepEqual(place(packed, "plans"), [0, 79, 24, 24]);
+  assert.deepEqual(place(packed, "charts"), [0, 103, 8, 14]);
+  assert.deepEqual(place(packed, "weather"), [16, 103, 8, 14]);
   assertTidy(packed);
   // the default is packed already; the input is not changed
   assert.deepEqual(packLayout(defaultLayout()), DEFAULT);
   assert.equal(loose.panels.kden.y, 10);
   // reading order: top to bottom, then left to right
-  assert.deepEqual(readingOrder(packed), ["kden", "airports", "plans", "charts", "weather"]);
+  assert.deepEqual(readingOrder(packed), ["warnings", "kden", "airports", "plans", "charts", "weather"]);
   // a panel the page does not show takes no room and is not moved
   const withoutKden = packLayout(loose, ["airports", "plans", "charts", "weather"]);
   assert.deepEqual(place(withoutKden, "airports"), [0, 0, 24, 44]);
@@ -408,13 +417,14 @@ test("panels settle upward in reading order", () => {
 test("a panel put on others pushes them down, then all settle", () => {
   const result = movePanel(defaultLayout(), "weather", { x: 8, y: 0 });
   assert.deepEqual(place(result, "weather"), [8, 0, 8, 14]);
-  assert.deepEqual(place(result, "kden"), [0, 14, 24, 23]);
+  assert.deepEqual(place(result, "kden"), [0, 26, 24, 23]);
   assertTidy(result);
 });
 
 test("the panel over and under another", () => {
   const layout = defaultLayout();
-  assert.equal(neighbour(layout, "kden", "up"), null);
+  assert.equal(neighbour(layout, "warnings", "up"), null);
+  assert.equal(neighbour(layout, "kden", "up"), "warnings");
   assert.equal(neighbour(layout, "kden", "down"), "airports");
   assert.equal(neighbour(layout, "plans", "up"), "airports");
   assert.equal(neighbour(layout, "plans", "down"), "charts");
@@ -425,14 +435,14 @@ test("the panel over and under another", () => {
 test("the keyboard: Left and Right move a panel one column, and stop at the edges", () => {
   const start = defaultLayout();
   const right = keyMove(start, "charts", "ArrowRight");
-  assert.deepEqual(place(right.layout, "charts"), [1, 91, 8, 14]);
+  assert.deepEqual(place(right.layout, "charts"), [1, 103, 8, 14]);
   // weather beside it made room: below it
-  assert.deepEqual(place(right.layout, "weather"), [8, 105, 8, 14]);
+  assert.deepEqual(place(right.layout, "weather"), [8, 117, 8, 14]);
   assert.equal(right.edge, null);
   assertTidy(right.layout);
-  assert.equal(moveMessage("charts", "ArrowRight", right, right.layout.panels.charts), "Charts lookup: column 2, row 92.");
+  assert.equal(moveMessage("charts", "ArrowRight", right, right.layout.panels.charts), "Charts lookup: column 2, row 104.");
   const back = keyMove(right.layout, "charts", "ArrowLeft");
-  assert.deepEqual(place(back.layout, "charts"), [0, 91, 8, 14]);
+  assert.deepEqual(place(back.layout, "charts"), [0, 103, 8, 14]);
   // at the left edge nothing moves, and it says so
   const edge = keyMove(start, "charts", "ArrowLeft");
   assert.equal(edge.layout, start);
@@ -445,7 +455,7 @@ test("the keyboard: Left and Right move a panel one column, and stop at the edge
   // weather steps right to the last column and no further
   let layout = start;
   for (let i = 0; i < 8; i++) layout = keyMove(layout, "weather", "ArrowRight").layout;
-  assert.deepEqual(place(layout, "weather"), [16, 91, 8, 14]);
+  assert.deepEqual(place(layout, "weather"), [16, 103, 8, 14]);
   const last = keyMove(layout, "weather", "ArrowRight");
   assert.equal(last.edge, "right");
   assert.equal(last.layout, layout);
@@ -455,30 +465,30 @@ test("the keyboard: Down puts a panel below the panel under it, Up above the pan
   const start = defaultLayout();
   const down = keyMove(start, "kden", "ArrowDown");
   assert.equal(down.past, "airports");
-  assert.deepEqual(place(down.layout, "airports"), [0, 0, 24, 44]);
-  assert.deepEqual(place(down.layout, "kden"), [0, 44, 24, 23]);
-  assert.deepEqual(place(down.layout, "plans"), [0, 67, 24, 24]);
+  assert.deepEqual(place(down.layout, "airports"), [0, 12, 24, 44]);
+  assert.deepEqual(place(down.layout, "kden"), [0, 56, 24, 23]);
+  assert.deepEqual(place(down.layout, "plans"), [0, 79, 24, 24]);
   assertTidy(down.layout);
-  assert.equal(moveMessage("kden", "ArrowDown", down, down.layout.panels.kden), "KDEN corridors and gates: column 1, row 45, below Airport table.");
+  assert.equal(moveMessage("kden", "ArrowDown", down, down.layout.panels.kden), "KDEN corridors and gates: column 1, row 57, below Airport table.");
   // and back up
   const up = keyMove(down.layout, "kden", "ArrowUp");
   assert.equal(up.past, "airports");
   assert.deepEqual(up.layout, start);
-  assert.equal(moveMessage("kden", "ArrowUp", up, up.layout.panels.kden), "KDEN corridors and gates: column 1, row 1, above Airport table.");
+  assert.equal(moveMessage("kden", "ArrowUp", up, up.layout.panels.kden), "KDEN corridors and gates: column 1, row 13, above Airport table.");
   // nothing above the top panel, nothing below the last
-  const top = keyMove(start, "kden", "ArrowUp");
+  const top = keyMove(start, "warnings", "ArrowUp");
   assert.equal(top.layout, start);
   assert.equal(top.past, null);
-  assert.equal(moveMessage("kden", "ArrowUp", top, start.panels.kden), "Nothing above KDEN corridors and gates.");
+  assert.equal(moveMessage("warnings", "ArrowUp", top, start.panels.warnings), "Nothing above Weather warnings.");
   const bottom = keyMove(start, "weather", "ArrowDown");
   assert.equal(bottom.layout, start);
   assert.equal(moveMessage("weather", "ArrowDown", bottom, start.panels.weather), "Nothing below Weather lookup.");
   // a narrow panel goes above the wide one over it; its neighbour stays below
   const weatherUp = keyMove(start, "weather", "ArrowUp");
   assert.equal(weatherUp.past, "plans");
-  assert.deepEqual(place(weatherUp.layout, "weather"), [8, 67, 8, 14]);
-  assert.deepEqual(place(weatherUp.layout, "plans"), [0, 81, 24, 24]);
-  assert.deepEqual(place(weatherUp.layout, "charts"), [0, 105, 8, 14]);
+  assert.deepEqual(place(weatherUp.layout, "weather"), [8, 79, 8, 14]);
+  assert.deepEqual(place(weatherUp.layout, "plans"), [0, 93, 24, 24]);
+  assert.deepEqual(place(weatherUp.layout, "charts"), [0, 117, 8, 14]);
   assertTidy(weatherUp.layout);
   // the input is never changed
   assert.deepEqual(start, DEFAULT);
@@ -518,10 +528,10 @@ test("the handle's spoken name holds the panel's name and size; the messages its
     assert.ok(handleLabel(name, start.panels[name]).startsWith(PANEL_NAMES[name]));
   }
   assert.equal(handleLabel("kden", start.panels.kden), "KDEN corridors and gates, 24 wide, 23 tall");
-  assert.equal(focusMessage("kden", start.panels.kden), "KDEN corridors and gates: column 1, row 1, 24 wide, 23 tall.");
-  assert.equal(putBackMessage("weather", start.panels.weather), "Weather lookup put back: column 9, row 92, 8 wide, 14 tall.");
+  assert.equal(focusMessage("kden", start.panels.kden), "KDEN corridors and gates: column 1, row 13, 24 wide, 23 tall.");
+  assert.equal(putBackMessage("weather", start.panels.weather), "Weather lookup put back: column 9, row 104, 8 wide, 14 tall.");
   assert.deepEqual(PANEL_NAMES, {
-    kden: "KDEN corridors and gates", airports: "Airport table", plans: "Flight plans", charts: "Charts lookup", weather: "Weather lookup", ntml: "NTML",
+    warnings: "Weather warnings", kden: "KDEN corridors and gates", airports: "Airport table", plans: "Flight plans", charts: "Charts lookup", weather: "Weather lookup", ntml: "NTML",
   });
   assert.equal(MESSAGES.saved, "Layout saved");
 });
@@ -534,23 +544,23 @@ test("the keyboard: Shift + Right and Left make a panel one column wider or narr
   const start = defaultLayout();
   const narrower = keyResize(start, "kden", "ArrowLeft");
   assert.equal(narrower.limit, null);
-  assert.deepEqual(place(narrower.layout, "kden"), [0, 0, 23, 23]);
+  assert.deepEqual(place(narrower.layout, "kden"), [0, 12, 23, 23]);
   assert.equal(resizeMessage("kden", narrower, narrower.layout.panels.kden), "KDEN corridors and gates: 23 wide, 23 tall.");
   const wider = keyResize(narrower.layout, "kden", "ArrowRight");
   assert.deepEqual(wider.layout, start);
   assert.equal(resizeMessage("kden", wider, wider.layout.panels.kden), "KDEN corridors and gates: 24 wide, 23 tall.");
   // taller: the panels under it move down by the row; shorter: they move up again
   const taller = keyResize(start, "kden", "ArrowDown");
-  assert.deepEqual(place(taller.layout, "kden"), [0, 0, 24, 24]);
-  assert.deepEqual(place(taller.layout, "airports"), [0, 24, 24, 44]);
-  assert.deepEqual(place(taller.layout, "weather"), [8, 92, 8, 14]);
+  assert.deepEqual(place(taller.layout, "kden"), [0, 12, 24, 24]);
+  assert.deepEqual(place(taller.layout, "airports"), [0, 36, 24, 44]);
+  assert.deepEqual(place(taller.layout, "weather"), [8, 104, 8, 14]);
   assertTidy(taller.layout);
   assert.deepEqual(keyResize(taller.layout, "kden", "ArrowUp").layout, start);
   // a panel growing beside another: that one gives up the column, its right edge staying put (the owner's
   // rework of #77, 2026-12-21; before it, the weather lookup moved below at its own width)
   const charts = keyResize(start, "charts", "ArrowRight");
-  assert.deepEqual(place(charts.layout, "charts"), [0, 91, 9, 14]);
-  assert.deepEqual(place(charts.layout, "weather"), [9, 91, 7, 14]);
+  assert.deepEqual(place(charts.layout, "charts"), [0, 103, 9, 14]);
+  assert.deepEqual(place(charts.layout, "weather"), [9, 103, 7, 14]);
   assertTidy(charts.layout);
   // the input is never changed
   assert.deepEqual(start, DEFAULT);
@@ -605,7 +615,8 @@ test("the keyboard: any run of moves and resizes keeps the panels inside the gri
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed % n;
   };
-  for (const names of [PANELS, ["airports", "plans", "charts", "weather"]]) {
+  const six = PANELS.filter((name) => name !== "warnings");
+  for (const names of [six, ["airports", "plans", "charts", "weather"], PANELS]) {
     let layout = packLayout(defaultLayout(), names);
     for (let i = 0; i < 600; i++) {
       const name = names[next(names.length)];
@@ -615,9 +626,11 @@ test("the keyboard: any run of moves and resizes keeps the panels inside the gri
       for (const other of PANELS) {
         assert.ok(result.layout.panels[other].w >= SMALLEST[other].w && result.layout.panels[other].h >= SMALLEST[other].h);
       }
-      // only the panel resized changes size
+      // only the panel resized changes size; in the third run, whose sequence widens panels beside others, those
+      // may give up width too (the owner's rework of #77), and nothing else
       for (const other of names.filter((n) => n !== name)) {
-        assert.equal(result.layout.panels[other].w, layout.panels[other].w);
+        const gave = names === PANELS && resize && result.layout.panels[other].w < layout.panels[other].w;
+        if (!gave) assert.equal(result.layout.panels[other].w, layout.panels[other].w);
         assert.equal(result.layout.panels[other].h, layout.panels[other].h);
       }
       assert.equal(layoutText(packLayout(result.layout, names)), layoutText(result.layout));
@@ -635,8 +648,8 @@ test("saved sizes: a resized layout kept in the browser comes back with its size
   assert.ok(writeLayout(storage, "1234567", layout));
   const back = readLayout(storage, "1234567");
   assert.deepEqual(back, layout);
-  assert.deepEqual(place(back, "plans"), [0, 67, 18, 28]);
-  assert.deepEqual(place(back, "charts"), [0, 95, 7, 14]);
+  assert.deepEqual(place(back, "plans"), [0, 79, 18, 28]);
+  assert.deepEqual(place(back, "charts"), [0, 107, 7, 14]);
   assert.ok(!isDefaultLayout(back));
   // reset: the default sizes again
   clearLayout(storage, "1234567");
@@ -665,16 +678,16 @@ test("the content rule: a shorter panel lets the panels under it move up, and th
   const saved = defaultLayout();
   // the flight plans hold less than their 24 rows: 4 rows (the list closed)
   const closed = fitLayout(saved, { plans: 4 });
-  assert.deepEqual(place(closed, "plans"), [0, 67, 24, 4]);
-  assert.deepEqual(place(closed, "charts"), [0, 71, 8, 14]);
-  assert.deepEqual(place(closed, "weather"), [8, 71, 8, 14]);
+  assert.deepEqual(place(closed, "plans"), [0, 79, 24, 4]);
+  assert.deepEqual(place(closed, "charts"), [0, 83, 8, 14]);
+  assert.deepEqual(place(closed, "weather"), [8, 83, 8, 14]);
   assertTidy(closed);
   // the rows come back: up to the height chosen, not past it
   const open = fitLayout(saved, { plans: 40 });
   assert.deepEqual(open, saved);
   const some = fitLayout(saved, { plans: 15 });
-  assert.deepEqual(place(some, "plans"), [0, 67, 24, 15]);
-  assert.deepEqual(place(some, "charts"), [0, 82, 8, 14]);
+  assert.deepEqual(place(some, "plans"), [0, 79, 24, 15]);
+  assert.deepEqual(place(some, "charts"), [0, 94, 8, 14]);
   // the saved layout itself never changes
   assert.deepEqual(saved, DEFAULT);
   // several at once, beside each other: each column of panels closes up on its own
@@ -689,7 +702,7 @@ test("the content rule: a shorter panel lets the panels under it move up, and th
   // a panel the page does not show keeps its entry and takes no room
   const withoutKden = fitLayout(saved, { airports: 10 }, ["airports", "plans", "charts", "weather"]);
   assert.deepEqual(place(withoutKden, "airports"), [0, 0, 24, 10]);
-  assert.deepEqual(place(withoutKden, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(place(withoutKden, "kden"), [0, 12, 24, 23]);
   assert.deepEqual(place(withoutKden, "plans"), [0, 10, 24, 24]);
 });
 
@@ -738,13 +751,13 @@ test("the take-over from #72: the Flight plans panel is as tall as the list #72 
   assert.equal(plansRows(82, 1e6), 500);
   // the start layout: the default with that panel, the lookups under it moved to fit
   const start = startLayout(30);
-  assert.deepEqual(place(start, "plans"), [0, 67, 24, 30]);
-  assert.deepEqual(place(start, "charts"), [0, 97, 8, 14]);
-  assert.deepEqual(place(start, "weather"), [8, 97, 8, 14]);
+  assert.deepEqual(place(start, "plans"), [0, 79, 24, 30]);
+  assert.deepEqual(place(start, "charts"), [0, 109, 8, 14]);
+  assert.deepEqual(place(start, "weather"), [8, 109, 8, 14]);
   assertTidy(start);
   const shorter = startLayout(14);
-  assert.deepEqual(place(shorter, "plans"), [0, 67, 24, 14]);
-  assert.deepEqual(place(shorter, "charts"), [0, 81, 8, 14]);
+  assert.deepEqual(place(shorter, "plans"), [0, 79, 24, 14]);
+  assert.deepEqual(place(shorter, "charts"), [0, 93, 8, 14]);
   // nothing taken over: the default
   assert.deepEqual(startLayout(), DEFAULT);
   assert.deepEqual(startLayout(null), DEFAULT);
@@ -941,16 +954,16 @@ const shownPlaces = (layout) => Object.fromEntries(shownPanels(layout).filter((n
 
 test("remove: the panel keeps its place and size with the mark; the panels under it move up, those beside keep their columns", () => {
   const removed = removePanel(DEFAULT, "kden");
-  assert.deepEqual(removed.panels.kden, { x: 0, y: 0, w: 24, h: 23, removed: true });
+  assert.deepEqual(removed.panels.kden, { x: 0, y: 12, w: 24, h: 23, removed: true });
   assert.equal(isRemoved(removed, "kden"), true);
-  assert.deepEqual(shownPanels(removed), ["airports", "plans", "charts", "weather", "ntml"]);
+  assert.deepEqual(shownPanels(removed), ["warnings", "airports", "plans", "charts", "weather", "ntml"]);
   assert.deepEqual(shownPlaces(removed), {
-    airports: [0, 0, 24, 44], plans: [0, 44, 24, 24], charts: [0, 68, 8, 14], weather: [8, 68, 8, 14],
+    warnings: [0, 0, 24, 12], airports: [0, 12, 24, 44], plans: [0, 56, 24, 24], charts: [0, 80, 8, 14], weather: [8, 80, 8, 14],
   });
   assertTidy(removed, shownPanels(removed));
   // a panel beside another: the charts lookup goes, the weather lookup keeps its column and its width
   const charts = removePanel(DEFAULT, "charts");
-  assert.deepEqual(place(charts, "weather"), [8, 91, 8, 14]);
+  assert.deepEqual(place(charts, "weather"), [8, 103, 8, 14]);
   // in a two-column layout, the panels under a removed one move up, the other column stays
   const side = removePanel(arranged(), "kden");
   assert.deepEqual(place(side, "weather"), [12, 0, 6, 10]);
@@ -958,7 +971,7 @@ test("remove: the panel keeps its place and size with the mark; the panels under
   assert.deepEqual(place(side, "plans"), [10, 60, 14, 30]);
   assertTidy(side, shownPanels(side));
   // the input is never changed
-  assert.deepEqual(DEFAULT.panels.kden, { x: 0, y: 0, w: 24, h: 23 });
+  assert.deepEqual(DEFAULT.panels.kden, { x: 0, y: 12, w: 24, h: 23 });
 });
 
 test("remove: the airport table cannot be removed, a removed panel is not removed again, an unknown name is nothing", () => {
@@ -990,47 +1003,48 @@ test("bring back to the old place: the panel has its size and place again, and t
   assert.deepEqual(bringBack(bringBack(two, "charts"), "kden"), DEFAULT);
   // only one of them back: KDEN at its old place, the charts lookup still removed (the design's picture 15)
   const kden = bringBack(two, "kden");
-  assert.deepEqual(place(kden, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(place(kden, "kden"), [0, 12, 24, 23]);
   assert.equal(isRemoved(kden, "charts"), true);
-  assert.deepEqual(place(kden, "weather"), [8, 91, 8, 14]);
+  assert.deepEqual(place(kden, "weather"), [8, 103, 8, 14]);
   assertTidy(kden, shownPanels(kden));
 });
 
 test("bring back when its place is taken: at its old place, the panel there moves down below it, no two overlap", () => {
   // the charts lookup removed, then the weather lookup moved onto its place
   const removed = removePanel(DEFAULT, "charts");
-  const taken = movePanel(removed, "weather", { x: 0, y: 91 }, shownPanels(removed));
-  assert.deepEqual(place(taken, "weather"), [0, 91, 8, 14]);
+  const taken = movePanel(removed, "weather", { x: 0, y: 103 }, shownPanels(removed));
+  assert.deepEqual(place(taken, "weather"), [0, 103, 8, 14]);
   const back = bringBack(taken, "charts");
-  assert.deepEqual(place(back, "charts"), [0, 91, 8, 14]);
-  assert.deepEqual(place(back, "weather"), [0, 105, 8, 14]);
+  assert.deepEqual(place(back, "charts"), [0, 103, 8, 14]);
+  assert.deepEqual(place(back, "weather"), [0, 117, 8, 14]);
   assertTidy(back);
   // the airport table made wide and tall over where KDEN was: KDEN comes back above it
   const kdenGone = removePanel(DEFAULT, "kden");
   const grown = movePanel(kdenGone, "airports", { h: 60 }, shownPanels(kdenGone));
   const kdenBack = bringBack(grown, "kden");
-  assert.deepEqual(place(kdenBack, "kden"), [0, 0, 24, 23]);
-  assert.deepEqual(place(kdenBack, "airports"), [0, 23, 24, 60]);
+  assert.deepEqual(place(kdenBack, "kden"), [0, 12, 24, 23]);
+  assert.deepEqual(place(kdenBack, "airports"), [0, 35, 24, 60]);
   assertTidy(kdenBack);
   // a place far below the others: it settles upward like any panel
   const far = normalizeLayout(DEFAULT);
   far.panels.weather = { x: 16, y: 400, w: 8, h: 14, removed: true };
-  assert.deepEqual(place(bringBack(far, "weather"), "weather"), [16, 91, 8, 14]);
+  assert.deepEqual(place(bringBack(far, "weather"), "weather"), [16, 103, 8, 14]);
 });
 
 test("a removed panel keeps its room in the flow: a panel moved or resized onto its place moves it down too", () => {
   // the flight plans removed, then the airport table made taller over its place
   const removed = removePanel(DEFAULT, "plans");
   const taller = keyResize(removed, "airports", "ArrowDown", shownPanels(removed)).layout;
-  assert.deepEqual(place(taller, "plans"), [0, 68, 24, 24]);
+  assert.deepEqual(place(taller, "plans"), [0, 80, 24, 24]);
   // brought back, it is under the airport table again, above the lookups, as before
   const back = bringBack(taller, "plans");
   assert.deepEqual(shownPlaces(back), {
-    kden: [0, 0, 24, 23], airports: [0, 23, 24, 45], plans: [0, 68, 24, 24], charts: [0, 92, 8, 14], weather: [8, 92, 8, 14],
+    warnings: [0, 0, 24, 12], kden: [0, 12, 24, 23], airports: [0, 35, 24, 45], plans: [0, 80, 24, 24], charts: [0, 104, 8, 14],
+    weather: [8, 104, 8, 14],
   });
   // a panel that does not reach its place leaves it where it is
   const beside = keyMove(removed, "weather", "ArrowRight", shownPanels(removed)).layout;
-  assert.deepEqual(place(beside, "plans"), [0, 67, 24, 24]);
+  assert.deepEqual(place(beside, "plans"), [0, 79, 24, 24]);
 });
 
 test("any run of removes, brings back, moves and resizes keeps the panels shown inside the grid, apart and settled; a panel removed and brought back at once changes nothing", () => {
@@ -1073,7 +1087,7 @@ test("several panels removed: brought back in any order, the page is as before",
     }
     // three removed, brought back in reverse order
     const three = removePanel(removePanel(removePanel(start, "kden"), "plans"), "weather");
-    assert.deepEqual(shownPanels(three), ["airports", "charts", "ntml"]);
+    assert.deepEqual(shownPanels(three), ["warnings", "airports", "charts", "ntml"]);
     assert.deepEqual(bringBack(bringBack(bringBack(three, "weather"), "plans"), "kden"), start);
     assert.deepEqual(bringBack(bringBack(bringBack(three, "kden"), "plans"), "weather"), start);
   }
@@ -1085,12 +1099,12 @@ test("saved and restored: the marks are kept in the browser with the places and 
   writeLayout(storage, "1234567", layout);
   const back = readLayout(storage, "1234567");
   assert.deepEqual(back, layout);
-  assert.deepEqual(shownPanels(back), ["kden", "airports", "plans", "ntml"]);
+  assert.deepEqual(shownPanels(back), ["warnings", "kden", "airports", "plans", "ntml"]);
   assert.match(storage.data.get(storageKey("1234567")), /"charts":\{"x":0,"y":60,"w":6,"h":20,"removed":true\}/);
   // another controller signed in on that browser has their own choice
   writeLayout(storage, "7654321", DEFAULT);
   assert.deepEqual(shownPanels(readLayout(storage, "7654321")), PANELS);
-  assert.deepEqual(shownPanels(readLayout(storage, "1234567")), ["kden", "airports", "plans", "ntml"]);
+  assert.deepEqual(shownPanels(readLayout(storage, "1234567")), ["warnings", "kden", "airports", "plans", "ntml"]);
 });
 
 test("reset: every panel is shown again at its default place and size", () => {
@@ -1329,7 +1343,7 @@ test("a named layout saved with a panel removed removes it again; one saved with
   assert.deepEqual(shownPanels(all), PANELS);
 });
 
-test("the largest document the page keeps (ten layouts, names of 40 four-byte characters, every mark) fits the 16 KB limit", () => {
+test("the largest document the page keeps (ten layouts, names of 40 four-byte characters, every mark) is under 16 KB; the server takes 18", () => {
   const removedAll = REMOVABLE_PANELS.reduce((layout, name) => removePanel(layout, name), arranged());
   for (const name of PANELS) Object.assign(removedAll.panels[name], { x: 0, y: 1999, w: 24, h: 500 });
   let own = [];
@@ -1345,10 +1359,11 @@ const PRESETS_TEXT = require("node:fs").readFileSync(require("node:path").join(_
 
 // the design's table "The facility layouts" (x, y, w, h)
 // (#105: and NTML pinned on the right edge in each, its grid place 16, 0, 8, 30)
+// (#108: and the weather warnings at the top of each, the design's rows 12 further down)
 const DRAWN = {
-  Default: { kden: [0, 0, 24, 23], airports: [0, 23, 24, 44], plans: [0, 67, 24, 24], charts: [0, 91, 8, 14], weather: [8, 91, 8, 14], ntml: [16, 0, 8, 30] },
-  "KDEN focus": { kden: [0, 0, 12, 23], airports: [0, 23, 12, 20], plans: [12, 0, 12, 55], charts: [0, 43, 6, 12], weather: [6, 43, 6, 12], ntml: [16, 0, 8, 30] },
-  Center: { kden: [0, 52, 24, 23], airports: [0, 0, 24, 26], plans: [0, 26, 15, 26], charts: [15, 35, 9, 17], weather: [15, 26, 9, 9], ntml: [16, 0, 8, 30] },
+  Default: { warnings: [0, 0, 24, 12], kden: [0, 12, 24, 23], airports: [0, 35, 24, 44], plans: [0, 79, 24, 24], charts: [0, 103, 8, 14], weather: [8, 103, 8, 14], ntml: [16, 0, 8, 30] },
+  "KDEN focus": { warnings: [0, 0, 24, 12], kden: [0, 12, 12, 23], airports: [0, 35, 12, 20], plans: [12, 12, 12, 55], charts: [0, 55, 6, 12], weather: [6, 55, 6, 12], ntml: [16, 0, 8, 30] },
+  Center: { warnings: [0, 0, 24, 12], kden: [0, 64, 24, 23], airports: [0, 12, 24, 26], plans: [0, 38, 15, 26], charts: [15, 47, 9, 17], weather: [15, 38, 9, 9], ntml: [16, 0, 8, 30] },
 };
 const drawnLayout = (places) => ({
   v: 1,
@@ -1499,10 +1514,10 @@ test("a facility layout that leaves a panel out removes it, and it comes back fr
   const layout = layouts[0].layout;
   // the airport table cannot be removed: its mark is dropped
   assert.deepEqual(PANELS.filter((name) => isRemoved(layout, name)), ["kden"]);
-  assert.deepEqual(shownPanels(layout), ["airports", "plans", "charts", "weather", "ntml"]);
+  assert.deepEqual(shownPanels(layout), ["warnings", "airports", "plans", "charts", "weather", "ntml"]);
   const back = bringBack(layout, "kden");
   assert.deepEqual(shownPanels(back), PANELS);
-  assert.deepEqual(back.panels.kden, { x: 0, y: 52, w: 24, h: 23 });
+  assert.deepEqual(back.panels.kden, { x: 0, y: 64, w: 24, h: 23 });
 });
 
 test("choosing a facility layout asks first only when it would replace the controller's own arrangement (AC3)", () => {
@@ -1597,8 +1612,8 @@ test("a dock and a place in it are kept both or neither; an unknown dock puts th
 test("pin: a panel goes to an edge at the place asked, the grid closes up, and its grid place is kept", () => {
   const left = pinPanel(DEFAULT, "charts", "left");
   assert.equal(left.refused, null);
-  assert.deepEqual(left.layout.panels.charts, { x: 0, y: 91, w: 8, h: 14, dock: "left", i: 0 });
-  assert.deepEqual(gridPanels(left.layout), ["kden", "airports", "plans", "weather"]);
+  assert.deepEqual(left.layout.panels.charts, { x: 0, y: 103, w: 8, h: 14, dock: "left", i: 0 });
+  assert.deepEqual(gridPanels(left.layout), ["warnings", "kden", "airports", "plans", "weather"]);
   assertTidy(left.layout, gridPanels(left.layout));
   // two in one dock: the second below the first, or above it when asked
   const two = pinPanel(left.layout, "weather", "left").layout;
@@ -1613,7 +1628,7 @@ test("pin: a panel goes to an edge at the place asked, the grid closes up, and i
   assert.deepEqual(dockPanels(ntml, "right"), []);
   assert.deepEqual(dockPanels(ntml, "left"), ["ntml"]);
   // the input is never changed
-  assert.deepEqual(DEFAULT.panels.charts, { x: 0, y: 91, w: 8, h: 14 });
+  assert.deepEqual(DEFAULT.panels.charts, { x: 0, y: 103, w: 8, h: 14 });
 });
 
 test("reorder in a dock by its keys: along the edge, and at an end it says so; other arrows mean nothing", () => {
@@ -1692,7 +1707,7 @@ test("take back: into the grid at its old place, or where it was dropped; the pa
   // its place taken meanwhile: it lands there, the panel there moves down below it
   const moved = keyMove(pinned, "weather", "ArrowLeft", gridPanels(pinned)).layout;
   const crowded = unpinPanel(moved, "charts");
-  assert.deepEqual(place(crowded, "charts"), [0, 91, 8, 14]);
+  assert.deepEqual(place(crowded, "charts"), [0, 103, 8, 14]);
   assertTidy(crowded, gridPanels(crowded));
   // dropped at a cell
   const dropped = unpinPanel(pinned, "charts", PANELS, { x: 20, y: 0 });
@@ -1881,20 +1896,20 @@ function withAdded(layout, ...icaos) {
 test("add: a widget lands at the left under the grid's last panel, 8 wide and 24 tall, and says so (AC1)", () => {
   const added = addWidget(defaultLayout(), "KEGE", AIRPORTS);
   assert.equal(added.refused, null);
-  assert.deepEqual(added.layout.panels["airport:KEGE"], { x: 0, y: 105, w: 8, h: 24 });
+  assert.deepEqual(added.layout.panels["airport:KEGE"], { x: 0, y: 117, w: 8, h: 24 });
   assert.deepEqual(WIDGET_START, { w: 8, h: 24 });
   // the six stay as they were
   for (const name of PANELS) assert.deepEqual(added.layout.panels[name], defaultLayout().panels[name], name);
-  assert.equal(addedMessage("airport:KEGE", added.layout.panels["airport:KEGE"]), "KEGE details added: column 1, row 106, 8 wide, 24 tall.");
+  assert.equal(addedMessage("airport:KEGE", added.layout.panels["airport:KEGE"]), "KEGE details added: column 1, row 118, 8 wide, 24 tall.");
   assert.equal(panelTitle("airport:KEGE"), "KEGE details");
   // a second one goes under the first
   const two = addWidget(added.layout, "KASE", AIRPORTS).layout;
-  assert.deepEqual(two.panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  assert.deepEqual(two.panels["airport:KASE"], { x: 0, y: 141, w: 8, h: 24 });
   assert.deepEqual(widgetsOf(two), ["airport:KEGE", "airport:KASE"]);
   assert.deepEqual(namesOf(two), [...PANELS, "airport:KEGE", "airport:KASE"]);
   // a removed panel takes no room: with charts and weather removed it lands under the flight plans
   const fewer = removePanel(removePanel(defaultLayout(), "charts"), "weather");
-  assert.deepEqual(addWidget(fewer, "KEGE", AIRPORTS).layout.panels["airport:KEGE"], { x: 0, y: 91, w: 8, h: 24 });
+  assert.deepEqual(addWidget(fewer, "KEGE", AIRPORTS).layout.panels["airport:KEGE"], { x: 0, y: 103, w: 8, h: 24 });
 });
 
 test("add: the double, the limit and an airport a widget may not show are refused with a message (AC4)", () => {
@@ -1923,15 +1938,15 @@ test("add: the double, the limit and an airport a widget may not show are refuse
 
 test("a widget is saved and restored with its place, in its order, at most four, each once (AC5)", () => {
   let layout = withAdded(defaultLayout(), "KASE", "KEGE");
-  layout = movePanel(layout, "airport:KEGE", { x: 8, y: 105 });
+  layout = movePanel(layout, "airport:KEGE", { x: 8, y: 117 });
   layout = pinPanel(layout, "airport:KASE", "left").layout;
   layout = keyResize(layout, "airport:KEGE", "ArrowLeft").layout;
   const text = layoutText(layout);
   const back = savedLayout(text);
   assert.deepEqual(back, layout);
   assert.equal(layoutText(back), text);
-  assert.deepEqual(back.panels["airport:KASE"], { x: 0, y: 105, w: 8, h: 24, dock: "left", i: 0 });
-  assert.deepEqual(back.panels["airport:KEGE"], { x: 8, y: 105, w: 7, h: 24 });
+  assert.deepEqual(back.panels["airport:KASE"], { x: 0, y: 117, w: 8, h: 24, dock: "left", i: 0 });
+  assert.deepEqual(back.panels["airport:KEGE"], { x: 8, y: 117, w: 7, h: 24 });
   // the six first, then the widgets in their order, whatever order the text has
   const kept = JSON.parse(text);
   assert.deepEqual(Object.keys(kept.panels), [...PANELS, "airport:KASE", "airport:KEGE"]);
@@ -1968,25 +1983,25 @@ test("a widget moves, resizes, pins and is removed like a panel; removed, it can
   const up = keyMove(layout, "airport:KEGE", "ArrowUp");
   assert.equal(up.past, "airport:KASE");
   layout = up.layout;
-  assert.deepEqual(layout.panels["airport:KEGE"], { x: 0, y: 105, w: 8, h: 24 });
-  assert.deepEqual(layout.panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  assert.deepEqual(layout.panels["airport:KEGE"], { x: 0, y: 117, w: 8, h: 24 });
+  assert.deepEqual(layout.panels["airport:KASE"], { x: 0, y: 141, w: 8, h: 24 });
   // its smallest size is 6 x 8
   let small = layout;
   for (let k = 0; k < 30; k++) small = keyResize(small, "airport:KASE", "ArrowUp").layout;
   for (let k = 0; k < 30; k++) small = keyResize(small, "airport:KASE", "ArrowLeft").layout;
-  assert.deepEqual(small.panels["airport:KASE"], { x: 0, y: 129, w: 6, h: 8 });
+  assert.deepEqual(small.panels["airport:KASE"], { x: 0, y: 141, w: 6, h: 8 });
   assert.equal(keyResize(small, "airport:KASE", "ArrowUp").limit, "smallest height");
   assert.equal(keyResize(small, "airport:KASE", "ArrowLeft").limit, "smallest width");
   // pinned to an edge and back
   const pinned = pinPanel(layout, "airport:KASE", "bottom").layout;
   assert.deepEqual(dockPanels(pinned, "bottom"), ["airport:KASE"]);
   assert.equal(pinnedMessage("airport:KASE", "bottom", dockPanels(pinned, "bottom")), "KASE details pinned to the bottom edge, 1 of 1.");
-  assert.deepEqual(unpinPanel(pinned, "airport:KASE").panels["airport:KASE"], { x: 0, y: 129, w: 8, h: 24 });
+  assert.deepEqual(unpinPanel(pinned, "airport:KASE").panels["airport:KASE"], { x: 0, y: 141, w: 8, h: 24 });
   // removed: its entry goes (no mark), the panels under it move up, and it can be added again
   assert.equal(isRemovable("airport:KASE"), true);
   const removed = removePanel(layout, "airport:KEGE");
   assert.deepEqual(widgetsOf(removed), ["airport:KASE"]);
-  assert.deepEqual(removed.panels["airport:KASE"], { x: 0, y: 105, w: 8, h: 24 });
+  assert.deepEqual(removed.panels["airport:KASE"], { x: 0, y: 117, w: 8, h: 24 });
   assert.equal(removedMessage("airport:KEGE"), "KEGE details removed. Add it again from Layout, Airport details.");
   assert.equal(addWidget(removed, "KEGE", AIRPORTS).refused, null);
   // a pinned widget removed leaves its dock, whose others are numbered again
@@ -2071,15 +2086,15 @@ const withKase = (at) => placed(withAdded(defaultLayout(), "KASE"), { [KASE]: at
 test("rework: widened to the right, the panel beside gives up width, its right edge put, down to its smallest; then it moves down", () => {
   const start = defaultLayout();
   const cases = [
-    [9, [9, 91, 7, 14]],
-    [10, [10, 91, 6, 14]],
+    [9, [9, 103, 7, 14]],
+    [10, [10, 103, 6, 14]],
     // weather is at its smallest (6): widened further, it moves down below at the width it had, as before
-    [11, [8, 105, 8, 14]],
-    [16, [8, 105, 8, 14]],
+    [11, [8, 117, 8, 14]],
+    [16, [8, 117, 8, 14]],
   ];
   for (const [w, weather] of cases) {
     const result = resizePanel(start, "charts", { w });
-    assert.deepEqual(place(result, "charts"), [0, 91, w, 14], `charts ${w}`);
+    assert.deepEqual(place(result, "charts"), [0, 103, w, 14], `charts ${w}`);
     assert.deepEqual(place(result, "weather"), weather, `charts ${w}`);
     assertTidy(result);
   }
@@ -2092,43 +2107,43 @@ test("rework: widened to the right, the panel beside gives up width, its right e
 test("rework: the mirror, widened to the left, the panel beside gives up width, its left edge put", () => {
   const start = defaultLayout();
   const cases = [
-    [7, [0, 91, 7, 14]],
-    [6, [0, 91, 6, 14]],
-    [5, [0, 105, 8, 14]],
+    [7, [0, 103, 7, 14]],
+    [6, [0, 103, 6, 14]],
+    [5, [0, 117, 8, 14]],
   ];
   for (const [x, charts] of cases) {
     const result = resizePanel(start, "weather", { x, w: 16 - x });
-    assert.deepEqual(place(result, "weather"), [x, 91, 16 - x, 14], `weather from ${x}`);
+    assert.deepEqual(place(result, "weather"), [x, 103, 16 - x, 14], `weather from ${x}`);
     assert.deepEqual(place(result, "charts"), charts, `weather from ${x}`);
     assertTidy(result);
   }
 });
 
 test("rework: two panels stacked beside the widened edge both give up width", () => {
-  const start = withKase([8, 105, 8, 14]);
-  const tall = placed(start, { charts: [0, 91, 8, 28] });
+  const start = withKase([8, 117, 8, 14]);
+  const tall = placed(start, { charts: [0, 103, 8, 28] });
   assertTidy(tall, namesOf(tall));
   const result = resizePanel(tall, "charts", { w: 10 });
-  assert.deepEqual(place(result, "weather"), [10, 91, 6, 14]);
-  assert.deepEqual(place(result, KASE), [10, 105, 6, 14]);
+  assert.deepEqual(place(result, "weather"), [10, 103, 6, 14]);
+  assert.deepEqual(place(result, KASE), [10, 117, 6, 14]);
   assertTidy(result, namesOf(result));
   // only the rows beside it: a panel under the widened one is not beside it
   const short = resizePanel(start, "charts", { w: 10 });
-  assert.deepEqual(place(short, "weather"), [10, 91, 6, 14]);
-  assert.deepEqual(place(short, KASE), [8, 105, 8, 14]);
+  assert.deepEqual(place(short, "weather"), [10, 103, 6, 14]);
+  assert.deepEqual(place(short, KASE), [8, 117, 8, 14]);
 });
 
 test("rework: a chain, the nearest gives first, at its smallest it is pushed along and the next gives; then the nearest moves down", () => {
-  const start = withKase([16, 91, 8, 14]);
+  const start = withKase([16, 103, 8, 14]);
   assertTidy(start, namesOf(start));
   const cases = [
-    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
-    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
-    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
+    [9, [9, 103, 7, 14], [16, 103, 8, 14]],
+    [10, [10, 103, 6, 14], [16, 103, 8, 14]],
+    [11, [11, 103, 6, 14], [17, 103, 7, 14]],
     // the widget at its smallest (6, the design's "Sizes")
-    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
+    [12, [12, 103, 6, 14], [18, 103, 6, 14]],
     // the whole chain at its smallest: the nearest moves down at the width it had, the widget is back as it was
-    [13, [8, 105, 8, 14], [16, 91, 8, 14]],
+    [13, [8, 117, 8, 14], [16, 103, 8, 14]],
   ];
   for (const [w, weather, kase] of cases) {
     const result = resizePanel(start, "charts", { w });
@@ -2137,30 +2152,30 @@ test("rework: a chain, the nearest gives first, at its smallest it is pushed alo
     assertTidy(result, namesOf(result));
   }
   // widened past the widget's left edge too: it is then beside the widened edge itself, and gives
-  assert.deepEqual(place(resizePanel(start, "charts", { w: 17 }), KASE), [17, 91, 7, 14]);
-  assert.deepEqual(place(resizePanel(start, "charts", { w: 19 }), KASE), [16, 105, 8, 14]);
+  assert.deepEqual(place(resizePanel(start, "charts", { w: 17 }), KASE), [17, 103, 7, 14]);
+  assert.deepEqual(place(resizePanel(start, "charts", { w: 19 }), KASE), [16, 117, 8, 14]);
 });
 
 test("rework: an airport widget widened gives the same, and a widget beside gives down to the widget's smallest", () => {
-  const start = withKase([16, 91, 8, 14]);
+  const start = withKase([16, 103, 8, 14]);
   const weather = resizePanel(start, "weather", { w: 10 });
-  assert.deepEqual(place(weather, KASE), [18, 91, 6, 14]);
-  assert.deepEqual(place(resizePanel(start, "weather", { w: 11 }), KASE), [16, 105, 8, 14]);
-  const left = withKase([0, 105, 8, 14]);
-  const widget = resizePanel(placed(left, { charts: [8, 105, 8, 14] }), KASE, { w: 10 });
-  assert.deepEqual(place(widget, "charts"), [10, 105, 6, 14]);
+  assert.deepEqual(place(weather, KASE), [18, 103, 6, 14]);
+  assert.deepEqual(place(resizePanel(start, "weather", { w: 11 }), KASE), [16, 117, 8, 14]);
+  const left = withKase([0, 117, 8, 14]);
+  const widget = resizePanel(placed(left, { charts: [8, 117, 8, 14] }), KASE, { w: 10 });
+  assert.deepEqual(place(widget, "charts"), [10, 117, 6, 14]);
 });
 
 test("rework: a panel already narrower than its smallest gives up nothing", () => {
   // a facility layout draws the weather lookup 4 wide (useFloors)
-  const narrow = { v: 1, cols: 24, panels: { ...DEFAULT.panels, weather: { x: 8, y: 91, w: 4, h: 14 } } };
+  const narrow = { v: 1, cols: 24, panels: { ...DEFAULT.panels, weather: { x: 8, y: 103, w: 4, h: 14 } } };
   const { floors } = facilityLayouts(presetFile([{ name: "Narrow", layout: narrow }]));
   useFloors(floors);
   try {
     const start = normalizeLayout(narrow);
     assert.equal(start.panels.weather.w, 4);
     const result = resizePanel(start, "charts", { w: 9 });
-    assert.deepEqual(place(result, "weather"), [8, 105, 4, 14]);
+    assert.deepEqual(place(result, "weather"), [8, 117, 4, 14]);
     assertTidy(result);
   } finally {
     useFloors(null);
@@ -2168,12 +2183,12 @@ test("rework: a panel already narrower than its smallest gives up nothing", () =
 });
 
 test("rework: made narrower again from the same start, the panels beside get their width back, never more than they had", () => {
-  const start = withKase([16, 91, 8, 14]);
+  const start = withKase([16, 103, 8, 14]);
   for (const w of [13, 12, 11, 10, 9]) resizePanel(start, "charts", { w });
   assert.deepEqual(resizePanel(start, "charts", { w: 8 }), start);
   const narrower = resizePanel(start, "charts", { w: 7 });
-  assert.deepEqual(place(narrower, "weather"), [8, 91, 8, 14]);
-  assert.deepEqual(place(narrower, KASE), [16, 91, 8, 14]);
+  assert.deepEqual(place(narrower, "weather"), [8, 103, 8, 14]);
+  assert.deepEqual(place(narrower, KASE), [16, 103, 8, 14]);
   // the keyboard keeps the start while one panel's presses go on
   const names = gridPanels(start);
   let layout = start;
@@ -2183,35 +2198,35 @@ test("rework: made narrower again from the same start, the panels beside get the
     seen.push([layout.panels.charts.w, place(layout, "weather"), place(layout, KASE)]);
   }
   assert.deepEqual(seen, [
-    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
-    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
-    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
-    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
-    [13, [8, 105, 8, 14], [16, 91, 8, 14]],
-    [12, [12, 91, 6, 14], [18, 91, 6, 14]],
-    [11, [11, 91, 6, 14], [17, 91, 7, 14]],
-    [10, [10, 91, 6, 14], [16, 91, 8, 14]],
-    [9, [9, 91, 7, 14], [16, 91, 8, 14]],
-    [8, [8, 91, 8, 14], [16, 91, 8, 14]],
-    [7, [8, 91, 8, 14], [16, 91, 8, 14]],
+    [9, [9, 103, 7, 14], [16, 103, 8, 14]],
+    [10, [10, 103, 6, 14], [16, 103, 8, 14]],
+    [11, [11, 103, 6, 14], [17, 103, 7, 14]],
+    [12, [12, 103, 6, 14], [18, 103, 6, 14]],
+    [13, [8, 117, 8, 14], [16, 103, 8, 14]],
+    [12, [12, 103, 6, 14], [18, 103, 6, 14]],
+    [11, [11, 103, 6, 14], [17, 103, 7, 14]],
+    [10, [10, 103, 6, 14], [16, 103, 8, 14]],
+    [9, [9, 103, 7, 14], [16, 103, 8, 14]],
+    [8, [8, 103, 8, 14], [16, 103, 8, 14]],
+    [7, [8, 103, 8, 14], [16, 103, 8, 14]],
   ]);
   // cancelled (Esc): the start, every panel's size and place
   assert.deepEqual(resizePanel(start, "charts", { w: 8, h: 14 }), start);
 });
 
 test("rework: the sizes the panels beside gave are what is saved", () => {
-  const result = resizePanel(withKase([16, 91, 8, 14]), "charts", { w: 12 });
+  const result = resizePanel(withKase([16, 103, 8, 14]), "charts", { w: 12 });
   const saved = parseLayout(layoutText(result));
   assert.deepEqual(saved, result);
-  assert.deepEqual(place(saved, "weather"), [12, 91, 6, 14]);
-  assert.deepEqual(place(saved, KASE), [18, 91, 6, 14]);
+  assert.deepEqual(place(saved, "weather"), [12, 103, 6, 14]);
+  assert.deepEqual(place(saved, KASE), [18, 103, 6, 14]);
   // and the page's own copy of the grid's places keeps them (layoutWith)
   const places = Object.fromEntries(gridPanels(result).map((name) => [name, result.panels[name]]));
-  assert.deepEqual(layoutWith(defaultLayout(), places).panels.weather, { x: 12, y: 91, w: 6, h: 14 });
+  assert.deepEqual(layoutWith(defaultLayout(), places).panels.weather, { x: 12, y: 103, w: 6, h: 14 });
 });
 
 test("rework: heights, narrowing and a panel with nothing beside it resize as before (movePanel)", () => {
-  const start = withKase([16, 91, 8, 14]);
+  const start = withKase([16, 103, 8, 14]);
   const names = namesOf(start);
   for (const name of gridPanels(start)) {
     const p = start.panels[name];
@@ -2222,7 +2237,7 @@ test("rework: heights, narrowing and a panel with nothing beside it resize as be
     for (let w = resizeFloor(name, p).w; w <= p.w; w++) assert.deepEqual(resizePanel(start, name, { w }, names), movePanel(start, name, { w }, names), `${name} w ${w}`);
   }
   // the airport table is the grid's width: nothing beside it
-  const wide = placed(defaultLayout(), { plans: [0, 67, 20, 24] });
+  const wide = placed(defaultLayout(), { plans: [0, 79, 20, 24] });
   for (const w of [21, 24]) assert.deepEqual(resizePanel(wide, "plans", { w }), movePanel(wide, "plans", { w }));
 });
 
@@ -2299,4 +2314,163 @@ test("rework: at the top and bottom edges the panels after the widened one give 
   let side = defaultLayout();
   for (const name of ["charts", "weather"]) side = pinPanel(side, name, "left").layout;
   assert.equal(dockKey(side, "charts", "ArrowRight", true).kind, "none");
+});
+
+// ---- vzdv-work#108: the weather warnings, a panel first of the page; layouts saved before them ----
+
+// The layouts as they were before #108: the default and the facility's (their rows from the file's history), without the
+// weather warnings' entry.
+const without = (places) => {
+  const layout = drawnLayout({ warnings: [0, 0, 24, 12], ntml: [16, 0, 8, 30], ...places });
+  delete layout.panels.warnings;
+  return layout;
+};
+const BEFORE = {
+  Default: without({ kden: [0, 0, 24, 23], airports: [0, 23, 24, 44], plans: [0, 67, 24, 24], charts: [0, 91, 8, 14], weather: [8, 91, 8, 14] }),
+  "KDEN focus": without({ kden: [0, 0, 12, 23], airports: [0, 23, 12, 20], plans: [12, 0, 12, 55], charts: [0, 43, 6, 12], weather: [6, 43, 6, 12] }),
+  Center: without({ kden: [0, 52, 24, 23], airports: [0, 0, 24, 26], plans: [0, 26, 15, 26], charts: [15, 35, 9, 17], weather: [15, 26, 9, 9] }),
+};
+// the panels of `layout` as they were, each in the grid 12 rows further down, under the weather warnings
+const madeRoom = (panels) => ({
+  warnings: { x: 0, y: 0, w: 24, h: 12 },
+  ...Object.fromEntries(Object.entries(panels).map(([name, p]) => [name, p.dock ? { ...p } : { ...p, y: p.y + 12 }])),
+});
+
+test("a layout saved before the weather warnings: they are at the top, the arrangement under them as it was, once (#108 AC9)", () => {
+  const old = arranged();
+  delete old.panels.warnings;
+  const now = normalizeLayout(old);
+  assert.deepEqual(now, { v: 1, cols: 24, panels: madeRoom(old.panels) });
+  assertTidy(now);
+  assert.deepEqual(Object.keys(now.panels), PANELS);
+  // once: with the entry nothing moves again, in the object or through the browser's text
+  assert.deepEqual(normalizeLayout(now), now);
+  assert.deepEqual(savedLayout(layoutText(now)), now);
+  assert.equal(layoutText(old), layoutText(now));
+  // the input is not changed
+  assert.equal(old.panels.warnings, undefined);
+  // read from the browser, and from the account (the page's two ways)
+  const storage = fakeStorage({ "vzdv.ids.layout.v1.1234567": JSON.stringify(old) });
+  assert.deepEqual(readLayout(storage, "1234567"), now);
+  const account = accountCopy({ account: "ok", accountLayout: JSON.stringify(old), accountTime: "2026-12-21T00:00:00Z" });
+  assert.deepEqual(pickLayout({ local: null, sync: null, account }).layout, now);
+});
+
+test("a layout with the weather warnings' entry is left as it is: moved, removed or pinned, they stay so (#108 AC8, AC9)", () => {
+  for (const entry of [
+    { x: 0, y: 200, w: 12, h: 8 },
+    { x: 0, y: 0, w: 24, h: 12, removed: true },
+    { x: 0, y: 0, w: 24, h: 12, dock: "left", i: 0 },
+  ]) {
+    const layout = arranged();
+    layout.panels.warnings = entry;
+    assert.deepEqual(normalizeLayout(layout), layout);
+  }
+  // a layout without a usable panel is the default, its places counted once
+  assert.deepEqual(normalizeLayout({ v: 1, cols: 24, panels: {} }), DEFAULT);
+  assert.deepEqual(normalizeLayout({ v: 1, cols: 24, panels: { kden: "left", clock: { x: 0, y: 0, w: 4, h: 4 } } }), DEFAULT);
+});
+
+test("an older layout with a removed panel, a panel pinned to an edge, a panel missing, and airport widgets (#108 AC9)", () => {
+  const old = structuredClone(BEFORE.Default);
+  old.panels.kden.removed = true;
+  Object.assign(old.panels.charts, { dock: "left", i: 0 });
+  delete old.panels.weather;
+  old.panels["airport:KASE"] = { x: 0, y: 105, w: 8, h: 24 };
+  old.panels["airport:KEGE"] = { x: 8, y: 105, w: 8, h: 24, dock: "bottom", i: 0 };
+  old.docks = { left: { size: 280 } };
+  const now = normalizeLayout(old);
+  // the removed panel and the widget in the grid moved down; the pinned ones kept their grid place; the missing one is
+  // at its default place, which counts the warnings already
+  assert.deepEqual(now.panels, {
+    ...DEFAULT.panels,
+    kden: { ...DEFAULT.panels.kden, removed: true },
+    charts: { x: 0, y: 91, w: 8, h: 14, dock: "left", i: 0 },
+    "airport:KASE": { x: 0, y: 117, w: 8, h: 24 },
+    "airport:KEGE": { x: 8, y: 105, w: 8, h: 24, dock: "bottom", i: 0 },
+  });
+  assert.deepEqual(now.docks, { left: { size: 280 } });
+  const shown = gridPanels(now);
+  assertTidy(packLayout(now, shown), shown);
+  // brought back, the removed panel is where it was: over the airport table, under the warnings
+  const back = bringBack(packLayout(now, shown), "kden", namesOf(now));
+  assert.deepEqual(place(back, "warnings"), [0, 0, 24, 12]);
+  assert.deepEqual(place(back, "kden"), [0, 12, 24, 23]);
+});
+
+test("the default and each facility layout from before are today's of the same name; the menu still marks it (#108 AC9)", () => {
+  assert.deepEqual(normalizeLayout(BEFORE.Default), DEFAULT);
+  assert.equal(isDefaultLayout(BEFORE.Default), true);
+  withPresetFloors(() => {
+    const facility = facilityLayouts(PRESETS_TEXT).layouts;
+    for (const { name, layout } of facility) {
+      const saved = savedLayout(JSON.stringify(BEFORE[name]));
+      assert.deepEqual(saved, layout, name);
+      assert.deepEqual(shownLayout(saved, { facility }), { kind: "facility", name });
+      assert.equal(isOwnArrangement(saved, { facility, saved }), false, name);
+      // with an airport widget too, which a facility layout chosen keeps
+      const withWidget = structuredClone(BEFORE[name]);
+      withWidget.panels["airport:KASE"] = { x: 0, y: 105, w: 8, h: 24 };
+      assert.deepEqual(shownLayout(savedLayout(JSON.stringify(withWidget)), { facility }), { kind: "facility", name });
+    }
+  });
+});
+
+test("the controller's own named layouts from before get the weather warnings too, each once (#108 AC9)", () => {
+  const mine = arranged();
+  delete mine.panels.warnings;
+  const document = { ...BEFORE.Default, layouts: [{ name: "Mine", panels: mine.panels }, { name: "Default's", panels: BEFORE.Default.panels }] };
+  const read = savedLayout(JSON.stringify(document));
+  const { arrangement, own } = splitDocument(read);
+  // the default arrangement with own layouts is today's page still
+  assert.equal(arrangement, null);
+  assert.deepEqual(own.map((entry) => entry.name), ["Mine", "Default's"]);
+  assert.deepEqual(ownLayout(own, "Mine").panels, madeRoom(mine.panels));
+  assert.deepEqual(ownLayout(own, "Default's"), DEFAULT);
+  // the one the page shows is still marked, and the document keeps the same through another save and read
+  assert.deepEqual(shownLayout(normalizeLayout(mine), { own }), { kind: "own", name: "Mine" });
+  assert.deepEqual(savedLayout(layoutText(joinDocument(arrangement, own))), read);
+  assert.deepEqual(listedDocument(read, AIRPORTS), read);
+});
+
+test("an older layout at the last row stays within the grid, and settles without an overlap (#108 AC9)", () => {
+  const old = structuredClone(BEFORE.Default);
+  old.panels.plans.y = 2000;
+  old.panels.weather.y = 1990;
+  const now = normalizeLayout(old);
+  assert.equal(now.panels.plans.y, 2000);
+  assert.equal(now.panels.weather.y, 2000);
+  for (const name of PANELS) assert.ok(now.panels[name].y <= 2000, name);
+  assertTidy(packLayout(now));
+});
+
+test("the weather warnings move, resize, pin, are removed and come back like the other panels (#108 AC8)", () => {
+  assert.equal(isRemovable("warnings"), true);
+  const down = keyMove(DEFAULT, "warnings", "ArrowDown");
+  assert.equal(down.past, "kden");
+  assert.deepEqual(place(down.layout, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(place(down.layout, "warnings"), [0, 23, 24, 12]);
+  assertTidy(down.layout);
+  assert.equal(moveMessage("warnings", "ArrowDown", down, down.layout.panels.warnings), "Weather warnings: column 1, row 24, below KDEN corridors and gates.");
+  // resized down to its smallest, 6 by 6
+  let small = DEFAULT;
+  for (let i = 0; i < 24; i++) small = keyResize(keyResize(small, "warnings", "ArrowLeft").layout, "warnings", "ArrowUp").layout;
+  assert.deepEqual(place(small, "warnings"), [0, 0, 6, 6]);
+  assertTidy(small);
+  // pinned to a side and to the top edge, and taken back to its place
+  for (const dock of ["left", "top"]) {
+    const { layout, refused } = pinPanel(DEFAULT, "warnings", dock);
+    assert.equal(refused, null);
+    assert.deepEqual(dockPanels(layout, dock), ["warnings"]);
+    assert.deepEqual(place(layout, "kden"), [0, 0, 24, 23]);
+    assertTidy(layout);
+    assert.deepEqual(savedLayout(layoutText(layout)), layout);
+    assert.deepEqual(unpinPanel(layout, "warnings"), DEFAULT);
+  }
+  // removed, saved, and back
+  const removed = removePanel(DEFAULT, "warnings");
+  assert.deepEqual(place(removed, "kden"), [0, 0, 24, 23]);
+  assert.deepEqual(savedLayout(layoutText(removed)), removed);
+  assert.deepEqual(bringBack(removed, "warnings"), DEFAULT);
+  assert.equal(removedMessage("warnings"), "Weather warnings removed. Bring it back from Layout, Panels.");
 });
