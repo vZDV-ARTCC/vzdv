@@ -1570,6 +1570,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/ids", get(page_home))
         .route("/ids/data", get(data_home))
         .route("/ids/ntml", get(page_ntml))
+        .route("/ids/routes", get(ids_routes::page_routes))
+        .route("/ids/routes/flights", get(ids_routes::page_routes_flights))
         .route("/ids/{icao}", get(page_airport))
         .route("/ids/{icao}/data", get(data_airport))
         .route(

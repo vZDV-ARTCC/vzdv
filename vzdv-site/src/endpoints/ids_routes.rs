@@ -1,28 +1,53 @@
-//! What the rules in `ids_routes/` say about the flight plans of the IDS lists, as
-//! part of the IDS snapshot ([`check_plans`]), for the route validation page.
+//! The route validation page, `/ids/routes`: every flight plan of the IDS lists
+//! with what the rules in `ids_routes/` say about its route, and a form that
+//! checks a route someone types.
+//!
+//! The verdicts are part of the IDS snapshot ([`check_plans`]): the page and its
+//! refresh only show them. A typed route is checked when the page is asked for,
+//! and is written nowhere: not to the database, the session or the log.
 
 use super::{
-    ids::{IdsSnapshot, resources},
-    ids_traffic::ListedPlan,
+    ids::{
+        AirportPage, IdsSnapshot, access_denied, filter_presets, get_snapshot, resources,
+        roster_access,
+    },
+    ids_traffic::{AirportMatcher, ListedPlan, cruise_altitude},
 };
-use crate::shared::AppState;
+use crate::{
+    flashed_messages,
+    shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo},
+};
+use axum::{
+    extract::{Query, State, rejection::QueryRejection},
+    http::StatusCode,
+    response::{Html, IntoResponse, Redirect, Response},
+};
 use itertools::Itertools;
 use log::warn;
+use minijinja::{Value, context};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+use tower_sessions::Session;
 use vzdv::{
-    ids::{FlowSide, ResolvedFlow},
+    ids::{FlowSide, ResolvedFlow, ids_ident},
     ids_documents::resources_titled,
     routes::{
         check::{Finding, Plan, Verdict, VerdictLevel},
-        rules::{RouteRules, RuleFile},
+        rules::{RouteRules, RuleFile, Status},
     },
     sql::Resource,
 };
 
+/// The longest route the form takes, in characters.
+const MAX_ROUTE_CHARS: usize = 1_000;
+/// The longest text any other field of the form takes.
+const MAX_FIELD_CHARS: usize = 40;
+
 /// What the snapshot has for the page.
 #[derive(Debug, Default)]
-#[allow(dead_code)] // the page reads it
 pub(super) struct RouteChecks {
     /// The flight plans of the IDS lists, the worst first, then by callsign.
     /// `None` while the feed can't be read.
@@ -92,6 +117,43 @@ enum Target {
     /// A file of the resources page, which opens at a page.
     File(String),
     Link(String),
+}
+
+/// How many flights have each level, for the page before its script counts what
+/// the chosen airports have.
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct Counts {
+    all: usize,
+    /// Invalid, Warning and Preferred route.
+    findings: usize,
+    invalid: usize,
+    warning: usize,
+    preferred_route: usize,
+    checked: usize,
+    could_not_validate: usize,
+}
+
+/// What the page says about the rules.
+#[derive(Debug, PartialEq, Serialize)]
+struct RulesLoaded {
+    any: bool,
+    confirmed: usize,
+    /// How many documents the confirmed rules are from.
+    documents: usize,
+    /// How many files could not be loaded.
+    failed: usize,
+}
+
+/// What was typed into the form, as typed.
+#[derive(Default, Serialize)]
+struct Form {
+    departure: String,
+    arrival: String,
+    #[serde(rename = "type")]
+    aircraft_type: String,
+    equipment: String,
+    altitude: String,
+    route: String,
 }
 
 /// Check every flight plan of a new snapshot. A plan that didn't change since
@@ -292,15 +354,239 @@ fn route_parts(route: &str, findings: &[Finding]) -> Vec<RoutePart> {
     parts
 }
 
+impl Counts {
+    fn of(flights: &[CheckedFlight]) -> Self {
+        let count = |level| {
+            flights
+                .iter()
+                .filter(|flight| flight.level == level)
+                .count()
+        };
+        let invalid = count(VerdictLevel::Invalid);
+        let warning = count(VerdictLevel::Warning);
+        let preferred_route = count(VerdictLevel::PreferredRoute);
+        Self {
+            all: flights.len(),
+            findings: invalid + warning + preferred_route,
+            invalid,
+            warning,
+            preferred_route,
+            checked: count(VerdictLevel::Checked),
+            could_not_validate: count(VerdictLevel::CouldNotValidate),
+        }
+    }
+}
+
+impl RulesLoaded {
+    fn of(rules: &RouteRules) -> Self {
+        let confirmed = || rules.rules.iter().filter(|r| r.status != Status::Draft);
+        let problems = rules.problems.iter().map(|problem| problem.file.as_str());
+        Self {
+            any: !rules.rules.is_empty(),
+            confirmed: confirmed().count(),
+            documents: confirmed().map(|rule| &rule.file).unique().count(),
+            failed: problems
+                .unique()
+                .filter(|file| rules.file(file).is_none())
+                .count(),
+        }
+    }
+}
+
+impl Form {
+    /// What the address has of the form; `None` if it has none of its fields.
+    /// Of a field that is there twice, the last one counts.
+    fn of(fields: &[(String, String)]) -> Option<Self> {
+        let mut form = Self::default();
+        let mut any = false;
+        for (name, value) in fields {
+            let field = match name.as_str() {
+                "departure" => &mut form.departure,
+                "arrival" => &mut form.arrival,
+                "type" => &mut form.aircraft_type,
+                "equipment" => &mut form.equipment,
+                "altitude" => &mut form.altitude,
+                "route" => &mut form.route,
+                _ => continue,
+            };
+            any = true;
+            *field = value.trim().to_string();
+        }
+        any.then_some(form)
+    }
+
+    /// What is wrong with it, by field.
+    fn problems(&self) -> BTreeMap<&'static str, &'static str> {
+        let mut problems = BTreeMap::new();
+        for (name, value) in [
+            ("departure", &self.departure),
+            ("arrival", &self.arrival),
+            ("type", &self.aircraft_type),
+            ("equipment", &self.equipment),
+            ("altitude", &self.altitude),
+        ] {
+            if value.chars().count() > MAX_FIELD_CHARS {
+                problems.insert(name, "At most 40 characters.");
+            }
+        }
+        if self.departure.is_empty() {
+            problems.insert("departure", "Type a departure airport.");
+        }
+        if self.arrival.is_empty() {
+            problems.insert("arrival", "Type an arrival airport.");
+        }
+        if self.route.is_empty() {
+            let problem =
+                "Type a route to check: fixes, airways and procedures, separated by spaces.";
+            problems.insert("route", problem);
+        } else if self.route.chars().count() > MAX_ROUTE_CHARS {
+            problems.insert(
+                "route",
+                "A route of more than 1,000 characters can't be checked.",
+            );
+        }
+        problems
+    }
+
+    /// Check it, its values read as the feed's are: an IFR plan, with the flows
+    /// of the snapshot.
+    fn check(&self, state: &AppState, snapshot: &IdsSnapshot) -> CheckedFlight {
+        let matcher = AirportMatcher::new(&state.config.airports.all, &state.runways);
+        let airport = |typed: &str| {
+            let ident = matcher.find(typed).map(ids_ident);
+            (ident.clone().unwrap_or_else(|| typed.to_uppercase()), ident)
+        };
+        let (departure, dep_airport) = airport(&self.departure);
+        let (arrival, arr_airport) = airport(&self.arrival);
+        let (departure_flow, arrival_flow) = active_flows(
+            dep_airport.as_deref(),
+            arr_airport.as_deref(),
+            &snapshot.flows,
+        );
+        // one letter is an FAA suffix, more is item 10a of the ICAO form, which
+        // the feed has after the wake category and a hyphen
+        let equipment = self.equipment.to_uppercase();
+        let (equipment_suffix, equipment_codes) = match equipment.chars().count() {
+            0 | 1 => (equipment, String::new()),
+            _ if equipment.contains('-') => (String::new(), equipment),
+            _ => (String::new(), format!("-{equipment}")),
+        };
+        let plan = Plan {
+            departure,
+            arrival,
+            route: self.route.to_uppercase().split_whitespace().join(" "),
+            altitude: cruise_altitude(&self.altitude),
+            flight_rules: "IFR".to_string(),
+            aircraft_type: self.aircraft_type.to_uppercase(),
+            equipment_suffix,
+            equipment_codes,
+            true_airspeed: String::new(),
+            departure_flow,
+            arrival_flow,
+        };
+        let checker = &state.route_checker;
+        let verdict = checker.check_once(&plan);
+        let documents = &snapshot.routes.documents;
+        CheckedFlight {
+            typed: true,
+            departure: plan.departure,
+            arrival: plan.arrival,
+            dep_airport,
+            arr_airport,
+            ..checked(&verdict, &plan.route, checker.rules(), documents)
+        }
+    }
+}
+
+/// What the page's list shows, for the page and its refresh.
+fn list(snapshot: &IdsSnapshot) -> Value {
+    let flights = &snapshot.routes.flights;
+    context! {
+        flights,
+        counts => flights.as_deref().map(Counts::of),
+        updated_at => snapshot.updated_at.to_rfc3339(),
+        updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
+        warning => snapshot.warning,
+    }
+}
+
+/// Show the page, with the check of a typed route if the address has one.
+pub(super) async fn page_routes(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+) -> Result<Response, AppError> {
+    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
+    if roster_access(&user_info).is_err() {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let fields = query.map(|Query(fields)| fields).unwrap_or_default();
+    // the airport whose list the page was opened from; one the IDS doesn't have is ignored
+    let airport = fields
+        .iter()
+        .find(|(name, _)| name == "airport")
+        .map(|(_, icao)| ids_ident(&icao.trim().to_uppercase()))
+        .filter(|icao| AirportPage::of(&state, icao).is_some());
+    let snapshot = get_snapshot(&state).await?;
+    let form = Form::of(&fields);
+    let problems = form.as_ref().map(Form::problems).unwrap_or_default();
+    let typed = form
+        .as_ref()
+        .filter(|_| problems.is_empty())
+        .map(|form| form.check(&state, &snapshot));
+    let status = if problems.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    let (presets, presets_json) = filter_presets();
+    let airports = state.config.airports.all.iter();
+    let towered: Vec<String> = airports
+        .filter(|airport| airport.towered)
+        .map(|airport| ids_ident(&airport.code))
+        .collect();
+    let template = state.templates.get_template("ids/routes.jinja")?;
+    let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
+    let rendered = template.render(context! {
+        user_info, flashed_messages, airport, form, problems, typed, presets, presets_json,
+        towered_json => serde_json::to_string(&towered).unwrap_or_default(),
+        rules => RulesLoaded::of(state.route_checker.rules()),
+        list => list(&snapshot),
+    })?;
+    Ok((status, Html(rendered)).into_response())
+}
+
+/// What the page asks for every minute: its counts and its table, and when the
+/// snapshot was made.
+pub(super) async fn page_routes_flights(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+) -> Result<Response, AppError> {
+    let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
+    if let Err(status) = roster_access(&user_info) {
+        return Ok(access_denied(status));
+    }
+    let snapshot = get_snapshot(&state).await?;
+    let template = state.templates.get_template("ids/_routes.jinja")?;
+    let rendered = template
+        .eval_to_state(context! {})?
+        .call_macro("refresh", &[list(&snapshot)])?;
+    Ok(Html(rendered).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::endpoints::ids::{
-        get_snapshot,
-        tests::{
-            expire, feed_read, insert_facility_documents, request, response_json, roster_session,
-            set_feed, state, state_where,
+    use crate::{
+        endpoints::ids::{
+            FEED_CACHE_KEY,
+            tests::{
+                body_text, expire, feed_read, insert_facility_documents, register_user, request,
+                response_json, roster_session, session, set_feed, squeezed, state, state_where,
+                user,
+            },
         },
+        shared::CacheEntry,
     };
     use chrono::Utc;
     use serde_json::json;
@@ -360,6 +646,48 @@ mod tests {
         set_feed(state, &feed_read(state, feed, Utc::now()));
     }
 
+    /// The page at this address, whitespace squeezed, and its status.
+    async fn page(state: &Arc<AppState>, session: &Session, path: &str) -> (StatusCode, String) {
+        let response = request(state, session, path).await;
+        (response.status(), squeezed(&body_text(response).await))
+    }
+
+    /// The address of the form sent with these values, in the order of [`Form`].
+    fn sent(values: [&str; 6]) -> String {
+        let names = [
+            "departure",
+            "arrival",
+            "type",
+            "equipment",
+            "altitude",
+            "route",
+        ];
+        let fields = names.into_iter().zip(values);
+        let fields = fields.map(|(name, value)| format!("{name}={}", urlencoding::encode(value)));
+        format!("/ids/routes?{}", fields.collect::<Vec<_>>().join("&"))
+    }
+
+    /// The table's blocks: the typed route's, empty without one, then one for each flight.
+    fn blocks(html: &str) -> Vec<&str> {
+        html.split("<tbody")
+            .skip(1)
+            .map(|block| block.split("</tbody>").next().unwrap())
+            .collect()
+    }
+
+    /// The cells from the level on: what the check says.
+    fn verdict_cells(block: &str) -> &str {
+        let route = block.find("data-field=\"route\"").unwrap();
+        let route = &block[route..];
+        &route[route.find("</td>").unwrap()..]
+    }
+
+    /// "valid" as a word of its own, in any case, which the page never says.
+    fn says_valid(html: &str) -> bool {
+        html.split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case("valid"))
+    }
+
     #[tokio::test]
     async fn the_snapshot_has_a_verdict_for_each_flight_plan_and_checks_only_what_changed() {
         let state = state().await;
@@ -410,5 +738,516 @@ mod tests {
         for added in ["flows", "routes"] {
             assert!(!keys(&answers[0]).contains(&added.to_string()), "{added}");
         }
+    }
+
+    #[tokio::test]
+    async fn each_flight_plan_is_listed_with_its_verdict_the_worst_first() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let plans = [NO_ROUTE, VFR, NO_RULE, MEETS_ITS_RULES, BREAKS_A_RULE];
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        let (status, html) = page(&state, &session, "/ids/routes").await;
+        assert_eq!(status, StatusCode::OK);
+
+        let blocks = blocks(&html);
+        assert_eq!(blocks[0], " id=\"ids-rv-typed\" hx-preserve>");
+        let row = blocks[1];
+        for part in [
+            " data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"\" data-level=\"invalid\">",
+            "class=\"fw-semibold text-nowrap\">TST101</td>",
+            "data-field=\"departure\" class=\"text-nowrap\">KDEN</td>",
+            "data-field=\"arrival\" class=\"text-nowrap\">KLAS</td>",
+            "class=\"font-monospace\"><mark class=\"ids-rv-mark\" data-level=\"invalid\">DVC</mark> J60 HEC</td>",
+            "aria-hidden=\"true\"></i> Invalid</span>",
+            "<div>A jet that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP or PUB may go there direct.</div>",
+            "Expected:</span> <span class=\"ids-rv-expected\">",
+            "Filed:</span> <span class=\"ids-rv-expected\">DVC first</span>",
+            "page 3</div>",
+        ] {
+            assert!(row.contains(part), "{part}\n{row}");
+        }
+        // the document by its name on the resources page, open at the page
+        let link = "<a href=\"/assets/865e1fee-21b2-4fc4-855b-455056bcae93_ZDV-D01 LOA (1).pdf#page=3\" target=\"_blank\" rel=\"noopener\">D01-ZDV</a><div class=\"text-body-secondary\">6.c.(1), with (b) to (d), page 3</div>";
+        assert!(row.replace("&#x2f;", "/").contains(link), "{row}");
+
+        let of = |callsign: &str| {
+            let at = |block: &&str| block.contains(&format!("data-key=\"{callsign}\""));
+            verdict_cells(blocks.iter().copied().find(at).unwrap())
+        };
+        let checked = of("TST102");
+        assert!(
+            checked.contains("Checked against 2 rules</span>"),
+            "{checked}"
+        );
+        assert!(checked.contains("No rule broken."), "{checked}");
+        for (callsign, reason) in [
+            ("TST103", "No confirmed rule covers KDEN to KCOS."),
+            ("TST104", "This is a VFR flight plan."),
+            ("TST105", "The filed route is empty."),
+        ] {
+            let cells = of(callsign);
+            assert!(cells.contains("</i> Could not validate</span>"), "{cells}");
+            assert!(
+                cells.contains(&format!("colspan=\"2\">{reason}</td>")),
+                "{cells}"
+            );
+        }
+        let order: Vec<&str> = blocks[1..].iter().map(|block| &block[11..17]).collect();
+        assert_eq!(order, ["TST101", "TST102", "TST103", "TST104", "TST105"]);
+
+        assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> on the IDS lists<span data-count-where></span>: <strong><span data-count=\"invalid\">1</span></strong> Invalid, <strong><span data-count=\"warning\">0</span></strong> Warning, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route, <strong><span data-count=\"checked\">1</span></strong> Checked, <strong><span data-count=\"could_not_validate\">3</span></strong> Could not validate."), "{html}");
+        assert!(html.contains("Checked against 18 confirmed rules from 3 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(!says_valid(&html), "{html}");
+        // nothing about the pilot beyond the callsign
+        assert!(!html.contains("A PILOT"));
+    }
+
+    #[tokio::test]
+    async fn a_typed_route_has_the_verdict_of_the_same_flight_plan() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        set_plans(&state, &[BREAKS_A_RULE]);
+        let session = roster_session(&state).await;
+        // as someone may type it: small letters, KDEN by its FAA code, a flight level
+        let address = sent(["den", " klas ", "b738", "l", "fl340", "dvc  j60 hec"]);
+        let (status, html) = page(&state, &session, &address).await;
+        assert_eq!(status, StatusCode::OK);
+        let [typed, flight] = blocks(&html)[..] else {
+            panic!("{html}");
+        };
+        assert!(typed.contains("Typed route</span>"), "{typed}");
+        assert!(typed.contains("class=\"text-nowrap\">KDEN</td>"), "{typed}");
+        assert!(
+            verdict_cells(typed).contains("</i> Invalid</span>"),
+            "{typed}"
+        );
+        assert_eq!(verdict_cells(typed).trim(), verdict_cells(flight).trim());
+        // it is in the form as it was typed, and counts as no flight
+        assert!(
+            html.contains("name=\"route\" value=\"dvc j60 hec\""),
+            "{html}"
+        );
+        assert!(html.contains("<span data-count=\"all\">1</span>"), "{html}");
+        assert!(html.contains("id=\"ids-rv-check\" open>"), "{html}");
+        assert!(html.contains("href=\"/ids/routes\">Clear</a>"), "{html}");
+        assert!(!says_valid(&html), "{html}");
+        // the address opened again
+        assert_eq!(blocks(&page(&state, &session, &address).await.1)[0], typed);
+
+        // ICAO item 10a tells RNAV as the suffix does; without either the rules that need it say so
+        let item_10a = sent(["KDEN", "KLAS", "B738", "SDE2FGRWXY", "340", "DVC J60 HEC"]);
+        let (_, html) = page(&state, &session, &item_10a).await;
+        assert_eq!(verdict_cells(blocks(&html)[0]), verdict_cells(typed));
+        let bare = sent(["KDEN", "KLAS", "", "", "", "DVC J60 HEC"]);
+        let (_, html) = page(&state, &session, &bare).await;
+        let cells = verdict_cells(blocks(&html)[0]);
+        assert!(cells.contains("Could not validate"), "{cells}");
+        assert!(cells.contains("not applied: "), "{cells}");
+    }
+
+    #[tokio::test]
+    async fn the_form_refuses_what_is_too_long_or_missing_and_keeps_what_was_typed() {
+        let state = state().await;
+        let session = roster_session(&state).await;
+        // characters, not bytes
+        let route = |length: usize| "é".repeat(length);
+        let typed = |route: &str| sent(["KDEN", "KLAS", "B738", "L", "340", route]);
+        let too_long = "A route of more than 1,000 characters can&#x27;t be checked.";
+        let (status, html) = page(&state, &session, &typed(&route(1_001))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let message = format!("id=\"ids-rv-problem-route\" class=\"invalid-feedback\">{too_long}<");
+        assert!(html.contains(&message), "{html}");
+        assert!(html.contains("aria-describedby=\"ids-rv-problem-route\""));
+        assert!(html.contains(&format!("name=\"route\" value=\"{}\"", route(1_001))));
+        assert!(html.contains("name=\"departure\" value=\"KDEN\""));
+        // nothing was checked
+        assert!(!html.contains("Typed route"));
+        let (status, html) = page(&state, &session, &typed(&route(1_000))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!html.contains(too_long));
+        assert!(html.contains("Typed route"));
+
+        for (values, field, message) in [
+            (
+                ["", "KLAS", "", "", "", "DVC"],
+                "departure",
+                "Type a departure airport.",
+            ),
+            (
+                ["KDEN", " ", "", "", "", "DVC"],
+                "arrival",
+                "Type an arrival airport.",
+            ),
+            (
+                ["KDEN", "KLAS", "", "", "", ""],
+                "route",
+                "Type a route to check: fixes, airways and procedures, separated by spaces.",
+            ),
+            (
+                ["KDEN", "KLAS", "", &"L".repeat(41), "", "DVC"],
+                "equipment",
+                "At most 40 characters.",
+            ),
+        ] {
+            let (status, html) = page(&state, &session, &sent(values)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{values:?}");
+            let message =
+                format!("id=\"ids-rv-problem-{field}\" class=\"invalid-feedback\">{message}<");
+            assert!(html.contains(&message), "{message}\n{html}");
+            assert_eq!(html.matches("class=\"invalid-feedback\"").count(), 1);
+        }
+        // the route alone in the address: the other two are missing
+        let (status, html) = page(&state, &session, "/ids/routes?route=DVC").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(html.matches("class=\"invalid-feedback\"").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn typed_and_filed_text_is_escaped() {
+        const SCRIPT: &str = "<script>alert(1)</script>";
+        let state = state().await;
+        let mut filed = BREAKS_A_RULE;
+        filed[3] = SCRIPT;
+        set_plans(&state, &[filed]);
+        let session = roster_session(&state).await;
+        let mut addresses = vec!["/ids/routes".to_string(), "/ids/routes/flights".to_string()];
+        for field in 0..6 {
+            let mut values = ["KDEN", "KLAS", "B738", "L", "340", "DVC J60 HEC"];
+            values[field] = SCRIPT;
+            addresses.push(sent(values));
+        }
+        for address in addresses {
+            let (status, html) = page(&state, &session, &address).await;
+            assert_eq!(status, StatusCode::OK, "{address}");
+            let html = html.to_lowercase();
+            assert!(!html.contains("<script>alert"), "{address}\n{html}");
+            assert!(
+                html.contains("&lt;script&gt;alert(1)&lt;"),
+                "{address}\n{html}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_controllers_on_the_roster_see_the_page() {
+        let state = state().await;
+        set_plans(&state, &[BREAKS_A_RULE]);
+        let signed_in = session();
+        signed_in
+            .insert(SESSION_USER_INFO_KEY, user(true, true))
+            .await
+            .unwrap();
+        register_user(&state, false, "ZDV").await;
+        for (session, status) in [
+            (session(), StatusCode::UNAUTHORIZED),
+            (signed_in.clone(), StatusCode::FORBIDDEN),
+        ] {
+            for path in ["/ids/routes", "/ids/routes?route=DVC"] {
+                let response = request(&state, &session, path).await;
+                assert_eq!(response.status(), StatusCode::SEE_OTHER);
+                assert_eq!(response.headers()["location"], "/");
+            }
+            let response = request(&state, &session, "/ids/routes/flights").await;
+            assert_eq!(response.status(), status);
+            assert!(response_json(response).await.get("error").is_some());
+        }
+        sqlx::query(vzdv::sql::SET_CONTROLLER_ON_ROSTER)
+            .bind(123)
+            .bind(true)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let session = signed_in;
+        for path in ["/ids/routes", "/ids/routes/flights"] {
+            let response = request(&state, &session, path).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            assert!(body_text(response).await.contains("TST101"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_refresh_has_the_new_flights_and_no_page_around_them() {
+        let state = state().await;
+        set_plans(&state, &[BREAKS_A_RULE]);
+        let session = roster_session(&state).await;
+        let (_, before) = page(&state, &session, "/ids/routes/flights").await;
+        assert!(before.contains("data-key=\"TST101\""), "{before}");
+        set_plans(&state, &[MEETS_ITS_RULES, NO_ROUTE]);
+        expire(&state).await;
+        let (_, html) = page(&state, &session, "/ids/routes/flights").await;
+        assert_eq!(blocks(&html).len(), 3);
+        // what stays on the page: the typed route by its id, the form, the tabs
+        assert_eq!(blocks(&html)[0], " id=\"ids-rv-typed\" hx-preserve>");
+        for part in ["<html", "<form", "role=\"tab\"", "<script"] {
+            assert!(!html.contains(part), "{part}\n{html}");
+        }
+        // what htmx puts in its place by its id
+        for (id, number) in [
+            ("ids-rv-count-findings", 0),
+            ("ids-rv-count-could_not_validate", 1),
+            ("ids-rv-count-all", 2),
+        ] {
+            let badge = &html[html.find(&format!("<span id=\"{id}\"")).unwrap()..];
+            let badge = &badge[..badge.find("</span></span>").unwrap()];
+            assert!(badge.contains("hx-swap-oob=\"true\""), "{badge}");
+            assert!(badge.ends_with(&format!(">{number}")), "{badge}");
+        }
+        for tag in [
+            "<span id=\"ids-rv-counts\" hx-swap-oob=\"true\">",
+            "<p id=\"ids-status\" class=\"text-muted\" hx-swap-oob=\"true\">Snapshot updated: <time",
+            "<p id=\"ids-warning\" class=\"alert alert-warning\" role=\"status\" hidden hx-swap-oob=\"true\">",
+        ] {
+            assert!(html.contains(tag), "{tag}\n{html}");
+        }
+        // on the page itself nothing is out of band
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        assert!(!html.contains("hx-swap-oob"));
+    }
+
+    #[tokio::test]
+    async fn without_the_feed_a_typed_route_is_still_checked() {
+        let state = state().await;
+        state.cache.insert(
+            FEED_CACHE_KEY.into(),
+            CacheEntry::new("invalid JSON".into()),
+        );
+        let session = roster_session(&state).await;
+        let address = sent(["KDEN", "KLAS", "B738", "L", "340", "DVC J60 HEC"]);
+        let (status, html) = page(&state, &session, &address).await;
+        assert_eq!(status, StatusCode::OK);
+        let [typed] = blocks(&html)[..] else {
+            panic!("{html}");
+        };
+        assert!(
+            verdict_cells(typed).contains("</i> Invalid</span>"),
+            "{typed}"
+        );
+        assert!(
+            html.contains("ids-rv-table\" data-known=\"false\">"),
+            "{html}"
+        );
+        assert!(html.contains("data-empty> <p class=\"mb-0 fw-semibold\" data-empty-title>Unknown: the VATSIM data feed can't be read right now.</p>"), "{html}");
+        for key in ["all", "invalid", "findings"] {
+            assert!(
+                html.contains(&format!("<span data-count=\"{key}\">?</span>")),
+                "{key}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn without_rules_the_page_says_so_and_nothing_is_validated() {
+        let state = state_where(|state| state.route_checker = Default::default()).await;
+        set_plans(&state, &[BREAKS_A_RULE, MEETS_ITS_RULES]);
+        let session = roster_session(&state).await;
+        let (status, html) = page(&state, &session, "/ids/routes").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("<div class=\"alert alert-warning\" role=\"alert\"><strong>No rules loaded.</strong> No route can be checked, so every flight plan reads “Could not validate”. The site's log names the file and the error.</div>"), "{html}");
+        assert!(html.contains("<div id=\"ids-rv-page\" data-rules=\"false\">"));
+        for block in &blocks(&html)[1..] {
+            assert!(block.contains("Could not validate</span>"), "{block}");
+            assert!(block.contains(">No rules loaded.</td>"), "{block}");
+        }
+        assert!(!says_valid(&html));
+    }
+
+    #[test]
+    fn a_rules_file_that_could_not_be_loaded_is_counted_once() {
+        use vzdv::routes::rules::Problem;
+        let mut rules = crate::route_checker::tests::loaded("../ids.json")
+            .rules()
+            .clone();
+        assert_eq!(RulesLoaded::of(&rules).failed, 0);
+        let problem = |file: &str| Problem {
+            file: file.to_string(),
+            rule: None,
+            what: "a fault".to_string(),
+        };
+        // a loaded file with a faulty rule isn't one
+        rules.problems = ["zab-zdv", "zab-zdv", "den-atct"].map(problem).to_vec();
+        let loaded = RulesLoaded::of(&rules);
+        assert_eq!(
+            loaded,
+            RulesLoaded {
+                any: true,
+                confirmed: 18,
+                documents: 3,
+                failed: 1
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_airport_in_the_address_is_offered_first_and_an_unknown_one_is_ignored() {
+        let state = state().await;
+        let session = roster_session(&state).await;
+        for airport in ["KDEN", "den", "%20kden%20"] {
+            let (_, html) = page(&state, &session, &format!("/ids/routes?airport={airport}")).await;
+            assert!(html.contains("data-airport=\"KDEN\""), "{html}");
+            assert!(html.contains("hidden> <option value=\"airport\" selected>KDEN only</option> <option value=\"all\">All airports</option> <option value=\"towered\">Towered only</option> <option value=\"D01\">D01</option>"), "{html}");
+            assert!(html.contains("name=\"airport\" value=\"KDEN\""), "{html}");
+        }
+        // with a typed route, which the link beside the form clears and no more
+        let address = format!("{}&airport=KDEN", sent(["KDEN", "KLAS", "", "", "", "DVC"]));
+        let (_, html) = page(&state, &session, &address).await;
+        assert!(
+            html.contains("href=\"/ids/routes?airport=KDEN\">Clear</a>"),
+            "{html}"
+        );
+        for airport in ["KLAX", "", "%22%3E%3Cscript%3Ealert(1)%3C/script%3E", "%ff"] {
+            let (status, html) =
+                page(&state, &session, &format!("/ids/routes?airport={airport}")).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(html.contains("data-airport=\"\""), "{html}");
+            assert!(
+                !html.contains(" only</option> <option value=\"all\">"),
+                "{html}"
+            );
+            assert!(!html.to_lowercase().contains("alert(1)"), "{html}");
+            assert!(!html.contains("name=\"airport\""), "{html}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_typed_route_is_in_no_table_of_the_database() {
+        let state = state().await;
+        set_plans(&state, &[BREAKS_A_RULE]);
+        let session = roster_session(&state).await;
+        let address = sent(["KDEN", "KLAS", "B738", "L", "340", "ZZQXV J60 HEC"]);
+        let (_, html) = page(&state, &session, &address).await;
+        assert!(html.contains(">ZZQXV</mark>"), "{html}");
+        let tables: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table'")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert!(tables.len() > 10);
+        let mut rows = 0;
+        for table in tables {
+            let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+                .bind(&table)
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+            let text = columns
+                .iter()
+                .map(|column| format!("COALESCE(CAST(\"{column}\" AS TEXT), '')"))
+                .join(" || ' ' || ");
+            let held: Vec<String> = sqlx::query_scalar(&format!("SELECT {text} FROM \"{table}\""))
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+            rows += held.len();
+            assert!(!held.iter().any(|row| row.contains("ZZQXV")), "{table}");
+        }
+        // the controller is in there
+        assert!(rows > 0);
+        // nor in the session
+        for key in ["ZZQXV", "route", "routes"] {
+            assert_eq!(session.get::<String>(key).await.unwrap(), None);
+        }
+    }
+
+    /// Two rules that disagree, an Info finding, and rules set aside or not applied, as the page
+    /// shows them. No shipped rules disagree.
+    #[tokio::test]
+    async fn conflicts_info_and_the_rules_that_did_not_judge_are_shown() {
+        use vzdv::routes::check::{NotApplied, SetAside};
+        let state = state().await;
+        let rules = state.route_checker.rules();
+        let (sop, loa) = ("den-atct/2-1-2-a-1/west", "d01-zdv/6-c-9");
+        let finding = |rule: &str, level, marks: Vec<std::ops::Range<usize>>, conflict| Finding {
+            level,
+            reason: format!("The reason of {rule}."),
+            expected: "CONNR# first".to_string(),
+            filed: Some("DVC first".to_string()),
+            marks,
+            rule: rule.to_string(),
+            document: rules
+                .file(&rules.rule(rule).unwrap().file)
+                .unwrap()
+                .document
+                .clone(),
+            revision: None,
+            section: rules.rule(rule).unwrap().section.clone(),
+            page: rules.rule(rule).unwrap().page,
+            conflict,
+        };
+        let verdict = Verdict {
+            level: VerdictLevel::CouldNotValidate,
+            checked: 0,
+            findings: vec![
+                finding(sop, VerdictLevel::Invalid, vec![0..3, 8..11], true),
+                finding(loa, VerdictLevel::Warning, vec![0..3], true),
+                finding(sop, VerdictLevel::Info, vec![], false),
+            ],
+            set_aside: vec![SetAside {
+                rule: sop.to_string(),
+                by: loa.to_string(),
+            }],
+            not_applied: vec![NotApplied {
+                rule: sop.to_string(),
+                reason: "no aircraft type filed".to_string(),
+            }],
+            reason: Some("Two rules disagree.".to_string()),
+            rules_version: rules.version.clone(),
+        };
+        // one document is a link, the other no resource
+        let resource = Resource {
+            name: "DEN ATCT - 7110.1G".to_string(),
+            link: Some("https://example.com/den".to_string()),
+            ..Default::default()
+        };
+        let documents = documents(rules, &[resource]);
+        let shown = checked(&verdict, "DVC J60 HEC", rules, &documents);
+        let part = |text: &str, mark: Option<VerdictLevel>| RoutePart {
+            text: text.to_string(),
+            mark,
+            conflict: mark.is_some(),
+        };
+        // the names two findings are about marked once, for the worse one
+        assert_eq!(
+            shown.route,
+            [
+                part("DVC", Some(VerdictLevel::Invalid)),
+                part(" J60 ", None),
+                part("HEC", Some(VerdictLevel::Invalid)),
+            ]
+        );
+        assert_eq!(
+            shown.notes,
+            [
+                "1 rule not applied: no aircraft type filed.",
+                "Set aside: DEN ATCT - 7110.1G, 2-1-2.a.(1); Appendix 2, Tables 1 to 5. An LOA comes first: D01-ZDV, 6.c.(9).",
+            ]
+        );
+        let links = shown.findings.iter().map(|finding| finding.link.as_deref());
+        let den = Some("https://example.com/den");
+        assert_eq!(links.collect::<Vec<_>>(), [den, None, den]);
+        let html = state
+            .templates
+            .get_template("ids/_routes.jinja")
+            .unwrap()
+            .eval_to_state(context! {})
+            .unwrap()
+            .call_macro("rows", &[Value::from_serialize(&shown)])
+            .unwrap();
+        let html = squeezed(&html);
+        assert_eq!(html.matches("<tr").count(), 5, "{html}");
+        assert_eq!(html.matches("rowspan=\"5\"").count(), 4, "{html}");
+        assert_eq!(
+            html.matches("</i> Rules disagree</span>").count(),
+            2,
+            "{html}"
+        );
+        assert_eq!(html.matches("</i> Info</span>").count(), 1, "{html}");
+        assert_eq!(html.matches("data-level=\"conflict\"").count(), 2, "{html}");
+        assert!(
+            html.contains("colspan=\"2\">Two rules disagree.</td>"),
+            "{html}"
+        );
+        assert!(!html.contains("Invalid"), "{html}");
     }
 }
