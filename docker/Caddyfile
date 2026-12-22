@@ -1,0 +1,41 @@
+# The proxy image's configuration. VZDV_DOMAIN and CADDY_GLOBAL_OPTIONS come from
+# compose.yaml; only a test changes them.
+{
+	admin off
+	{$CADDY_GLOBAL_OPTIONS}
+}
+
+{$VZDV_DOMAIN:zdvartcc.org} {
+	handle /static_special/vatis.json {
+		reverse_proxy https://raw.githubusercontent.com {
+			header_up Host {upstream_hostport}
+			header_down Content-Type "application/octet-stream"
+		}
+		rewrite * /vZDV-ARTCC/vzdv/refs/heads/master/static/vatis.json
+	}
+
+	handle_path /assets/* {
+		root * /srv/assets
+		file_server
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000 {
+			# a page asked for while the site restarts waits for it
+			lb_try_duration 10s
+		}
+	}
+
+	# the site didn't come back in time: the maintenance page
+	handle_errors 502 503 504 {
+		root * /srv/maintenance
+		rewrite * /index.html
+		file_server {
+			status 503
+		}
+	}
+}
+
+training.{$VZDV_DOMAIN:zdvartcc.org} {
+	reverse_proxy 127.0.0.1:3001
+}

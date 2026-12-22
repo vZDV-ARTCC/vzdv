@@ -1,0 +1,139 @@
+# vZDV in production: `just deploy` runs this against the droplet's Docker, and
+# `just compose ...` any other compose command (ps, logs -f site, restart bot).
+#
+# Every `source:` path is on the droplet, under VZDV_DIR. There is no `build:` here on
+# purpose, and `pull_policy: never`: the images arrive ready made (docker/deploy.sh).
+#
+# SQLite: site, bot, tasks and backup share one database, so they mount the directory
+# that holds it (the database, its -wal and its -shm belong together), run as the same
+# user, and that directory is on the droplet's own disk, never on a network filesystem.
+
+name: vzdv
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-app: &app
+  <<: *service
+  image: vzdv:${VZDV_TAG:-current}
+  pull_policy: never
+  user: "${VZDV_UID:-1000}:${VZDV_GID:-1000}"
+  # passes the stop signal on; the programs then finish what they are doing
+  init: true
+  stop_grace_period: 35s
+
+x-volumes:
+  - &config
+    type: bind
+    source: ${VZDV_DIR:-/home/zdv/vzdv}/config/vzdv.toml
+    target: /config/vzdv.toml
+    read_only: true
+    bind: { create_host_path: false }
+  - &data
+    type: bind
+    source: ${VZDV_DIR:-/home/zdv/vzdv}/data
+    target: /data
+    bind: { create_host_path: false }
+  - &logs
+    type: bind
+    source: ${VZDV_DIR:-/home/zdv/vzdv}/logs
+    target: /logs
+    bind: { create_host_path: false }
+
+# The bot, the tasks and the proxy have nothing cheap to ask them, so this only says that
+# they are still running after the first interval, which is what a deploy waits for.
+x-still-running: &still-running
+  test: ["CMD", "true"]
+  interval: 15s
+
+services:
+  site:
+    <<: *app
+    command: [vzdv-site, --config, /config/vzdv.toml]
+    # only the proxy, on the same host, reaches it
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - *config
+      - *data
+      - *logs
+      - type: bind
+        source: ${VZDV_DIR:-/home/zdv/vzdv}/assets
+        target: /app/assets
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, --max-time, "5", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 1s
+
+  bot:
+    <<: *app
+    command: [vzdv-bot, --config, /config/vzdv.toml]
+    volumes: [*config, *data, *logs]
+    healthcheck: *still-running
+
+  tasks:
+    <<: *app
+    command: [vzdv-tasks, --config, /config/vzdv.toml]
+    volumes: [*config, *data, *logs]
+    healthcheck: *still-running
+
+  # On the host's network, so it sees the visitors' addresses, listens on IPv6 too, and
+  # reaches the training site's port on the host.
+  proxy:
+    <<: *service
+    image: vzdv-proxy:${VZDV_TAG:-current}
+    pull_policy: never
+    network_mode: host
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      VZDV_DOMAIN: ${VZDV_DOMAIN:-zdvartcc.org}
+      CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+    volumes:
+      # the TLS certificates and the ACME account
+      - caddy_data:/data
+      - caddy_config:/config
+      - type: bind
+        source: ${VZDV_DIR:-/home/zdv/vzdv}/assets
+        target: /srv/assets
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck: *still-running
+
+  # Every hour: docker/backup.sh
+  backup:
+    <<: *service
+    image: vzdv-backup:${VZDV_TAG:-current}
+    pull_policy: never
+    user: "${VZDV_UID:-1000}:${VZDV_GID:-1000}"
+    environment:
+      BACKUP_TARGET: ${VZDV_BACKUP_TARGET:-b2:zdv-wm-mn-files/vzdv_data.sqlite}
+    tmpfs: ["/tmp:mode=1777"]
+    volumes:
+      - *data
+      - type: bind
+        source: ${VZDV_DIR:-/home/zdv/vzdv}/backup
+        target: /backup
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${VZDV_DIR:-/home/zdv/vzdv}/config/rclone.conf
+        target: /config/rclone.conf
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      # the last good backup is under two hours old
+      test: [CMD-SHELL, 'test -n "$$(find /tmp/last-backup -mmin -120)"']
+      interval: 1m
+      start_period: 5m
+      start_interval: 1s
+
+volumes:
+  caddy_data:
+  caddy_config:
