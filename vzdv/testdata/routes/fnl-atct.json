@@ -1,0 +1,41 @@
+{
+  "document": "FNL ATCT (test fixture)",
+  "kind": "SOP",
+  "revision": "7110.12D",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "rules": [
+    {
+      "id": "fnl-atct/4-2-a",
+      "applies": {
+        "departure": [
+          "KFNL"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [
+            {
+              "ids": "KDEN.depCorridors",
+              "take": "sids"
+            },
+            {
+              "procedures_of": "d01-zdv"
+            }
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A departure from Northern Colorado gets a SID.",
+      "section": "4-2.a",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}

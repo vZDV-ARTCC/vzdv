@@ -1,0 +1,49 @@
+{
+  "document": "Preferred routes (test fixture)",
+  "kind": "OWNER",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "source": {
+    "statement": "made up for the tests",
+    "by": "test",
+    "on": "2026-12-21",
+    "where": "a test"
+  },
+  "procedures": [
+    "MMARY"
+  ],
+  "rules": [
+    {
+      "id": "preferred/kden-kase",
+      "applies": {
+        "departure": [
+          "KDEN"
+        ],
+        "arrival": [
+          "KASE"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "whole",
+          "one_of": [
+            [
+              "CONNR#",
+              "CONNR",
+              "MMARY",
+              "MMARY#"
+            ]
+          ]
+        }
+      },
+      "level": "preferred",
+      "reason": "ZDV's preferred route from Denver to Aspen.",
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "document": "LOA one (made up, test fixture)",
+  "kind": "LOA",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "rules": [
+    {
+      "id": "made-up-loa-one/kcos",
+      "applies": {
+        "departure": [
+          "KDEN"
+        ],
+        "arrival": [
+          "KCOS"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [
+            [
+              "SLEEK#"
+            ]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A flight from Denver to Colorado Springs leaves on SLEEK.",
+      "section": "1",
+      "page": 1,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}

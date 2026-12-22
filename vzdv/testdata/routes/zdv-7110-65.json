@@ -1,0 +1,51 @@
+{
+  "document": "ZDV (test fixture)",
+  "kind": "SOP",
+  "revision": "7110.65D",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "procedures": [
+    "ZOMBZ"
+  ],
+  "rules": [
+    {
+      "id": "zdv-7110-65/5-3-5-b/kbkf",
+      "applies": {
+        "arrival": [
+          "KBKF"
+        ],
+        "engine": [
+          "jet"
+        ],
+        "rnav": true,
+        "last_names_in": [
+          "SSKII#",
+          "TBARR#",
+          "POWDR#",
+          "LARKS#",
+          "ZOMBZ#"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            [
+              "ZOMBZ#"
+            ]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV jet to Buckley from the southwest is cleared on the ZOMBZ arrival.",
+      "section": "5-3-5.b",
+      "page": 44,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}

@@ -110,6 +110,7 @@ use serde::{
     },
 };
 use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fmt, fs,
@@ -129,6 +130,10 @@ pub struct RouteRules {
     pub rules: Vec<Rule>,
     /// What's wrong with the files. The rules and files left out are only here.
     pub problems: Vec<Problem>,
+    /// Tells one state of the files from another: the first 12 characters of the
+    /// SHA-256 over the files that loaded, by name (each name, a zero byte, and
+    /// the text).
+    pub version: String,
 }
 
 /// A fault in a rules file.
@@ -357,6 +362,24 @@ impl RouteRules {
                 Err(problems) => loaded.problems.extend(problems),
             }
         }
+        let mut hash = Sha256::new();
+        for (name, text) in files
+            .iter()
+            .map(|(name, text)| (name.as_ref(), text.as_ref()))
+            .filter(|(name, _)| parsed.iter().any(|file| file.about.name == *name))
+            .sorted()
+        {
+            hash.update(name);
+            hash.update([0]);
+            hash.update(text);
+        }
+        loaded.version = hash
+            .finalize()
+            .iter()
+            .take(6)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+
         // a rule can refer to the procedures of any file
         let procedures = parsed
             .iter()
@@ -367,6 +390,11 @@ impl RouteRules {
             loaded.add_file(file, ids, &procedures, documents, &mut taken_ids);
         }
         loaded
+    }
+
+    /// The file a [`Rule::file`] names.
+    pub fn file(&self, name: &str) -> Option<&RuleFile> {
+        self.files.iter().find(|file| file.name == name)
     }
 
     pub fn log_problems(&self) {

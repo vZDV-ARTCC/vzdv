@@ -1,0 +1,200 @@
+{
+  "document": "D01-ZDV (test fixture)",
+  "kind": "LOA",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "groups": {
+    "A": {
+      "engine": [
+        "jet"
+      ],
+      "type_not": [
+        "SF50"
+      ]
+    },
+    "B": {
+      "any": [
+        {
+          "engine": [
+            "turboprop",
+            "piston"
+          ],
+          "tas_over": 210
+        },
+        {
+          "type": [
+            "SF50"
+          ]
+        }
+      ]
+    },
+    "C": {
+      "engine": [
+        "turboprop",
+        "piston"
+      ],
+      "tas_max": 210
+    }
+  },
+  "procedures": [
+    "PIKES",
+    "PLAIN",
+    "ROCKI",
+    "YELLO",
+    "ZOMBZ"
+  ],
+  "rules": [
+    {
+      "id": "d01-zdv/6-b-2/longz",
+      "applies": {
+        "arrival": [
+          "KDEN"
+        ],
+        "group": "A",
+        "rnav": true,
+        "last_names_in": {
+          "ids": "KDEN.arrGates",
+          "gate": "NW",
+          "take": "stars"
+        }
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            [
+              "FLATI#"
+            ],
+            [
+              "LONGZ#"
+            ]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV jet arriving at Denver through the northwest gate files the FLATI or LONGZ arrival.",
+      "section": "6.b.(2)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    },
+    {
+      "id": "d01-zdv/6-c-1",
+      "applies": {
+        "departure": [
+          "KDEN"
+        ],
+        "arrival_not": [
+          "KAPA",
+          "KBJC",
+          "KBKF",
+          "KCFO",
+          "KFNL",
+          "KGXY",
+          "KLMO"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [
+            {
+              "ids": "KDEN.depCorridors",
+              "take": "sids"
+            },
+            [
+              "PIKES#"
+            ],
+            [
+              "PLAIN#"
+            ],
+            [
+              "ROCKI#"
+            ],
+            [
+              "YELLO#"
+            ]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A departure that leaves the Denver terminal area is on a published SID.",
+      "section": "6.c.(1)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    },
+    {
+      "id": "d01-zdv/att-4/longz/kden-a-non-rnav",
+      "applies": {
+        "arrival": [
+          "KDEN"
+        ],
+        "group": "A",
+        "rnav": false,
+        "last_names_in": [
+          "RAMMS"
+        ]
+      },
+      "expect": {
+        "altitude_ft": 17000,
+        "speed": "250 kt or less",
+        "where": "entering the TRACON"
+      },
+      "level": "info",
+      "reason": "A jet without RNAV on the RAMMS arrival comes to the TRACON at 17,000 ft and 250 kt or less.",
+      "section": "Attachment 4",
+      "page": 11,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    },
+    {
+      "id": "d01-zdv/att-4/sskii/kbkf-a",
+      "applies": {
+        "arrival": [
+          "KBKF"
+        ],
+        "group": "A",
+        "last_names_in": [
+          "SSKII#",
+          "TBARR#",
+          "POWDR#",
+          "LARKS#",
+          "ZOMBZ#"
+        ]
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            [
+              "LARKS#"
+            ]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A jet to Buckley through the southwest gate arrives on the LARKS arrival.",
+      "section": "Attachment 4",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}
