@@ -42,7 +42,7 @@ use vzdv::{
     config::{Airport, ConfigIDS, VatisJwtMode},
     ids::{
         AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, NO_RULE,
-        ResolvedFlow, arrival_landings,
+        ResolvedFlow, arrival_landings, ids_ident,
     },
     ids_documents::EXTERNAL_KEY,
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
@@ -641,17 +641,6 @@ fn build_arr_rows(side: &FlowSide, arr_gates: &HashMap<String, ArrGate>) -> Vec<
             stars: landing.stars,
         })
         .collect()
-}
-
-/// The identifier the IDS shows, links and looks up an airport by: "K" and
-/// the config code for a three-letter code, like "KGXY"; otherwise the code,
-/// like "1V6". For airports with a procedure, it's their `ids.json` key.
-pub(crate) fn ids_ident(code: &str) -> String {
-    if code.len() == 3 && code.chars().all(|c| c.is_ascii_alphabetic()) {
-        format!("K{code}")
-    } else {
-        code.to_string()
-    }
 }
 
 /// What the IDS knows about the facility's airports, fixed at start-up.
