@@ -352,6 +352,8 @@
     </div>
     {#- every airport's SOPs and LOAs; only the icon where the bar is narrow, so the filters keep to one line #}
     <button type="button" id="ids-documents-button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#ids-documents-modal" title="SOPs and LOAs" aria-label="SOPs and LOAs"><i class="bi bi-journal-text" aria-hidden="true"></i><span class="ids-documents-label"> SOPs and LOAs</span></button>
+    {#- the route validation page (vzdv-work#97), which lists the airports chosen here #}
+    <a id="ids-routes-button" class="btn btn-sm btn-outline-secondary" href="/ids/routes">Route validation</a>
   </div>
 {% endmacro %}
 

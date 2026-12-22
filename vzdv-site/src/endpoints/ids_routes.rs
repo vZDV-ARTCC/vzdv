@@ -965,19 +965,19 @@ mod tests {
             assert_eq!(response.headers()["cache-control"], "private, no-store");
             assert!(body_text(response).await.contains("TST101"));
         }
-        // reached from the flight plans of /ids, and from an airport's with that airport
-        let link = |address: &str| {
-            format!(
-                "<a class=\"ids-plans-routes small ms-auto mb-1\" href=\"{address}\">Route validation</a>"
-            )
-        };
-        for (path, address) in [
-            ("/ids", "/ids/routes"),
-            ("/ids/KDEN", "/ids/routes?airport=KDEN"),
-            ("/ids/KGXY", "/ids/routes?airport=KGXY"),
-        ] {
-            let (_, html) = page(&state, &session, path).await;
-            assert_eq!(html.matches(&link(address)).count(), 1, "{path}");
+        // reached from the end of the filter bar of /ids, and from an airport's flight plans
+        // with that airport
+        let button = "SOPs and LOAs</span></button> <a id=\"ids-routes-button\" class=\"btn btn-sm btn-outline-secondary\" href=\"/ids/routes\">Route validation</a> </div>";
+        let (_, html) = page(&state, &session, "/ids").await;
+        assert_eq!(html.matches(button).count(), 1, "{html}");
+        assert_eq!(html.matches("href=\"/ids/routes").count(), 1);
+        for airport in ["KDEN", "KGXY"] {
+            let link = format!(
+                "<a class=\"ids-plans-routes small ms-auto mb-1\" href=\"/ids/routes?airport={airport}\">Route validation</a> <div class=\"ids-plans-legend"
+            );
+            let (_, html) = page(&state, &session, &format!("/ids/{airport}")).await;
+            assert_eq!(html.matches(&link).count(), 1, "{airport}");
+            assert_eq!(html.matches("href=\"/ids/routes").count(), 1);
         }
     }
 

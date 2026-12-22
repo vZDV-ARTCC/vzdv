@@ -133,8 +133,9 @@
 {# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
    defaults; static/ids_page.js restores this browser's choice, for both lists. With them, the switch
    that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
-   while none is hidden; the script sets its count. Both lists show them with the legend beside them, and
-   the link to the route validation page (vzdv-work#97), from an airport's list to that airport's flights. #}
+   while none is hidden; the script sets its count. Both lists show them with the legend beside them. An
+   airport's has the link to the route validation page with that airport's flights (vzdv-work#97); the overview's is
+   in its filter bar. #}
 {% macro sides(airport="") %}
 <div class="d-flex flex-wrap align-items-baseline column-gap-3">
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
@@ -151,7 +152,9 @@
     <label class="form-check-label" for="ids-plans-hidden">Show hidden flight plans (<span id="ids-plans-hidden-count">0</span>)</label>
   </div>
 </div>
-<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes{% if airport %}?airport={{ airport }}{% endif %}">Route validation</a>
+{%- if airport %}
+<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes?airport={{ airport }}">Route validation</a>
+{%- endif %}
 {{ legend() }}
 </div>
 {% endmacro %}
