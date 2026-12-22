@@ -45,6 +45,7 @@ mod flashed_messages;
 mod flights;
 mod middleware;
 mod oauth_state;
+mod route_checker;
 mod shared;
 mod static_files;
 mod vatis_jwt;
@@ -379,6 +380,9 @@ async fn main() {
             return;
         }
     };
+    // loaded and logged; no page asks it for a verdict yet
+    debug!("Loading IDS route rules");
+    let _route_checker = route_checker::load(&ids_config_path, &ids_config, &ids_documents);
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
