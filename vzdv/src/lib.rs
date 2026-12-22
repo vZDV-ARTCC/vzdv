@@ -29,6 +29,7 @@ pub mod ids;
 pub mod ids_documents;
 pub mod kden;
 pub mod ntml;
+pub mod roster_log;
 pub mod runways;
 pub mod splits;
 pub mod sql;
