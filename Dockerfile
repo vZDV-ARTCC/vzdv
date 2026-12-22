@@ -16,10 +16,13 @@ COPY vzdv-tasks ./vzdv-tasks
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 RUN grep -qx "channel = \"$RUST_VERSION\"" rust-toolchain.toml \
     || { echo "Dockerfile's Rust $RUST_VERSION is not rust-toolchain.toml's" >&2; exit 1; }
-# the caches make the next build on the same machine compile only what changed
+# The caches keep the compiled dependencies for the next build on the same machine. Every
+# checkout there shares them, and Cargo goes by file dates: without new dates, a build from
+# an older checkout would find the other one's programs up to date, and ship those.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/target \
-    cargo build --release --locked --features vzdv-site/bundled \
+    --mount=type=cache,target=/build/target,sharing=locked \
+    find vzdv vzdv-* -type f -exec touch {} + \
+    && cargo build --release --locked --features vzdv-site/bundled \
     && install -Dt /out target/release/vzdv-site target/release/vzdv-bot target/release/vzdv-tasks
 
 
