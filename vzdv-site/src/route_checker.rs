@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(checker.rules().problems, []);
         let verdict = verdict(&checker);
         assert_eq!(verdict.level, VerdictLevel::CouldNotValidate);
-        assert_eq!(verdict.reason.as_deref(), Some("No rules are loaded."));
+        assert_eq!(verdict.reason.as_deref(), Some("No rules loaded."));
     }
 
     /// Run with `--features vzdv-site/bundled`.

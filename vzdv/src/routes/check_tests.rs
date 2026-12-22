@@ -660,7 +660,7 @@ fn a_faulty_rules_file_costs_its_own_rules_only() {
         &IdsDocuments::default(),
     );
     let checker = Checker::new(rules, aircraft(), &ids());
-    assert_not_validated(&checker.check_once(&filed), "No rules are loaded.");
+    assert_not_validated(&checker.check_once(&filed), "No rules loaded.");
 
     // a file cut short among good ones, and a reference that finds nothing
     let mut files = fixture_files();

@@ -254,7 +254,7 @@ impl Checker {
         };
         let flight = self.flight(plan);
         verdict.reason = if self.rules.rules.is_empty() {
-            Some("No rules are loaded.")
+            Some("No rules loaded.")
         } else {
             match plan.flight_rules.trim().to_uppercase().as_str() {
                 "IFR" | "I" if plan.route.trim().is_empty() => Some("The filed route is empty."),
