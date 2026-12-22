@@ -991,6 +991,121 @@ fn without_a_known_type_or_a_list_the_engine_rules_are_not_applied() {
     assert_eq!(found(&verdict), [(DEPARTURES, VerdictLevel::Invalid)]);
 }
 
+/// A client writes where the flight is as the first name when its route is
+/// changed in the air. Its filed start is gone, so no rule judges the start.
+#[test]
+fn a_route_that_starts_at_a_radial_and_distance_is_not_judged_by_its_start() {
+    const NO_START: &str =
+        "the route starts at a radial and distance, as one changed in flight does";
+    const JETS: &str = "d01-zdv/6-c-1/group-a";
+    let one = format!("1 rule not applied: {NO_START}.");
+    let checker = shipped();
+    // near its arrival, on the live feed
+    let mut changed = plan("KDEN KORD", "B738/L", "BRL245009 SHAIN SHAIN2");
+    changed.altitude = "120".to_string();
+    let verdict = checker.check_once(&changed);
+    assert_not_validated(&verdict, &one);
+    assert_eq!((verdict.checked, verdict.findings.as_slice()), (0, &[][..]));
+    // only the rule that is otherwise for the flight, not the propeller aircraft's
+    let not_applied = |rules: &[&str]| -> Vec<NotApplied> {
+        let listed = rules.iter().map(|rule| NotApplied {
+            rule: rule.to_string(),
+            reason: NO_START.to_string(),
+        });
+        listed.collect()
+    };
+    assert_eq!(verdict.not_applied, not_applied(&[JETS]));
+
+    // a preferred route is a whole one; DBL is a gate to the west
+    let verdict = checker.check_once(&plan("KDEN KASE", "B738/L", "DBL045020 DBL"));
+    assert_not_validated(&verdict, &format!("3 rules not applied: {NO_START}."));
+    let preferred = "zdv-preferred-routes/kden-kase";
+    assert_eq!(verdict.not_applied, not_applied(&[JETS, WEST, preferred]));
+    assert_eq!(verdict.findings, []);
+
+    // a plain fix is a start, and a radial and distance later in the route is none
+    for route in ["DVC J60 HEC", "DVC SAT105012 HEC"] {
+        let verdict = checker.check_once(&plan("KDEN KLAS", "B738/L", route));
+        assert_eq!(verdict.level, VerdictLevel::Invalid, "{route}");
+        assert_eq!((verdict.checked, verdict.not_applied.len()), (2, 0));
+    }
+    let sid = plan("KDEN KLAS", "B738/L", "CONNR8 SAT105012 HEC");
+    assert_checked(&checker.check_once(&sid), 2);
+}
+
+#[test]
+fn the_other_rules_judge_a_route_that_starts_at_a_radial_and_distance() {
+    let rule = |id: &str, requires: Value| {
+        json!({
+            "id": id, "applies": {}, "requires": requires, "level": "required",
+            "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+            "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
+        })
+    };
+    let route = |at: &str| json!({"route": {"at": at, "one_of": [["SHAIN", "SHAIN#"]]}});
+    let (end, anywhere) = (
+        rule("x/end", route("end")),
+        rule("x/anywhere", route("anywhere")),
+    );
+    let altitude = rule("x/altitude", json!({"altitude": {"max_ft": 34_000}}));
+    let start = rule("x/start", route("start"));
+    let checker = checker_of(&[file_with(
+        "x",
+        "SOP",
+        &[end, anywhere, altitude, start],
+        json!({"procedures": ["SHAIN"]}),
+    )]);
+    assert_eq!(checker.rules().problems, []);
+
+    let met = checker.check_once(&plan("KDEN KORD", "B738/L", "BRL245009 SHAIN SHAIN2"));
+    assert_checked(&met, 3);
+    assert_eq!(met.not_applied.len(), 1);
+    assert_eq!(met.not_applied[0].rule, "x/start");
+    let mut broken = plan("KDEN KORD", "B738/L", "BRL245009 WYNDE3");
+    broken.altitude = "350".to_string();
+    let broken = checker.check_once(&broken);
+    let invalid = |rule| (rule, VerdictLevel::Invalid);
+    let expected = ["x/end", "x/anywhere", "x/altitude"].map(invalid);
+    assert_eq!(found(&broken), expected);
+    // the end's mark is the last name
+    let mark = finding(&broken, "x/end").marks.first().cloned();
+    assert_eq!(mark, Some(10..16));
+}
+
+/// Whichever file is read first.
+#[test]
+fn an_loa_that_allows_any_start_leaves_a_lost_start_unjudged() {
+    let rule = |id: &str, level: &str, effect: (&str, Value)| {
+        json!({
+            "id": id, "applies": {"departure": ["KDEN"]}, effect.0: effect.1, "level": level,
+            "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+            "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
+        })
+    };
+    let allows = rule(
+        "allows/1",
+        "info",
+        ("allows", json!({"route": {"at": "start"}})),
+    );
+    let sid = json!({"route": {"at": "start", "one_of": [["CONNR#"]]}});
+    let requires = rule("requires/1", "required", ("requires", sid));
+    let files = [
+        file("allows", "LOA", &[allows]),
+        file("requires", "SOP", &[requires]),
+    ];
+    let reversed = [files[1].clone(), files[0].clone()];
+    for files in [files, reversed] {
+        let checker = checker_of(&files);
+        assert_eq!(checker.rules().problems, []);
+        let verdict = checker.check_once(&plan("KDEN KFMM", "B738/L", "DVC FMM"));
+        assert_not_validated(&verdict, "An LOA sets every rule for KDEN to KFMM aside.");
+        let verdict = checker.check_once(&plan("KDEN KFMM", "B738/L", "BRL245009 FMM"));
+        assert_eq!(verdict.level, VerdictLevel::CouldNotValidate);
+        assert_eq!((verdict.findings.len(), verdict.set_aside.len()), (0, 0));
+        assert_eq!(verdict.not_applied.len(), 1);
+    }
+}
+
 #[test]
 fn the_reason_counts_the_rules_not_applied_and_names_each_cause_once() {
     let with = |id: &str, applies: Value| {

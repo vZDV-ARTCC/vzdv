@@ -92,6 +92,14 @@ impl ParsedRoute {
             _ => None,
         })
     }
+
+    /// Whether its first name is a fix with radial and distance. A client writes
+    /// the point where the flight is there when a route is changed in the air, so
+    /// the start as filed is gone.
+    pub fn starts_at_radial_and_distance(&self) -> bool {
+        let first = self.names.first();
+        first.is_some_and(|name| is_radial_and_distance(&name.filed))
+    }
 }
 
 impl Token {

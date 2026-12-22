@@ -12,6 +12,10 @@
 //! procedure is also its plain name: CONNR8 is `CONNR#` and `CONNR`. In
 //! `requires`, `CONNR#` is only the filed procedure and `CONNR` only the fix.
 //!
+//! When the first name is a fix with radial and distance (`BRL245009`), as in a
+//! route changed in flight, a rule on the start or on the whole route isn't
+//! applied either.
+//!
 //! # When two rules meet
 //!
 //! 1. Where a rule of an LOA and one of an SOP contradict ([`contradict`]), the
@@ -405,14 +409,25 @@ impl Checker {
         }
     }
 
-    /// Whether the rule is for the flight. One for an altitude that isn't known
-    /// can't be told either.
+    /// Whether the rule is for the flight. One for an altitude that isn't known,
+    /// or for a start of the route that is gone, can't be told either.
     fn is_for(&self, rule: &Rule, flight: &Flight) -> Answer {
-        let is_for = self.all_hold(&rule.applies, flight)?;
-        if is_for && let Effect::Requires(Requirement::Altitude { .. }) = rule.effect {
-            flight.altitude_ft.as_ref().map_err(String::clone)?;
+        if !self.all_hold(&rule.applies, flight)? {
+            return Ok(false);
         }
-        Ok(is_for)
+        match rule.effect {
+            Effect::Requires(Requirement::Altitude { .. }) => {
+                flight.altitude_ft.as_ref().map_err(String::clone)?;
+            }
+            Effect::Requires(Requirement::Route {
+                at: At::Start | At::Whole,
+                ..
+            }) if flight.route.starts_at_radial_and_distance() => {
+                return Err(NO_START.to_string());
+            }
+            _ => {}
+        }
+        Ok(true)
     }
 
     /// No when one condition doesn't hold, whatever can't be told of the others.
@@ -517,6 +532,7 @@ impl Checker {
 }
 
 const NO_TYPE: &str = "no aircraft type filed";
+const NO_START: &str = "the route starts at a radial and distance, as one changed in flight does";
 
 fn no_flow(icao: &str) -> String {
     format!("no flow is known for {icao}")
