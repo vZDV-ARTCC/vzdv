@@ -2,6 +2,7 @@
 # compose.yaml; only a test changes them.
 {
 	admin off
+	persist_config off
 	{$CADDY_GLOBAL_OPTIONS}
 }
 

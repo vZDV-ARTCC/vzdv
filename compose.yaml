@@ -56,8 +56,8 @@ services:
   site:
     <<: *app
     command: [vzdv-site, --config, /config/vzdv.toml]
-    # only the proxy, on the same host, reaches it
-    ports: ["127.0.0.1:3000:3000"]
+    # only the proxy, on the same host, reaches it; at 3000, except in a test
+    ports: ["127.0.0.1:${VZDV_PORT:-3000}:3000"]
     volumes:
       - *config
       - *data
@@ -98,8 +98,10 @@ services:
       CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
     volumes:
       # the TLS certificates and the ACME account
-      - caddy_data:/data
-      - caddy_config:/config
+      - type: bind
+        source: ${VZDV_DIR:-/home/zdv/vzdv}/caddy
+        target: /data/caddy
+        bind: { create_host_path: false }
       - type: bind
         source: ${VZDV_DIR:-/home/zdv/vzdv}/assets
         target: /srv/assets
@@ -133,7 +135,3 @@ services:
       interval: 1m
       start_period: 5m
       start_interval: 1s
-
-volumes:
-  caddy_data:
-  caddy_config:

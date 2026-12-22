@@ -74,9 +74,9 @@ python3 scripts/runways/make_runways.py --airports-csv /tmp/ourairports/airports
 
 Read the coverage summary it prints and the diff, then commit `runways.json` (not the CSVs). Run it again after changing `[airports] all`: a test checks that every airport there is in the file.
 
-`vzdv-site` reads it once at start-up, from `runways.json` in its working directory, or from the path given with `--runways <path>`; deploy it next to `ids.json`. If it can't be read, the site logs an error and still starts, and the IDS shows "No runway data" for every airport without an IDS procedure.
+`vzdv-site` reads it once at start-up, from `runways.json` in its working directory, or from the path given with `--runways <path>`; the Docker image has it next to `ids.json`. If it can't be read, the site logs an error and still starts, and the IDS shows "No runway data" for every airport without an IDS procedure.
 
-`ids_documents.json` at the project root lists, for each airport in `ids.json` (and any other config airport with an IDS page, like KRCA), the titles of its SOPs and LOAs as the resources page names them, without their order number (`BJC ATCT` for `BJC ATCT - 7110.10A`); its reserved key `ZDV`, not an airport, lists ZDV's LOAs with the neighbouring centers, which apply to every airport. Each airport's IDS page lists its own matching resources and then those, and the "SOPs and LOAs" button beside the IDS table's filters lists the external LOAs once and every airport's own. `vzdv-site` reads it at start-up from the directory of `ids.json`, so deploy it next to that file; without it the site logs a warning, starts, and the IDS lists none.
+`ids_documents.json` at the project root lists, for each airport in `ids.json` (and any other config airport with an IDS page, like KRCA), the titles of its SOPs and LOAs as the resources page names them, without their order number (`BJC ATCT` for `BJC ATCT - 7110.10A`); its reserved key `ZDV`, not an airport, lists ZDV's LOAs with the neighbouring centers, which apply to every airport. Each airport's IDS page lists its own matching resources and then those, and the "SOPs and LOAs" button beside the IDS table's filters lists the external LOAs once and every airport's own. `vzdv-site` reads it at start-up from the directory of `ids.json` (where the Docker image has it); without it the site logs a warning, starts, and the IDS lists none.
 
 The IDS lists an airport without an IDS procedure while a flight plan or prefile in the VATSIM data feed departs from or arrives at it (an alternate doesn't count), and for `[ids] traffic_linger_minutes` (30 when left out) after the last one.
 
@@ -92,7 +92,7 @@ From 1200 px wide, "Arrange" at the end of the IDS overview's title makes the ov
 
 A controller's layout is kept in that browser and in their account, in the `ids_layout` table (`PUT` and `DELETE /ids/layout`), so it follows them to any device. `CREATE_TABLES` makes that table only in a new database: an existing one needs its `CREATE TABLE ids_layout` statement from `vzdv/src/sql.rs` run once by hand. The airport panels' details come with the overview's one poll (`/ids/data?airports=KASE,KEGE`), with no request and no database read of their own.
 
-The grid library, [gridstack](https://gridstackjs.com/) 14.1.1 (MIT), is kept in `static/vendor/` with its licence and checksums (`static/vendor/README.md` says where it came from and how to check it); `just deploy-static` copies it with the rest of `static/`.
+The grid library, [gridstack](https://gridstackjs.com/) 14.1.1 (MIT), is kept in `static/vendor/` with its licence and checksums (`static/vendor/README.md` says where it came from and how to check it), and is in the Docker image with the rest of `static/`.
 
 ## IDS vATIS updates
 
@@ -116,7 +116,44 @@ In `"enforce"` and `"log"` the site fetches vATIS's public keys from `hub.vatis.
 
 ## Deploying
 
-This app makes few assertions about how it should be ran. You can run it directly, run triggered by a systemd unit file, run in a Docker container, etc. You _will_ need to have this app behind some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle.
+Production is Docker Compose on one small server, driven from a developer's machine over SSH:
+
+```sh
+just deploy                 # build the images here, send them, start them
+just rollback               # back to the images from before the last deploy
+just compose logs -f site   # any docker compose command on the server: ps, restart bot, ...
+```
+
+`just deploy` builds three images from the `Dockerfile`: `vzdv` (the site, the bot and the tasks, with `static/` and the JSON data files), `vzdv-proxy` (Caddy with `docker/Caddyfile`) and `vzdv-backup`. It sends the ones that changed through SSH, checks the server's directories, and runs `compose.yaml` there. If a service doesn't stay up, it puts the previous images back and says so. Nothing is ever built on the server, and no registry is involved. While the site restarts, Caddy holds requests for up to 10 seconds, then shows the maintenance page (`static/index.html`).
+
+You need Docker with the Compose and Buildx plugins here, Docker on the server, and an SSH host named `zdv-droplet-1` whose user may use Docker there (`VZDV_HOST=ssh://user@host` for another).
+
+On the server, everything that isn't in an image is under `/home/zdv/vzdv`, owned by uid and gid 1000, which the containers run as (the proxy's `caddy/` by root):
+
+| Path | What |
+|---|---|
+| `config/vzdv.toml` | the config file, with `file = "/data/vzdv_data.sqlite"` under `[database]`; `just compose restart` after a change |
+| `config/rclone.conf` | the backup's bucket credentials, as the [rclone](https://rclone.org/b2/) remote `b2` |
+| `data/` | the database |
+| `assets/` | uploaded files |
+| `logs/` | the log files the admin logs page shows |
+| `backup/` | the last backup |
+| `caddy/` | the TLS certificates |
+
+### The database
+
+The site, the bot, the tasks and the backup share one SQLite database in WAL mode. To keep that safe:
+
+- Mount the directory `data/`, never the database file alone: its `-wal` and `-shm` files belong to it.
+- Keep `data/` on the server's own disk, never on NFS, SMB or another network filesystem.
+- To copy it, use SQLite's backup (`just compose exec backup backup once`), never `cp` while something runs.
+- In code, open it with `vzdv::db::load_db`, and start a transaction with `vzdv::db::begin_write`.
+
+The backup container uploads a copy every hour, after an integrity check, and is `unhealthy` in `just compose ps` when the last good one is over two hours old. To restore: `just compose stop`, put the copy in `data/` as `vzdv_data.sqlite` (without the old `-wal` and `-shm` files), and `just compose start`.
+
+### Without Docker
+
+The binaries don't need it: `just build-release`, and run each with the config file, `static/` and the JSON files in its working directory. You _will_ need some sort of reverse proxy that provides HTTPS, like [Caddy](https://caddyserver.com/), as handling TLS termination is not something that this app does or will handle. `VZDV_LOG_DIR` sets the directory of the log files (the working directory without it).
 
 ## License
 

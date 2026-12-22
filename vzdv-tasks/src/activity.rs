@@ -857,6 +857,50 @@ mod tests {
         .unwrap();
     }
 
+    /// The site and the bot write all the time while the true-up replaces every
+    /// controller's activity: each controller's transaction still succeeds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_true_up_beside_another_service_writing_misses_nobody() {
+        const CONTROLLERS: u32 = 300;
+        let dir = std::env::temp_dir().join(format!("vzdv-true-up-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = test_config();
+        config.database.file = dir.join("vzdv.sqlite").display().to_string();
+        let tasks = vzdv::db::load_db(&config).await.unwrap();
+        let site = vzdv::db::load_db(&config).await.unwrap();
+        let mut source = MockVatsim::at("2026-10-03T12:00:00Z");
+        for cid in 1..=CONTROLLERS {
+            add_controller(&tasks, cid, true).await;
+            let sessions = vec![session("APA_GND", "2026-10-02T20:55:25", "31.25")];
+            source.sessions.insert(cid.into(), sessions);
+        }
+
+        let writer = tokio::spawn(async move {
+            for n in 0u64.. {
+                sqlx::query(
+                    "INSERT INTO kvs VALUES ('n', $1) ON CONFLICT DO UPDATE SET value = $1",
+                )
+                .bind(n.to_string())
+                .execute(&site)
+                .await
+                .unwrap();
+            }
+        });
+        true_up_all_controllers_activity(&source, &config, &tasks)
+            .await
+            .unwrap();
+        assert!(!writer.is_finished(), "the other service's write failed");
+        writer.abort();
+
+        let updated: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM activity WHERE minutes = 31")
+            .fetch_one(&tasks)
+            .await
+            .unwrap();
+        assert_eq!(updated, CONTROLLERS);
+        tasks.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn test_clamped_online_seconds_normal() {
         let now = Utc.with_ymd_and_hms(2026, 9, 15, 12, 0, 0).unwrap();

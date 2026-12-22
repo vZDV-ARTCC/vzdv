@@ -45,13 +45,14 @@ retag() {
 	done
 }
 
-# Send the images the droplet doesn't have yet.
+# Send the images that are not the droplet's `current` ones already. Compared by content:
+# an image's ID also depends on how each Docker stores its images.
 send() {
-	local image id missing=()
+	local image missing=()
+	local content='{{.RootFS.Layers}} {{.Config.Env}} {{.Config.Entrypoint}} {{.Config.Cmd}} {{.Config.Labels}}'
 	for image in "${images[@]}"; do
-		id=$(docker image inspect -f '{{.Id}}' "$image:new")
-		if remote image inspect "$id" >/dev/null 2>&1; then
-			remote tag "$id" "$image:new"
+		if [ "$(docker image inspect -f "$content" "$image:new")" = "$(remote image inspect -f "$content" "$image:current" 2>/dev/null)" ]; then
+			remote tag "$image:current" "$image:new"
 		else
 			missing+=("$image:new")
 		fi

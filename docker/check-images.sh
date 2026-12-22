@@ -24,7 +24,7 @@ done
 # the site, as compose.yaml runs it, on a new database
 VZDV_DIR=$(mktemp -d)
 VZDV_TAG=new VZDV_UID=$(id -u) VZDV_GID=$(id -g)
-export VZDV_DIR VZDV_TAG VZDV_UID VZDV_GID COMPOSE_PROJECT_NAME=vzdv-check
+export VZDV_DIR VZDV_TAG VZDV_UID VZDV_GID VZDV_PORT=0 COMPOSE_PROJECT_NAME=vzdv-check
 mkdir "$VZDV_DIR"/{config,data,logs,assets}
 sed 's|^file = .*|file = "/data/vzdv_data.sqlite"|' vzdv.empty.toml >"$VZDV_DIR/config/vzdv.toml"
 trap 'docker compose down --timeout 5' EXIT
@@ -32,8 +32,9 @@ docker compose up -d --no-build --wait --wait-timeout 60 site || {
 	docker compose logs
 	fail "the site did not start"
 }
+address=$(docker compose port site 3000)
 status() {
-	curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3000$1"
+	curl -s -o /dev/null -w '%{http_code}' "http://$address$1"
 }
 [ "$(status /)" = 200 ] || fail "the home page"
 [ "$(status /static/index.css)" = 200 ] || fail "a static file"
