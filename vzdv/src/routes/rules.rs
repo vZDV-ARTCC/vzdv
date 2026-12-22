@@ -28,21 +28,25 @@
 //! - `id`: the file's name, a slash, and a name of its own. No two rules share one.
 //! - `applies`: the flights the rule is for. Every condition named must hold:
 //!   - `departure`, `arrival`, `departure_not`, `arrival_not`: airport lists.
-//!   - `first_names_in`, `last_names_in`: name lists, for the route's first and
-//!     last names.
+//!   - `first_names_in`, `last_names_in`: name lists. One of the route's first
+//!     (last) two names is in the list; so a rule knows the way a flight leaves
+//!     or comes in.
 //!   - `engine`: a list of `jet`, `turboprop`, `piston`.
 //!   - `type`, `type_not`: lists of ICAO type designators.
 //!   - `tas_over`, `tas_max`: knots.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
-//!   - `flow`: `{"dep_runway": [runways]}` or `{"arr_runway": [runways]}`.
+//!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
+//!     departure flow gives the flight's SID is one of these; or `{"arr_runway":
+//!     [runways]}`: the same with the arrival flow and the STAR.
 //! - exactly one of:
 //!   - `requires`: `{"route": {"at": .., "one_of": [name sequences]}}`, or
 //!     `{"altitude": {"min_ft": .., "max_ft": ..}}` with at least one of the two.
 //!     `at` is `start`, `end`, `anywhere` or `whole`.
 //!   - `expect`: at least one of `altitude_ft` (a number), `speed`, `where`,
 //!     `instead_of` (texts) and `direct` (a name).
-//!   - `allows`: `{"route": {"at": ..}}`.
+//!   - `allows`: `{"route": {"at": ..}}`: the document accepts what is filed at
+//!     this place. From an LOA it sets an SOP's route requirement there aside.
 //! - `level`: `required`, `advised` or `preferred` with `requires`; `info` with
 //!   `expect` and `allows`.
 //! - `reason`: one sentence for the controller.
@@ -199,9 +203,9 @@ pub enum Condition {
     DepartureNot(Vec<String>),
     Arrival(Vec<String>),
     ArrivalNot(Vec<String>),
-    /// The route's first name is one of these.
+    /// One of the route's first two names is in the list.
     FirstNamesIn(Vec<Name>),
-    /// The route's last name is one of these.
+    /// One of the route's last two names is in the list.
     LastNamesIn(Vec<Name>),
     Engine(Vec<Engine>),
     /// ICAO type designators.
@@ -212,9 +216,11 @@ pub enum Condition {
     /// Knots; this or less.
     TasMax(u32),
     Rnav(bool),
-    /// One of these runways is in use for departures.
+    /// The runway that the airport's active departure flow gives the flight's
+    /// SID is one of these.
     DepRunway(Vec<String>),
-    /// One of these runways is in use for arrivals.
+    /// The runway that the airport's active arrival flow gives the flight's
+    /// STAR is one of these.
     ArrRunway(Vec<String>),
     Group(Group),
 }
@@ -249,7 +255,8 @@ pub enum Name {
 pub enum Effect {
     Requires(Requirement),
     Expects(Expectation),
-    /// The route may do without a procedure at this place.
+    /// The document accepts what is filed at this place. From an LOA it sets an
+    /// SOP's route requirement there aside.
     AllowsRoute(At),
 }
 
