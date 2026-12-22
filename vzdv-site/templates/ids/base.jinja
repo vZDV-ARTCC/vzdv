@@ -12,6 +12,27 @@
   #ids-airports-table .ids-fp-part:not([hidden]) ~ .ids-fp-part > .ids-fp-sep { display: inline; }
   #ids-columns-menu { max-height: 70vh; overflow-y: auto; }
 
+  /* The weather warnings (vzdv-work#108) and KDEN's tables under them share the head's place for KDEN's tables: beside
+     the title where the main content is wide, else a row of their own, so the filters stay right under the title
+     whatever the warnings take. The warnings are compact like KDEN's tables. A warning is one line, wrapped between its
+     parts only when it is too long, with its text as issued under it when it is open */
+  .ids-head-panels { grid-area: kden; min-width: 0; }
+  .ids-head-panels > #ids-warnings { margin-bottom: .5rem; }
+  #ids-warnings { font-size: .8125rem; line-height: 1.3; }
+  #ids-warnings h3 { font-size: inherit; font-weight: 700; line-height: inherit; margin: 0; }
+  .ids-warnings-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .75rem; }
+  .ids-warnings-head > * { margin: 0; }
+  /* its marker hangs left of the line, so a wrapped line starts under the first */
+  #ids-warnings summary { cursor: pointer; margin-left: 1rem; padding-block: .0625rem; list-style-position: outside; }
+  #ids-warnings summary > span { display: inline-block; margin-right: .375rem; }
+  #ids-warnings pre { font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; margin: .125rem 0 .375rem 1rem; }
+  @container ids-main (min-width: 1335px) {
+    /* KDEN's tables make the column's width; without them the warnings have one of their own */
+    .ids-head-panels > #ids-warnings { contain-intrinsic-inline-size: 30rem; }
+    .ids-head-panels > #ids-kden { container-type: normal; }
+    .ids-head-panels > #ids-kden .ids-tables { grid-template-columns: repeat(2, minmax(0, max-content)); }
+  }
+
   /* Arranging the panels (vzdv-work#77, static/ids_layout.js; the design docs/design/ids-layout.md in vzdv-work).
      The bar at the end of the title, out of the flow, so the title keeps its size and today's page does not
      move; from 1200px only, and only once the script runs */
@@ -33,7 +54,7 @@
   /* a page load with a saved layout: the panels wait for the grid (at most a second), so nothing jumps; the clock
      and the status line too, which the grid moves (the clock to the end of the title's line, the status line under
      the clock) */
-  .ids-layout-pending #ids-main > :not(.ids-head), .ids-layout-pending .ids-head > :is(#ids-kden, [data-panel="airports"], .ids-head-clock), .ids-layout-pending #ids-status { visibility: hidden; }
+  .ids-layout-pending #ids-main > :not(.ids-head), .ids-layout-pending .ids-head > :is(.ids-head-panels, [data-panel="airports"], .ids-head-clock), .ids-layout-pending #ids-status { visibility: hidden; }
   /* NTML too, when the saved layout does not keep it on the right edge (vzdv-work#105) */
   .ids-layout-pending.ids-layout-pending-ntml #ids-ntml { visibility: hidden; }
 
@@ -46,7 +67,7 @@
   #ids-page.ids-layout-on .ids-head-title { display: contents; }
   #ids-page.ids-layout-on .ids-head-title > h2 { grid-area: title; }
   #ids-page.ids-layout-on #ids-status { grid-area: status; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ids-layout-on #ids-tools { display: none; }
+  .ids-layout-on :is(#ids-tools, .ids-head-panels) { display: none; }
   #ids-page .ids-layout-grid { margin: 0 -8px; }
   #ids-page .ids-layout-grid > .ids-layout-item > .ids-layout-content { overflow: auto; }
   .ids-layout-item { container: ids-layout-item / inline-size; }
@@ -439,6 +460,43 @@
 </section>
 {% endmacro %}
 
+{# The real-world SIGMETs, convective SIGMETs and CWAs for ZDV (vzdv-work#108): the panel `warnings`, first of the
+   main content. The words, the order and the state are the server's (ids_warnings.rs), the same here and in
+   /ids/data; static/ids_page.js fills the same fields on each refresh, and adds only the "new" mark. A warning's
+   text as issued is external text: escaped here, set as text there. (The line break after `<pre>` is not part of it:
+   a browser drops the first one, which would otherwise be the text's own.) #}
+{% macro warning_row(warning) %}
+<li data-key="{{ warning.key or '' }}">
+  <details>
+    <summary>
+      <span data-field="new" class="badge text-info-emphasis bg-info-subtle" hidden>new</span>
+      <span data-field="title" class="fw-semibold">{{ warning.title or '' }}</span>
+      <span data-field="altitude">{{ warning.altitude or '' }}</span>
+      <span data-field="until">{{ warning.until or '' }}</span>
+      <span data-field="near" class="badge text-secondary-emphasis bg-secondary-subtle"{% if warning.zdv != "near" %} hidden{% endif %}>near ZDV</span>
+    </summary>
+    <pre data-field="raw_text">
+{{ warning.raw_text or '' }}</pre>
+  </details>
+</li>
+{% endmacro %}
+
+{# The heading's note twice, each once for its reader: the title on the box around the heading for the pointer, the
+   hidden words in the heading for a screen reader. #}
+{% macro warnings_panel(warnings, user_info) %}
+{%- set note = "Real-world advisories from the Aviation Weather Center. VATSIM does not simulate them." %}
+<section id="ids-warnings" class="ids-panel" data-panel="warnings" aria-labelledby="ids-warnings-title" data-user="{{ user_info.cid if user_info else '' }}" data-state="{{ warnings.state }}">
+  <div class="ids-warnings-head">
+    <div title="{{ note }}" role="presentation"><h3><span id="ids-warnings-title">Weather warnings (real world)</span> <span class="visually-hidden">{{ note }}</span></h3></div>
+    <p id="ids-warnings-message" class="{{ 'text-muted' if warnings.state == 'ok' else 'text-warning' }}"{% if not warnings.message %} hidden{% endif %}>{{ warnings.message or '' }}</p>
+  </div>
+  <ul id="ids-warnings-rows" class="list-unstyled mb-0">
+    {% for warning in warnings.warnings %}{{ warning_row(warning) }}{% endfor %}
+  </ul>
+  <template id="ids-warnings-template">{{ warning_row({}) }}</template>
+</section>
+{% endmacro %}
+
 {# Arranging the panels (vzdv-work#77): "Arrange" at the end of the title; in Arrange mode the Layout menu and
    "Done". Phrasing content only, as it sits in the title's heading; static/ids_layout.js shows it from 1200px. #}
 {% macro layout_bar() -%}
@@ -630,9 +688,9 @@
 {% block body %}
 
 {#- the main content, and the NTML sidebar beside it when the feed is on; static/ids_page.js updates both.
-    The main content's five parts are panels, each named by `data-panel` (vzdv-work#76; static/ids_layout.js):
-    kden, airports (the filters and the table), plans, charts and weather; the NTML sidebar is the sixth, ntml,
-    pinned on the right edge (vzdv-work#105). An airport widget (vzdv-work#106) is a panel the script makes from
+    The main content's six parts are panels, each named by `data-panel` (vzdv-work#76; static/ids_layout.js):
+    warnings (vzdv-work#108), kden, airports (the filters and the table), plans, charts and weather (the weather
+    lookup); the NTML sidebar is the seventh, ntml, pinned on the right edge (vzdv-work#105). An airport widget (vzdv-work#106) is a panel the script makes from
     #ids-widget-template, only once a controller adds one. #}
 <div id="ids-page" data-mode="overview" data-url="/ids/data" data-warning="{{ warning or '' }}">
   <div id="ids-main" class="ids-main">
@@ -645,7 +703,10 @@
       <div class="ids-head-clock text-end">
         {{ ids.clock() }}
       </div>
-      {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
+      <div class="ids-head-panels">
+        {% if weather_warnings %}{{ warnings_panel(weather_warnings, user_info) }}{% endif %}
+        {% if kden_gates %}{{ gate_panel(kden_gates) }}{% endif %}
+      </div>
       {#- between the filters and the table, in no panel; under the title when the page is a grid. With the stale-data
           warning, the line said when the panel layout's library cannot be loaded (vzdv-work#77) #}
       <div class="ids-head-alerts">

@@ -152,6 +152,12 @@
     setText(field(row, "text"), data.text);
   }
 
+  // A weather warning's row (vzdv-work#108). Its text as issued is set as text only; a row that is open stays open.
+  function updateWarningRow(row, data) {
+    for (const key of ["title", "altitude", "until", "raw_text"]) setText(field(row, key), data[key]);
+    setHidden(field(row, "near"), data.zdv !== "near");
+  }
+
   function updateGates(element, gates) {
     setText(element, gates.length ? gates.join(" ") : "No gates assigned");
     setClass(element, gates.length ? "" : "text-muted");
@@ -347,6 +353,8 @@
     ntmlLeg: { strings: ["key", "status", "status_label", "destination", "fixes", "restriction", "window", "pair", "raw"] },
     ntmlConfig: { strings: ["key", "airport", "text", "time", "raw"], booleans: ["stale"] },
     ntmlNote: { strings: ["key", "time", "text", "raw"] },
+    warnings: { strings: ["state"], nullable: ["message"] },
+    warning: { strings: ["key", "title", "altitude", "until", "raw_text", "zdv"] },
     gates: { strings: ["icao"], nullable: ["dep_name", "arr_name", "arr_variant"] },
     plan: {
       strings: ["key", "callsign", "departure", "eobt", "route", "arrival", "altitude"], booleans: ["departs", "arrives", "local", "prefile"],
@@ -406,8 +414,8 @@
   };
 
   // Rows are matched by key and updated in place; new rows go last, so a table the
-  // user has sorted keeps its order. With `ordered`, rows are moved to the data's
-  // order when they are out of it.
+  // user has sorted keeps its order. With `ordered`, rows are in the data's order:
+  // only those out of it are moved, as a moved row loses the keyboard's focus.
   function reconcileRows(body, rows, key, createRow, updateRow, ordered = false) {
     const existing = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
     for (const data of rows) {
@@ -426,7 +434,10 @@
     for (const row of existing.values()) row.remove();
     if (ordered && rows.some((data, index) => body.children[index]?.dataset.key !== data[key])) {
       const byKey = new Map(Array.from(body.children, (row) => [row.dataset.key, row]));
-      for (const data of rows) body.appendChild(byKey.get(data[key]));
+      rows.forEach((data, index) => {
+        const row = byKey.get(data[key]);
+        if (body.children[index] !== row) body.insertBefore(row, body.children[index]);
+      });
     }
   }
 
@@ -589,6 +600,108 @@
     }
   }
 
+  // ---- weather warnings on the overview (vzdv-work#108) ----
+
+  // The panel's words, order and state are the server's; the page adds the "new" mark: a warning this browser
+  // has not shown before has it for NEW_WARNING_MS. The browser keeps, for each controller, when it first showed
+  // each warning, {key: time}: identifiers only. A key is forgotten once its warning is no longer listed and was
+  // first shown more than WARNING_KEPT_MS ago, so a short gap in the source marks nothing twice.
+  const WARNINGS_STORAGE_KEY = "vzdv.ids.warnings";
+  const NEW_WARNING_MS = 10 * 60 * 1000;
+  const WARNING_KEPT_MS = 24 * 60 * 60 * 1000;
+  const WARNING_STATES = ["ok", "stale", "unavailable"];
+  const NO_WARNINGS = Object.freeze({ state: "unavailable", message: "Weather warnings unavailable", warnings: [] });
+  const warningMarks = new WeakMap();
+
+  // The list a refresh carries, or, when it is missing or damaged, that there is none: only this panel then says so,
+  // and the rest of the page is updated.
+  function readableWarnings(value) {
+    if (!matchesShape(value, SHAPES.warnings) || !WARNING_STATES.includes(value.state) || !Array.isArray(value.warnings)) return NO_WARNINGS;
+    const rows = value.warnings;
+    const keys = new Set(rows.map((row) => row?.key));
+    return keys.size === rows.length && rows.every((row) => matchesShape(row, SHAPES.warning) && row.key) ? value : NO_WARNINGS;
+  }
+
+  function updateWarnings(page, value) {
+    const panel = page.querySelector("#ids-warnings");
+    if (!panel) return;
+    const { state, message, warnings } = readableWarnings(value);
+    const line = page.querySelector("#ids-warnings-message");
+    setOptionalText(line, message);
+    setClass(line, state === "ok" ? "text-muted" : "text-warning");
+    const template = page.querySelector("#ids-warnings-template");
+    reconcileRows(page.querySelector("#ids-warnings-rows"), warnings, "key",
+      () => template.content.firstElementChild.cloneNode(true), updateWarningRow, true);
+    panel.dataset.state = state;
+    markNewWarnings(page);
+  }
+
+  // Which of the warnings listed (`keys`) are new at `now`, and what to keep: `kept` is {key: when first shown}, or
+  // null when this browser never showed a list. Then none is new: they are kept as shown before.
+  function newWarnings(kept, keys, now) {
+    const marks = {};
+    for (const [key, at] of Object.entries(kept ?? {})) {
+      if (keys.includes(key) || now - at <= WARNING_KEPT_MS) marks[key] = at;
+    }
+    for (const key of keys) {
+      if (!Object.hasOwn(marks, key)) marks[key] = kept ? now : now - NEW_WARNING_MS;
+    }
+    const fresh = keys.filter((key) => marks[key] <= now && now - marks[key] < NEW_WARNING_MS);
+    return { marks, fresh };
+  }
+
+  function warningsStorageKey(page) {
+    const user = page.querySelector("#ids-warnings")?.getAttribute("data-user");
+    return user ? `${WARNINGS_STORAGE_KEY}.${user}` : WARNINGS_STORAGE_KEY;
+  }
+
+  // The marks kept, read each time, so two pages open in this browser agree; null when there are none (or none that
+  // can be read: a first visit). Without storage, or once it refused a write, they are kept in the page only.
+  function readWarningMarks(state) {
+    if (!state.storage) return state.memory;
+    try {
+      const saved = JSON.parse(state.storage.getItem(state.key));
+      if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return null;
+      return Object.fromEntries(Object.entries(saved).filter(([key, at]) => key && Number.isFinite(at)));
+    } catch {
+      return null;
+    }
+  }
+
+  function writeWarningMarks(state, marks) {
+    state.memory = marks;
+    if (!state.storage) return;
+    try {
+      const text = JSON.stringify(marks);
+      if (state.storage.getItem(state.key) !== text) state.storage.setItem(state.key, text);
+    } catch {
+      // not kept across a reload, but still applied
+      state.storage = null;
+    }
+  }
+
+  // Mark the listed rows that are new, and look again when the first of the marks ends. An unavailable list is not
+  // one this browser was shown: it changes nothing kept.
+  function markNewWarnings(page) {
+    const state = warningMarks.get(page);
+    if (!state || page.querySelector("#ids-warnings").dataset.state === "unavailable") return;
+    const rows = Array.from(page.querySelector("#ids-warnings-rows").children);
+    const now = state.now();
+    const { marks, fresh } = newWarnings(readWarningMarks(state), rows.map((row) => row.dataset.key), now);
+    writeWarningMarks(state, marks);
+    for (const row of rows) setHidden(field(row, "new"), !fresh.includes(row.dataset.key));
+    if (state.timer !== null) state.environment.clearTimeout(state.timer);
+    state.timer = fresh.length === 0 ? null
+      : state.environment.setTimeout(() => markNewWarnings(page), Math.min(...fresh.map((key) => marks[key])) + NEW_WARNING_MS - now);
+  }
+
+  function setUpWarnings(page, storage, { now = () => Date.now(), environment = globalThis } = {}) {
+    if (!page.querySelector("#ids-warnings")) return;
+    warningMarks.set(page, { storage, key: warningsStorageKey(page), memory: null, now, environment, timer: null });
+    // the list the page came with
+    markNewWarnings(page);
+  }
+
   function validateSnapshot(data, mode) {
     if (!data || !isString(data.updated_at) || !Number.isFinite(Date.parse(data.updated_at)) ||
         !nullableString(data.warning) || !Object.hasOwn(SECTIONS, mode)) {
@@ -654,6 +767,7 @@
         const notes = page.querySelector("#ids-ntml-read-as-notes");
         if (notes) setText(notes, data.ntml.read_as_notes);
       }
+      updateWarnings(page, data.weather_warnings);
       const carried = data.airports !== null && typeof data.airports === "object" ? Object.keys(data.airports) : [];
       updateWidgets(page, data, asked ?? carried);
     }
@@ -1542,6 +1656,7 @@
       applyFilters, setUpFilters, FILTER_STORAGE_KEY, ALWAYS_LISTED, sortAirports, chooseSort, setUpSort,
       applyColumns, setUpColumns, COLUMNS_STORAGE_KEY, setUpSidebar, SIDEBAR_STORAGE_KEY, setUpPlanSides, SIDES_STORAGE_KEY,
       setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
+      setUpWarnings, newWarnings, WARNINGS_STORAGE_KEY, NEW_WARNING_MS, WARNING_KEPT_MS,
       setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
     };
   } else {
@@ -1558,6 +1673,7 @@
         setUpColumns(page, storage);
         setUpSort(page);
         setUpSidebar(page, storage);
+        setUpWarnings(page, storage);
       }
       setUpPlanSides(page, storage);
       setUpHiddenPlans(page, storage);
