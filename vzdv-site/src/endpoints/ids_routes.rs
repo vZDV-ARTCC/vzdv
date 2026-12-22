@@ -965,6 +965,20 @@ mod tests {
             assert_eq!(response.headers()["cache-control"], "private, no-store");
             assert!(body_text(response).await.contains("TST101"));
         }
+        // reached from the flight plans of /ids, and from an airport's with that airport
+        let link = |address: &str| {
+            format!(
+                "<a class=\"ids-plans-routes small ms-auto mb-1\" href=\"{address}\">Route validation</a>"
+            )
+        };
+        for (path, address) in [
+            ("/ids", "/ids/routes"),
+            ("/ids/KDEN", "/ids/routes?airport=KDEN"),
+            ("/ids/KGXY", "/ids/routes?airport=KGXY"),
+        ] {
+            let (_, html) = page(&state, &session, path).await;
+            assert_eq!(html.matches(&link(address)).count(), 1, "{path}");
+        }
     }
 
     #[tokio::test]

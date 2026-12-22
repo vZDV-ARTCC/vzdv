@@ -38,6 +38,10 @@
      the overview's panel `plans` (ids.styles()) and the section on an airport's page */
   section#ids-plans { container: ids-plans / inline-size; }
   [data-panel="plans"] { container-name: ids-plans; }
+  /* with room for the switches, the link and the legend in one line, the legend follows the link at its right end */
+  @container ids-plans (min-width: 900px) {
+    .ids-plans-routes + .ids-plans-legend { margin-left: 0 !important; }
+  }
   /* where it is narrow (below 552px: a 576px phone's screen less the page's padding), each flight plan is a block:
      callsign, departure, arrival and altitude, then the route */
   @container ids-plans (max-width: 551.98px) {
@@ -129,8 +133,9 @@
 {# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
    defaults; static/ids_page.js restores this browser's choice, for both lists. With them, the switch
    that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
-   while none is hidden; the script sets its count. Both lists show them with the legend beside them. #}
-{% macro sides() %}
+   while none is hidden; the script sets its count. Both lists show them with the legend beside them, and
+   the link to the route validation page (vzdv-work#97), from an airport's list to that airport's flights. #}
+{% macro sides(airport="") %}
 <div class="d-flex flex-wrap align-items-baseline column-gap-3">
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
   <div class="form-check form-switch mb-0">
@@ -146,6 +151,7 @@
     <label class="form-check-label" for="ids-plans-hidden">Show hidden flight plans (<span id="ids-plans-hidden-count">0</span>)</label>
   </div>
 </div>
+<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes{% if airport %}?airport={{ airport }}{% endif %}">Route validation</a>
 {{ legend() }}
 </div>
 {% endmacro %}
@@ -208,7 +214,7 @@
 {%- set known = detail.plans is defined and detail.plans is not none %}
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">
   <h4 id="ids-plans-title">Flight plans</h4>
-  {{ sides() }}
+  {{ sides(detail.icao) }}
   <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}</div>
   {{ resize_handle("airport") }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
