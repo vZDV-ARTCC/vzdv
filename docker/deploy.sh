@@ -24,9 +24,17 @@ say() {
 	printf '\n== %s\n' "$*"
 }
 
-# Whatever DOCKER_HOST or the Docker context says, building goes to this machine.
+# Refuses to build when Docker here means another machine's, such as the droplet's.
 build() {
-	local revision
+	local revision endpoint
+	endpoint=$(docker context inspect -f '{{.Endpoints.docker.Host}}')
+	case $endpoint in
+	unix://* | npipe://*) ;;
+	*)
+		echo "This would build on $endpoint: unset DOCKER_HOST, or \`docker context use default\`" >&2
+		exit 1
+		;;
+	esac
 	revision=$(git describe --always --dirty --abbrev=12 --exclude '*')
 	say "Building $revision"
 	docker build --platform linux/amd64 --label "$label" \
@@ -89,10 +97,6 @@ start() {
 }
 
 deploy() {
-	if [ "$(docker info -f '{{.ID}}')" = "$(remote info -f '{{.ID}}')" ]; then
-		echo "Docker here is $host's: unset DOCKER_HOST, or \`docker context use default\`" >&2
-		exit 1
-	fi
 	build
 	send
 	retag new current
