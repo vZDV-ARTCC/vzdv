@@ -2,7 +2,7 @@
 //!
 //! [`parse_route`] turns the text of a route into [`Token`]s, each known by its
 //! shape alone: nothing says whether a fix or a procedure exists. Eight rules,
-//! in this order, on the route in capitals:
+//! in this order, on the route in (ASCII) capitals:
 //!
 //! 1. The route is split at white space. The marks `+ * , ;` around a word go.
 //! 2. A speed and level group after a slash goes and the word stays
@@ -21,14 +21,20 @@
 //!    like `KD54U`, a fix with radial and distance like `SAT105012`), an airway
 //!    or a procedure. A procedure is a SID as the first word left, a STAR as the
 //!    last. Anything else is unknown.
+//!
+//! Each name keeps its place in the route as filed, so that a page can mark it.
 
 use super::rules::Name;
+use std::ops::Range;
 
 /// A route, read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRoute {
     /// In the route's order.
     pub tokens: Vec<Token>,
+    /// The tokens' names, in the same order. A procedure filed with a transition
+    /// gives two; an unknown word gives none.
+    pub names: Vec<RouteName>,
     /// What rules 1, 2 and 4 to 6 took out: first the marks and groups around
     /// words, then the words.
     pub dropped: Vec<String>,
@@ -66,36 +72,11 @@ pub struct RouteName {
     pub name: Name,
     /// With the revision: `ROCKI7`.
     pub filed: String,
+    /// Its bytes in the route as filed.
+    pub place: Range<usize>,
 }
 
 impl ParsedRoute {
-    /// The route's names, in order. A procedure filed with a transition gives
-    /// two; an unknown word gives none.
-    pub fn names(&self) -> Vec<RouteName> {
-        let mut names = Vec::new();
-        let mut plain = |text: &String| RouteName {
-            name: Name::Exact(text.clone()),
-            filed: text.clone(),
-        };
-        for token in &self.tokens {
-            match token {
-                Token::Sid(procedure) | Token::Procedure(procedure) => {
-                    names.push(procedure.route_name());
-                    names.extend(procedure.transition.as_ref().map(&mut plain));
-                }
-                Token::Star(procedure) => {
-                    names.extend(procedure.transition.as_ref().map(&mut plain));
-                    names.push(procedure.route_name());
-                }
-                Token::Airway(text) | Token::Point(text) | Token::Coordinate(text) => {
-                    names.push(plain(text));
-                }
-                Token::Unknown(_) => {}
-            }
-        }
-        names
-    }
-
     /// The SID's name, without its revision.
     pub fn sid(&self) -> Option<&str> {
         self.tokens.iter().find_map(|token| match token {
@@ -113,21 +94,47 @@ impl ParsedRoute {
     }
 }
 
-impl Procedure {
-    fn route_name(&self) -> RouteName {
-        RouteName {
-            name: Name::Procedure(self.name.clone()),
-            filed: format!("{}{}", self.name, self.rev),
-        }
+impl Token {
+    /// The names of a word that starts at this byte.
+    fn names(&self, start: usize) -> Vec<RouteName> {
+        let plain = |text: &String| (Name::Exact(text.clone()), text.clone());
+        let numbered = |procedure: &Procedure| {
+            let filed = format!("{}{}", procedure.name, procedure.rev);
+            (Name::Procedure(procedure.name.clone()), filed)
+        };
+        let parts = match self {
+            Self::Sid(procedure) | Self::Procedure(procedure) => {
+                let transition = procedure.transition.as_ref().map(plain);
+                [Some(numbered(procedure)), transition]
+            }
+            Self::Star(procedure) => {
+                let transition = procedure.transition.as_ref().map(plain);
+                [transition, Some(numbered(procedure))]
+            }
+            Self::Airway(text) | Self::Point(text) | Self::Coordinate(text) => {
+                [Some(plain(text)), None]
+            }
+            Self::Unknown(_) => [None, None],
+        };
+        let mut start = start;
+        let names = parts.into_iter().flatten().map(|(name, filed)| {
+            let place = start..start + filed.len();
+            // after the dot
+            start = place.end + 1;
+            RouteName { name, filed, place }
+        });
+        names.collect()
     }
 }
 
 /// Read a route. The departure and the arrival, as filed, are only there to
 /// take them out of the route's ends.
 pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
+    // as long as the filed one, byte for byte
+    let route = route.to_ascii_uppercase();
     let mut dropped = Vec::new();
-    let mut words = Vec::new();
-    for word in route.to_uppercase().split_whitespace() {
+    let mut words: Vec<&str> = Vec::new();
+    for word in route.split_whitespace() {
         // rule 1
         let marks = |c: char| "+*,;".contains(c);
         let mut clean = word.trim_matches(marks);
@@ -144,10 +151,9 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
         // rule 3
         for part in split_at_dots(clean) {
             if part.matches('.').count() == 1 {
-                words.push(part.to_string());
+                words.push(part);
             } else {
-                let parts = part.split('.').filter(|part| !part.is_empty());
-                words.extend(parts.map(str::to_string));
+                words.extend(part.split('.').filter(|part| !part.is_empty()));
             }
         }
     }
@@ -159,24 +165,30 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
         let is_end = index == 0 || index == last;
         // rules 4, 5 and 6
         if word == "DCT"
-            || is_speed_and_level(&word)
-            || (is_end && ends.contains(&word))
+            || is_speed_and_level(word)
+            || (is_end && ends.iter().any(|code| code == word))
             || word == "SID"
             || word == "STAR"
         {
-            dropped.push(word);
+            dropped.push(word.to_string());
         } else {
             left.push(word);
         }
     }
 
     let last = left.len().saturating_sub(1);
-    let tokens = left
-        .into_iter()
-        .enumerate()
-        .map(|(index, word)| token(word, index == 0, index == last))
-        .collect();
-    ParsedRoute { tokens, dropped }
+    let mut parsed = ParsedRoute {
+        dropped,
+        ..Default::default()
+    };
+    for (index, word) in left.into_iter().enumerate() {
+        let token = token(word, index == 0, index == last);
+        // each word is a part of the route's text
+        let start = word.as_ptr().addr() - route.as_ptr().addr();
+        parsed.names.extend(token.names(start));
+        parsed.tokens.push(token);
+    }
+    parsed
 }
 
 /// The word's parts between two or more dots in a row.
@@ -207,7 +219,8 @@ fn airport_codes(filed: &str) -> Vec<String> {
 }
 
 /// Rules 7 and 8.
-fn token(word: String, is_first: bool, is_last: bool) -> Token {
+fn token(word: &str, is_first: bool, is_last: bool) -> Token {
+    let text = word.to_string();
     if let Some((before, after)) = word.split_once('.') {
         let with = |procedure: Option<Procedure>, transition: &str| {
             let transition = is_point(transition).then(|| transition.to_string());
@@ -222,24 +235,24 @@ fn token(word: String, is_first: bool, is_last: bool) -> Token {
         if let Some(star) = with(procedure(after), before) {
             return Token::Star(star);
         }
-        return Token::Unknown(word);
+        return Token::Unknown(text);
     }
-    if is_coordinate(&word) {
-        Token::Coordinate(word)
-    } else if is_grid_point(&word) || is_radial_and_distance(&word) {
-        Token::Point(word)
-    } else if is_airway(&word) {
-        Token::Airway(word)
-    } else if let Some(procedure) = procedure(&word) {
+    if is_coordinate(word) {
+        Token::Coordinate(text)
+    } else if is_grid_point(word) || is_radial_and_distance(word) {
+        Token::Point(text)
+    } else if is_airway(word) {
+        Token::Airway(text)
+    } else if let Some(procedure) = procedure(word) {
         match (is_first, is_last) {
             (true, _) => Token::Sid(procedure),
             (_, true) => Token::Star(procedure),
             _ => Token::Procedure(procedure),
         }
-    } else if is_point(&word) {
-        Token::Point(word)
+    } else if is_point(word) {
+        Token::Point(text)
     } else {
-        Token::Unknown(word)
+        Token::Unknown(text)
     }
 }
 
@@ -468,7 +481,7 @@ mod tests {
     fn a_transition_is_a_name_of_its_own_in_the_routes_order() {
         let route = "BAYLR6.TEHRU J60 45N105W HUO51 DVC.HBU LARKS4 TEHRU.ANAAY3";
         let parsed = parse_route(route, "KDEN", "KSAN");
-        let names = parsed.names();
+        let names = &parsed.names;
         let shown = names.iter().map(|name| name.name.to_string()).join(" ");
         // unknown words are no names
         assert_eq!(shown, "BAYLR# TEHRU J60 45N105W LARKS# TEHRU ANAAY#");
@@ -479,5 +492,33 @@ mod tests {
             (Some("BAYLR"), Some("ANAAY"))
         );
         assert_eq!(parse_route("DVC J60", "", "").sid(), None);
+    }
+
+    #[test]
+    fn each_name_keeps_its_place_in_the_route_as_filed() {
+        let places = |route: &str| {
+            let parsed = parse_route(route, "KDEN", "KSAN");
+            for name in &parsed.names {
+                // capitals or not, it is the same text
+                assert!(route[name.place.clone()].eq_ignore_ascii_case(&name.filed));
+            }
+            let places = parsed.names.iter();
+            let places = places.map(|name| (name.place.start, name.place.end));
+            places.collect::<Vec<_>>()
+        };
+        assert_eq!(places("DCT DVC DCT GUP"), [(4, 7), (12, 15)]);
+        assert_eq!(places("kden/16r  +dvc/N0450F350,"), [(11, 14)]);
+        // each name of a word with dots has its own part
+        assert_eq!(
+            places("BAYLR6.TEHRU tehru.anaay3"),
+            [(0, 6), (7, 12), (13, 18), (19, 25)]
+        );
+        assert_eq!(
+            places("KDEN.BAYLR6.TEHRU...HBU"),
+            [(5, 11), (12, 17), (20, 23)]
+        );
+        // letters whose capital is longer or shorter, and a wide space
+        assert_eq!(places("ŉßé\u{3000}ı DVC"), [(12, 15)]);
+        assert_eq!(places("ŉ DVC ﬁx HBU"), [(3, 6), (12, 15)]);
     }
 }
