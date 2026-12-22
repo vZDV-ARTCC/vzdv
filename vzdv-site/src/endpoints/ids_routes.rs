@@ -1172,12 +1172,12 @@ mod tests {
         let state = state().await;
         let rules = state.route_checker.rules();
         let (sop, loa) = ("den-atct/2-1-2-a-1/west", "d01-zdv/6-c-9");
-        let finding = |rule: &str, level, marks: Vec<std::ops::Range<usize>>, conflict| Finding {
+        let finding = |rule: &str, level, marks: &[(usize, usize)], conflict| Finding {
             level,
             reason: format!("The reason of {rule}."),
             expected: "CONNR# first".to_string(),
             filed: Some("DVC first".to_string()),
-            marks,
+            marks: marks.iter().map(|&(from, to)| from..to).collect(),
             rule: rule.to_string(),
             document: rules
                 .file(&rules.rule(rule).unwrap().file)
@@ -1193,9 +1193,9 @@ mod tests {
             level: VerdictLevel::CouldNotValidate,
             checked: 0,
             findings: vec![
-                finding(sop, VerdictLevel::Invalid, vec![0..3, 8..11], true),
-                finding(loa, VerdictLevel::Warning, vec![0..3], true),
-                finding(sop, VerdictLevel::Info, vec![], false),
+                finding(sop, VerdictLevel::Invalid, &[(0, 3), (8, 11)], true),
+                finding(loa, VerdictLevel::Warning, &[(0, 3)], true),
+                finding(sop, VerdictLevel::Info, &[], false),
             ],
             set_aside: vec![SetAside {
                 rule: sop.to_string(),
