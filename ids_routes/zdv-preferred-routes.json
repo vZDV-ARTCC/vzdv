@@ -1,0 +1,28 @@
+{
+  "document": "ZDV preferred routes",
+  "kind": "OWNER",
+  "effective": "2026-12-20",
+  "read_on": "2026-12-21",
+  "source": {
+    "statement": "zdv hasnt published any, except KDEN - KASE (CONNR7 CONNR MMARY MMARY1)",
+    "by": "quellen-sol",
+    "on": "2026-12-20",
+    "where": "vzdv-work#92"
+  },
+  "procedures": [
+    "MMARY"
+  ],
+  "rules": [
+    {
+      "id": "zdv-preferred-routes/kden-kase",
+      "applies": {"departure": ["KDEN"], "arrival": ["KASE"]},
+      "requires": {"route": {"at": "whole", "one_of": [["CONNR#", "CONNR", "MMARY", "MMARY#"]]}},
+      "level": "preferred",
+      "reason": "ZDV's preferred route from Denver to Aspen.",
+      "section": "",
+      "page": 0,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+    }
+  ]
+}
