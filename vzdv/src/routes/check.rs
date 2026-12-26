@@ -465,6 +465,10 @@ impl Checker {
                 .iter()
                 .take(2)
                 .any(|name| is_in(name, list))),
+            Condition::FirstFixesNotIn(list) => {
+                let mut first = flight.route.names.iter().take(2);
+                Ok(!first.any(|name| list.contains(&name.name)))
+            }
             Condition::LastNamesIn(list) => {
                 let mut last = flight.route.names.iter().rev().take(2);
                 Ok(last.any(|name| is_in(name, list)))
@@ -474,6 +478,9 @@ impl Checker {
             Condition::TypeNot(list) => Ok(!list.contains(&aircraft_type()?)),
             Condition::TasOver(knots) => flight.true_airspeed.clone().map(|tas| tas > *knots),
             Condition::TasMax(knots) => flight.true_airspeed.clone().map(|tas| tas <= *knots),
+            Condition::FiledAtOrAboveFt(feet) => {
+                flight.altitude_ft.clone().map(|filed| filed >= *feet)
+            }
             Condition::Rnav(wanted) => flight.rnav.clone().map(|rnav| rnav == *wanted),
             Condition::DepRunway(list) => is_on(self.departure_runways(flight)?, list),
             Condition::ArrRunway(list) => is_on(self.arrival_runways(flight)?, list),

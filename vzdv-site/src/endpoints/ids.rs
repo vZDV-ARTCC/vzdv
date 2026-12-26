@@ -5500,7 +5500,7 @@ pub(crate) mod tests {
             response_json(request(&state, &session, "/ids/data").await).await["kden_gates"].clone();
         assert_eq!(gates["dep_name"], "SOUTH CALM");
         assert!(gates["arr_name"].is_null());
-        assert_eq!(gates["dep_rows"].as_array().unwrap().len(), 16);
+        assert_eq!(gates["dep_rows"].as_array().unwrap().len(), 17);
         assert_eq!(gates["arr_rows"], json!([]));
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(tag(&html, "ids-kden-none").contains("hidden"));

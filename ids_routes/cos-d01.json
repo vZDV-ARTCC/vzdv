@@ -1,0 +1,50 @@
+{
+  "document": "COS-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2020-12-04",
+  "read_on": "2026-12-22",
+  "groups": {
+    "A or B": {
+      "any": [
+        {"engine": ["jet"]},
+        {"type": ["DH8D"]},
+        {"engine": ["turboprop", "piston"], "tas_over": 210}
+      ]
+    },
+    "C": {"engine": ["turboprop", "piston"], "type_not": ["DH8D"], "tas_max": 210}
+  },
+  "rules": [
+    {
+      "id": "cos-d01/2-a-a-1",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": [{"preset": "COS"}],
+        "group": "A or B"
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["V389", "ADANE", "BRK"], ["ADANE"]]
+        }
+      },
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, goes to Colorado Springs on V389 to ADANE and then BRK, or east of ELLZA direct ADANE and from there direct.",
+      "section": "2.A.a.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "cos-d01/2-a-a-2",
+      "applies": {"departure": ["KDEN"], "arrival": [{"preset": "COS"}], "group": "C"},
+      "requires": {"route": {"at": "end", "one_of": [["ADANE"]]}},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less goes to Colorado Springs east of ELLZA direct ADANE and from there direct.",
+      "section": "2.A.a.2",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

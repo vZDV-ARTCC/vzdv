@@ -10,7 +10,7 @@
 //! # A file
 //!
 //! - `document`: the title as in `ids_documents.json` (for kind `OWNER`, any text).
-//! - `kind`: `SOP`, `LOA`, or `OWNER` for what the owner said without one.
+//! - `kind`: `SOP`, `LOA`, or `OWNER` for a preference that is in neither.
 //! - `revision`: the order number; may be empty or left out.
 //! - `effective`, `read_on`: dates (`2026-12-21`): the document's, and the day
 //!   its rules were written from it.
@@ -31,9 +31,14 @@
 //!   - `first_names_in`, `last_names_in`: name lists. One of the route's first
 //!     (last) two names is in the list; so a rule knows the way a flight leaves
 //!     or comes in.
+//!   - `first_fixes_not_in`: a name list without SIDs and STARs. None of the
+//!     route's first two names is a fix of the list; a filed procedure is not
+//!     looked at. Beside `first_names_in` it makes the gate fix a route files
+//!     its way out, and leaves the SID's own corridor for a route without one.
 //!   - `engine`: a list of `jet`, `turboprop`, `piston`.
 //!   - `type`, `type_not`: lists of ICAO type designators.
 //!   - `tas_over`, `tas_max`: knots.
+//!   - `filed_at_or_above_ft`: feet; the filed altitude is this or more.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
 //!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
@@ -67,6 +72,7 @@
 //!
 //! - `{"ids": "KDEN.depCorridors", "take": "gates"}`: the `gates` of those
 //!   entries of `ids.json`; `"take": "sids"`: the entries' own names, with `#`.
+//!   LUFSE's entry has the name of a fix, so a rule about SIDs doesn't take it.
 //!   `"direction": "West"` takes only that direction's entries, `"gate":
 //!   "BAYLR"` only the entry of that name.
 //! - `{"ids": "KDEN.arrGates", "take": "stars"}`: the gates' STARs, with `#`;
@@ -168,11 +174,11 @@ pub struct RuleFile {
 pub enum DocumentKind {
     Sop,
     Loa,
-    /// No document: the owner's own statement, in [`RuleFile::source`].
+    /// No document: a preference, with where it comes from in [`RuleFile::source`].
     Owner,
 }
 
-/// Where the owner said what an `OWNER` file has rules for.
+/// Where an `OWNER` file's rules come from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
@@ -210,6 +216,9 @@ pub enum Condition {
     ArrivalNot(Vec<String>),
     /// One of the route's first two names is in the list.
     FirstNamesIn(Vec<Name>),
+    /// None of the route's first two names is one of these fixes. There is no
+    /// [`Name::Procedure`] in the list.
+    FirstFixesNotIn(Vec<Name>),
     /// One of the route's last two names is in the list.
     LastNamesIn(Vec<Name>),
     Engine(Vec<Engine>),
@@ -220,6 +229,8 @@ pub enum Condition {
     TasOver(u32),
     /// Knots; this or less.
     TasMax(u32),
+    /// The filed altitude, in feet, is this or more.
+    FiledAtOrAboveFt(u32),
     Rnav(bool),
     /// The runway that the airport's active departure flow gives the flight's
     /// SID is one of these.
@@ -623,6 +634,7 @@ struct RawConditions {
     arrival: Option<AirportList>,
     arrival_not: Option<AirportList>,
     first_names_in: Option<NameList>,
+    first_fixes_not_in: Option<NameList>,
     last_names_in: Option<NameList>,
     engine: Option<Vec<Engine>>,
     #[serde(rename = "type")]
@@ -631,6 +643,7 @@ struct RawConditions {
     types_not: Option<Vec<String>>,
     tas_over: Option<u32>,
     tas_max: Option<u32>,
+    filed_at_or_above_ft: Option<u32>,
     /// Only a rule's conditions can name a group.
     group: Option<String>,
     rnav: Option<bool>,
@@ -1011,12 +1024,14 @@ impl Lookup<'_> {
             arrival,
             arrival_not,
             first_names_in,
+            first_fixes_not_in,
             last_names_in,
             engine,
             types,
             types_not,
             tas_over,
             tas_max,
+            filed_at_or_above_ft,
             group: _,
             rnav,
             flow,
@@ -1032,6 +1047,11 @@ impl Lookup<'_> {
             arrival_not.map(|list| Ok(Condition::ArrivalNot(self.airports("arrival_not", list)?))),
             first_names_in
                 .map(|list| Ok(Condition::FirstNamesIn(self.names("first_names_in", list)?))),
+            first_fixes_not_in.map(|list| {
+                Ok(Condition::FirstFixesNotIn(
+                    self.fixes("first_fixes_not_in", list)?,
+                ))
+            }),
             last_names_in
                 .map(|list| Ok(Condition::LastNamesIn(self.names("last_names_in", list)?))),
             engine.map(|list| Ok(Condition::Engine(filled("engine", list)?))),
@@ -1039,6 +1059,7 @@ impl Lookup<'_> {
             types_not.map(|list| Ok(Condition::TypeNot(filled("type_not", list)?))),
             tas_over.map(|knots| Ok(Condition::TasOver(knots))),
             tas_max.map(|knots| Ok(Condition::TasMax(knots))),
+            filed_at_or_above_ft.map(|feet| Ok(Condition::FiledAtOrAboveFt(feet))),
             rnav.map(|rnav| Ok(Condition::Rnav(rnav))),
             flow.map(|flow| match (flow.dep_runway, flow.arr_runway) {
                 (Some(list), None) => Ok(Condition::DepRunway(filled("dep_runway", list)?)),
@@ -1133,6 +1154,15 @@ impl Lookup<'_> {
             }
         }
         filled(field, names)
+    }
+
+    /// The names of a list in which a SID or STAR would say nothing.
+    fn fixes(&self, field: &str, list: NameList) -> Result<Vec<Name>, String> {
+        let names = self.names(field, list)?;
+        match names.iter().find(|name| matches!(name, Name::Procedure(_))) {
+            Some(procedure) => Err(format!("`{field}` has `{procedure}`; it is for fixes only")),
+            None => Ok(names),
+        }
     }
 
     /// A name a rule writes out. A `NAME#` must be a known SID or STAR.
@@ -1431,15 +1461,27 @@ mod tests {
         assert!(problems.is_empty(), "problems in ids_routes:\n{problems}");
         assert_eq!(
             file_names(&loaded),
-            ["d01-zdv", "den-atct", "zdv-preferred-routes"]
+            [
+                "ase-zdv",
+                "cos-d01",
+                "cys-d01",
+                "d01-zdv",
+                "den-atct",
+                "zab-zdv",
+                "zdv-preferred-routes",
+                "zkc-zdv",
+                "zla-zdv",
+                "zlc-zdv",
+                "zmp-zdv",
+            ]
         );
-        assert_eq!(loaded.rules.len(), 20);
+        assert_eq!(loaded.rules.len(), 57);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 20);
-        let of_kden = &documents().0["KDEN"];
+        assert_eq!(ids.len(), 57);
+        let documents = documents();
         for file in &loaded.files {
             assert_eq!(
-                of_kden.contains(&file.document),
+                has_title(&documents, &file.document),
                 file.kind != DocumentKind::Owner,
                 "{}",
                 file.document
@@ -1459,14 +1501,26 @@ mod tests {
             "{:?}",
             west.applies
         );
+        // the gates of the other three directions, north, east and south
+        assert!(
+            west.applies.contains(&Condition::FirstFixesNotIn(exact(&[
+                "CHUWY", "HANKI", "BFF", "DDRTH", "LAR", "MBW", "NATTI", "HHOTH", "RAP", "GLL",
+                "XXWNG", "CYS", "EEONS", "HCT", "AKO", "ASHBY", "EMMYS", "MCK", "BELKE", "EPKEE",
+                "GCK", "WEEDS", "EXTAN", "GLD", "TXC", "CABET", "LUFSE", "V389", "COS", "PUB",
+                "SABTH", "SLEEK", "SMMUR", "ALS", "SUDDZ",
+            ]))),
+            "{:?}",
+            west.applies
+        );
         assert_start(
             &west.id,
             alone(procedures(&["BAYLR", "CONNR", "COORZ", "ZIMMR"])),
         );
-        // `procedures_of` its own file, between every SID and names written out
+        // `procedures_of` its own file, between the SIDs of ids.json, three directions
+        // of them and four by name, and names written out
         let mut departures = procedures(&[
-            "BAYLR", "CHUWY", "CONNR", "COORZ", "DDRTH", "EEONS", "EMMYS", "EPKEE", "EXTAN",
-            "HHOTH", "SABTH", "SLEEK", "SMMUR", "SUDDZ", "XXWNG", "ZIMMR",
+            "BAYLR", "CONNR", "COORZ", "ZIMMR", "CHUWY", "DDRTH", "HHOTH", "XXWNG", "EEONS",
+            "EMMYS", "EPKEE", "EXTAN", "SMMUR", "SUDDZ", "SABTH", "SLEEK",
         ]);
         let without_rnav = procedures(&["PIKES", "PLAIN", "ROCKI", "YELLO"]);
         departures.extend(without_rnav.clone());
@@ -1486,6 +1540,7 @@ mod tests {
                 Condition::Arrival(texts(&d01)),
             ]
         );
+        assert_eq!(inside.effect, Effect::AllowsRoute(At::Start));
         // names written out, and a whole route
         let aspen = shipped_rule("zdv-preferred-routes/kden-kase");
         assert_eq!(
@@ -1520,35 +1575,63 @@ mod tests {
         );
     }
 
-    /// The owner has not decided what applies to flights to these two.
+    /// Denver's own rules and those of the centers leave these arrivals out.
     #[test]
-    fn no_shipped_requirement_is_for_flights_to_kcos_or_kpub() {
+    fn the_shipped_requirements_for_kpub_and_the_cos_airports_are_their_own() {
         let loaded = load(&shipped_files());
-        let mut requirements = 0;
-        for rule in &loaded.rules {
-            if !matches!(rule.effect, Effect::Requires(_)) {
-                continue;
-            }
-            requirements += 1;
-            for icao in ["KCOS", "KPUB"].map(str::to_string) {
-                assert!(
-                    rule.applies.iter().any(|condition| match condition {
-                        Condition::Arrival(airports) => !airports.contains(&icao),
-                        Condition::ArrivalNot(airports) => airports.contains(&icao),
-                        _ => false,
-                    }),
-                    "{} applies to {icao}",
-                    rule.id
-                );
-            }
+        let requirements: Vec<&Rule> = loaded
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
+            .collect();
+        assert_eq!(requirements.len(), 45);
+        let for_arrival = |icao: &String| -> Vec<&str> {
+            let is_for = |rule: &&&Rule| {
+                rule.applies.iter().all(|condition| match condition {
+                    Condition::Arrival(airports) => airports.contains(icao),
+                    Condition::ArrivalNot(airports) => !airports.contains(icao),
+                    _ => true,
+                })
+            };
+            let rules = requirements.iter().filter(is_for);
+            rules.map(|rule| rule.id.as_str()).collect()
+        };
+        assert_eq!(
+            for_arrival(&"KPUB".to_string()),
+            ["den-atct/app-2-table-5/kpub"]
+        );
+        for icao in texts(&["KCOS", "KAFF", "KFCS", "KFLY"]) {
+            assert_eq!(
+                for_arrival(&icao),
+                ["cos-d01/2-a-a-1", "cos-d01/2-a-a-2"],
+                "{icao}"
+            );
         }
-        assert_eq!(requirements, 10);
+    }
+
+    /// The filed altitude tells which flights a rule is for, and is no more than that.
+    #[test]
+    fn no_shipped_rule_requires_an_altitude() {
+        for rule in load(&shipped_files()).rules {
+            let requires_altitude =
+                matches!(rule.effect, Effect::Requires(Requirement::Altitude { .. }));
+            assert!(!requires_altitude, "{}", rule.id);
+        }
+    }
+
+    /// LUFSE is a fix; no SID has its name.
+    #[test]
+    fn no_shipped_rule_knows_a_lufse_departure() {
+        let lufse = format!("{:?}", Name::Procedure("LUFSE".to_string()));
+        for rule in load(&shipped_files()).rules {
+            assert!(!format!("{rule:?}").contains(&lufse), "{}", rule.id);
+        }
     }
 
     #[test]
     fn every_field_of_a_file_and_a_rule_is_read() {
         let about = json!({
-            "document": "What the owner said",
+            "document": "In no document",
             "kind": "OWNER",
             "revision": "7110.1A",
             "procedures": ["DEN"],
@@ -1565,12 +1648,14 @@ mod tests {
                 "arrival": {"preset": "CYS"},
                 "arrival_not": ["KCOS", {"preset": "GJT"}],
                 "first_names_in": ["CYS", {"ids": "KDEN.depCorridors", "gate": "BAYLR", "take": "sids"}],
+                "first_fixes_not_in": ["LAR", {"ids": "KDEN.depCorridors", "gate": "CONNR", "take": "gates"}],
                 "last_names_in": {"ids": "KDEN.arrGates", "gate": "NW", "take": "stars"},
                 "engine": ["jet", "turboprop"],
                 "type": ["B738"],
                 "type_not": ["SF50"],
                 "tas_over": 200,
                 "tas_max": 300,
+                "filed_at_or_above_ft": 24000,
                 "group": "either",
                 "rnav": true,
                 "flow": {"dep_runway": ["8", "25"]},
@@ -1611,7 +1696,7 @@ mod tests {
             loaded.files,
             [RuleFile {
                 name: "own".to_string(),
-                document: "What the owner said".to_string(),
+                document: "In no document".to_string(),
                 kind: DocumentKind::Owner,
                 revision: Some("7110.1A".to_string()),
                 effective: date("2026-01-01"),
@@ -1665,12 +1750,14 @@ mod tests {
                             Name::Exact("CYS".to_string()),
                             Name::Procedure("BAYLR".to_string()),
                         ]),
+                        Condition::FirstFixesNotIn(exact(&["LAR", "CONNR", "DBL"])),
                         Condition::LastNamesIn(procedures(&["FLATI", "LONGZ", "RAMMS", "TOMSN"])),
                         Condition::Engine(vec![Engine::Jet, Engine::Turboprop]),
                         Condition::Type(texts(&["B738"])),
                         Condition::TypeNot(texts(&["SF50"])),
                         Condition::TasOver(200),
                         Condition::TasMax(300),
+                        Condition::FiledAtOrAboveFt(24000),
                         Condition::Rnav(true),
                         Condition::DepRunway(texts(&["8", "25"])),
                         Condition::Group(either),
@@ -2072,6 +2159,14 @@ mod tests {
             ),
             (json!({"applies": {"arrival": []}}), "`arrival` is empty"),
             (json!({"applies": {"engine": []}}), "`engine` is empty"),
+            (
+                json!({"applies": {"first_fixes_not_in": []}}),
+                "`first_fixes_not_in` is empty",
+            ),
+            (
+                json!({"applies": {"first_fixes_not_in": ["CYS", {"ids": "KDEN.depCorridors", "take": "sids"}]}}),
+                "`first_fixes_not_in` has `BAYLR#`; it is for fixes only",
+            ),
             (json!({"applies": {"group": "A"}}), "no group `A`"),
             (
                 json!({"applies": {"flow": {}}}),
@@ -2149,14 +2244,17 @@ mod tests {
             let files = [("den-atct", text), ("other", text)];
             RouteRules::load(&files, &ids, &documents);
         };
-        let (_, text) = shipped_files().swap_remove(1);
+        let files = shipped_files();
+        let (_, text) = files.iter().find(|(name, _)| name == "den-atct").unwrap();
         for end in (0..text.len()).step_by(23) {
             load(text.get(..end).unwrap_or_default());
         }
         // the shipped file with two of its rules, each value in turn made another
-        let mut whole: Value = serde_json::from_str(&text).unwrap();
+        let mut whole: Value = serde_json::from_str(text).unwrap();
+        let kept = ["den-atct/2-1-2-a-1/west", "den-atct/2-1-3-a-1/north"];
         let rules = whole["rules"].as_array_mut().unwrap();
-        *rules = vec![rules[0].clone(), rules[7].clone()];
+        rules.retain(|rule| kept.iter().any(|id| rule["id"] == *id));
+        assert_eq!(rules.len(), kept.len());
         whole["groups"] = json!({"A": {"any": [{"rnav": true}]}});
         let mut found = Vec::new();
         pointers(&whole, "", &mut found);

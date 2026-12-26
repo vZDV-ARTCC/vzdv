@@ -167,7 +167,9 @@ fn can_hold(conditions: &[&Condition]) -> bool {
             Condition::TasOver(knots) => tas_over = tas_over.max(*knots),
             Condition::TasMax(knots) => tas_max = tas_max.min(*knots),
             Condition::FirstNamesIn(_)
+            | Condition::FirstFixesNotIn(_)
             | Condition::LastNamesIn(_)
+            | Condition::FiledAtOrAboveFt(_)
             | Condition::DepRunway(_)
             | Condition::ArrRunway(_)
             | Condition::Group(_) => {}

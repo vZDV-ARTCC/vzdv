@@ -30,6 +30,7 @@ pub mod ids_documents;
 pub mod ids_presets;
 pub mod kden;
 pub mod ntml;
+pub mod roster_log;
 pub mod routes;
 pub mod runways;
 pub mod splits;

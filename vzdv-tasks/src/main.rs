@@ -112,12 +112,16 @@ async fn main() {
             async move {
                 debug!("Full roster update tick");
                 // lock the semaphore while updating the whole roster
-                let _permit = roster_semaphore.acquire().await.unwrap();
+                let permit = roster_semaphore.acquire().await.unwrap();
                 info!("Querying roster");
-                match roster::update_roster(&config, &db).await {
+                let mut removed = Vec::new();
+                match roster::update_roster(&config, &db, &mut removed).await {
                     Ok(_) => info!("Roster update successful"),
                     Err(e) => error!("Error updating roster: {e}"),
                 }
+                // the roster is stored; don't keep a partial update waiting for the report
+                drop(permit);
+                roster::report_removed(&config, &removed).await;
             }
         };
         scheduler.every(2.hours()).run(jobs::guarded(
