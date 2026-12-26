@@ -1427,15 +1427,27 @@ mod tests {
         assert!(problems.is_empty(), "problems in ids_routes:\n{problems}");
         assert_eq!(
             file_names(&loaded),
-            ["d01-zdv", "den-atct", "zdv-preferred-routes"]
+            [
+                "ase-zdv",
+                "cos-d01",
+                "cys-d01",
+                "d01-zdv",
+                "den-atct",
+                "zab-zdv",
+                "zdv-preferred-routes",
+                "zkc-zdv",
+                "zla-zdv",
+                "zlc-zdv",
+                "zmp-zdv",
+            ]
         );
-        assert_eq!(loaded.rules.len(), 20);
+        assert_eq!(loaded.rules.len(), 57);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 20);
-        let of_kden = &documents().0["KDEN"];
+        assert_eq!(ids.len(), 57);
+        let documents = documents();
         for file in &loaded.files {
             assert_eq!(
-                of_kden.contains(&file.document),
+                has_title(&documents, &file.document),
                 file.kind != DocumentKind::Owner,
                 "{}",
                 file.document
@@ -1455,14 +1467,26 @@ mod tests {
             "{:?}",
             west.applies
         );
+        // the gates of the other three directions, north, east and south
+        assert!(
+            west.applies.contains(&Condition::FirstFixesNotIn(exact(&[
+                "CHUWY", "HANKI", "BFF", "DDRTH", "LAR", "MBW", "NATTI", "HHOTH", "RAP", "GLL",
+                "XXWNG", "CYS", "EEONS", "HCT", "AKO", "ASHBY", "EMMYS", "MCK", "BELKE", "EPKEE",
+                "GCK", "WEEDS", "EXTAN", "GLD", "TXC", "CABET", "SABTH", "SLEEK", "V389", "COS",
+                "PUB", "SMMUR", "ALS", "SUDDZ",
+            ]))),
+            "{:?}",
+            west.applies
+        );
         assert_start(
             &west.id,
             alone(procedures(&["BAYLR", "CONNR", "COORZ", "ZIMMR"])),
         );
-        // `procedures_of` its own file, between every SID and names written out
+        // `procedures_of` its own file, between the SIDs of ids.json, three directions
+        // of them and four by name, and names written out
         let mut departures = procedures(&[
-            "BAYLR", "CHUWY", "CONNR", "COORZ", "DDRTH", "EEONS", "EMMYS", "EPKEE", "EXTAN",
-            "HHOTH", "SABTH", "SLEEK", "SMMUR", "SUDDZ", "XXWNG", "ZIMMR",
+            "BAYLR", "CONNR", "COORZ", "ZIMMR", "CHUWY", "DDRTH", "HHOTH", "XXWNG", "EEONS",
+            "EMMYS", "EPKEE", "EXTAN", "SMMUR", "SUDDZ", "SABTH", "SLEEK",
         ]);
         let without_rnav = procedures(&["PIKES", "PLAIN", "ROCKI", "YELLO"]);
         departures.extend(without_rnav.clone());
@@ -1482,6 +1506,7 @@ mod tests {
                 Condition::Arrival(texts(&d01)),
             ]
         );
+        assert_eq!(inside.effect, Effect::AllowsRoute(At::Start));
         // names written out, and a whole route
         let aspen = shipped_rule("zdv-preferred-routes/kden-kase");
         assert_eq!(
@@ -1516,29 +1541,57 @@ mod tests {
         );
     }
 
-    /// The owner has not decided what applies to flights to these two.
+    /// Denver's own rules and those of the centers leave these arrivals out.
     #[test]
-    fn no_shipped_requirement_is_for_flights_to_kcos_or_kpub() {
+    fn the_shipped_requirements_for_kpub_and_the_cos_airports_are_their_own() {
         let loaded = load(&shipped_files());
-        let mut requirements = 0;
-        for rule in &loaded.rules {
-            if !matches!(rule.effect, Effect::Requires(_)) {
-                continue;
-            }
-            requirements += 1;
-            for icao in ["KCOS", "KPUB"].map(str::to_string) {
-                assert!(
-                    rule.applies.iter().any(|condition| match condition {
-                        Condition::Arrival(airports) => !airports.contains(&icao),
-                        Condition::ArrivalNot(airports) => airports.contains(&icao),
-                        _ => false,
-                    }),
-                    "{} applies to {icao}",
-                    rule.id
-                );
-            }
+        let requirements: Vec<&Rule> = loaded
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
+            .collect();
+        assert_eq!(requirements.len(), 45);
+        let for_arrival = |icao: &String| -> Vec<&str> {
+            let is_for = |rule: &&&Rule| {
+                rule.applies.iter().all(|condition| match condition {
+                    Condition::Arrival(airports) => airports.contains(icao),
+                    Condition::ArrivalNot(airports) => !airports.contains(icao),
+                    _ => true,
+                })
+            };
+            let rules = requirements.iter().filter(is_for);
+            rules.map(|rule| rule.id.as_str()).collect()
+        };
+        assert_eq!(
+            for_arrival(&"KPUB".to_string()),
+            ["den-atct/app-2-table-5/kpub"]
+        );
+        for icao in texts(&["KCOS", "KAFF", "KFCS", "KFLY"]) {
+            assert_eq!(
+                for_arrival(&icao),
+                ["cos-d01/2-a-a-1", "cos-d01/2-a-a-2"],
+                "{icao}"
+            );
         }
-        assert_eq!(requirements, 10);
+    }
+
+    /// The filed altitude tells which flights a rule is for, and is no more than that.
+    #[test]
+    fn no_shipped_rule_requires_an_altitude() {
+        for rule in load(&shipped_files()).rules {
+            let requires_altitude =
+                matches!(rule.effect, Effect::Requires(Requirement::Altitude { .. }));
+            assert!(!requires_altitude, "{}", rule.id);
+        }
+    }
+
+    /// LUFSE is a fix; no SID has its name.
+    #[test]
+    fn no_shipped_rule_knows_a_lufse_departure() {
+        let lufse = format!("{:?}", Name::Procedure("LUFSE".to_string()));
+        for rule in load(&shipped_files()).rules {
+            assert!(!format!("{rule:?}").contains(&lufse), "{}", rule.id);
+        }
     }
 
     #[test]
@@ -2157,14 +2210,17 @@ mod tests {
             let files = [("den-atct", text), ("other", text)];
             RouteRules::load(&files, &ids, &documents);
         };
-        let (_, text) = shipped_files().swap_remove(1);
+        let files = shipped_files();
+        let (_, text) = files.iter().find(|(name, _)| name == "den-atct").unwrap();
         for end in (0..text.len()).step_by(23) {
             load(text.get(..end).unwrap_or_default());
         }
         // the shipped file with two of its rules, each value in turn made another
-        let mut whole: Value = serde_json::from_str(&text).unwrap();
+        let mut whole: Value = serde_json::from_str(text).unwrap();
+        let kept = ["den-atct/2-1-2-a-1/west", "den-atct/2-1-3-a-1/north"];
         let rules = whole["rules"].as_array_mut().unwrap();
-        *rules = vec![rules[0].clone(), rules[7].clone()];
+        rules.retain(|rule| kept.iter().any(|id| rule["id"] == *id));
+        assert_eq!(rules.len(), kept.len());
         whole["groups"] = json!({"A": {"any": [{"rnav": true}]}});
         let mut found = Vec::new();
         pointers(&whole, "", &mut found);

@@ -5,17 +5,23 @@
   "effective": "2023-12-01",
   "read_on": "2026-12-21",
   "procedures": [
-    "DEN"
+    "DEN",
+    "PIKES"
   ],
   "rules": [
     {
       "id": "den-atct/2-1-2-a-1/west",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["jet"],
         "rnav": true,
-        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "West", "take": "gates"}
+        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "West", "take": "gates"},
+        "first_fixes_not_in": [
+          {"ids": "KDEN.depCorridors", "direction": "North", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "East", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "South", "take": "gates"}
+        ]
       },
       "requires": {
         "route": {
@@ -28,16 +34,21 @@
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-2-a-1/north",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["jet"],
         "rnav": true,
-        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "North", "take": "gates"}
+        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "North", "take": "gates"},
+        "first_fixes_not_in": [
+          {"ids": "KDEN.depCorridors", "direction": "West", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "East", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "South", "take": "gates"}
+        ]
       },
       "requires": {
         "route": {
@@ -50,16 +61,21 @@
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-2-a-1/east",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["jet"],
         "rnav": true,
-        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "East", "take": "gates"}
+        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "East", "take": "gates"},
+        "first_fixes_not_in": [
+          {"ids": "KDEN.depCorridors", "direction": "West", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "North", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "South", "take": "gates"}
+        ]
       },
       "requires": {
         "route": {
@@ -72,21 +88,31 @@
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-2-a-1/south",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["jet"],
         "rnav": true,
-        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "South", "take": "gates"}
+        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "South", "take": "gates"},
+        "first_fixes_not_in": [
+          {"ids": "KDEN.depCorridors", "direction": "West", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "North", "take": "gates"},
+          {"ids": "KDEN.depCorridors", "direction": "East", "take": "gates"}
+        ]
       },
       "requires": {
         "route": {
           "at": "start",
-          "one_of": [{"ids": "KDEN.depCorridors", "direction": "South", "take": "sids"}]
+          "one_of": [
+            {"ids": "KDEN.depCorridors", "gate": "SMMUR", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SUDDZ", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SABTH", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SLEEK", "take": "sids"}
+          ]
         }
       },
       "level": "required",
@@ -94,13 +120,13 @@
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-2-a-2/jets-without-rnav",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["jet"],
         "rnav": false
       },
@@ -115,7 +141,7 @@
       "id": "den-atct/2-1-2-a-2/props",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["turboprop", "piston"]
       },
       "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}]}},
@@ -128,19 +154,35 @@
     {
       "id": "den-atct/2-1-2-b",
       "applies": {"departure": ["KDEN"], "arrival": [{"preset": "D01"}]},
-      "requires": {"route": {"at": "start", "one_of": [["DEN#"]]}},
-      "level": "required",
-      "reason": "A flight that stays inside the Denver TRACON is cleared on the DENVER departure.",
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "Clearance Delivery assigns the DENVER departure to a flight that stays inside the Denver TRACON; the filed route does not have to show it.",
       "section": "2-1-2.b",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "den-atct/app-2-table-5/kpub",
+      "applies": {"departure": ["KDEN"], "arrival": ["KPUB"]},
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [["LUFSE"], ["V389"], ["FQF", "V389"], ["DEN#", "LUFSE"], ["PIKES#", "PUB"], ["PUB"]]
+        }
+      },
+      "level": "required",
+      "reason": "A flight to Pueblo leaves over LUFSE on V389; the PIKES departure's Pueblo transition and, by D01-ZDV, direct PUB are accepted too.",
+      "section": "Appendix 2, Table 5; D01-ZDV 6.c.(1)(d) (page 3)",
+      "page": 61,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-26", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-3-a-1/north",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "first_names_in": {"ids": "KDEN.depCorridors", "direction": "North", "take": "sids"},
         "flow": {"dep_runway": ["16L", "16R", "17L", "17R"]}
       },
@@ -150,14 +192,19 @@
       "section": "2-1-3.a.(1)",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-3-a-1/south",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
-        "first_names_in": {"ids": "KDEN.depCorridors", "direction": "South", "take": "sids"},
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
+        "first_names_in": [
+          {"ids": "KDEN.depCorridors", "gate": "SMMUR", "take": "sids"},
+          {"ids": "KDEN.depCorridors", "gate": "SUDDZ", "take": "sids"},
+          {"ids": "KDEN.depCorridors", "gate": "SABTH", "take": "sids"},
+          {"ids": "KDEN.depCorridors", "gate": "SLEEK", "take": "sids"}
+        ],
         "flow": {"dep_runway": ["34L", "34R", "35L", "35R"]}
       },
       "expect": {"altitude_ft": 10000, "instead_of": "climb via SID"},
@@ -166,7 +213,7 @@
       "section": "2-1-3.a.(1)",
       "page": 23,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-3-b-1",
@@ -183,7 +230,7 @@
       "id": "den-atct/2-1-3-b-2",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}],
         "engine": ["turboprop", "piston"]
       },
       "expect": {"altitude_ft": 9000},
@@ -192,13 +239,13 @@
       "section": "2-1-3.b.(2)",
       "page": 24,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
       "id": "den-atct/2-1-3-b-3",
       "applies": {
         "departure": ["KDEN"],
-        "arrival_not": [{"preset": "D01"}, "KCOS", "KPUB"],
+        "arrival_not": [{"preset": "D01"}],
         "engine": ["jet"],
         "rnav": false
       },
@@ -208,7 +255,7 @@
       "section": "2-1-3.b.(3)",
       "page": 24,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     }
   ]
 }
