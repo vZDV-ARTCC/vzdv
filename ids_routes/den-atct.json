@@ -172,8 +172,8 @@
         }
       },
       "level": "required",
-      "reason": "A flight to Pueblo leaves over LUFSE on V389; the PIKES departure's Pueblo transition and, by D01-ZDV, direct PUB are accepted too.",
-      "section": "Appendix 2, Table 5; D01-ZDV 6.c.(1)(d) (page 3)",
+      "reason": "A flight to Pueblo leaves over LUFSE on V389; the PIKES departure's Pueblo transition and direct PUB (D01-ZDV, 6.c.(1)(d)) are accepted too.",
+      "section": "Appendix 2, Table 5",
       "page": 61,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-26", "story": "vzdv-work#95"}

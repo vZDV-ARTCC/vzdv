@@ -81,8 +81,8 @@
         }
       },
       "level": "required",
-      "reason": "An RNAV jet to Dallas/Fort Worth files the VKTRY or JOVEM arrival by one of the ways ZKC-ZDV gives or, through Albuquerque Center, goes over PNH, BGD or TXO.",
-      "section": "Attachment B; ZAB-ZDV, section 7 (page 14)",
+      "reason": "An RNAV jet to Dallas/Fort Worth files the VKTRY or JOVEM arrival by one of the ways ZKC-ZDV gives or, through Albuquerque Center (ZAB-ZDV, section 7), goes over PNH, BGD or TXO.",
+      "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
@@ -102,8 +102,8 @@
         }
       },
       "level": "required",
-      "reason": "A propeller aircraft or a jet without RNAV to Dallas/Fort Worth goes over GCK and SPS to the BOWIE (UKW) arrival or, through Albuquerque Center, over PNH, BGD or TXO.",
-      "section": "Attachment B; ZAB-ZDV, section 7 (page 14)",
+      "reason": "A propeller aircraft or a jet without RNAV to Dallas/Fort Worth goes over GCK and SPS to the BOWIE (UKW) arrival or, through Albuquerque Center (ZAB-ZDV, section 7), over PNH, BGD or TXO.",
+      "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
