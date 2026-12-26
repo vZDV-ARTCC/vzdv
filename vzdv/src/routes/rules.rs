@@ -10,7 +10,7 @@
 //! # A file
 //!
 //! - `document`: the title as in `ids_documents.json` (for kind `OWNER`, any text).
-//! - `kind`: `SOP`, `LOA`, or `OWNER` for what the owner said without one.
+//! - `kind`: `SOP`, `LOA`, or `OWNER` for a preference that is in neither.
 //! - `revision`: the order number; may be empty or left out.
 //! - `effective`, `read_on`: dates (`2026-12-21`): the document's, and the day
 //!   its rules were written from it.
@@ -31,9 +31,14 @@
 //!   - `first_names_in`, `last_names_in`: name lists. One of the route's first
 //!     (last) two names is in the list; so a rule knows the way a flight leaves
 //!     or comes in.
+//!   - `first_fixes_not_in`: a name list without SIDs and STARs. None of the
+//!     route's first two names is a fix of the list; a filed procedure is not
+//!     looked at. Beside `first_names_in` it makes the gate fix a route files
+//!     its way out, and leaves the SID's own corridor for a route without one.
 //!   - `engine`: a list of `jet`, `turboprop`, `piston`.
 //!   - `type`, `type_not`: lists of ICAO type designators.
 //!   - `tas_over`, `tas_max`: knots.
+//!   - `filed_at_or_above_ft`: feet; the filed altitude is this or more.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
 //!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
@@ -163,11 +168,11 @@ pub struct RuleFile {
 pub enum DocumentKind {
     Sop,
     Loa,
-    /// No document: the owner's own statement, in [`RuleFile::source`].
+    /// No document: a preference, with where it comes from in [`RuleFile::source`].
     Owner,
 }
 
-/// Where the owner said what an `OWNER` file has rules for.
+/// Where an `OWNER` file's rules come from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
@@ -205,6 +210,9 @@ pub enum Condition {
     ArrivalNot(Vec<String>),
     /// One of the route's first two names is in the list.
     FirstNamesIn(Vec<Name>),
+    /// None of the route's first two names is one of these fixes. There is no
+    /// [`Name::Procedure`] in the list.
+    FirstFixesNotIn(Vec<Name>),
     /// One of the route's last two names is in the list.
     LastNamesIn(Vec<Name>),
     Engine(Vec<Engine>),
@@ -215,6 +223,8 @@ pub enum Condition {
     TasOver(u32),
     /// Knots; this or less.
     TasMax(u32),
+    /// The filed altitude, in feet, is this or more.
+    FiledAtOrAboveFt(u32),
     Rnav(bool),
     /// The runway that the airport's active departure flow gives the flight's
     /// SID is one of these.
@@ -590,6 +600,7 @@ struct RawConditions {
     arrival: Option<AirportList>,
     arrival_not: Option<AirportList>,
     first_names_in: Option<NameList>,
+    first_fixes_not_in: Option<NameList>,
     last_names_in: Option<NameList>,
     engine: Option<Vec<Engine>>,
     #[serde(rename = "type")]
@@ -598,6 +609,7 @@ struct RawConditions {
     types_not: Option<Vec<String>>,
     tas_over: Option<u32>,
     tas_max: Option<u32>,
+    filed_at_or_above_ft: Option<u32>,
     /// Only a rule's conditions can name a group.
     group: Option<String>,
     rnav: Option<bool>,
@@ -978,12 +990,14 @@ impl Lookup<'_> {
             arrival,
             arrival_not,
             first_names_in,
+            first_fixes_not_in,
             last_names_in,
             engine,
             types,
             types_not,
             tas_over,
             tas_max,
+            filed_at_or_above_ft,
             group: _,
             rnav,
             flow,
@@ -999,6 +1013,11 @@ impl Lookup<'_> {
             arrival_not.map(|list| Ok(Condition::ArrivalNot(self.airports("arrival_not", list)?))),
             first_names_in
                 .map(|list| Ok(Condition::FirstNamesIn(self.names("first_names_in", list)?))),
+            first_fixes_not_in.map(|list| {
+                Ok(Condition::FirstFixesNotIn(
+                    self.fixes("first_fixes_not_in", list)?,
+                ))
+            }),
             last_names_in
                 .map(|list| Ok(Condition::LastNamesIn(self.names("last_names_in", list)?))),
             engine.map(|list| Ok(Condition::Engine(filled("engine", list)?))),
@@ -1006,6 +1025,7 @@ impl Lookup<'_> {
             types_not.map(|list| Ok(Condition::TypeNot(filled("type_not", list)?))),
             tas_over.map(|knots| Ok(Condition::TasOver(knots))),
             tas_max.map(|knots| Ok(Condition::TasMax(knots))),
+            filed_at_or_above_ft.map(|feet| Ok(Condition::FiledAtOrAboveFt(feet))),
             rnav.map(|rnav| Ok(Condition::Rnav(rnav))),
             flow.map(|flow| match (flow.dep_runway, flow.arr_runway) {
                 (Some(list), None) => Ok(Condition::DepRunway(filled("dep_runway", list)?)),
@@ -1100,6 +1120,15 @@ impl Lookup<'_> {
             }
         }
         filled(field, names)
+    }
+
+    /// The names of a list in which a SID or STAR would say nothing.
+    fn fixes(&self, field: &str, list: NameList) -> Result<Vec<Name>, String> {
+        let names = self.names(field, list)?;
+        match names.iter().find(|name| matches!(name, Name::Procedure(_))) {
+            Some(procedure) => Err(format!("`{field}` has `{procedure}`; it is for fixes only")),
+            None => Ok(names),
+        }
     }
 
     /// A name a rule writes out. A `NAME#` must be a known SID or STAR.
@@ -1515,7 +1544,7 @@ mod tests {
     #[test]
     fn every_field_of_a_file_and_a_rule_is_read() {
         let about = json!({
-            "document": "What the owner said",
+            "document": "In no document",
             "kind": "OWNER",
             "revision": "7110.1A",
             "procedures": ["DEN"],
@@ -1532,12 +1561,14 @@ mod tests {
                 "arrival": {"preset": "CYS"},
                 "arrival_not": ["KCOS", {"preset": "GJT"}],
                 "first_names_in": ["CYS", {"ids": "KDEN.depCorridors", "gate": "BAYLR", "take": "sids"}],
+                "first_fixes_not_in": ["LAR", {"ids": "KDEN.depCorridors", "gate": "CONNR", "take": "gates"}],
                 "last_names_in": {"ids": "KDEN.arrGates", "gate": "NW", "take": "stars"},
                 "engine": ["jet", "turboprop"],
                 "type": ["B738"],
                 "type_not": ["SF50"],
                 "tas_over": 200,
                 "tas_max": 300,
+                "filed_at_or_above_ft": 24000,
                 "group": "either",
                 "rnav": true,
                 "flow": {"dep_runway": ["8", "25"]},
@@ -1578,7 +1609,7 @@ mod tests {
             loaded.files,
             [RuleFile {
                 name: "own".to_string(),
-                document: "What the owner said".to_string(),
+                document: "In no document".to_string(),
                 kind: DocumentKind::Owner,
                 revision: Some("7110.1A".to_string()),
                 effective: date("2026-01-01"),
@@ -1632,12 +1663,14 @@ mod tests {
                             Name::Exact("CYS".to_string()),
                             Name::Procedure("BAYLR".to_string()),
                         ]),
+                        Condition::FirstFixesNotIn(exact(&["LAR", "CONNR", "DBL"])),
                         Condition::LastNamesIn(procedures(&["FLATI", "LONGZ", "RAMMS", "TOMSN"])),
                         Condition::Engine(vec![Engine::Jet, Engine::Turboprop]),
                         Condition::Type(texts(&["B738"])),
                         Condition::TypeNot(texts(&["SF50"])),
                         Condition::TasOver(200),
                         Condition::TasMax(300),
+                        Condition::FiledAtOrAboveFt(24000),
                         Condition::Rnav(true),
                         Condition::DepRunway(texts(&["8", "25"])),
                         Condition::Group(either),
@@ -2039,6 +2072,14 @@ mod tests {
             ),
             (json!({"applies": {"arrival": []}}), "`arrival` is empty"),
             (json!({"applies": {"engine": []}}), "`engine` is empty"),
+            (
+                json!({"applies": {"first_fixes_not_in": []}}),
+                "`first_fixes_not_in` is empty",
+            ),
+            (
+                json!({"applies": {"first_fixes_not_in": ["CYS", {"ids": "KDEN.depCorridors", "take": "sids"}]}}),
+                "`first_fixes_not_in` has `BAYLR#`; it is for fixes only",
+            ),
             (json!({"applies": {"group": "A"}}), "no group `A`"),
             (
                 json!({"applies": {"flow": {}}}),
