@@ -8,10 +8,12 @@
 //!
 //! An LOA is above an SOP: where they contradict, the LOA's rule judges alone.
 //! Any other two rules that contradict are a [`DisagreementKind::Conflict`],
-//! which someone has to settle in the rules.
+//! which someone has to settle in the rules, unless exactly one of them is
+//! `preferred`: a preference is a choice among the routes the other rules leave
+//! open, so both judge.
 
 use super::rules::{
-    At, Condition, DocumentKind, Effect, Engine, Name, Requirement, RouteRules, Rule, Status,
+    At, Condition, DocumentKind, Effect, Engine, Level, Name, Requirement, RouteRules, Rule, Status,
 };
 use serde::Serialize;
 
@@ -78,9 +80,17 @@ pub(super) fn sets_aside(loa: &Effect, sop: &Requirement) -> bool {
     }
 }
 
+/// Whether two rules, neither of them above the other, conflict: they contradict,
+/// can be for the same flight, and both are preferences or neither is.
+pub(super) fn conflict(a: (&Rule, &Requirement), b: (&Rule, &Requirement)) -> bool {
+    let is_preference = |rule: &Rule| rule.level == Level::Preferred;
+    contradict(a.1, b.1) && is_preference(a.0) == is_preference(b.0) && can_share_a_flight(a.0, b.0)
+}
+
 /// Every two confirmed rules that contradict and can be for the same flight, as
-/// far as their airports, engines, RNAV, types and speeds tell. Two that only
-/// differ in the names of the route or in the flow are listed.
+/// far as their airports, engines, RNAV, types, speeds and the route's first
+/// names tell. Two that only differ in its last names, in the filed altitude or
+/// in the flow are listed.
 pub fn disagreements(rules: &RouteRules) -> Vec<Disagreement> {
     let requirements: Vec<(&Rule, &Requirement)> = rules
         .rules
@@ -95,17 +105,24 @@ pub fn disagreements(rules: &RouteRules) -> Vec<Disagreement> {
     let mut found = Vec::new();
     for (index, (a, a_requires)) in requirements.iter().enumerate() {
         for (b, b_requires) in &requirements[index + 1..] {
-            if !contradict(a_requires, b_requires) || !can_share_a_flight(a, b) {
-                continue;
-            }
             use DocumentKind::{Loa, Sop};
-            let (kind, first, second) = if is_from(a, Loa) && is_from(b, Sop) {
+            let is_above = |loa: &Rule, sop: &Rule| is_from(loa, Loa) && is_from(sop, Sop);
+            let (kind, first, second) = if is_above(a, b) {
                 (DisagreementKind::LoaOverSop, a, b)
-            } else if is_from(a, Sop) && is_from(b, Loa) {
+            } else if is_above(b, a) {
                 (DisagreementKind::LoaOverSop, b, a)
             } else {
                 (DisagreementKind::Conflict, a, b)
             };
+            let disagree = match kind {
+                DisagreementKind::LoaOverSop => {
+                    contradict(a_requires, b_requires) && can_share_a_flight(a, b)
+                }
+                DisagreementKind::Conflict => conflict((a, a_requires), (b, b_requires)),
+            };
+            if !disagree {
+                continue;
+            }
             found.push(Disagreement {
                 kind,
                 rules: [first.id.clone(), second.id.clone()],
@@ -151,6 +168,7 @@ fn can_hold(conditions: &[&Condition]) -> bool {
     let mut arrivals = Choice::default();
     let mut types = Choice::default();
     let mut engines: Choice<Engine> = Choice::default();
+    let (mut first_names, mut not_first_fixes) = (Vec::new(), Vec::new());
     let (mut rnav, mut not_rnav) = (false, false);
     let (mut tas_over, mut tas_max) = (0, u32::MAX);
     for condition in conditions {
@@ -166,19 +184,24 @@ fn can_hold(conditions: &[&Condition]) -> bool {
             Condition::Rnav(false) => not_rnav = true,
             Condition::TasOver(knots) => tas_over = tas_over.max(*knots),
             Condition::TasMax(knots) => tas_max = tas_max.min(*knots),
-            Condition::FirstNamesIn(_)
-            | Condition::FirstFixesNotIn(_)
-            | Condition::LastNamesIn(_)
+            Condition::FirstNamesIn(list) => first_names.push(list),
+            Condition::FirstFixesNotIn(list) => not_first_fixes.extend(list),
+            Condition::LastNamesIn(_)
             | Condition::FiledAtOrAboveFt(_)
             | Condition::DepRunway(_)
             | Condition::ArrRunway(_)
             | Condition::Group(_) => {}
         }
     }
+    // a route may have two first names, so each list only needs one of its own;
+    // the SID of a corridor doesn't count here, though a route could file two
+    let some_first_name =
+        |list: &Vec<Name>| list.iter().any(|name| !not_first_fixes.contains(&name));
     departures.is_open()
         && arrivals.is_open()
         && types.is_open()
         && engines.is_open()
+        && first_names.into_iter().all(some_first_name)
         && !(rnav && not_rnav)
         && tas_over < tas_max
 }

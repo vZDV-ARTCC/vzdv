@@ -7,7 +7,8 @@ use super::{
     conflict::{Disagreement, DisagreementKind, contradict, disagreements},
     parse::parse_route,
     rules::{
-        At, DEFAULT_IDS_ROUTES_DIR_NAME, Name, Requirement, RouteRules, Status, read_rule_files,
+        At, DEFAULT_IDS_ROUTES_DIR_NAME, Effect, Name, Requirement, RouteRules, Status,
+        read_rule_files,
     },
 };
 use crate::{
@@ -357,6 +358,10 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"first_names_in": ["CONNR#"]}), true),
         (json!({"first_names_in": ["DBL"]}), true),
         (json!({"first_names_in": ["J60"]}), false),
+        // only the fixes among them
+        (json!({"first_fixes_not_in": ["CONNR"]}), true),
+        (json!({"first_fixes_not_in": ["CONNR", "DBL"]}), false),
+        (json!({"first_fixes_not_in": ["J60", "HEC"]}), true),
         (json!({"last_names_in": ["HEC"]}), true),
         (json!({"last_names_in": ["CHOWW"]}), true),
         (json!({"last_names_in": ["J60"]}), false),
@@ -368,6 +373,8 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"tas_over": 450}), false),
         (json!({"tas_max": 450}), true),
         (json!({"tas_max": 449}), false),
+        (json!({"filed_at_or_above_ft": 34000}), true),
+        (json!({"filed_at_or_above_ft": 34001}), false),
         (json!({"rnav": true}), true),
         (json!({"rnav": false}), false),
         (json!({"group": "or"}), true),
@@ -382,6 +389,10 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         Ok(false)
     );
     assert_eq!(answer(json!({"first_names_in": ["CONNR"]}), &fix), Ok(true));
+    assert_eq!(
+        answer(json!({"first_fixes_not_in": ["CONNR"]}), &fix),
+        Ok(false)
+    );
     // an FAA code is the same airport
     let faa = |plan: &mut Plan| plan.departure = "den".to_string();
     assert_eq!(answer(json!({"departure": ["KDEN"]}), &faa), Ok(true));
@@ -400,6 +411,7 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"type_not": ["B738"]}), "no aircraft type filed"),
         (json!({"tas_max": 210}), "no filed true airspeed"),
         (json!({"rnav": false}), "no equipment filed"),
+        (json!({"filed_at_or_above_ft": 1}), "no altitude filed"),
         // the first unknown one
         (json!({"group": "or"}), "no filed true airspeed"),
         (
@@ -409,6 +421,11 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
     ] {
         assert_eq!(answer(applies, &bare), Err(reason.to_string()));
     }
+    let block = |plan: &mut Plan| plan.altitude = "340B360".to_string();
+    assert_eq!(
+        answer(json!({"filed_at_or_above_ft": 24000}), &block),
+        Err("the filed altitude 340B360 is not a clear one".to_string())
+    );
     // one that doesn't hold settles it, whatever can't be told
     let slow = |plan: &mut Plan| plan.equipment_suffix = "H".to_string();
     assert_eq!(
@@ -488,7 +505,7 @@ fn a_route_is_compared_name_by_name_at_each_place() {
 fn a_route_finding_marks_the_names_it_is_about() {
     let marked = |at: &str, one_of: Value, route: &str| {
         let rule = confirmed("x/1", json!({"route": {"at": at, "one_of": one_of}}));
-        let own = json!({"procedures": ["MMARY"]});
+        let own = json!({"procedures": ["MMARY", "CHOWW", "RKSTR", "TORGY"]});
         let checker = checker_of(&[file_with("x", "LOA", &[rule], own)]);
         let verdict = checker.check_once(&plan("KDEN KASE", "B738/L", route));
         let marks = finding(&verdict, "x/1").marks.iter();
@@ -508,6 +525,33 @@ fn a_route_finding_marks_the_names_it_is_about() {
             _ => json!([["CONNR#", "DBL"], ["BAYLR#"]]),
         };
         assert_eq!(marked(at, one_of, route), marks, "{at} {route}");
+    }
+
+    // the end's as many last names as the closest sequence has
+    let end = json!([
+        ["TYEGR", "CHOWW#"],
+        ["SQIRE", "RKSTR#"],
+        ["J114", "FSD", "SSWAN", "TORGY#"]
+    ]);
+    for (route, marks) in [
+        ("CONNR8 CHESZ GGAPP CHOWW4", "GGAPP"),
+        ("CONNR8 CHESZ GGAPP DCT CHOWW4 KASE", "GGAPP"),
+        ("CONNR8 GGAPP RKSTR4", "GGAPP"),
+        // the STAR itself is wrong, or missing
+        ("CONNR8 CHESZ TYEGR ANAAY3", "ANAAY3"),
+        ("CONNR8 CHESZ TYEGR", "TYEGR"),
+        ("CONNR8 J114 SSWAN TORGY4", "J114"),
+        ("CONNR8 CHUWY TECUD SSWAN TORGY4", "CHUWY TECUD"),
+        // nothing in common: the shortest one's
+        ("CONNR8 HBU HEC ANAAY3", "HEC ANAAY3"),
+        // names are only missing
+        ("SSWAN TORGY4", "SSWAN"),
+        ("CHOWW4 KASE", "CHOWW4"),
+        // of a route changed in flight only what is ahead
+        ("BCE045020 GGAPP CHOWW4", "GGAPP"),
+        ("BCE045020 ANAAY3", "ANAAY3"),
+    ] {
+        assert_eq!(marked("end", end.clone(), route), marks, "{route}");
     }
 
     let whole = json!([["J60"], ["CONNR#", "CONNR", "MMARY", "MMARY#"]]);
@@ -742,7 +786,8 @@ fn an_loa_that_allows_what_is_filed_sets_the_sops_rule_aside() {
             by: KFNL_LOA.to_string(),
         }]
     );
-    assert_not_validated(&verdict, "An LOA sets every rule for KFNL to KLAS aside.");
+    // the rule that allows it is what the route was checked against
+    assert_checked(&verdict, 1);
     // it isn't for a jet
     let jet = plan("KFNL KLAS", "B738/L", "DVC J60 HEC");
     let verdict = fixtures().check_once(&jet);
@@ -953,10 +998,33 @@ fn disagreements_are_the_pairs_that_can_be_for_one_flight() {
         (json!({"group": "fast"}), json!({"group": "slow"}), false),
         (json!({"group": "either"}), json!({"engine": ["jet"]}), true),
         (json!({"group": "either"}), json!({"group": "slow"}), true),
-        // unsure: the names and the flow aren't compared
+        // both can be among a route's first two names
         (
             json!({"first_names_in": ["DVC"]}),
             json!({"first_names_in": ["HBU"]}),
+            true,
+        ),
+        // but not where a rule wants none of the other's fixes
+        (
+            json!({"first_names_in": ["DVC", "HBU"]}),
+            json!({"first_fixes_not_in": ["HBU", "ALS", "DVC"]}),
+            false,
+        ),
+        (
+            json!({"first_names_in": ["DVC", "HBU"]}),
+            json!({"first_names_in": ["LAR"], "first_fixes_not_in": ["DVC"]}),
+            true,
+        ),
+        // a SID is no fix
+        (
+            json!({"first_names_in": ["CONNR#"]}),
+            json!({"first_fixes_not_in": ["CONNR"]}),
+            true,
+        ),
+        // unsure: the last names, the filed altitude and the flow aren't compared
+        (
+            json!({"last_names_in": ["DVC"], "filed_at_or_above_ft": 24000}),
+            json!({"last_names_in": ["HBU"], "flow": {"dep_runway": ["8"]}}),
             true,
         ),
     ] {
@@ -1016,20 +1084,24 @@ fn a_route_that_starts_at_a_radial_and_distance_is_not_judged_by_its_start() {
     };
     assert_eq!(verdict.not_applied, not_applied(&[JETS]));
 
-    // a preferred route is a whole one; DBL is a gate to the west
+    // a preferred route is a whole one; DBL is a gate to the west, and an end
     let verdict = checker.check_once(&plan("KDEN KASE", "B738/L", "DBL045020 DBL"));
-    assert_not_validated(&verdict, &format!("3 rules not applied: {NO_START}."));
+    assert_checked(&verdict, 1);
     let preferred = "zdv-preferred-routes/kden-kase";
     assert_eq!(verdict.not_applied, not_applied(&[JETS, WEST, preferred]));
-    assert_eq!(verdict.findings, []);
+
+    // what a document allows at the start is nothing to check a lost one against
+    let verdict = checker.check_once(&plan("KDEN KAPA", "B738/L", "BRL245009 FQF"));
+    assert_not_validated(&verdict, &one);
+    assert_eq!(verdict.not_applied, not_applied(&["den-atct/2-1-2-b"]));
 
     // a plain fix is a start, and a radial and distance later in the route is none
     for route in ["DVC J60 HEC", "DVC SAT105012 HEC"] {
-        let verdict = checker.check_once(&plan("KDEN KLAS", "B738/L", route));
+        let verdict = checker.check_once(&plan("KDEN KSEA", "B738/L", route));
         assert_eq!(verdict.level, VerdictLevel::Invalid, "{route}");
         assert_eq!((verdict.checked, verdict.not_applied.len()), (2, 0));
     }
-    let sid = plan("KDEN KLAS", "B738/L", "CONNR8 SAT105012 HEC");
+    let sid = plan("KDEN KSEA", "B738/L", "CONNR8 SAT105012 HEC");
     assert_checked(&checker.check_once(&sid), 2);
 }
 
@@ -1065,11 +1137,71 @@ fn the_other_rules_judge_a_route_that_starts_at_a_radial_and_distance() {
     broken.altitude = "350".to_string();
     let broken = checker.check_once(&broken);
     let invalid = |rule| (rule, VerdictLevel::Invalid);
-    let expected = ["x/end", "x/anywhere", "x/altitude"].map(invalid);
-    assert_eq!(found(&broken), expected);
-    // the end's mark is the last name
+    assert_eq!(found(&broken), ["x/end", "x/altitude"].map(invalid));
+    let not_applied: Vec<&str> = broken.not_applied.iter().map(|n| &*n.rule).collect();
+    assert_eq!(not_applied, ["x/anywhere", "x/start"]);
+    // the end's mark is the name in the way
     let mark = finding(&broken, "x/end").marks.first().cloned();
     assert_eq!(mark, Some(10..16));
+}
+
+/// Of a route changed in flight the front has been flown; what is ahead is the
+/// rest of what a rule asks for, or not.
+#[test]
+fn a_route_changed_in_flight_meets_the_end_of_a_sequence() {
+    let judged = |at: &str, sequence: &Value, route: &str| {
+        let rule = confirmed("x/1", json!({"route": {"at": at, "one_of": [sequence]}}));
+        let own = json!({"procedures": ["SHAIN", "CHOWW", "TORGY", "ENCEE", "VKTRY"]});
+        let checker = checker_of(&[file_with("x", "LOA", &[rule], own)]);
+        assert_eq!(checker.rules().problems, []);
+        let verdict = checker.check_once(&plan("KDEN KORD", "B738/L", route));
+        match (verdict.level, verdict.not_applied.len()) {
+            (VerdictLevel::Checked, 0) => "met",
+            (VerdictLevel::Invalid, 0) => "broken",
+            (VerdictLevel::CouldNotValidate, 1) => "not applied",
+            _ => panic!("{verdict:#?}"),
+        }
+    };
+    let shain = json!(["IRK", "SHAIN#"]);
+    let choww = json!(["TYEGR", "CHOWW#"]);
+    let torgy = json!(["J114", "FSD", "SSWAN", "TORGY#"]);
+    let encee = json!(["HANKI", "ENCEE", "ENCEE#"]);
+    let vktry = json!(["IBAKE", "VKTRY#"]);
+    let q90 = json!(["JASSE", "Q90", "DNERO"]);
+    for (at, sequence, route, expected) in [
+        ("end", &shain, "BRL245009 IRK SHAIN2", "met"),
+        ("end", &shain, "BRL245009 FOD IRK SHAIN2", "met"),
+        ("end", &shain, "BRL245009 SHAIN SHAIN2", "met"),
+        ("end", &shain, "BRL245009 IRK SHAIN SHAIN2", "met"),
+        ("end", &shain, "BRL245009 SHAIN2", "met"),
+        ("end", &shain, "BRL245009 WYNDE3", "broken"),
+        ("end", &shain, "BRL245009 SHAIN", "broken"),
+        ("end", &shain, "BRL245009 IRK", "broken"),
+        ("end", &choww, "BCE045020 TYEGR CHOWW4", "met"),
+        ("end", &choww, "BCE045020 CHOWW4 KORD", "met"),
+        ("end", &choww, "BCE045020 GGAPP CHOWW4", "broken"),
+        ("end", &torgy, "ONL070030 FSD SSWAN TORGY4", "met"),
+        ("end", &torgy, "ONL070030 TECUD SSWAN TORGY4", "broken"),
+        ("end", &encee, "ONL070030 ENCEE ENCEE4", "met"),
+        ("end", &encee, "ONL070030 ENCEE4", "met"),
+        // nothing is ahead, or nothing that is a name
+        ("end", &shain, "BRL245009", "not applied"),
+        ("end", &shain, "BRL245009 KORD", "not applied"),
+        ("end", &shain, "BRL245009 12345", "not applied"),
+        // a plain fix is where a route starts
+        ("end", &shain, "SHAIN SHAIN2", "broken"),
+        ("anywhere", &q90, "GUP045020 DVC JASSE Q90 DNERO HEC", "met"),
+        ("anywhere", &q90, "GUP045020 Q90 DNERO HEC", "met"),
+        ("anywhere", &q90, "GUP045020 DNERO", "met"),
+        ("anywhere", &q90, "GUP045020 DVC DNERO", "not applied"),
+        ("anywhere", &q90, "GUP045020", "not applied"),
+        ("anywhere", &q90, "DVC DNERO", "broken"),
+        ("anywhere", &vktry, "GUP045020 VKTRY VKTRY3", "met"),
+        ("start", &q90, "GUP045020 JASSE Q90 DNERO", "not applied"),
+        ("whole", &q90, "GUP045020 JASSE Q90 DNERO", "not applied"),
+    ] {
+        assert_eq!(judged(at, sequence, route), expected, "{at} {route}");
+    }
 }
 
 /// Whichever file is read first.
@@ -1098,11 +1230,15 @@ fn an_loa_that_allows_any_start_leaves_a_lost_start_unjudged() {
         let checker = checker_of(&files);
         assert_eq!(checker.rules().problems, []);
         let verdict = checker.check_once(&plan("KDEN KFMM", "B738/L", "DVC FMM"));
-        assert_not_validated(&verdict, "An LOA sets every rule for KDEN to KFMM aside.");
+        assert_checked(&verdict, 1);
+        assert_eq!(verdict.set_aside.len(), 1);
         let verdict = checker.check_once(&plan("KDEN KFMM", "B738/L", "BRL245009 FMM"));
         assert_eq!(verdict.level, VerdictLevel::CouldNotValidate);
         assert_eq!((verdict.findings.len(), verdict.set_aside.len()), (0, 0));
-        assert_eq!(verdict.not_applied.len(), 1);
+        let mut not_applied: Vec<&str> = verdict.not_applied.iter().map(|n| &*n.rule).collect();
+        not_applied.sort();
+        assert_eq!(not_applied, ["allows/1", "requires/1"]);
+        assert_eq!(verdict.checked, 0);
     }
 }
 
@@ -1408,174 +1544,613 @@ fn the_rules_version_changes_with_one_byte_of_one_file_that_loaded() {
 
 // The shipped rules.
 
+/// A plan as [`plan`] makes it, its aircraft with more after it: a true airspeed
+/// (`C172/G 110`) or an altitude (`B738/L FL120`).
+fn plan_of(legs: &str, aircraft: &str, route: &str) -> Plan {
+    let mut parts = aircraft.split_whitespace();
+    let mut plan = plan(legs, parts.next().unwrap(), route);
+    for part in parts {
+        match part.strip_prefix("FL") {
+            Some(level) => plan.altitude = level.to_string(),
+            None => plan.true_airspeed = part.to_string(),
+        }
+    }
+    plan
+}
+
 /// Each plan goes through the real files; run with `--nocapture` for the
 /// verdicts.
 #[test]
 fn the_shipped_rules_give_these_verdicts() {
     use VerdictLevel::{Checked, CouldNotValidate, Info, Invalid, PreferredRoute};
     const DEN: &str = "den-atct/2-1-2-a-1/west";
-    const DEN_SOUTH: &str = "den-atct/2-1-2-a-1/south";
-    const JETS: &str = "d01-zdv/6-c-1/group-a";
     const PROPS: &str = "d01-zdv/6-c-1/group-b-c";
+    const INSIDE_ALTITUDE: &str = "den-atct/2-1-3-b-1";
     const PROP_ALTITUDE: &str = "den-atct/2-1-3-b-2";
+    const KASE: &str = "zdv-preferred-routes/kden-kase";
+    const KLAS: &str = "zdv-preferred-routes/kden-klas";
+    const KLAS_JETS: &str = "zla-zdv/att-1/klas-jets";
+    const KPUB: &str = "den-atct/app-2-table-5/kpub";
     let checker = shipped();
-    let conflict = Some("Two rules disagree.");
     type Row<'a> = (
         &'a str,
         &'a str,
         &'a str,
-        (VerdictLevel, usize, Option<&'a str>),
-        Vec<(&'a str, VerdictLevel)>,
-        Vec<&'a str>,
+        (VerdictLevel, usize),
+        &'a [(&'a str, VerdictLevel)],
+        &'a [&'a str],
     );
-    let rows: Vec<Row> = vec![
+    let rows: &[Row] = &[
         (
             "KDEN KLAS",
             "B738/L",
             "CONNR8 WERNR ZAKRY CHESZ GGAPP CHOWW4",
-            (Checked, 2, None),
-            vec![],
-            vec![],
+            (Invalid, 4),
+            &[(KLAS_JETS, Invalid)],
+            &[],
         ),
         (
             "KDEN KLAS",
             "B738/L",
-            "DVC J60 HEC CHOWW4",
-            (Invalid, 2, None),
-            vec![(JETS, Invalid), (DEN, Invalid)],
-            vec![],
+            "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4",
+            (Checked, 4),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KLAS",
+            "B738/L",
+            "BAYLR6 TEHRU SQIRE RKSTR4",
+            (PreferredRoute, 4),
+            &[(KLAS, PreferredRoute)],
+            &[],
         ),
         (
             "KDEN KLAS",
             "B738/L",
             "ROCKI7 EKR J60 HEC CHOWW4",
-            (Invalid, 2, None),
-            vec![(DEN, Invalid)],
-            vec![],
+            (Invalid, 4),
+            &[(DEN, Invalid), (KLAS_JETS, Invalid), (KLAS, PreferredRoute)],
+            &[],
         ),
+        // the fix is a west one, and that is the way out, whatever the SID
         (
-            "KDEN KASE",
+            "KDEN KLAS",
             "B738/L",
-            "CONNR8 CONNR MMARY MMARY1",
-            (Checked, 3, None),
-            vec![],
-            vec![],
+            "SMMUR2 HBU",
+            (Invalid, 4),
+            &[(DEN, Invalid), (KLAS_JETS, Invalid), (KLAS, PreferredRoute)],
+            &[],
         ),
+        // the preference is no conflict with the rule for the south departures
         (
-            "KDEN KASE",
+            "KDEN KLAS",
             "B738/L",
-            "CONNR8 DBL",
-            (PreferredRoute, 3, None),
-            vec![("zdv-preferred-routes/kden-kase", PreferredRoute)],
-            vec![],
+            "SMMUR2 ALS TYEGR CHOWW4",
+            (PreferredRoute, 4),
+            &[(KLAS, PreferredRoute)],
+            &[],
+        ),
+        // two SIDs of two directions: the first one is filed first
+        (
+            "KDEN KSEA",
+            "B738/L",
+            "CONNR8 SMMUR2",
+            (Invalid, 3),
+            &[("den-atct/2-1-2-a-1/south", Invalid)],
+            &[],
         ),
         (
             "KDEN KAPA",
             "B738/L",
             "FQF",
-            (Invalid, 1, None),
-            vec![("den-atct/2-1-2-b", Invalid), ("den-atct/2-1-3-b-1", Info)],
-            vec![],
+            (Checked, 1),
+            &[(INSIDE_ALTITUDE, Info)],
+            &[],
+        ),
+        (
+            "KDEN KAPA",
+            "B738/L",
+            "DEN3 FQF",
+            (Checked, 1),
+            &[(INSIDE_ALTITUDE, Info)],
+            &[],
         ),
         (
             "KDEN KFMM",
             "B738/L",
             "AKO",
-            (
-                CouldNotValidate,
-                0,
-                Some("An LOA sets every rule for KDEN to KFMM aside."),
-            ),
-            vec![],
-            vec!["den-atct/2-1-2-a-1/east"],
+            (Checked, 1),
+            &[],
+            &["den-atct/2-1-2-a-1/east"],
         ),
         (
             "KDEN KFMM",
-            "C172/G",
+            "C172/G 110",
             "AKO",
-            (
-                CouldNotValidate,
-                0,
-                Some("No confirmed rule covers KDEN to KFMM."),
-            ),
-            vec![(PROP_ALTITUDE, Info)],
-            vec![],
+            (Checked, 1),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
         ),
         (
             "KDEN KCOS",
             "B738/L",
             "SLEEK2 SLEEK",
-            (
-                CouldNotValidate,
-                0,
-                Some("No confirmed rule covers KDEN to KCOS."),
-            ),
-            vec![],
-            vec![],
+            (Invalid, 1),
+            &[("cos-d01/2-a-a-1", Invalid)],
+            &[],
         ),
         (
-            "KDEN KGJT",
-            "C172/G",
-            "ROCKI7 EKR",
-            (Checked, 1, None),
-            vec![(PROP_ALTITUDE, Info)],
-            vec![],
+            "KDEN KCOS",
+            "B738/L",
+            "LUFSE V389 ADANE BRK",
+            (Checked, 1),
+            &[],
+            &[],
+        ),
+        ("KDEN KCOS", "B738/L", "ADANE", (Checked, 1), &[], &[]),
+        (
+            "KDEN KCOS",
+            "C172/G 110",
+            "ADANE",
+            (Checked, 1),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
         ),
         (
-            "KDEN KGJT",
-            "C172/G",
-            "DVC HBU",
-            (Invalid, 1, None),
-            vec![(PROPS, Invalid), (PROP_ALTITUDE, Info)],
-            vec![],
+            "KDEN KCOS",
+            "C172/G 110",
+            "LUFSE V389 ADANE BRK",
+            (Invalid, 1),
+            &[("cos-d01/2-a-a-2", Invalid), (PROP_ALTITUDE, Info)],
+            &[],
         ),
-        // two corridors: the SID is a south one, the fix after it a west one
+        (
+            "KDEN KCOS",
+            "B350/G 280",
+            "V389 ADANE BRK",
+            (Checked, 1),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
+        ),
+        (
+            "KDEN KCYS",
+            "B738/L",
+            "CYS",
+            (Checked, 1),
+            &[],
+            &["den-atct/2-1-2-a-1/north"],
+        ),
+        (
+            "KDEN KPUB",
+            "B738/L",
+            "LUFSE V389 PUB",
+            (Checked, 1),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KPUB",
+            "B738/L",
+            "FQF V389 PUB",
+            (Checked, 1),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KPUB",
+            "B738/L",
+            "DEN3 LUFSE V389 PUB",
+            (Checked, 1),
+            &[],
+            &[],
+        ),
+        ("KDEN KPUB", "B738/L", "PUB", (Checked, 1), &[], &[]),
+        (
+            "KDEN KPUB",
+            "B738/L",
+            "SLEEK2 SLEEK PUB",
+            (Invalid, 1),
+            &[(KPUB, Invalid)],
+            &[],
+        ),
+        (
+            "KDEN KPUB",
+            "C172/G 110",
+            "PIKES3 PUB",
+            (Checked, 1),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
+        ),
         (
             "KDEN KLAS",
+            "B350/G 280",
+            "CONNR8 CONNR SQIRE RKSTR4",
+            (Checked, 3),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
+        ),
+        (
+            "KDEN KLAS",
+            "B350/A 280",
+            "CONNR8 CONNR SQIRE RKSTR4",
+            (Invalid, 3),
+            &[
+                ("zla-zdv/att-1/klas-props-without-rnav", Invalid),
+                (PROP_ALTITUDE, Info),
+            ],
+            &[],
+        ),
+        (
+            "KDEN KLAS",
+            "B350/A 280",
+            "CONNR8 CONNR PGS ISHEE2",
+            (Checked, 3),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
+        ),
+        (
+            "KDEN KLAS",
+            "B738/A",
+            "CONNR8 CONNR SQIRE RKSTR4",
+            (Invalid, 3),
+            &[
+                ("zla-zdv/att-1/klas-jets-without-rnav", Invalid),
+                ("den-atct/2-1-3-b-3", Info),
+            ],
+            &[],
+        ),
+        (
+            "KDEN KMSP",
+            "A359/L",
+            "CHUWY1 CHUWY TECUD SSWAN TORGY4",
+            (Invalid, 3),
+            &[("zmp-zdv/att-c/kmsp-rnav-jets", Invalid)],
+            &[],
+        ),
+        (
+            "KDEN KSLC",
             "B738/L",
-            "SMMUR2 HBU",
-            (CouldNotValidate, 1, conflict),
-            vec![(DEN, Invalid), (DEN_SOUTH, Invalid)],
-            vec![],
+            "ZIMMR4 CHNGY EKR RACER JAZZZ1",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        // its start is not judged, and the rule for KORD is for FL240 and up
+        (
+            "KDEN KORD",
+            "B738/L FL120",
+            "BRL245009 SHAIN SHAIN2",
+            (CouldNotValidate, 0),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KORD",
+            "B738/L FL350",
+            "BRL245009 SHAIN SHAIN2",
+            (Checked, 1),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KASE",
+            "B738/L",
+            "CONNR8 CONNR MMARY MMARY1",
+            (Checked, 4),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KASE",
+            "B738/L",
+            "CONNR8 DBL",
+            (PreferredRoute, 4),
+            &[(KASE, PreferredRoute)],
+            &[],
+        ),
+        (
+            "KDEN KGJT",
+            "C172/G 110",
+            "ROCKI7 EKR",
+            (Checked, 1),
+            &[(PROP_ALTITUDE, Info)],
+            &[],
+        ),
+        (
+            "KDEN KGJT",
+            "C172/G 110",
+            "DVC HBU",
+            (Invalid, 1),
+            &[(PROPS, Invalid), (PROP_ALTITUDE, Info)],
+            &[],
+        ),
+        // no rule asks for an altitude
+        (
+            "KDEN KSDL",
+            "B738/L FL380",
+            "CONNR8 CONNR FLG GABBL3",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KSDL",
+            "B738/L FL380",
+            "CONNR8 CONNR GUP GABBL3",
+            (Invalid, 3),
+            &[("zab-zdv/7/phx-satellites", Invalid)],
+            &[],
+        ),
+        (
+            "KDEN KPHX",
+            "B738/L FL260",
+            "CONNR8 CONNR INW BRUSR1",
+            (Checked, 2),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KPHX",
+            "B738/L FL270",
+            "CONNR8 CONNR INW BRUSR1",
+            (Invalid, 3),
+            &[("zab-zdv/7/kphx", Invalid)],
+            &[],
         ),
     ];
-    for (legs, aircraft, route, (level, checked, reason), findings, set_aside) in rows {
-        let verdict = checker.check_once(&plan(legs, aircraft, route));
+    for (legs, aircraft, route, (level, checked), findings, set_aside) in rows {
+        let verdict = checker.check_once(&plan_of(legs, aircraft, route));
         println!(
             "\n{legs}, {aircraft}: {route}\n{}",
             serde_json::to_string_pretty(&verdict).unwrap()
         );
-        assert_eq!(verdict.level, level, "{legs} {route}");
-        assert_eq!(verdict.checked, checked, "{legs} {route}");
-        assert_eq!(verdict.reason.as_deref(), reason, "{legs} {route}");
-        assert_eq!(found(&verdict), findings, "{legs} {route}");
+        let row = format!("{legs}, {aircraft}: {route}");
+        assert_eq!(
+            (verdict.level, verdict.checked),
+            (*level, *checked),
+            "{row}"
+        );
+        let mut found = found(&verdict);
+        let mut findings = findings.to_vec();
+        // of one level, in the files' order
+        found.sort_by_key(|(rule, level)| (*level, *rule));
+        findings.sort_by_key(|(rule, level)| (*level, *rule));
+        assert_eq!(found, findings, "{row}");
         let aside: Vec<&str> = verdict.set_aside.iter().map(|s| s.rule.as_str()).collect();
-        assert_eq!(aside, set_aside, "{legs} {route}");
-        let is_conflict = |finding: &Finding| finding.conflict;
-        assert_eq!(verdict.findings.iter().any(is_conflict), reason == conflict);
+        assert_eq!(aside, *set_aside, "{row}");
+        assert!(!verdict.findings.iter().any(|f| f.conflict), "{row}");
+        assert_eq!(verdict.reason.is_some(), *level == CouldNotValidate);
     }
+}
+
+/// Each requirement of the shipped files can be met and broken: by a flight it is
+/// for, with each of its sequences and with a route that has none.
+#[test]
+fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another() {
+    const OTHER: &str = "CONNR8 CONNR ZZZZZ";
+    // a rule, a flight it is for, and a route that breaks it
+    let flights: BTreeMap<&str, (&str, &str, &str)> = [
+        ("ase-zdv/6-a/kase-rnav", "KDEN KASE", "B738/L", OTHER),
+        ("ase-zdv/6-a/kril-rnav", "KDEN KRIL", "B738/L", OTHER),
+        ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
+        ("cos-d01/2-a-a-1", "KDEN KCOS", "B738/L", OTHER),
+        ("cos-d01/2-a-a-2", "KDEN KFLY", "C172/G 110", OTHER),
+        // CONNR8 is a departure these two ask for
+        ("d01-zdv/6-c-1/group-a", "KDEN KSEA", "B738/L", "DVC ZZZZZ"),
+        (
+            "d01-zdv/6-c-1/group-b-c",
+            "KDEN KSEA",
+            "C172/G 110",
+            "DVC ZZZZZ",
+        ),
+        // for a route that goes this way, by its fix
+        (
+            "den-atct/2-1-2-a-1/west",
+            "KDEN KSEA",
+            "B738/L",
+            "DVC ZZZZZ",
+        ),
+        (
+            "den-atct/2-1-2-a-1/north",
+            "KDEN KSEA",
+            "B738/L",
+            "LAR ZZZZZ",
+        ),
+        (
+            "den-atct/2-1-2-a-1/east",
+            "KDEN KSEA",
+            "B738/L",
+            "AKO ZZZZZ",
+        ),
+        (
+            "den-atct/2-1-2-a-1/south",
+            "KDEN KSEA",
+            "B738/L",
+            "ALS ZZZZZ",
+        ),
+        (
+            "den-atct/2-1-2-a-2/jets-without-rnav",
+            "KDEN KSEA",
+            "B738/A",
+            OTHER,
+        ),
+        ("den-atct/2-1-2-a-2/props", "KDEN KSEA", "C172/G 110", OTHER),
+        ("den-atct/app-2-table-5/kpub", "KDEN KPUB", "B738/L", OTHER),
+        ("zab-zdv/7/kphx", "KDEN KPHX", "B738/L FL270", OTHER),
+        ("zab-zdv/7/phx-satellites", "KDEN KSDL", "B738/L", OTHER),
+        (
+            "zdv-preferred-routes/kden-kase",
+            "KDEN KASE",
+            "B738/L",
+            OTHER,
+        ),
+        (
+            "zdv-preferred-routes/kden-klas",
+            "KDEN KLAS",
+            "B738/L",
+            "BAYLR6 ZZZZZ",
+        ),
+        ("zkc-zdv/att-b/kmci", "KDEN KMCI", "B350/G 280", OTHER),
+        ("zkc-zdv/att-b/kstl-rnav-jets", "KDEN KSTL", "B738/L", OTHER),
+        ("zkc-zdv/att-b/kstl-others", "KDEN KSTL", "B738/A", OTHER),
+        ("zkc-zdv/att-b/kdfw-rnav-jets", "KDEN KDFW", "B738/L", OTHER),
+        (
+            "zkc-zdv/att-b/kdfw-others",
+            "KDEN KDFW",
+            "B350/G 280",
+            OTHER,
+        ),
+        ("zkc-zdv/att-b/kokc", "KDEN KOKC", "B738/L", OTHER),
+        ("zla-zdv/att-1/klas-jets", "KDEN KLAS", "B738/L", OTHER),
+        (
+            "zla-zdv/att-1/klas-jets-without-rnav",
+            "KDEN KLAS",
+            "B738/A",
+            OTHER,
+        ),
+        ("zla-zdv/att-1/klas-props", "KDEN KLAS", "B350/G 280", OTHER),
+        (
+            "zla-zdv/att-1/klas-props-without-rnav",
+            "KDEN KLAS",
+            "B350/A 280",
+            OTHER,
+        ),
+        ("zla-zdv/att-1/khnd-jets", "KDEN KHND", "B738/L", OTHER),
+        (
+            "zla-zdv/att-1/khnd-jets-without-rnav",
+            "KDEN KHND",
+            "B738/A",
+            OTHER,
+        ),
+        ("zla-zdv/att-1/khnd-props", "KDEN KHND", "C172/G 110", OTHER),
+        ("zla-zdv/att-1/kvgt-jets", "KDEN KVGT", "B738/L", OTHER),
+        ("zla-zdv/att-1/kvgt-props", "KDEN KVGT", "C172/G 110", OTHER),
+        ("zla-zdv/att-1/klax", "KDEN KLAX", "B738/L", OTHER),
+        ("zla-zdv/att-1/ksan", "KDEN KSAN", "B738/L", OTHER),
+        ("zla-zdv/att-1/kbur-kvny-ksmo", "KDEN KVNY", "B738/L", OTHER),
+        ("zlc-zdv/table-2/kslc-jets", "KDEN KSLC", "B738/L", OTHER),
+        (
+            "zlc-zdv/table-2/kslc-jets-without-rnav",
+            "KDEN KSLC",
+            "B738/A",
+            OTHER,
+        ),
+        (
+            "zlc-zdv/table-2/kslc-props",
+            "KDEN KSLC",
+            "C172/G 110",
+            OTHER,
+        ),
+        ("zlc-zdv/table-2/kpvu-rnav", "KDEN KPVU", "B738/L", OTHER),
+        (
+            "zlc-zdv/table-2/kpvu-without-rnav",
+            "KDEN KPVU",
+            "B738/A",
+            OTHER,
+        ),
+        ("zmp-zdv/att-c/kmsp-rnav-jets", "KDEN KMSP", "B738/L", OTHER),
+        ("zmp-zdv/att-c/msp-satellites", "KDEN KSTP", "B738/L", OTHER),
+        (
+            "zmp-zdv/att-c/koma-koff",
+            "KDEN KOFF",
+            "B738/L FL110",
+            OTHER,
+        ),
+        ("zmp-zdv/att-c/kord", "KDEN KORD", "B738/L FL240", OTHER),
+    ]
+    .map(|(rule, legs, aircraft, broken)| (rule, (legs, aircraft, broken)))
+    .into();
+
+    // a draft is never looked at: the two are confirmed here
+    let dir = Path::new("..").join(DEFAULT_IDS_ROUTES_DIR_NAME);
+    let (mut files, problems) = read_rule_files(&dir);
+    assert_eq!(problems, []);
+    for (_, text) in &mut files {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        for rule in file["rules"].as_array_mut().unwrap() {
+            rule["status"] = json!("confirmed");
+            rule["confirmed"] = json!({"by": "test", "on": "2026-12-26", "story": "test"});
+        }
+        *text = file.to_string();
+    }
+    let checker = checker_of(&files);
+    assert_eq!(checker.rules().problems, []);
+
+    let mut in_files = Vec::new();
+    for rule in &checker.rules().rules {
+        let Effect::Requires(Requirement::Route { at, one_of }) = &rule.effect else {
+            assert!(!matches!(rule.effect, Effect::Requires(_)), "{}", rule.id);
+            continue;
+        };
+        in_files.push(rule.id.as_str());
+        let Some((legs, aircraft, broken)) = flights.get(rule.id.as_str()) else {
+            panic!("{} has no flight in this test", rule.id);
+        };
+        let judge = |route: &str| {
+            let verdict = checker.check_once(&plan_of(legs, aircraft, route));
+            let row = format!("{}: {legs}, {aircraft}: {route}: {verdict:#?}", rule.id);
+            // the rule is for the flight, and judges it
+            assert_eq!(not_applied(&verdict, &rule.id), None, "{row}");
+            assert!(
+                !verdict.set_aside.iter().any(|s| s.rule == rule.id),
+                "{row}"
+            );
+            let found = verdict.findings.iter().find(|f| f.rule == rule.id);
+            assert!(!found.is_some_and(|f| f.conflict), "{row}");
+            (found.is_none(), row)
+        };
+        for sequence in one_of {
+            let names = sequence.iter().map(|name| match name {
+                Name::Exact(name) => name.clone(),
+                Name::Procedure(name) => format!("{name}4"),
+            });
+            let names = names.collect::<Vec<_>>().join(" ");
+            let route = match at {
+                At::Start | At::Whole => names,
+                At::End | At::Anywhere => format!("CONNR8 CONNR {names}"),
+            };
+            let (is_met, row) = judge(&route);
+            assert!(is_met, "{row}");
+        }
+        let (is_met, row) = judge(broken);
+        assert!(!is_met, "{row}");
+    }
+    in_files.sort();
+    assert_eq!(in_files, flights.keys().copied().collect::<Vec<_>>());
 }
 
 /// Run with `--nocapture` for the list.
 #[test]
-fn the_shipped_rules_disagree_only_where_two_corridors_meet() {
+fn the_shipped_rules_are_in_no_conflict() {
     let checker = shipped();
-    let found = disagreements(checker.rules());
-    for disagreement in &found {
+    let (conflicts, loa_over_sop): (Vec<_>, Vec<_>) = disagreements(checker.rules())
+        .into_iter()
+        .partition(|found| found.kind == DisagreementKind::Conflict);
+    println!("an LOA's rule above an SOP's: {}", loa_over_sop.len());
+    for disagreement in &loa_over_sop {
         println!("{}", serde_json::to_string(disagreement).unwrap());
     }
-    let corridors =
-        ["west", "north", "east", "south"].map(|side| format!("den-atct/2-1-2-a-1/{side}"));
-    let mut expected = Vec::new();
-    for (index, a) in corridors.iter().enumerate() {
-        for b in &corridors[index + 1..] {
-            expected.push(Disagreement {
-                kind: DisagreementKind::Conflict,
-                rules: [a.clone(), b.clone()],
-            });
-        }
+    assert_eq!(conflicts, []);
+}
+
+/// A preference is in no document: a finding names its list, and nothing of
+/// where it comes from.
+#[test]
+fn a_finding_on_a_preferred_route_says_nothing_of_its_source() {
+    let checker = shipped();
+    let verdict = checker.check_once(&plan("KDEN KLAS", "B738/L", "BAYLR6 TEHRU SQIRE RKSTR4"));
+    let finding = finding(&verdict, "zdv-preferred-routes/kden-klas");
+    assert_eq!(finding.document, "ZDV preferred routes");
+    assert_eq!((&finding.section, finding.page), (&None, None));
+    assert_eq!(finding.revision, None);
+    let file = checker.rules().file("zdv-preferred-routes").unwrap();
+    let source = file.source.as_ref().unwrap();
+    let text = serde_json::to_string(&verdict).unwrap();
+    for part in [&source.statement, &source.by, &source.place] {
+        assert!(!text.contains(part), "{part}");
     }
-    assert_eq!(found, expected);
+    assert!(!text.contains(&source.on.to_string()));
 }
 
 #[test]

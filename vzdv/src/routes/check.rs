@@ -11,10 +11,24 @@
 //! `first_names_in` and `last_names_in` look at two names, and there a filed
 //! procedure is also its plain name: CONNR8 is `CONNR#` and `CONNR`. In
 //! `requires`, `CONNR#` is only the filed procedure and `CONNR` only the fix.
+//! `first_fixes_not_in` looks at the fixes among the first two names only.
 //!
-//! When the first name is a fix with radial and distance (`BRL245009`), as in a
-//! route changed in flight, a rule on the start or on the whole route isn't
-//! applied either.
+//! # A route changed in flight
+//!
+//! When the first name is a fix with radial and distance (`BRL245009`), what is
+//! before it has been flown, and the route is judged by the names ahead:
+//!
+//! - A rule on the start or on the whole route isn't applied.
+//! - One on the end is met by a sequence at the end, as in any route, or when the
+//!   names ahead are the rest of one: `BRL245009 SHAIN2` meets `IRK SHAIN# last`.
+//!   With no name ahead it isn't applied.
+//! - One on a sequence `anywhere` is met when it is there, or when the names
+//!   ahead begin with the rest of one. Else it isn't applied: the flight may
+//!   have passed it.
+//!
+//! A STAR's own fix right before the STAR is part of it there: `BRL245009 SHAIN
+//! SHAIN2` meets the rule too. A route changed in flight that starts at a plain
+//! fix is judged like any other.
 //!
 //! # When two rules meet
 //!
@@ -23,25 +37,26 @@
 //!    under `set_aside`. An `allows` rule of an LOA sets aside every SOP rule
 //!    with a route requirement at the same place.
 //! 2. Any other two that contradict both give a finding marked `conflict`, and
-//!    neither judges. The log names each such pair once, for a plan of
-//!    [`Checker::check_all`]; nothing of a route someone typed is logged.
+//!    neither judges; but a `preferred` rule only conflicts with another one. The
+//!    log names each such pair once, for a plan of [`Checker::check_all`];
+//!    nothing of a route someone typed is logged.
 //!
 //! Rules that don't contradict each judge for themselves.
 //!
 //! # The verdict
 //!
 //! Its level is that of the worst finding without a conflict. With none, the
-//! route is Checked if at least one rule with `requires` judged it, and else
-//! could not be validated, with the reason. An `expect` rule gives an Info
-//! finding, which never changes the level.
+//! route is Checked if at least one rule with `requires` judged it or one with
+//! `allows` accepts it, and else could not be validated, with the reason. An
+//! `expect` rule gives an Info finding, which never changes the level.
 //!
 //! A finding about the route marks the names it is about in the text as filed:
-//! the first one, the last one, or, for a rule on the whole route, those that
-//! are in the way of the expected one.
+//! the first one, or, for a rule on the end or on the whole route, those that
+//! are in the way of the closest expected one.
 
 use super::{
     aircraft::AircraftTypes,
-    conflict::{contradict, sets_aside},
+    conflict::{conflict, sets_aside},
     equipment::rnav,
     parse::{ParsedRoute, RouteName, parse_route},
     rules::{
@@ -98,8 +113,9 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Verdict {
     pub level: VerdictLevel,
-    /// How many rules with `requires` judged the flight. One that is set aside
-    /// or in a conflict doesn't.
+    /// How many rules the route was checked against: those with `requires` that
+    /// judged it (one that is set aside or in a conflict doesn't), and those with
+    /// `allows` that accept it.
     pub checked: usize,
     /// The worst first.
     pub findings: Vec<Finding>,
@@ -315,7 +331,7 @@ impl Checker {
         }
         let mut in_conflict = BTreeSet::new();
         for (a, b) in (0..judges.len()).tuple_combinations() {
-            if contradict(judges[a].2, judges[b].2) {
+            if conflict((judges[a].0, judges[a].2), (judges[b].0, judges[b].2)) {
                 in_conflict.extend([a, b]);
                 if log_conflicts {
                     log_conflict(judges[a].0, judges[b].0, &flight);
@@ -339,9 +355,13 @@ impl Checker {
             }
         }
         for (rule, file) in &applied {
-            if let Effect::Expects(expectation) = &rule.effect {
-                let expected = expectation_text(expectation);
-                verdict.findings.push(finding(rule, file, expected));
+            match &rule.effect {
+                Effect::Expects(expectation) => {
+                    let expected = expectation_text(expectation);
+                    verdict.findings.push(finding(rule, file, expected));
+                }
+                Effect::AllowsRoute(_) => verdict.checked += 1,
+                Effect::Requires(_) => {}
             }
         }
         verdict.findings.sort_by_key(|finding| finding.level);
@@ -352,7 +372,6 @@ impl Checker {
             .filter(|finding| !finding.conflict && finding.level != VerdictLevel::Info)
             .map(|finding| finding.level)
             .min();
-        let legs = || format!("{} to {}", flight.departure, flight.arrival);
         (verdict.level, verdict.reason) = if let Some(level) = worst {
             (level, None)
         } else if !in_conflict.is_empty() {
@@ -361,13 +380,11 @@ impl Checker {
         } else if verdict.checked > 0 {
             (VerdictLevel::Checked, None)
         } else {
-            let reason = if let Some(not_applied) = verdict.not_applied_text() {
-                not_applied
-            } else if !verdict.set_aside.is_empty() {
-                format!("An LOA sets every rule for {} aside.", legs())
-            } else {
-                format!("No confirmed rule covers {}.", legs())
-            };
+            // a rule is only set aside by one that is counted or in a conflict
+            let reason = verdict.not_applied_text().unwrap_or_else(|| {
+                let (departure, arrival) = (&flight.departure, &flight.arrival);
+                format!("No confirmed rule covers {departure} to {arrival}.")
+            });
             (VerdictLevel::CouldNotValidate, Some(reason))
         };
         verdict
@@ -410,24 +427,30 @@ impl Checker {
     }
 
     /// Whether the rule is for the flight. One for an altitude that isn't known,
-    /// or for a start of the route that is gone, can't be told either.
+    /// or for a part of the route that may have been flown, can't be told either.
     fn is_for(&self, rule: &Rule, flight: &Flight) -> Answer {
         if !self.all_hold(&rule.applies, flight)? {
             return Ok(false);
         }
-        match rule.effect {
+        let is_flown = match &rule.effect {
             Effect::Requires(Requirement::Altitude { .. }) => {
                 flight.altitude_ft.as_ref().map_err(String::clone)?;
+                false
             }
             Effect::Requires(Requirement::Route {
-                at: At::Start | At::Whole,
-                ..
-            }) if flight.route.starts_at_radial_and_distance() => {
-                return Err(NO_START.to_string());
+                at: At::Anywhere,
+                one_of,
+            }) => flight.route.starts_at_radial_and_distance() && !flight.has(At::Anywhere, one_of),
+            Effect::Requires(Requirement::Route { at, .. }) | Effect::AllowsRoute(at) => {
+                flight.has_flown(*at)
             }
-            _ => {}
+            Effect::Expects(_) => false,
+        };
+        if is_flown {
+            Err(NO_START.to_string())
+        } else {
+            Ok(true)
         }
-        Ok(true)
     }
 
     /// No when one condition doesn't hold, whatever can't be told of the others.
@@ -567,22 +590,62 @@ fn is_in(filed: &RouteName, list: &[Name]) -> bool {
 }
 
 impl Flight<'_> {
+    /// Whether this place of the route is behind a flight whose route was changed
+    /// in the air.
+    fn has_flown(&self, at: At) -> bool {
+        self.route.starts_at_radial_and_distance()
+            && match at {
+                At::Start | At::Whole => true,
+                At::End => self.route.ahead().is_empty(),
+                At::Anywhere => false,
+            }
+    }
+
+    /// Whether one of the sequences is at this place.
+    fn has(&self, at: At, one_of: &[Vec<Name>]) -> bool {
+        let names: Vec<&Name> = self.route.names.iter().map(|name| &name.name).collect();
+        let is_there = one_of.iter().any(|sequence| {
+            let sequence: Vec<&Name> = sequence.iter().collect();
+            match at {
+                At::Start => names.starts_with(&sequence),
+                At::End => names.ends_with(&sequence),
+                At::Anywhere => names
+                    .windows(sequence.len().max(1))
+                    .any(|names| names == sequence),
+                At::Whole => names == sequence,
+            }
+        });
+        is_there || (self.route.starts_at_radial_and_distance() && self.has_rest_ahead(at, one_of))
+    }
+
+    /// Whether the names ahead are (`end`), or begin with (`anywhere`), the last
+    /// names of one of the sequences.
+    fn has_rest_ahead(&self, at: At, one_of: &[Vec<Name>]) -> bool {
+        let ahead: Vec<&Name> = self.route.ahead().iter().map(|name| &name.name).collect();
+        // the same without the STAR's own fix before it
+        let mut short = ahead.clone();
+        if let [before @ .., Name::Exact(fix), Name::Procedure(star)] = ahead.as_slice()
+            && fix == star
+        {
+            short.remove(before.len());
+        }
+        one_of.iter().any(|sequence| {
+            let sequence: Vec<&Name> = sequence.iter().collect();
+            (0..sequence.len()).any(|flown| {
+                let rest = &sequence[flown..];
+                match at {
+                    At::End => ahead == rest || short == rest,
+                    At::Anywhere => ahead.starts_with(rest) || short.starts_with(rest),
+                    At::Start | At::Whole => false,
+                }
+            })
+        })
+    }
+
     /// Whether the plan meets the requirement, and what it has there.
     fn meets(&self, requirement: &Requirement) -> (bool, String) {
         match requirement {
             Requirement::Route { at, one_of } => {
-                let names: Vec<&Name> = self.route.names.iter().map(|name| &name.name).collect();
-                let is_met = one_of.iter().any(|sequence| {
-                    let sequence: Vec<&Name> = sequence.iter().collect();
-                    match at {
-                        At::Start => names.starts_with(&sequence),
-                        At::End => names.ends_with(&sequence),
-                        At::Anywhere => names
-                            .windows(sequence.len().max(1))
-                            .any(|names| names == sequence),
-                        At::Whole => names == sequence,
-                    }
-                });
                 // as many names as the rule asks for
                 let count = one_of.iter().map(Vec::len).max().unwrap_or(1);
                 let filed = |names: &[RouteName]| names.iter().map(|name| &name.filed).join(" ");
@@ -595,7 +658,7 @@ impl Flight<'_> {
                     ),
                     At::Anywhere | At::Whole => filed(&self.route.names),
                 };
-                (is_met, filed)
+                (self.has(*at, one_of), filed)
             }
             Requirement::Altitude { min_ft, max_ft } => match self.altitude_ft {
                 Ok(filed) => (
@@ -614,8 +677,8 @@ impl Flight<'_> {
         let marked: Vec<&RouteName> = match requirement {
             Requirement::Route { at, one_of } => match at {
                 At::Start => names.first().into_iter().collect(),
-                At::End => names.last().into_iter().collect(),
-                At::Whole => in_the_way(names, one_of),
+                At::End => in_the_way(self.route.ahead(), one_of, true),
+                At::Whole => in_the_way(names, one_of, false),
                 At::Anywhere => Vec::new(),
             },
             Requirement::Altitude { .. } => Vec::new(),
@@ -624,15 +687,36 @@ impl Flight<'_> {
     }
 }
 
-/// The names that keep a route from being one of the sequences, the one it has
-/// most in common with: those to take out. If names are only missing, the one
-/// before the first gap (the first name, if the gap is before it).
-fn in_the_way<'a>(names: &'a [RouteName], one_of: &[Vec<Name>]) -> Vec<&'a RouteName> {
+/// The names that keep a route from being one of the sequences, or from ending
+/// with one: those to take out. The sequence is the one that has most in common
+/// with the route, and then the one with the fewest names to take out. If names
+/// are only missing, it is the one before the first gap (the first name, if the
+/// gap is before it).
+///
+/// At the end a sequence is looked for in as many last names as it has, and from
+/// its own first name on, if that is there.
+fn in_the_way<'a>(
+    names: &'a [RouteName],
+    one_of: &[Vec<Name>],
+    at_the_end: bool,
+) -> Vec<&'a RouteName> {
     let closest = one_of
         .iter()
-        .map(|sequence| (sequence, in_common(names, sequence)))
-        .min_by_key(|(_, common)| Reverse(common[0][0]));
-    let Some((sequence, common)) = closest else {
+        .map(|sequence| {
+            if !at_the_end {
+                return (names, sequence, in_common(names, sequence));
+            }
+            let names = &names[names.len().saturating_sub(sequence.len())..];
+            let mut common = in_common(names, sequence);
+            let begins = |from: &usize| {
+                Some(&names[*from].name) == sequence.first() && common[*from][0] == common[0][0]
+            };
+            let from = (0..names.len()).find(begins).unwrap_or(0);
+            common.drain(..from);
+            (&names[from..], sequence, common)
+        })
+        .min_by_key(|(names, _, common)| (Reverse(common[0][0]), names.len() - common[0][0]));
+    let Some((names, sequence, common)) = closest else {
         return Vec::new();
     };
     let (mut extra, mut gap, mut next) = (Vec::new(), None, 0);
