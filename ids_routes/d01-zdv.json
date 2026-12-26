@@ -1,0 +1,158 @@
+{
+  "document": "D01-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2026-08-09",
+  "read_on": "2026-12-21",
+  "groups": {
+    "A": {"engine": ["jet"], "type_not": ["SF50"]},
+    "B": {"any": [{"engine": ["turboprop", "piston"], "tas_over": 210}, {"type": ["SF50"]}]},
+    "C": {"engine": ["turboprop", "piston"], "tas_max": 210},
+    "B or C": {"any": [{"engine": ["turboprop", "piston"]}, {"type": ["SF50"]}]}
+  },
+  "procedures": [
+    "PIKES",
+    "PLAIN",
+    "ROCKI",
+    "YELLO"
+  ],
+  "rules": [
+    {
+      "id": "d01-zdv/6-c-1/group-a",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "group": "A"
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [
+            {"ids": "KDEN.depCorridors", "direction": "West", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "direction": "North", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "direction": "East", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SMMUR", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SUDDZ", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SABTH", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SLEEK", "take": "sids"},
+            {"procedures_of": "d01-zdv"},
+            ["CYS"],
+            ["RAP"],
+            ["PUB"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A jet that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP or PUB may go there direct.",
+      "section": "6.c.(1), with (b) to (d)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-1/group-b-c",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "group": "B or C"
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [
+            {"ids": "KDEN.depCorridors", "direction": "West", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "direction": "North", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "direction": "East", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SMMUR", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SUDDZ", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SABTH", "take": "sids"},
+            {"ids": "KDEN.depCorridors", "gate": "SLEEK", "take": "sids"},
+            {"procedures_of": "d01-zdv"},
+            ["CYS"],
+            ["RAP"],
+            ["PUB"],
+            ["RLG"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A propeller aircraft that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP, PUB or RLG may go there direct.",
+      "section": "6.c.(1), with (b) to (e)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-1-b",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "first_names_in": ["CYS"]
+      },
+      "expect": {"direct": "CYS"},
+      "level": "info",
+      "reason": "The TRACON may send this flight direct CYS.",
+      "section": "6.c.(1)(b)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-1-c",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "first_names_in": ["RAP"]
+      },
+      "expect": {"direct": "RAP"},
+      "level": "info",
+      "reason": "The TRACON may send this flight direct RAP.",
+      "section": "6.c.(1)(c)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-1-d",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "first_names_in": ["PUB"]
+      },
+      "expect": {"direct": "PUB"},
+      "level": "info",
+      "reason": "The TRACON may send this flight direct PUB.",
+      "section": "6.c.(1)(d)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-1-e",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "group": "B or C",
+        "first_names_in": ["RLG"]
+      },
+      "expect": {"direct": "RLG"},
+      "level": "info",
+      "reason": "The TRACON may send this propeller aircraft direct RLG.",
+      "section": "6.c.(1)(e)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "d01-zdv/6-c-9",
+      "applies": {"departure": ["KDEN"], "arrival": ["KFMM"]},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight to Fort Morgan may go straight to the airport without a SID.",
+      "section": "6.c.(9)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+    }
+  ]
+}

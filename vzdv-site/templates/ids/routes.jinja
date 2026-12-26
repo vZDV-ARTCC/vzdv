@@ -1,0 +1,58 @@
+{% extends "_layout.jinja" %}
+{% import "ids/_macros.jinja" as ids %}
+{% import "ids/_routes.jinja" as rv %}
+
+{% block title %}Route validation | IDS | {{ super() }}{% endblock %}
+
+{% block extra_head %}{{ ids.styles() }}{{ rv.styles() }}{% endblock %}
+{% block nav_container_class %}container-fluid px-xl-4{% endblock %}
+{% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
+
+{% block body %}
+<div id="ids-rv-page" data-rules="{{ 'true' if rules.any else 'false' }}">
+  {{ ids.header("Route validation", list.updated_at, list.updated_z, list.warning) }}
+  <p class="mb-2"><a href="/ids">Back to the IDS</a></p>
+  {% if not rules.any %}
+  <div class="alert alert-warning" role="alert"><strong>No rules loaded.</strong> No route can be checked, so every flight plan reads “Could not validate”. The site's log names the file and the error.</div>
+  {% endif %}
+
+  <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mb-1 small">
+    {# the choice of the airports on /ids, kept in this browser for both (static/ids_routes.js); without the script
+       every flight is listed, so there is nothing to choose #}
+    <select id="ids-rv-airports" class="form-select form-select-sm w-auto" aria-label="Airports to list" data-presets="{{ presets_json }}" data-towered="{{ towered_json }}" data-airport="{{ airport or '' }}" autocomplete="off" hidden>
+      {% if airport %}
+      <option value="airport" selected>{{ airport }} only</option>
+      {% endif %}
+      <option value="all">All airports</option>
+      <option value="towered">Towered only</option>
+      {% for preset in presets %}
+      <option value="{{ preset }}">{{ preset }}</option>
+      {% endfor %}
+    </select>
+    <p class="mb-0">{{ rv.counts(list) }}</p>
+  </div>
+  <p class="small text-body-secondary">
+    Checked against {{ rules.confirmed }} confirmed rule{{ "s" if rules.confirmed != 1 }} from {{ rules.documents }} document{{ "s" if rules.documents != 1 }}.
+    {%- if rules.failed %} {{ rules.failed }} document{{ "s'" if rules.failed != 1 else "'s" }} rules could not be loaded.{% endif %}
+    A flight plan without a finding has broken none of these rules; other rules may still apply to it.
+  </p>
+
+  <details class="border rounded mb-3 ids-rv-check" id="ids-rv-check"{% if form %} open{% endif %}>
+    <summary class="px-2 py-1">Check a route</summary>
+    <div class="px-2 pb-2">
+      {{ rv.form(form, problems, airport) }}
+      <p class="small text-body-secondary mb-0 mt-1">Nothing typed here is stored. Without an aircraft type, equipment or altitude, rules that depend on them are not applied.</p>
+    </div>
+  </details>
+
+  {{ rv.tabs(list) }}
+  <div id="ids-rv-list" role="tabpanel" aria-labelledby="ids-rv-tab-all" tabindex="0"
+    hx-get="/ids/routes/flights" hx-trigger="every 60s [!document.hidden], visibilitychange[!document.hidden] from:document" hx-request='{"timeout": 20000}'>
+    {{ rv.table(list, typed) }}
+  </div>
+</div>
+
+{# here and not deferred, so that the flights the choice leaves out are gone before they are drawn #}
+<script src="{{ static_url('ids_routes.js') }}"></script>
+<script src="{{ static_url('ids_tools.js') }}" defer></script>
+{% endblock %}

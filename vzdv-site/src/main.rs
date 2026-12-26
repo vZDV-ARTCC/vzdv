@@ -45,6 +45,7 @@ mod flashed_messages;
 mod flights;
 mod middleware;
 mod oauth_state;
+mod route_checker;
 mod shared;
 mod static_files;
 mod vatis_jwt;
@@ -379,6 +380,8 @@ async fn main() {
             return;
         }
     };
+    debug!("Loading IDS route rules");
+    let route_checker = route_checker::load(&ids_config_path, &ids_config, &ids_documents);
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
@@ -409,6 +412,7 @@ async fn main() {
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),
         weather_warnings,
+        route_checker,
         db: db.clone(),
         templates,
         cache: Cache::new(30),

@@ -1,11 +1,10 @@
 //! Which airports the flight plans in the VATSIM data feed touch, so the IDS
 //! can list airports without a procedure while there is traffic for them.
 
-use super::ids::ids_ident;
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use vzdv::{config::Airport, runways::AirportRunways};
+use vzdv::{config::Airport, ids::ids_ident, runways::AirportRunways};
 
 /// A value that is `None` when it isn't of the expected type, so one odd
 /// entry doesn't make the whole feed unreadable.

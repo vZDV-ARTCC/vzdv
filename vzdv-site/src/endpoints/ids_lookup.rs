@@ -1,7 +1,7 @@
 //! Weather and chart lookups for any airport, shown beside the IDS.
 
 use crate::{
-    endpoints::ids::{WeatherSummary, ids_ident, roster_access},
+    endpoints::ids::{WeatherSummary, roster_access},
     shared::{AppError, AppState, SESSION_USER_INFO_KEY, UserInfo},
 };
 use anyhow::bail;
@@ -24,6 +24,7 @@ use vzdv::{
     GENERAL_HTTP_CLIENT,
     aviation::{highlight_metar, parse_metar},
     charts::{AirportCharts, ChartCycle, fetch_airport_charts},
+    ids::ids_ident,
 };
 
 /// How long a looked-up METAR is reused.

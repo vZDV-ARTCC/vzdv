@@ -38,6 +38,7 @@ pub mod ids_layout;
 pub mod ids_lookup;
 pub mod ids_ntml;
 pub mod ids_presets;
+mod ids_routes;
 pub mod ids_traffic;
 pub mod ids_warnings;
 #[cfg(test)]

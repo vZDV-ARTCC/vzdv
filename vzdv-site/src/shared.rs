@@ -246,6 +246,8 @@ pub struct AppState {
     pub vatis_keys: crate::vatis_jwt::VatisKeys,
     /// The SIGMETs, convective SIGMETs and CWAs near ZDV, read in the background
     pub weather_warnings: crate::endpoints::ids_warnings::WeatherWarnings,
+    /// The rules filed routes are checked against, and the last verdicts
+    pub route_checker: vzdv::routes::check::Checker,
     /// Access to the DB
     pub db: SqlitePool,
     /// Loaded templates

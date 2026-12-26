@@ -25,7 +25,8 @@ reqwest = { version = "0.12.20", features = ["json", "gzip"] }
 # Remove it when nothing goes through vatsim_utils' HTTP client.
 reqwest_0_11 = { package = "reqwest", version = "0.11.27", default-features = false, features = ["gzip"] }
 serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.135"
+serde_json = { version = "1.0.135", features = ["raw_value"] }
+sha2 = "0.10.9"
 sqlx = { version = "0.8.6", features = ["runtime-tokio", "sqlite", "chrono"] }
 tokio = { version = "1.43.0", features = ["sync", "time"] }
 toml = "0.8.19"

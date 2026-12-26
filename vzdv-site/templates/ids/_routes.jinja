@@ -1,0 +1,226 @@
+{# The parts of the route validation page (/ids/routes) and what its refresh returns. The rules in `ids_routes/`
+   say what is wrong with a route: a flight without a finding broke none of them, which is all the page claims, so it
+   never calls a route good. Flights and findings are `CheckedFlight` and `ShownFinding` in endpoints/ids_routes.rs;
+   static/ids_routes.js shows the flights of the chosen tab and airports, and counts them. #}
+{% import "ids/_macros.jinja" as ids %}
+
+{# Page styles; goes in the `extra_head` block after ids.styles(). #}
+{% macro styles() %}
+<style>
+  #ids-rv-page [hidden] { display: none !important; }
+  /* a marked part of a filed route: a box and an underline, so it reads without colour */
+  .ids-rv-mark { padding: 0 .2em; border-radius: var(--bs-border-radius-sm); color: var(--bs-emphasis-color); background-color: var(--bs-danger-border-subtle); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--bs-danger); }
+  .ids-rv-mark[data-level="warning"] { background-color: var(--bs-warning-bg-subtle); text-decoration-color: var(--bs-warning); }
+  .ids-rv-mark[data-level="preferred_route"] { background-color: var(--bs-info-border-subtle); text-decoration-color: var(--bs-info); }
+  /* two rules disagree about it: no level's colour */
+  .ids-rv-mark[data-level="conflict"] { background-color: var(--bs-secondary-bg); text-decoration-color: var(--bs-body-color); }
+  .ids-rv-level { white-space: nowrap; }
+  .ids-rv-level.ids-rv-outline { color: var(--bs-body-color); border: var(--bs-border-width) solid var(--bs-border-color); background: none; }
+  .ids-rv-checked { color: var(--bs-secondary-color); white-space: nowrap; }
+
+  /* one tbody per flight, one row per finding */
+  .ids-rv-table { --bs-table-bg: transparent; }
+  .ids-rv-table > tbody { border-top: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-rv-table > tbody:empty { border-top: 0; }
+  .ids-rv-table > tbody > tr > td { border-bottom-width: 0; }
+  .ids-rv-table > tbody > tr + tr:not(.ids-rv-notes) > td { border-top: var(--bs-border-width) dashed var(--bs-border-color); }
+  .ids-rv-table [data-field="route"] { overflow-wrap: anywhere; min-width: 11rem; }
+  /* the columns keep their places from tab to tab: the reason has what the others leave */
+  .ids-rv-table th { width: 1%; }
+  .ids-rv-table th.ids-rv-route { width: 25%; }
+  .ids-rv-table th.ids-rv-what { width: auto; }
+  .ids-rv-table th.ids-rv-doc { width: 17%; }
+  .ids-rv-table .ids-rv-what { min-width: 13rem; }
+  .ids-rv-expected { font-family: var(--bs-font-monospace); overflow-wrap: anywhere; }
+  @media (max-width: 991.98px) {
+    .ids-rv-table [data-field="route"] { min-width: 8rem; }
+    .ids-rv-table .ids-rv-what { min-width: 11rem; }
+    .ids-rv-checked { white-space: normal; }
+  }
+  /* narrow, where the flight-plan lists do it too: each flight is a block */
+  @media (max-width: 767.98px) {
+    .ids-rv-table thead { display: none; }
+    .ids-rv-table, .ids-rv-table > tbody, .ids-rv-table > tbody > tr { display: block; }
+    .ids-rv-table > tbody { border-top: 0; }
+    .ids-rv-table > tbody:not(:empty) { padding: .5rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    .ids-rv-table > tbody > tr > td { display: block; padding: .125rem .25rem; box-shadow: none; }
+    .ids-rv-table > tbody > tr:first-child { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+    .ids-rv-table > tbody > tr:first-child > td[data-field="arrival"]::before { content: "\2192\00a0"; color: var(--bs-secondary-color); }
+    .ids-rv-table > tbody > tr:first-child > :is([data-field="route"], .ids-rv-what, .ids-rv-doc) { flex-basis: 100%; }
+    .ids-rv-table > tbody > tr + tr:not(.ids-rv-notes) > td { border-top: 0; }
+    .ids-rv-table > tbody > tr + tr:not(.ids-rv-notes) { margin-top: .375rem; padding-top: .375rem; border-top: var(--bs-border-width) dashed var(--bs-border-color); }
+  }
+
+  /* the form: the plan's boxes in one line, then the route with its buttons, from 700px of its own width */
+  .ids-rv-check { container: ids-rv-check / inline-size; }
+  .ids-rv-check > summary { cursor: pointer; }
+  .ids-rv-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: start; }
+  .ids-rv-form .form-control { font-family: var(--bs-font-monospace); text-transform: uppercase; }
+  .ids-rv-form .form-control::placeholder { color: var(--bs-tertiary-color); }
+  .ids-rv-form > :is(.ids-rv-route, .ids-rv-buttons) { grid-column: 1 / -1; }
+  @container ids-rv-check (min-width: 700px) {
+    .ids-rv-form { grid-template-columns: 5.25rem 5.25rem 6rem 5.5rem 5.25rem minmax(0, 1fr) auto; }
+    .ids-rv-form > .ids-rv-route { grid-column: 1 / span 6; }
+    /* beside the route's box: under a line as high as its label, wherever a message under the box ends */
+    .ids-rv-form > .ids-rv-buttons { grid-column: 7; padding-top: 1lh; }
+  }
+</style>
+{% endmacro %}
+
+{% macro level(level, checked=0) -%}
+{%- if level == "invalid" %}<span class="badge text-bg-danger ids-rv-level"><i class="bi bi-x-octagon-fill" aria-hidden="true"></i> Invalid</span>
+{%- elif level == "warning" %}<span class="badge text-bg-warning ids-rv-level"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Warning</span>
+{%- elif level == "preferred_route" %}<span class="badge text-bg-info ids-rv-level"><i class="bi bi-signpost-2-fill" aria-hidden="true"></i> Preferred route</span>
+{%- elif level == "info" %}<span class="badge text-bg-secondary ids-rv-level"><i class="bi bi-info-circle-fill" aria-hidden="true"></i> Info</span>
+{%- elif level == "conflict" %}<span class="badge ids-rv-level ids-rv-outline"><i class="bi bi-question-circle" aria-hidden="true"></i> Rules disagree</span>
+{%- elif level == "checked" %}<span class="ids-rv-checked"><i class="bi bi-check2" aria-hidden="true"></i> Checked against {{ checked }} rule{{ "s" if checked != 1 }}</span>
+{%- else %}<span class="badge ids-rv-level ids-rv-outline"><i class="bi bi-question-circle" aria-hidden="true"></i> Could not validate</span>
+{%- endif %}
+{%- endmacro %}
+
+{# The route as filed, the names the findings are about marked. #}
+{% macro route(parts) -%}
+{%- for part in parts -%}
+{%- if part.mark -%}<mark class="ids-rv-mark" data-level="{{ 'conflict' if part.conflict else part.mark }}">{{ part.text }}</mark>{%- else -%}{{ part.text }}{%- endif -%}
+{%- else -%}—{%- endfor -%}
+{%- endmacro %}
+
+{# What a finding says: the reason, then what was expected and what was filed. #}
+{% macro what(finding) -%}
+<div>{{ finding.reason }}</div>
+{%- if finding.expected %}<div><span class="text-body-secondary">Expected:</span> <span class="ids-rv-expected">{{ finding.expected }}</span></div>{% endif %}
+{%- if finding.filed %}<div><span class="text-body-secondary">Filed:</span> <span class="ids-rv-expected">{{ finding.filed }}</span></div>{% endif %}
+{%- endmacro %}
+
+{# Where it says so: the document, open at the page, and the section. #}
+{% macro document(finding) -%}
+{%- if finding.link %}<a href="{{ finding.link }}" target="_blank" rel="noopener">{{ finding.document }}</a>{% else %}{{ finding.document }}{% endif %}
+{%- if finding.section or finding.page %}<div class="text-body-secondary">{{ finding.section or "" }}{{ ", " if finding.section and finding.page }}{% if finding.page %}page {{ finding.page }}{% endif %}</div>{% endif %}
+{%- endmacro %}
+
+{# The rows of a flight or of the typed route. One that no rule is broken by, or that could not be validated, starts
+   with a row that says so; an Info finding and two rules that disagree follow it. #}
+{% macro rows(flight) %}
+{%- set says_level = flight.level in ["checked", "could_not_validate"] %}
+{%- set span = flight.findings|length + (1 if says_level else 0) + (1 if flight.notes else 0) %}
+<tr>
+  <td rowspan="{{ span }}" data-field="callsign" class="fw-semibold text-nowrap">{% if flight.typed %}<span class="badge ids-rv-outline ids-rv-level">Typed route</span>{% else %}{{ flight.callsign }}{% endif %}</td>
+  <td rowspan="{{ span }}" data-field="departure" class="text-nowrap">{{ flight.departure or "—" }}</td>
+  <td rowspan="{{ span }}" data-field="arrival" class="text-nowrap">{{ flight.arrival or "—" }}</td>
+  <td rowspan="{{ span }}" data-field="route" class="font-monospace{{ ' text-muted' if not flight.route }}">{{ route(flight.route) }}</td>
+  {%- if says_level %}
+  <td>{{ level(flight.level, flight.checked) }}</td>
+  <td class="ids-rv-what" colspan="2">{{ flight.reason or "No rule broken." }}</td>
+</tr>
+  {%- endif %}
+  {%- for finding in flight.findings %}
+{%- if says_level or not loop.first %}
+<tr>
+{%- endif %}
+  <td>{{ level("conflict" if finding.conflict else finding.level) }}</td>
+  <td class="ids-rv-what">{{ what(finding) }}</td>
+  <td class="ids-rv-doc">{{ document(finding) }}</td>
+</tr>
+  {%- endfor %}
+  {%- if flight.notes %}
+<tr class="ids-rv-notes"><td colspan="3" class="text-body-secondary pt-0">{% for note in flight.notes %}<div>{{ note }}</div>{% endfor %}</td></tr>
+  {%- endif %}
+{% endmacro %}
+
+{# How many flight plans are listed, by level; "?" while the feed can't be read. The script counts those of the
+   chosen airports, and names them. #}
+{% macro number(counts, key) -%}
+<span data-count="{{ key }}">{{ counts[key] if counts else "?" }}</span>
+{%- endmacro %}
+
+{% macro counts(list, oob=false) -%}
+<span id="ids-rv-counts"{% if oob %} hx-swap-oob="true"{% endif %}>
+{{- number(list.counts, "all") }} <span data-count-noun>flight plan{{ "s" if not list.counts or list.counts.all != 1 }}</span> <span data-count-where>on the IDS lists</span>:
+{%- for key, name in [("invalid", "Invalid"), ("warning", "Warning"), ("preferred_route", "Preferred route"), ("checked", "Checked"), ("could_not_validate", "Could not validate")] %} <strong>{{ number(list.counts, key) }}</strong> {{ name }}{{ "." if loop.last else "," }}{% endfor -%}
+</span>
+{%- endmacro %}
+
+{# Which flights to list. Without the script every flight is listed, so the last tab is the chosen one here. #}
+{% macro tabs(list) %}
+<ul class="nav nav-tabs mb-2" role="tablist" aria-label="Which flight plans to list">
+  {%- for key in ["findings", "could_not_validate", "all"] %}
+  <li class="nav-item" role="presentation"><button type="button" role="tab" id="ids-rv-tab-{{ key }}" data-tab="{{ key }}" aria-controls="ids-rv-list" class="nav-link py-1 px-2 px-sm-3{{ ' active' if key == 'all' }}" aria-selected="{{ 'true' if key == 'all' else 'false' }}">
+    {%- if key == "findings" %}With a finding{% elif key == "all" %}All<span class="d-none d-sm-inline"> flight plans</span>{% else %}Could not validate{% endif %} {{ tab_number(list, key) -}}
+  </button></li>
+  {%- endfor %}
+</ul>
+{% endmacro %}
+
+{% macro tab_number(list, key, oob=false) -%}
+<span id="ids-rv-count-{{ key }}" class="badge rounded-pill text-bg-secondary"{% if oob %} hx-swap-oob="true"{% endif %}>{{ number(list.counts, key) }}</span>
+{%- endmacro %}
+
+{# The table: the typed route first, which a refresh keeps as it is (hx-preserve), then the flights. `data-dep` and
+   `data-arr` are the IDS airports at its ends. #}
+{% macro table(list, typed=none) %}
+<table class="table table-sm small mb-0 ids-rv-table" data-known="{{ 'true' if list.flights is not none else 'false' }}"{% if not list.flights and not typed %} hidden{% endif %}>
+  <thead>
+    <tr>
+      <th scope="col">Callsign</th>
+      <th scope="col">Dep</th>
+      <th scope="col">Arr</th>
+      <th scope="col" class="ids-rv-route">Filed route</th>
+      <th scope="col">Level</th>
+      <th scope="col" class="ids-rv-what">Reason and what was expected</th>
+      <th scope="col" class="ids-rv-doc">Document</th>
+    </tr>
+  </thead>
+  <tbody id="ids-rv-typed" hx-preserve>{% if typed %}{{ rows(typed) }}{% endif %}</tbody>
+  {%- for flight in list.flights or [] %}
+  <tbody data-key="{{ flight.key }}" data-dep="{{ flight.dep_airport or '' }}" data-arr="{{ flight.arr_airport or '' }}" data-level="{{ flight.level }}">{{ rows(flight) }}</tbody>
+  {%- endfor %}
+</table>
+<div class="border rounded p-3 mt-2 small" data-empty{% if list.flights %} hidden{% endif %}>
+  <p class="mb-0 fw-semibold" data-empty-title>{% if list.flights is none %}Unknown: the VATSIM data feed can't be read right now.{% elif not list.flights %}No flight plans on the IDS lists.{% endif %}</p>
+  <p class="mb-0 mt-1 text-body-secondary" data-empty-text hidden></p>
+</div>
+{% endmacro %}
+
+{# What the page asks for every minute: the table, and by their ids the counts and the snapshot's time and warning. #}
+{% macro refresh(list) %}
+{{ table(list) }}
+{{ ids.status(list.updated_at, list.updated_z, list.warning, oob=true) }}
+{{ ids.warning_alert(list.warning, oob=true) }}
+{{ counts(list, oob=true) }}
+{% for key in ["findings", "could_not_validate", "all"] %}{{ tab_number(list, key, oob=true) }}{% endfor %}
+{% endmacro %}
+
+{# The form. What was typed comes back as typed, each message at its field. #}
+{% macro form(typed, problems, airport) %}
+{%- set typed = typed or {} %}
+<form id="ids-rv-form" class="ids-rv-form small" method="get" action="/ids/routes" aria-label="Check a route">
+  {%- for name, label, example, about in [
+    ("departure", "Departure", "KDEN", ""),
+    ("arrival", "Arrival", "KLAS", ""),
+    ("type", "Aircraft type", "B738", ""),
+    ("equipment", "Equipment", "L", "The FAA suffix (L), or item 10a of the ICAO flight plan (SDE2FGRWXY)"),
+    ("altitude", "Altitude", "FL340", ""),
+    ("route", "Route", "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4", ""),
+  ] %}
+  {%- set problem = problems[name] if name in problems else "" %}
+  <div class="ids-rv-{{ name }}">
+    <label class="form-label mb-0 text-body-secondary" for="ids-rv-form-{{ name }}">{{ label }}</label>
+    <input type="text" id="ids-rv-form-{{ name }}" name="{{ name }}" value="{{ typed[name] or '' }}" class="form-control form-control-sm{{ ' is-invalid' if problem }}" placeholder="{{ example }}"{% if about %} title="{{ about }}"{% endif %} autocomplete="off" spellcheck="false"{% if problem %} aria-invalid="true" aria-describedby="ids-rv-problem-{{ name }}"{% endif %}>
+    {%- if problem %}
+    <div id="ids-rv-problem-{{ name }}" class="invalid-feedback">{{ problem }}</div>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  <div class="ids-rv-buttons">
+    <div class="d-flex gap-2">
+      <button type="submit" id="ids-rv-submit" class="btn btn-sm btn-primary text-nowrap">Check route</button>
+      {%- if typed %}
+      <a id="ids-rv-clear" class="btn btn-sm btn-outline-secondary text-nowrap" href="/ids/routes{% if airport %}?airport={{ airport }}{% endif %}">Clear</a>
+      {%- endif %}
+    </div>
+  </div>
+  {%- if airport %}
+  <input type="hidden" id="ids-rv-form-airport" name="airport" value="{{ airport }}">
+  {%- endif %}
+</form>
+{% endmacro %}

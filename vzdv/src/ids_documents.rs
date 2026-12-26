@@ -69,17 +69,12 @@ impl IdsDocuments {
     ) -> AirportDocuments<'a> {
         let mut documents = AirportDocuments::default();
         for title in self.0.get(icao).into_iter().flatten() {
-            let wanted = title.trim().to_lowercase();
-            let mut matches: Vec<&Resource> = resources
-                .iter()
-                .filter(|resource| title_without_revision(&resource.name).to_lowercase() == wanted)
-                .collect();
+            let mut matches = resources_titled(title, resources);
             if matches.is_empty() {
                 documents.unknown.push(title);
             }
             // each resource once, where it was first listed
             matches.retain(|resource| !documents.found.iter().any(|found| found.id == resource.id));
-            matches.sort_by(|a, b| a.name.cmp(&b.name));
             documents.found.extend(matches);
         }
         documents
@@ -115,6 +110,17 @@ impl IdsDocuments {
             without_entry,
         }
     }
+}
+
+/// The resources with this title, whatever their order number, by name.
+pub fn resources_titled<'a>(title: &str, resources: &'a [Resource]) -> Vec<&'a Resource> {
+    let wanted = title.trim().to_lowercase();
+    let mut matches: Vec<&Resource> = resources
+        .iter()
+        .filter(|resource| title_without_revision(&resource.name).to_lowercase() == wanted)
+        .collect();
+    matches.sort_by(|a, b| a.name.cmp(&b.name));
+    matches
 }
 
 /// A resource's name without its order number at the end, trimmed: an
