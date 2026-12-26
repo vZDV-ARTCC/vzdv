@@ -110,7 +110,7 @@ pub(crate) mod tests {
         let rules = checker.rules();
         assert_eq!(rules.problems, []);
         let summary = summary(rules);
-        assert!(summary.starts_with("3 files, "), "{summary}");
+        assert!(summary.starts_with("11 files, "), "{summary}");
         assert!(summary.ends_with(&rules.version), "{summary}");
         let verdict = verdict(&checker);
         assert_eq!(verdict.level, VerdictLevel::Invalid);

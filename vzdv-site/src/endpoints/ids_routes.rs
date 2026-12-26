@@ -607,16 +607,16 @@ mod tests {
         "TST102",
         "KDEN",
         "KLAS",
-        "CONNR8 CONNR J60 HEC",
+        "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4",
         "34000",
         "I",
         "B738/L",
     ];
     const NO_RULE: Filed = [
         "TST103",
-        "KDEN",
         "KCOS",
-        "PIKES4 PUB",
+        "KLAS",
+        "ALS J60 HEC",
         "14000",
         "I",
         "B738/L",
@@ -758,7 +758,7 @@ mod tests {
             "class=\"fw-semibold text-nowrap\">TST101</td>",
             "data-field=\"departure\" class=\"text-nowrap\">KDEN</td>",
             "data-field=\"arrival\" class=\"text-nowrap\">KLAS</td>",
-            "class=\"font-monospace\"><mark class=\"ids-rv-mark\" data-level=\"invalid\">DVC</mark> J60 HEC</td>",
+            "class=\"font-monospace\"><mark class=\"ids-rv-mark\" data-level=\"invalid\">DVC</mark> <mark class=\"ids-rv-mark\" data-level=\"invalid\">J60</mark> <mark class=\"ids-rv-mark\" data-level=\"invalid\">HEC</mark></td>",
             "aria-hidden=\"true\"></i> Invalid</span>",
             "<div>A jet that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP or PUB may go there direct.</div>",
             "Expected:</span> <span class=\"ids-rv-expected\">",
@@ -777,12 +777,12 @@ mod tests {
         };
         let checked = of("TST102");
         assert!(
-            checked.contains("Checked against 2 rules</span>"),
+            checked.contains("Checked against 4 rules</span>"),
             "{checked}"
         );
         assert!(checked.contains("No rule broken."), "{checked}");
         for (callsign, reason) in [
-            ("TST103", "No confirmed rule covers KDEN to KCOS."),
+            ("TST103", "No confirmed rule covers KCOS to KLAS."),
             ("TST104", "This is a VFR flight plan."),
             ("TST105", "The filed route is empty."),
         ] {
@@ -797,10 +797,64 @@ mod tests {
         assert_eq!(order, ["TST101", "TST102", "TST103", "TST104", "TST105"]);
 
         assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>: <strong><span data-count=\"invalid\">1</span></strong> Invalid, <strong><span data-count=\"warning\">0</span></strong> Warning, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route, <strong><span data-count=\"checked\">1</span></strong> Checked, <strong><span data-count=\"could_not_validate\">3</span></strong> Could not validate."), "{html}");
-        assert!(html.contains("Checked against 18 confirmed rules from 3 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(html.contains("Checked against 55 confirmed rules from 11 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign
         assert!(!html.contains("A PILOT"));
+    }
+
+    /// A preference is in no document, so the page has no section, page or link for it, and
+    /// nothing of where the rules file says it comes from.
+    #[tokio::test]
+    async fn a_preferred_route_names_only_its_list() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let mut preferred = MEETS_ITS_RULES;
+        preferred[3] = "BAYLR6 TEHRU SQIRE RKSTR4";
+        set_plans(&state, &[preferred]);
+        let session = roster_session(&state).await;
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        let cells = verdict_cells(blocks(&html)[1]);
+        assert!(cells.contains("</i> Preferred route</span>"), "{cells}");
+        assert!(
+            cells.contains("<td class=\"ids-rv-doc\">ZDV preferred routes</td>"),
+            "{cells}"
+        );
+        assert!(!cells.contains("<a "), "{cells}");
+        let rules = state.route_checker.rules();
+        let file = rules.file("zdv-preferred-routes").unwrap();
+        let source = file.source.as_ref().unwrap();
+        for part in [&source.statement, &source.by, &source.place] {
+            assert!(!html.contains(part), "{part}");
+        }
+        let list = &html[html.find("<table").unwrap()..];
+        assert!(!list.contains("vzdv-work"), "{list}");
+    }
+
+    /// A document that allows what is filed is one the route was checked against.
+    #[tokio::test]
+    async fn a_route_a_document_allows_is_checked() {
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        let filed = |callsign, arrival, route| -> Filed {
+            [callsign, "KDEN", arrival, route, "11000", "I", "B738/L"]
+        };
+        let plans = [
+            filed("TST111", "KAPA", "FQF"),
+            filed("TST112", "KFMM", "AKO"),
+        ];
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        for (block, more) in blocks(&html)[1..].iter().zip([
+            "<span class=\"ids-rv-expected\">9,000 ft</span>",
+            "An LOA comes first: D01-ZDV, 6.c.(9).",
+        ]) {
+            let cells = verdict_cells(block);
+            assert!(cells.contains("Checked against 1 rule</span>"), "{cells}");
+            assert!(cells.contains("No rule broken."), "{cells}");
+            assert!(cells.contains(more), "{cells}");
+        }
     }
 
     #[tokio::test]
@@ -839,7 +893,7 @@ mod tests {
         let item_10a = sent(["KDEN", "KLAS", "B738", "SDE2FGRWXY", "340", "DVC J60 HEC"]);
         let (_, html) = page(&state, &session, &item_10a).await;
         assert_eq!(verdict_cells(blocks(&html)[0]), verdict_cells(typed));
-        let bare = sent(["KDEN", "KLAS", "", "", "", "DVC J60 HEC"]);
+        let bare = sent(["KDEN", "KSEA", "", "", "", "DVC J60 HEC"]);
         let (_, html) = page(&state, &session, &bare).await;
         let cells = verdict_cells(blocks(&html)[0]);
         assert!(cells.contains("Could not validate"), "{cells}");
@@ -1080,14 +1134,16 @@ mod tests {
             what: "a fault".to_string(),
         };
         // a loaded file with a faulty rule isn't one
-        rules.problems = ["zab-zdv", "zab-zdv", "den-atct"].map(problem).to_vec();
+        rules.problems = ["not-loaded", "not-loaded", "den-atct"]
+            .map(problem)
+            .to_vec();
         let loaded = RulesLoaded::of(&rules);
         assert_eq!(
             loaded,
             RulesLoaded {
                 any: true,
-                confirmed: 18,
-                documents: 3,
+                confirmed: 55,
+                documents: 11,
                 failed: 1
             }
         );
