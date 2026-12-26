@@ -72,6 +72,7 @@
 //!
 //! - `{"ids": "KDEN.depCorridors", "take": "gates"}`: the `gates` of those
 //!   entries of `ids.json`; `"take": "sids"`: the entries' own names, with `#`.
+//!   LUFSE's entry has the name of a fix, so a rule about SIDs doesn't take it.
 //!   `"direction": "West"` takes only that direction's entries, `"gate":
 //!   "BAYLR"` only the entry of that name.
 //! - `{"ids": "KDEN.arrGates", "take": "stars"}`: the gates' STARs, with `#`;
@@ -1472,8 +1473,8 @@ mod tests {
             west.applies.contains(&Condition::FirstFixesNotIn(exact(&[
                 "CHUWY", "HANKI", "BFF", "DDRTH", "LAR", "MBW", "NATTI", "HHOTH", "RAP", "GLL",
                 "XXWNG", "CYS", "EEONS", "HCT", "AKO", "ASHBY", "EMMYS", "MCK", "BELKE", "EPKEE",
-                "GCK", "WEEDS", "EXTAN", "GLD", "TXC", "CABET", "SABTH", "SLEEK", "V389", "COS",
-                "PUB", "SMMUR", "ALS", "SUDDZ",
+                "GCK", "WEEDS", "EXTAN", "GLD", "TXC", "CABET", "LUFSE", "V389", "COS", "PUB",
+                "SABTH", "SLEEK", "SMMUR", "ALS", "SUDDZ",
             ]))),
             "{:?}",
             west.applies
