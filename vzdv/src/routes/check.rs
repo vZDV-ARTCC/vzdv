@@ -13,6 +13,14 @@
 //! `requires`, `CONNR#` is only the filed procedure and `CONNR` only the fix.
 //! `first_fixes_not_in` looks at the fixes among the first two names only.
 //!
+//! # A STAR's own fix
+//!
+//! The fix a STAR is named after may be filed right before it: `IRK SHAIN SHAIN2`.
+//! For a rule on the end or on a sequence `anywhere` it is part of the STAR there,
+//! so the route meets `IRK SHAIN# last`. A sequence with the fix in it (`HANKI
+//! ENCEE ENCEE#`) still asks for it: `HANKI ENCEE2` doesn't meet it. A rule on the
+//! start or on the whole route compares every name.
+//!
 //! # A route changed in flight
 //!
 //! When the first name is a fix with radial and distance (`BRL245009`), what is
@@ -26,9 +34,7 @@
 //!   ahead begin with the rest of one. Else it isn't applied: the flight may
 //!   have passed it.
 //!
-//! A STAR's own fix right before the STAR is part of it there: `BRL245009 SHAIN
-//! SHAIN2` meets the rule too. A route changed in flight that starts at a plain
-//! fix is judged like any other.
+//! A route changed in flight that starts at a plain fix is judged like any other.
 //!
 //! # When two rules meet
 //!
@@ -52,13 +58,14 @@
 //!
 //! A finding about the route marks the names it is about in the text as filed:
 //! the first one, or, for a rule on the end or on the whole route, those that
-//! are in the way of the closest expected one.
+//! are in the way of the closest expected one. One on the end never marks a
+//! STAR's own fix.
 
 use super::{
     aircraft::AircraftTypes,
     conflict::{conflict, sets_aside},
     equipment::rnav,
-    parse::{ParsedRoute, RouteName, parse_route},
+    parse::{ParsedRoute, RouteName, own_fix, parse_route},
     rules::{
         At, Condition, DocumentKind, Effect, Engine, Expectation, Level, Name, Requirement,
         RouteRules, Rule, RuleFile, Status,
@@ -601,43 +608,34 @@ impl Flight<'_> {
             }
     }
 
-    /// Whether one of the sequences is at this place.
+    /// Whether one of the sequences is at this place; for a route changed in flight
+    /// also whether the names ahead are (`end`), or begin with (`anywhere`), the
+    /// last names of one.
     fn has(&self, at: At, one_of: &[Vec<Name>]) -> bool {
-        let names: Vec<&Name> = self.route.names.iter().map(|name| &name.name).collect();
-        let is_there = one_of.iter().any(|sequence| {
-            let sequence: Vec<&Name> = sequence.iter().collect();
-            match at {
-                At::Start => names.starts_with(&sequence),
-                At::End => names.ends_with(&sequence),
-                At::Anywhere => names
-                    .windows(sequence.len().max(1))
-                    .any(|names| names == sequence),
-                At::Whole => names == sequence,
-            }
-        });
-        is_there || (self.route.starts_at_radial_and_distance() && self.has_rest_ahead(at, one_of))
-    }
-
-    /// Whether the names ahead are (`end`), or begin with (`anywhere`), the last
-    /// names of one of the sequences.
-    fn has_rest_ahead(&self, at: At, one_of: &[Vec<Name>]) -> bool {
-        let ahead: Vec<&Name> = self.route.ahead().iter().map(|name| &name.name).collect();
-        // the same without the STAR's own fix before it
-        let mut short = ahead.clone();
-        if let [before @ .., Name::Exact(fix), Name::Procedure(star)] = ahead.as_slice()
-            && fix == star
-        {
-            short.remove(before.len());
-        }
-        one_of.iter().any(|sequence| {
-            let sequence: Vec<&Name> = sequence.iter().collect();
-            (0..sequence.len()).any(|flown| {
-                let rest = &sequence[flown..];
-                match at {
-                    At::End => ahead == rest || short == rest,
-                    At::Anywhere => ahead.starts_with(rest) || short.starts_with(rest),
+        let names: Vec<&RouteName> = self.route.names.iter().collect();
+        let short = match at {
+            At::End | At::Anywhere => without_own_fix(&self.route.names),
+            At::Start | At::Whole => None,
+        };
+        let in_flight = self.route.starts_at_radial_and_distance();
+        [Some(names), short].into_iter().flatten().any(|names| {
+            let names: Vec<&Name> = names.iter().map(|name| &name.name).collect();
+            one_of.iter().any(|sequence| {
+                let sequence: Vec<&Name> = sequence.iter().collect();
+                let is_there = match at {
+                    At::Start => names.starts_with(&sequence),
+                    At::End => names.ends_with(&sequence),
+                    At::Anywhere => names
+                        .windows(sequence.len().max(1))
+                        .any(|names| names == sequence),
+                    At::Whole => names == sequence,
+                };
+                let is_rest_ahead = |flown| match at {
+                    At::End => names[1..] == sequence[flown..],
+                    At::Anywhere => names[1..].starts_with(&sequence[flown..]),
                     At::Start | At::Whole => false,
-                }
+                };
+                is_there || (in_flight && (0..sequence.len()).any(is_rest_ahead))
             })
         })
     }
@@ -646,8 +644,16 @@ impl Flight<'_> {
     fn meets(&self, requirement: &Requirement) -> (bool, String) {
         match requirement {
             Requirement::Route { at, one_of } => {
-                // as many names as the rule asks for
-                let count = one_of.iter().map(Vec::len).max().unwrap_or(1);
+                // as many names as the rule asks for; the STAR's own fix is one more
+                let own = match at {
+                    At::End => own_fix(self.route.names.iter().map(|name| &name.name)),
+                    _ => None,
+                };
+                let is_more = |sequence: &[Name]| {
+                    own.is_some_and(|index| !sequence.contains(&self.route.names[index].name))
+                };
+                let counts = one_of.iter().map(|s| s.len() + usize::from(is_more(s)));
+                let count = counts.max().unwrap_or(1);
                 let filed = |names: &[RouteName]| names.iter().map(|name| &name.filed).join(" ");
                 let count = count.min(self.route.names.len());
                 let filed = match at {
@@ -687,6 +693,12 @@ impl Flight<'_> {
     }
 }
 
+/// The names without a STAR's own fix right before the STAR, if it is there.
+fn without_own_fix(names: &[RouteName]) -> Option<Vec<&RouteName>> {
+    let fix = own_fix(names.iter().map(|name| &name.name))?;
+    Some(names[..fix].iter().chain(&names[fix + 1..]).collect())
+}
+
 /// The names that keep a route from being one of the sequences, or from ending
 /// with one: those to take out. The sequence is the one that has most in common
 /// with the route, and then the one with the fewest names to take out. If names
@@ -694,18 +706,27 @@ impl Flight<'_> {
 /// gap is before it).
 ///
 /// At the end a sequence is looked for in as many last names as it has, and from
-/// its own first name on, if that is there.
+/// its own first name on, if that is there. A STAR's own fix is no name there,
+/// unless the sequence has it.
 fn in_the_way<'a>(
     names: &'a [RouteName],
     one_of: &[Vec<Name>],
     at_the_end: bool,
 ) -> Vec<&'a RouteName> {
+    let all: Vec<&RouteName> = names.iter().collect();
+    let fix = own_fix(names.iter().map(|name| &name.name)).map(|index| &names[index].name);
+    let short = fix.zip(without_own_fix(names));
     let closest = one_of
         .iter()
         .map(|sequence| {
             if !at_the_end {
-                return (names, sequence, in_common(names, sequence));
+                return (&all[..], sequence, in_common(&all, sequence));
             }
+            let names = match &short {
+                // with nothing before the fix only the STAR can be marked
+                Some((fix, short)) if short.len() == 1 || !sequence.contains(fix) => short,
+                _ => &all,
+            };
             let names = &names[names.len().saturating_sub(sequence.len())..];
             let mut common = in_common(names, sequence);
             let begins = |from: &usize| {
@@ -720,7 +741,7 @@ fn in_the_way<'a>(
         return Vec::new();
     };
     let (mut extra, mut gap, mut next) = (Vec::new(), None, 0);
-    for (index, name) in names.iter().enumerate() {
+    for (index, name) in names.iter().copied().enumerate() {
         // past the expected names that have no match
         while next < sequence.len()
             && name.name != sequence[next]
@@ -737,14 +758,14 @@ fn in_the_way<'a>(
     }
     if extra.is_empty() {
         let gap = gap.or((next < sequence.len()).then_some(names.len()));
-        extra.extend(gap.and_then(|gap| names.get(gap.saturating_sub(1))));
+        extra.extend(gap.and_then(|gap| names.get(gap.saturating_sub(1)).copied()));
     }
     extra
 }
 
 /// How many names two sequences have in common in the same order, from each name
 /// of the one and of the other on.
-fn in_common(names: &[RouteName], sequence: &[Name]) -> Vec<Vec<usize>> {
+fn in_common(names: &[&RouteName], sequence: &[Name]) -> Vec<Vec<usize>> {
     let mut common = vec![vec![0; sequence.len() + 1]; names.len() + 1];
     for (index, name) in names.iter().enumerate().rev() {
         for (other, expected) in sequence.iter().enumerate().rev() {

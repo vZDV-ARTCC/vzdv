@@ -505,11 +505,13 @@ fn a_route_is_compared_name_by_name_at_each_place() {
 fn a_route_finding_marks_the_names_it_is_about() {
     let marked = |at: &str, one_of: Value, route: &str| {
         let rule = confirmed("x/1", json!({"route": {"at": at, "one_of": one_of}}));
-        let own = json!({"procedures": ["MMARY", "CHOWW", "RKSTR", "TORGY"]});
+        let own = json!({"procedures": ["MMARY", "CHOWW", "RKSTR", "TORGY", "SHAIN", "ENCEE"]});
         let checker = checker_of(&[file_with("x", "LOA", &[rule], own)]);
         let verdict = checker.check_once(&plan("KDEN KASE", "B738/L", route));
-        let marks = finding(&verdict, "x/1").marks.iter();
-        marks.map(|place| &route[place.clone()]).join(" ")
+        let finding = finding(&verdict, "x/1");
+        let marks = finding.marks.iter();
+        let marks = marks.map(|place| &route[place.clone()]).join(" ");
+        (marks, finding.filed.clone().unwrap_or_default())
     };
     for (at, route, marks) in [
         ("start", "DCT DVC DCT GUP", "DVC"),
@@ -524,7 +526,7 @@ fn a_route_finding_marks_the_names_it_is_about() {
             "end" => json!([["DBL", "LONGZ#"], ["FLATI#"]]),
             _ => json!([["CONNR#", "DBL"], ["BAYLR#"]]),
         };
-        assert_eq!(marked(at, one_of, route), marks, "{at} {route}");
+        assert_eq!(marked(at, one_of, route).0, marks, "{at} {route}");
     }
 
     // the end's as many last names as the closest sequence has
@@ -551,7 +553,48 @@ fn a_route_finding_marks_the_names_it_is_about() {
         ("BCE045020 GGAPP CHOWW4", "GGAPP"),
         ("BCE045020 ANAAY3", "ANAAY3"),
     ] {
-        assert_eq!(marked("end", end.clone(), route), marks, "{route}");
+        assert_eq!(marked("end", end.clone(), route).0, marks, "{route}");
+    }
+
+    // never the STAR's own fix, which is no name of its own in what was filed
+    let shain = json!([["IRK", "SHAIN#"]]);
+    let encee = json!([["HANKI", "ENCEE", "ENCEE#"]]);
+    for (one_of, route, marks, filed) in [
+        (
+            &shain,
+            "CONNR8 IRK WYNDE SHAIN SHAIN2",
+            "WYNDE",
+            "WYNDE SHAIN SHAIN2 last",
+        ),
+        (
+            &shain,
+            "BRL245009 WYNDE SHAIN SHAIN2",
+            "WYNDE",
+            "WYNDE SHAIN SHAIN2 last",
+        ),
+        (&shain, "SHAIN SHAIN2", "SHAIN2", "SHAIN SHAIN2 last"),
+        (
+            &shain,
+            "CONNR8 IRK WYNDE WYNDE3",
+            "WYNDE3",
+            "IRK WYNDE WYNDE3 last",
+        ),
+        (
+            &encee,
+            "CONNR8 WYNDE ENCEE ENCEE4",
+            "WYNDE",
+            "WYNDE ENCEE ENCEE4 last",
+        ),
+        (&encee, "ENCEE ENCEE4", "ENCEE4", "ENCEE ENCEE4 last"),
+        (
+            &encee,
+            "CONNR8 HANKI ENCEE4",
+            "HANKI",
+            "CONNR8 HANKI ENCEE4 last",
+        ),
+    ] {
+        let expected = (marks.to_string(), filed.to_string());
+        assert_eq!(marked("end", one_of.clone(), route), expected, "{route}");
     }
 
     let whole = json!([["J60"], ["CONNR#", "CONNR", "MMARY", "MMARY#"]]);
@@ -574,7 +617,7 @@ fn a_route_finding_marks_the_names_it_is_about() {
         // the other sequence is closer
         ("J60 HEC", "HEC"),
     ] {
-        assert_eq!(marked("whole", whole.clone(), route), marks, "{route}");
+        assert_eq!(marked("whole", whole.clone(), route).0, marks, "{route}");
     }
 
     // an altitude has no place in the route
@@ -899,15 +942,21 @@ fn a_conflict_is_logged_once_for_two_checks_with_both_rules_and_the_airports() {
 
 #[test]
 fn requirements_contradict_when_no_plan_can_meet_both() {
+    let name = |name: &str| match name.strip_suffix('#') {
+        Some(procedure) => Name::Procedure(procedure.to_string()),
+        None => Name::Exact(name.to_string()),
+    };
     let route = |at, sequences: &[&[&str]]| Requirement::Route {
         at,
         one_of: sequences
             .iter()
-            .map(|names| names.iter().map(|n| Name::Exact(n.to_string())).collect())
+            .map(|names| names.iter().map(|n| name(n)).collect())
             .collect(),
     };
     let altitude = |min_ft, max_ft| Requirement::Altitude { min_ft, max_ft };
     let (a, ab, ba, b) = (&["A"][..], &["A", "B"][..], &["B", "A"][..], &["B"][..]);
+    // with and without a STAR's own fix
+    let (fix, no_fix) = (&["A", "S", "S#"][..], &["A", "S#"][..]);
     for (one, other, expected) in [
         (route(At::Start, &[a]), route(At::Start, &[b]), true),
         (route(At::Start, &[a]), route(At::Start, &[b, a]), false),
@@ -915,6 +964,14 @@ fn requirements_contradict_when_no_plan_can_meet_both() {
         (route(At::Start, &[a]), route(At::Start, &[ba]), true),
         (route(At::End, &[a]), route(At::End, &[ba]), false),
         (route(At::End, &[a]), route(At::End, &[ab]), true),
+        (route(At::End, &[fix]), route(At::End, &[no_fix]), false),
+        (
+            route(At::End, &[fix]),
+            route(At::End, &[&["B", "S#"]]),
+            true,
+        ),
+        (route(At::Start, &[fix]), route(At::Start, &[no_fix]), true),
+        (route(At::Whole, &[fix]), route(At::Whole, &[no_fix]), true),
         (route(At::Whole, &[a]), route(At::Whole, &[ab]), true),
         (route(At::Whole, &[a, ab]), route(At::Whole, &[ab]), false),
         (route(At::Anywhere, &[a]), route(At::Anywhere, &[b]), false),
@@ -1149,19 +1206,6 @@ fn the_other_rules_judge_a_route_that_starts_at_a_radial_and_distance() {
 /// rest of what a rule asks for, or not.
 #[test]
 fn a_route_changed_in_flight_meets_the_end_of_a_sequence() {
-    let judged = |at: &str, sequence: &Value, route: &str| {
-        let rule = confirmed("x/1", json!({"route": {"at": at, "one_of": [sequence]}}));
-        let own = json!({"procedures": ["SHAIN", "CHOWW", "TORGY", "ENCEE", "VKTRY"]});
-        let checker = checker_of(&[file_with("x", "LOA", &[rule], own)]);
-        assert_eq!(checker.rules().problems, []);
-        let verdict = checker.check_once(&plan("KDEN KORD", "B738/L", route));
-        match (verdict.level, verdict.not_applied.len()) {
-            (VerdictLevel::Checked, 0) => "met",
-            (VerdictLevel::Invalid, 0) => "broken",
-            (VerdictLevel::CouldNotValidate, 1) => "not applied",
-            _ => panic!("{verdict:#?}"),
-        }
-    };
     let shain = json!(["IRK", "SHAIN#"]);
     let choww = json!(["TYEGR", "CHOWW#"]);
     let torgy = json!(["J114", "FSD", "SSWAN", "TORGY#"]);
@@ -1201,6 +1245,59 @@ fn a_route_changed_in_flight_meets_the_end_of_a_sequence() {
         ("whole", &q90, "GUP045020 JASSE Q90 DNERO", "not applied"),
     ] {
         assert_eq!(judged(at, sequence, route), expected, "{at} {route}");
+    }
+}
+
+#[test]
+fn a_stars_own_fix_is_part_of_the_star_at_the_end_and_anywhere() {
+    let shain = json!(["IRK", "SHAIN#"]);
+    let encee = json!(["HANKI", "ENCEE", "ENCEE#"]);
+    let vktry = json!(["MDANO", "VKTRY#"]);
+    for (at, sequence, route, expected) in [
+        ("end", &shain, "CONNR8 IRK SHAIN2", "met"),
+        ("end", &shain, "CONNR8 IRK SHAIN SHAIN2", "met"),
+        ("end", &shain, "CONNR8 IRK SHAIN.SHAIN2 KORD", "met"),
+        ("end", &shain, "CONNR8 IRK WYNDE SHAIN SHAIN2", "broken"),
+        ("end", &shain, "CONNR8 SHAIN SHAIN2", "broken"),
+        // another fix, no STAR, and a fix that isn't right before the STAR
+        ("end", &shain, "CONNR8 IRK WYNDE SHAIN2", "broken"),
+        ("end", &shain, "CONNR8 IRK SHAIN", "broken"),
+        ("end", &shain, "CONNR8 IRK SHAIN FOD SHAIN2", "broken"),
+        // a sequence with the fix asks for it
+        ("end", &encee, "CONNR8 HANKI ENCEE ENCEE4", "met"),
+        ("end", &encee, "CONNR8 HANKI ENCEE4", "broken"),
+        ("anywhere", &vktry, "CONNR8 MDANO VKTRY3", "met"),
+        ("anywhere", &vktry, "CONNR8 MDANO VKTRY VKTRY3", "met"),
+        (
+            "anywhere",
+            &vktry,
+            "CONNR8 MDANO GCK VKTRY VKTRY3",
+            "broken",
+        ),
+        ("anywhere", &encee, "CONNR8 HANKI ENCEE ENCEE4", "met"),
+        ("anywhere", &encee, "CONNR8 HANKI ENCEE4", "broken"),
+        // the start and the whole route name by name
+        ("start", &shain, "IRK SHAIN2", "met"),
+        ("start", &shain, "IRK SHAIN SHAIN2", "broken"),
+        ("whole", &shain, "IRK SHAIN2", "met"),
+        ("whole", &shain, "IRK SHAIN SHAIN2", "broken"),
+    ] {
+        assert_eq!(judged(at, sequence, route), expected, "{at} {route}");
+    }
+}
+
+/// What a rule on one sequence says about a route.
+fn judged(at: &str, sequence: &Value, route: &str) -> &'static str {
+    let rule = confirmed("x/1", json!({"route": {"at": at, "one_of": [sequence]}}));
+    let own = json!({"procedures": ["SHAIN", "CHOWW", "TORGY", "ENCEE", "VKTRY"]});
+    let checker = checker_of(&[file_with("x", "LOA", &[rule], own)]);
+    assert_eq!(checker.rules().problems, []);
+    let verdict = checker.check_once(&plan("KDEN KORD", "B738/L", route));
+    match (verdict.level, verdict.not_applied.len()) {
+        (VerdictLevel::Checked, 0) => "met",
+        (VerdictLevel::Invalid, 0) => "broken",
+        (VerdictLevel::CouldNotValidate, 1) => "not applied",
+        _ => panic!("{verdict:#?}"),
     }
 }
 
@@ -1814,6 +1911,64 @@ fn the_shipped_rules_give_these_verdicts() {
             "ZIMMR4 CHNGY EKR RACER JAZZZ1",
             (Checked, 3),
             &[],
+            &[],
+        ),
+        // a STAR's own fix before the STAR is part of it
+        (
+            "KDEN KORD",
+            "B738/L FL350",
+            "CONNR8 CONNR IRK SHAIN SHAIN2",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KORD",
+            "B738/L FL350",
+            "CONNR8 CONNR IRK WYNDE SHAIN SHAIN2",
+            (Invalid, 3),
+            &[("zmp-zdv/att-c/kord", Invalid)],
+            &[],
+        ),
+        (
+            "KDEN KOMA",
+            "B738/L FL350",
+            "EEONS8 EEONS GRI HOWRY HOWRY3",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KLAS",
+            "B738/L",
+            "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW CHOWW4",
+            (Checked, 4),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KDFW",
+            "B738/L",
+            "SMMUR2 SMMUR GCK MMB MDANO VKTRY VKTRY3",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        // but a sequence with the fix asks for it
+        (
+            "KDEN KSTP",
+            "B738/L FL350",
+            "CHUWY1 CHUWY HANKI ENCEE ENCEE4",
+            (Checked, 3),
+            &[],
+            &[],
+        ),
+        (
+            "KDEN KSTP",
+            "B738/L FL350",
+            "CHUWY1 CHUWY HANKI ENCEE4",
+            (Invalid, 3),
+            &[("zmp-zdv/att-c/msp-satellites", Invalid)],
             &[],
         ),
         // its start is not judged, and the rule for KORD is for FL240 and up

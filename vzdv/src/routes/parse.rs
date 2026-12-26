@@ -143,6 +143,18 @@ impl Token {
     }
 }
 
+/// Where a STAR's own fix stands that is right before the STAR at the end of the
+/// names: 1 for `IRK SHAIN SHAIN#`.
+pub(super) fn own_fix<'a>(
+    mut names: impl DoubleEndedIterator<Item = &'a Name> + ExactSizeIterator,
+) -> Option<usize> {
+    let (star, fix) = (names.next_back()?, names.next_back()?);
+    match (fix, star) {
+        (Name::Exact(fix), Name::Procedure(star)) if fix == star => Some(names.len()),
+        _ => None,
+    }
+}
+
 /// Read a route. The departure and the arrival, as filed, are only there to
 /// take them out of the route's ends.
 pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {

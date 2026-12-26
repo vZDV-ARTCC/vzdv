@@ -1,7 +1,8 @@
 //! When two rules ask for things that no flight plan can both do.
 //!
 //! Two route requirements for the same place contradict when no sequence of the
-//! one begins with a sequence of the other (`end`: ends with it; `whole`: is it).
+//! one begins with a sequence of the other (`end`: ends with it, a STAR's own fix
+//! before the STAR left out of both; `whole`: is it).
 //! `BAYLR# or CYS first` and `BAYLR# first` don't contradict: BAYLR6 meets both.
 //! Two altitude requirements contradict when their ranges don't overlap. Two
 //! `anywhere` never do, and neither do requirements for different places.
@@ -12,8 +13,12 @@
 //! `preferred`: a preference is a choice among the routes the other rules leave
 //! open, so both judge.
 
-use super::rules::{
-    At, Condition, DocumentKind, Effect, Engine, Level, Name, Requirement, RouteRules, Rule, Status,
+use super::{
+    parse::own_fix,
+    rules::{
+        At, Condition, DocumentKind, Effect, Engine, Level, Name, Requirement, RouteRules, Rule,
+        Status,
+    },
 };
 use serde::Serialize;
 
@@ -47,7 +52,10 @@ pub fn contradict(a: &Requirement, b: &Requirement) -> bool {
         ) if at == b_at => {
             let fit = |a: &[Name], b: &[Name]| match at {
                 At::Start => a.starts_with(b) || b.starts_with(a),
-                At::End => a.ends_with(b) || b.ends_with(a),
+                At::End => {
+                    let (a, b) = (without_own_fix(a), without_own_fix(b));
+                    a.ends_with(&b) || b.ends_with(&a)
+                }
                 At::Whole => a == b,
                 At::Anywhere => true,
             };
@@ -66,6 +74,15 @@ pub fn contradict(a: &Requirement, b: &Requirement) -> bool {
         }
         _ => false,
     }
+}
+
+/// The sequence without a STAR's own fix right before the STAR: a route with the
+/// fix can meet both `HANKI ENCEE ENCEE#` and `HANKI ENCEE#`.
+fn without_own_fix(sequence: &[Name]) -> Vec<&Name> {
+    let fix = own_fix(sequence.iter());
+    let names = sequence.iter().enumerate();
+    let names = names.filter(|(index, _)| Some(*index) != fix);
+    names.map(|(_, name)| name).collect()
 }
 
 /// Whether an LOA's rule sets an SOP's requirement aside, both being for the
