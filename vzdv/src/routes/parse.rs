@@ -12,7 +12,9 @@
 //! 4. `DCT` and speed and level groups on their own (`N0491F410`) go.
 //! 5. The first and the last word go when they are the departure or the arrival,
 //!    as ICAO or FAA code (`KDEN`, `DEN`). Which word is first or last is
-//!    settled before rule 4.
+//!    settled before rule 4. The arrival's FAA code stays as the navaid of that
+//!    name when the route leads to it: when it is all that is left, or after an
+//!    airway or the SID (`CYS`, `V389 PUB`, `PIKES3 PUB`).
 //! 6. The words `SID` and `STAR` go.
 //! 7. `BAYLR6.TEHRU` is the SID BAYLR with the transition TEHRU, and
 //!    `TEHRU.ANAAY3` the STAR ANAAY with that transition. Any other word with
@@ -100,6 +102,12 @@ impl ParsedRoute {
         let first = self.names.first();
         first.is_some_and(|name| is_radial_and_distance(&name.filed))
     }
+
+    /// The names the flight still has before it: all of them, or those after the
+    /// radial and distance the route starts at.
+    pub fn ahead(&self) -> &[RouteName] {
+        &self.names[usize::from(self.starts_at_radial_and_distance())..]
+    }
 }
 
 impl Token {
@@ -168,9 +176,17 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
 
     let ends = [departure, arrival].map(airport_codes).concat();
     let last = words.len().saturating_sub(1);
-    let mut left = Vec::new();
+    let mut left: Vec<&str> = Vec::new();
+    let is_arrivals_faa_code =
+        |word: &str| word.len() == 3 && airport_codes(arrival).iter().any(|code| code == word);
     for (index, word) in words.into_iter().enumerate() {
-        let is_end = index == 0 || index == last;
+        let leads_to_navaid = match left.as_slice() {
+            [] => true,
+            [sid] if procedure(sid).is_some() => true,
+            [.., before] => is_airway(before),
+        };
+        let is_navaid = index == last && leads_to_navaid && is_arrivals_faa_code(word);
+        let is_end = (index == 0 || index == last) && !is_navaid;
         // rules 4, 5 and 6
         if word == "DCT"
             || is_speed_and_level(word)
@@ -434,6 +450,15 @@ mod tests {
         ("KDEN", "KASE", "KDEN/16R CONNR8 DBL KASE/RW15", "sid CONNR# (rev. 8); point DBL", "/16R /RW15 KDEN KASE"),
         ("DEN", "ASE", "KDEN DBL ASE", "point DBL", "KDEN ASE"),
         ("KAPA", "KDEN", "DEN KAPA LARKS4 KDEN/16R", "point KAPA; star LARKS# (rev. 4)", "/16R DEN KDEN"),
+        // the arrival's FAA code is a navaid where the route leads to it
+        ("KDEN", "KCYS", "CYS", "point CYS", ""),
+        ("KDEN", "KCYS", "KCYS", "", "KCYS"),
+        ("KDEN", "KPUB", "LUFSE V389 PUB", "point LUFSE; airway V389; point PUB", ""),
+        ("KDEN", "KPUB", "PIKES3 DCT PUB KPUB", "sid PIKES# (rev. 3); point PUB", "DCT KPUB"),
+        ("KDEN", "KPUB", "PIKES3 DCT PUB", "sid PIKES# (rev. 3); point PUB", "DCT"),
+        ("KDEN", "KPUB", "KDEN PUB/N0250A110", "point PUB", "/N0250A110 KDEN"),
+        ("KDEN", "KASE", "CONNR8 CONNR MMARY MMARY1 ASE", "sid CONNR# (rev. 8); point CONNR; point MMARY; star MMARY# (rev. 1)", "ASE"),
+        ("KPUB", "KDEN", "PUB V389 LUFSE", "airway V389; point LUFSE", "PUB"),
         // speeds and levels
         ("KDEN", "KLAS", "N0491F410 DCT DVC/N0450F350 J60/M084F390 K0830S1130 HEC", "point DVC; airway J60; point HEC", "/N0450F350 /M084F390 N0491F410 DCT K0830S1130"),
         // the first word is settled before the groups go, so this KDEN stays
