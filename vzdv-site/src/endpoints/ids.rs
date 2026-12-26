@@ -5911,15 +5911,15 @@ pub(crate) mod tests {
         assert!(section.contains(
             "aria-labelledby=\"ids-warnings-title\" data-user=\"123\" data-state=\"ok\""
         ));
-        assert!(
-            section
-                .contains("<span id=\"ids-warnings-title\">Weather warnings (real world)</span>")
-        );
+        assert!(section.contains("<span id=\"ids-warnings-title\">Weather warnings</span>"));
         // the heading's note, once for the pointer and once for a screen reader
-        let note = "Real-world advisories from the Aviation Weather Center. VATSIM does not simulate them.";
+        let note = "SIGMETs, convective SIGMETs and center weather advisories in and near ZDV, from the Aviation Weather Center.";
         assert_eq!(section.matches(note).count(), 2);
         assert!(section.contains(&format!("<div title=\"{note}\" role=\"presentation\">")));
         assert!(section.contains(&format!("<span class=\"visually-hidden\">{note}</span>")));
+        // the warnings are the sim's own to a controller: nothing sets them apart from it
+        let said = section.to_lowercase().replace('-', " ");
+        assert!(!said.contains("real world") && !said.contains("vatsim"));
         assert!(
             section.contains("<p id=\"ids-warnings-message\" class=\"text-muted\" hidden></p>")
         );

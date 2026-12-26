@@ -462,7 +462,7 @@
 </section>
 {% endmacro %}
 
-{# The real-world SIGMETs, convective SIGMETs and CWAs for ZDV (vzdv-work#108): the panel `warnings`, first of the
+{# The SIGMETs, convective SIGMETs and CWAs for ZDV (vzdv-work#108): the panel `warnings`, first of the
    main content. The words, the order and the state are the server's (ids_warnings.rs), the same here and in
    /ids/data; static/ids_page.js fills the same fields on each refresh, and adds only the "new" mark. A warning's
    text as issued is external text: escaped here, set as text there. (The line break after `<pre>` is not part of it:
@@ -486,10 +486,10 @@
 {# The heading's note twice, each once for its reader: the title on the box around the heading for the pointer, the
    hidden words in the heading for a screen reader. #}
 {% macro warnings_panel(warnings, user_info) %}
-{%- set note = "Real-world advisories from the Aviation Weather Center. VATSIM does not simulate them." %}
+{%- set note = "SIGMETs, convective SIGMETs and center weather advisories in and near ZDV, from the Aviation Weather Center." %}
 <section id="ids-warnings" class="ids-panel" data-panel="warnings" aria-labelledby="ids-warnings-title" data-user="{{ user_info.cid if user_info else '' }}" data-state="{{ warnings.state }}">
   <div class="ids-warnings-head">
-    <div title="{{ note }}" role="presentation"><h3><span id="ids-warnings-title">Weather warnings (real world)</span> <span class="visually-hidden">{{ note }}</span></h3></div>
+    <div title="{{ note }}" role="presentation"><h3><span id="ids-warnings-title">Weather warnings</span> <span class="visually-hidden">{{ note }}</span></h3></div>
     <p id="ids-warnings-message" class="{{ 'text-muted' if warnings.state == 'ok' else 'text-warning' }}"{% if not warnings.message %} hidden{% endif %}>{{ warnings.message or '' }}</p>
   </div>
   <ul id="ids-warnings-rows" class="list-unstyled mb-0">
