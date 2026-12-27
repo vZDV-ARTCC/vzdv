@@ -137,6 +137,7 @@
 {% macro row(flight) %}
 <tr>
   <td data-field="callsign" class="fw-semibold text-nowrap">{% if flight.typed %}<span class="badge ids-rv-outline ids-rv-level">Typed route</span>{% else %}{{ flight.callsign }}{% endif %}</td>
+  <td data-field="aircraft" class="text-nowrap">{{ ids.aircraft(flight.aircraft_type, flight.equipment_suffix) }}</td>
   <td data-field="departure" class="text-nowrap">{{ flight.departure or "—" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ flight.arrival or "—" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ flight.altitude or "—" }}</td>
@@ -195,6 +196,7 @@
   <thead>
     <tr>
       <th scope="col">Callsign</th>
+      {{ ids.aircraft_heading() }}
       <th scope="col">Dep</th>
       <th scope="col">Arr</th>
       <th scope="col">Alt</th>

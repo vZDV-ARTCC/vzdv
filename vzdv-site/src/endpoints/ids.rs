@@ -4594,7 +4594,7 @@ pub(crate) mod tests {
         // no drag handle under the list here (vzdv-work#72): the panel's height replaces it (vzdv-work#78)
         assert!(!html.contains("id=\"ids-plans-resize\""));
         assert!(!html.contains("data-plans-box="));
-        // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
+        // the columns, in this order (vzdv-work#70, #122): the headers, each row's cells, and the
         // template the page's script adds rows from
         let headers = |table: &str| -> Vec<String> {
             table[..at(table, "</thead>")]
@@ -4619,6 +4619,7 @@ pub(crate) mod tests {
         };
         let columns = [
             "Callsign",
+            "Type",
             "Departure",
             "Arrival",
             "Altitude",
@@ -4627,6 +4628,7 @@ pub(crate) mod tests {
         ];
         let fields = [
             "callsign_cell",
+            "aircraft",
             "departure",
             "arrival",
             "altitude",

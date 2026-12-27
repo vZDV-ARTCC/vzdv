@@ -20,6 +20,17 @@
 <span{% if field %} data-field="{{ field }}"{% endif %}{% if id %} id="{{ id }}"{% endif %} class="{{ classes[conditions] if conditions in classes else 'text-muted' }}"{% if conditions == 'LIFR' %} style="background-color: purple;"{% endif %}>{{ conditions if conditions in classes else '—' }}</span>
 {%- endmacro %}
 
+{# An aircraft's type and FAA equipment suffix as filed, "B738/L", without what wasn't: "B738", "/L" or a dash
+   (vzdv-work#122); static/ids_page.js renders the same. #}
+{% macro aircraft(type, suffix) -%}
+{{ type }}{% if suffix %}/{{ suffix }}{% endif %}{% if not type and not suffix %}—{% endif %}
+{%- endmacro %}
+
+{# The heading of its column. #}
+{% macro aircraft_heading() -%}
+<th scope="col" title="Aircraft type and equipment suffix">Type</th>
+{%- endmacro %}
+
 {# A METAR with its below-VFR ceilings and visibilities highlighted; static/ids_page.js renders the same. #}
 {% macro metar_text(parts) -%}
 {%- for part in parts -%}

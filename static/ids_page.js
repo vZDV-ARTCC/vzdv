@@ -269,8 +269,17 @@
     cell.replaceChildren(flag, document.createTextNode(" "), ...routeNodes(document, pieces));
   }
 
-  // A flight plan: callsign, departure with its EOBT ("1530Z"), arrival, filed altitude and route, "—" where one is empty.
+  // An aircraft's type and FAA equipment suffix as filed, "B738/L", without what wasn't (vzdv-work#122): "B738", "/L"
+  // or a dash.
+  function aircraftText({ aircraft_type: type, equipment_suffix: suffix }) {
+    return `${type}${suffix && `/${suffix}`}` || "—";
+  }
+
+  // A flight plan: callsign, aircraft, departure with its EOBT ("1530Z"), arrival, filed altitude and route, "—" where
+  // one is empty. An airport's panel on the overview has no place for the aircraft.
   function updatePlanRow(row, data) {
+    const aircraft = field(row, "aircraft");
+    if (aircraft) setText(aircraft, aircraftText(data.details));
     for (const key of ["callsign", "departure", "eobt", "arrival", "altitude"]) setText(field(row, key), data[key] || "—");
     updateRoute(field(row, "route"), data);
   }

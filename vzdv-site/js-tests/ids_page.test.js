@@ -4933,3 +4933,21 @@ test("an airport's panel on the overview marks its plans, and the word opens the
   const [first] = widgetRows(kden, "plans");
   assert.deepEqual(marksOf(field(first, "route")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
 });
+
+// ---- the aircraft in the flight plan lists (vzdv-work#122) ----
+
+test("a list shows each plan's aircraft type and equipment suffix as filed, and follows an amended one (vzdv-work#122 AC1, AC2)", () => {
+  const page = hidingOverview(storage());
+  const prototype = page.querySelector("#ids-plans-template").content.firstElementChild;
+  prototype.appendChild(new Element({ "data-field": "aircraft" }));
+  const plan = (key, aircraft_type, equipment_suffix) => ({
+    ...listed(key, "KDEN", "KSFO", ["KDEN"]), details: { ...NO_DETAILS, aircraft_type, equipment_suffix },
+  });
+  const plans = [plan("TST1", "B738", "L"), plan("TST2", "C172", ""), plan("TST3", "", "G"), plan("TST4", "", "")];
+  const aircraft = () => plans.map(({ key }) => field(planRow(page, key), "aircraft").textContent);
+  applySnapshot(page, snapshot(list(), { plans }));
+  assert.deepEqual(aircraft(), ["B738/L", "C172", "/G", "—"]);
+  plans[1] = plan("TST2", "C172", "U");
+  applySnapshot(page, snapshot(list(), { plans }));
+  assert.deepEqual(aircraft(), ["B738/L", "C172/U", "/G", "—"]);
+});

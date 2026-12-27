@@ -1,8 +1,9 @@
 {# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
    under the overview's table. Public VATSIM flight-plan data only, never the pilot's name or CID: callsign,
-   departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
+   aircraft type and equipment suffix, departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
    static/ids_page.js renders the same rows and keeps them current. `checks` is what the route check says of the plans,
    by their key (vzdv-work#100): the lists mark a route that is Invalid or not the preferred one, the card has the rest. #}
+{% import "ids/_macros.jinja" as ids %}
 {% import "ids/_routes.jinja" as rv %}
 
 {# Page styles; goes in the `extra_head` block after ids.styles(). #}
@@ -46,7 +47,7 @@
     .ids-plans-routes + .ids-plans-legend { margin-left: 0 !important; }
   }
   /* where it is narrow (below 552px: a 576px phone's screen less the page's padding), each flight plan is a block:
-     callsign, departure, arrival and altitude, then the route */
+     callsign, aircraft, departure, arrival and altitude, then the route */
   @container ids-plans (max-width: 551.98px) {
     .ids-plans-table thead { display: none; }
     .ids-plans-table, .ids-plans-table > tbody { display: block; }
@@ -101,6 +102,7 @@
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-local" if plan.local else " ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
   {#- on both pages; empty while the plan has no side #}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span></td>
+  <td data-field="aircraft" class="text-nowrap">{% if plan.key %}{{ ids.aircraft(plan.details.aircraft_type, plan.details.equipment_suffix) }}{% endif %}</td>
   <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
@@ -114,6 +116,7 @@
   <thead>
     <tr>
       <th scope="col">Callsign</th>
+      {{ ids.aircraft_heading() }}
       <th scope="col">Departure</th>
       <th scope="col">Arrival</th>
       <th scope="col">Altitude</th>

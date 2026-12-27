@@ -67,6 +67,9 @@ struct CheckedFlight {
     typed: bool,
     key: String,
     callsign: String,
+    /// As filed, empty where there is none: "B738" and "L".
+    aircraft_type: String,
+    equipment_suffix: String,
     departure: String,
     arrival: String,
     /// The IDS identifiers of its ends, `None` where that isn't an IDS airport.
@@ -233,6 +236,8 @@ pub(super) async fn check_plans(state: &AppState, snapshot: &IdsSnapshot) -> Rou
                     typed: false,
                     key: listed.key.clone(),
                     callsign: listed.callsign.clone(),
+                    aircraft_type: listed.details.aircraft_type.clone(),
+                    equipment_suffix: listed.details.equipment_suffix.clone(),
                     departure: listed.departure.clone(),
                     arrival: listed.arrival.clone(),
                     dep_airport: listed.dep_airport.clone(),
@@ -453,6 +458,8 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
         typed: false,
         key: String::new(),
         callsign: String::new(),
+        aircraft_type: String::new(),
+        equipment_suffix: String::new(),
         departure: String::new(),
         arrival: String::new(),
         dep_airport: None,
@@ -642,6 +649,8 @@ impl Form {
         let documents = &snapshot.routes.documents;
         CheckedFlight {
             typed: true,
+            aircraft_type: plan.aircraft_type,
+            equipment_suffix: plan.equipment_suffix,
             departure: plan.departure,
             arrival: plan.arrival,
             dep_airport,
@@ -924,6 +933,7 @@ mod tests {
         for part in [
             " data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"\" data-level=\"invalid\">",
             "class=\"fw-semibold text-nowrap\">TST101</td>",
+            "data-field=\"aircraft\" class=\"text-nowrap\">B738/L</td>",
             "data-field=\"departure\" class=\"text-nowrap\">KDEN</td>",
             "data-field=\"arrival\" class=\"text-nowrap\">KLAS</td>",
             "data-field=\"altitude\" class=\"text-nowrap\">340</td>",
@@ -1418,6 +1428,42 @@ mod tests {
         let data = response_json(request(&state, &session, "/ids/KCOS/data").await).await;
         let checks = data["checks"].as_object().unwrap();
         assert_eq!(checks.keys().collect::<Vec<_>>(), ["TST104"]);
+    }
+
+    /// The route validation page, `/ids` and an airport's page show it, with
+    /// nothing in place of what wasn't filed (vzdv-work#122).
+    #[tokio::test]
+    async fn each_table_shows_the_aircraft_and_its_equipment_suffix_as_filed() {
+        let state = state().await;
+        let filed = [
+            ("TST201", "B738/L", "B738/L"),
+            ("TST202", "C172", "C172"),
+            ("TST203", "/G", "/G"),
+            ("TST204", "", "—"),
+        ];
+        let plans = filed.map(|(callsign, aircraft, _)| {
+            [callsign, "KDEN", "KLAS", "DVC", "34000", "I", aircraft]
+        });
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        for path in ["/ids/routes", "/ids", "/ids/KDEN"] {
+            let (_, html) = page(&state, &session, path).await;
+            let heading = "Callsign</th> <th scope=\"col\" title=\"Aircraft type and equipment suffix\">Type</th> <th";
+            assert_eq!(html.matches(heading).count(), 1, "{path}");
+            for (callsign, _, shown) in filed {
+                let row = html
+                    .split(&format!("data-key=\"{callsign}\""))
+                    .nth(1)
+                    .unwrap();
+                let cell = "<td data-field=\"aircraft\" class=\"text-nowrap\">";
+                let cell = row.split(cell).nth(1).unwrap();
+                assert_eq!(cell.split("</td>").next(), Some(shown), "{path} {callsign}");
+            }
+        }
+        // and a route someone typed
+        let path = "/ids/routes?departure=KDEN&arrival=KLAS&type=c172&equipment=g&route=DVC";
+        let (_, html) = page(&state, &session, path).await;
+        assert!(blocks(&html)[0].contains("class=\"text-nowrap\">C172/G</td>"));
     }
 
     /// The card links to its flight on the page, on an airport's page among that
