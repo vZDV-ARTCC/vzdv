@@ -43,6 +43,7 @@
         }
       },
       "level": "required",
+      "short": "SID required",
       "reason": "A jet that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP or PUB may go there direct.",
       "section": "6.c.(1), with (b) to (d)",
       "page": 3,
@@ -76,6 +77,7 @@
         }
       },
       "level": "required",
+      "short": "SID required",
       "reason": "A propeller aircraft that leaves the Denver terminal area starts on a published SID; only a route over CYS, RAP, PUB or RLG may go there direct.",
       "section": "6.c.(1), with (b) to (e)",
       "page": 3,

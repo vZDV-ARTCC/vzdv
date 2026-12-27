@@ -30,6 +30,7 @@
         }
       },
       "level": "required",
+      "short": "CARTR, JAZZZ or PITTT",
       "reason": "An RNAV jet to Salt Lake City files an RNAV arrival, CARTR, JAZZZ or PITTT, over one of the fixes the LOA gives for it.",
       "section": "Attachment 1, Table 2, with note 1",
       "page": 6,
@@ -57,6 +58,7 @@
         }
       },
       "level": "required",
+      "short": "LHO or SPANE arrival",
       "reason": "A jet without RNAV to Salt Lake City files the LHO or SPANE arrival over one of the fixes the LOA gives for it.",
       "section": "Attachment 1, Table 2",
       "page": 6,
@@ -91,6 +93,7 @@
         }
       },
       "level": "required",
+      "short": "LOA arrival to SLC required",
       "reason": "A propeller aircraft to Salt Lake City files one of the arrivals the LOA gives, over one of the fixes it gives for it.",
       "section": "Attachment 1, Table 2",
       "page": 6,
@@ -107,6 +110,7 @@
         }
       },
       "level": "required",
+      "short": "TAYTR over SPANE or YMONT",
       "reason": "An RNAV flight to Provo files the TAYTR arrival over SPANE or YMONT.",
       "section": "Attachment 1, Table 2",
       "page": 6,
@@ -118,6 +122,7 @@
       "applies": {"departure": ["KDEN"], "arrival": ["KPVU"], "rnav": false},
       "requires": {"route": {"at": "end", "one_of": [["FFU"]]}},
       "level": "required",
+      "short": "FFU required",
       "reason": "A flight without RNAV to Provo goes over FFU and from there direct.",
       "section": "Attachment 1, Table 2",
       "page": 6,

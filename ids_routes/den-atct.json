@@ -30,6 +30,7 @@
         }
       },
       "level": "required",
+      "short": "West RNAV SID required",
       "reason": "An RNAV-capable jet that leaves Denver to the west is cleared on one of the West RNAV departures.",
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
@@ -57,6 +58,7 @@
         }
       },
       "level": "required",
+      "short": "North RNAV SID required",
       "reason": "An RNAV-capable jet that leaves Denver to the north is cleared on one of the North RNAV departures.",
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
@@ -84,6 +86,7 @@
         }
       },
       "level": "required",
+      "short": "East RNAV SID required",
       "reason": "An RNAV-capable jet that leaves Denver to the east is cleared on one of the East RNAV departures.",
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
@@ -116,6 +119,7 @@
         }
       },
       "level": "required",
+      "short": "South RNAV SID required",
       "reason": "An RNAV-capable jet that leaves Denver to the south is cleared on one of the South RNAV departures.",
       "section": "2-1-2.a.(1); Appendix 2, Tables 1 to 5",
       "page": 23,
@@ -130,12 +134,14 @@
         "engine": ["jet"],
         "rnav": false
       },
-      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}]}},
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["CYS"], ["RAP"], ["PUB"]]}},
       "level": "required",
-      "reason": "A jet without RNAV that leaves the Denver TRACON is cleared on one of the departures that are not RNAV.",
+      "short": "Hybrid SID required",
+      "reason": "A jet without RNAV that leaves the Denver TRACON is cleared on one of the hybrid departures: PIKES, PLAINS, ROCKIES or YELLOWSTONE. D01-ZDV, 6.c.(1) also lets it go direct CYS, RAP or PUB.",
       "section": "2-1-2.a.(2)",
       "page": 23,
-      "status": "draft"
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-27", "story": "vzdv-work#97"}
     },
     {
       "id": "den-atct/2-1-2-a-2/props",
@@ -144,12 +150,14 @@
         "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB"],
         "engine": ["turboprop", "piston"]
       },
-      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}]}},
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["CYS"], ["RAP"], ["PUB"], ["RLG"]]}},
       "level": "required",
-      "reason": "A turboprop or piston aircraft that leaves the Denver TRACON is cleared on one of the departures that are not RNAV.",
+      "short": "Hybrid SID required",
+      "reason": "A turboprop or piston aircraft that leaves the Denver TRACON is cleared on one of the hybrid departures: PIKES, PLAINS, ROCKIES or YELLOWSTONE. D01-ZDV, 6.c.(1) also lets it go direct CYS, RAP, PUB or RLG.",
       "section": "2-1-2.a.(2)",
       "page": 23,
-      "status": "draft"
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-27", "story": "vzdv-work#97"}
     },
     {
       "id": "den-atct/2-1-2-b",
@@ -171,7 +179,9 @@
           "one_of": [["LUFSE"], ["V389"], ["FQF", "V389"], ["DEN#", "LUFSE"], ["PIKES#", "PUB"], ["PUB"]]
         }
       },
+      "suggest": ["LUFSE", "V389", "PUB"],
       "level": "required",
+      "short": "LUFSE and V389 required",
       "reason": "A flight to Pueblo leaves over LUFSE on V389; the PIKES departure's Pueblo transition and direct PUB (D01-ZDV, 6.c.(1)(d)) are accepted too.",
       "section": "Appendix 2, Table 5",
       "page": 61,

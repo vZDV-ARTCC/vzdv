@@ -1,0 +1,483 @@
+//! Tests of the suggested routes, on the shipped rules and procedures.
+
+use super::{
+    check::{Checker, Plan, Verdict, VerdictLevel},
+    check_tests::{
+        a_flight_for_each_rule, aircraft, checker_of, confirmed, file, ids, plan_of, shipped,
+    },
+};
+use itertools::Itertools;
+use serde_json::{Value, json};
+
+/// `CONNR8 CONNR *IRK* SHAIN2`: a changed part between stars. Or why there is no
+/// route: `none: 20 SIDs fit`.
+fn suggested(verdict: &Verdict) -> String {
+    match (&verdict.suggestion, &verdict.no_suggestion) {
+        (Some(suggestion), None) => {
+            let parts = suggestion.parts.iter().map(|part| match part.changed {
+                true => format!("*{}*", part.text),
+                false => part.text.clone(),
+            });
+            parts.collect::<Vec<_>>().join(" ")
+        }
+        (None, Some(accepted)) => format!("none: {accepted}"),
+        (None, None) => String::new(),
+        both => panic!("a route and none: {both:?}"),
+    }
+}
+
+/// A flight, its route and what is suggested.
+const TABLE: &[[&str; 4]] = &[
+    ["KDEN KDRO", "B738/L", "DVC", "*BAYLR6* *TEHRU* DVC"],
+    ["KDEN KDRO", "B738/A", "DVC", "*ROCKI7* DVC"],
+    ["KDEN KDRO", "BE20/A", "DVC", "*ROCKI7* DVC"],
+    ["KDEN KDRO", "C172/G", "DVC", "*ROCKI7* DVC"],
+    ["KDEN KDRO", "B738/L", "MTJ", "*BAYLR6* *TEHRU* MTJ"],
+    ["KDEN KDRO", "B738/L", "HBU", "*BAYLR6* HBU"],
+    ["KDEN KDRO", "B738/L", "DBL", "*CONNR8* *CONNR* DBL"],
+    ["KDEN KDRO", "B738/L", "EKR", "*ZIMMR4* *ZIMMR* EKR"],
+    ["KDEN KDRO", "B738/L", "OAL", "*COORZ7* OAL"],
+    ["KDEN KDRO", "B738/L", "ROCKI7 DVC", "*BAYLR6* *TEHRU* DVC"],
+    ["KDEN KDRO", "B738/L", "SMMUR2 DVC", "*BAYLR6* *TEHRU* DVC"],
+    ["KDEN KDRO", "B738/A", "BAYLR6 TEHRU DVC", "*ROCKI7* DVC"],
+    [
+        "KDEN KPHX",
+        "B738/L FL350",
+        "DCT DVC DCT GUP DCT PXR",
+        "*BAYLR6* *TEHRU* DVC GUP *EAGUL6*",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/L",
+        "CONNR8 WERNR ZAKRY CHESZ GGAPP CHOWW4",
+        "CONNR8 WERNR ZAKRY CHESZ *TYEGR* CHOWW4",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/L",
+        "ROCKI7 EKR J60 HEC CHOWW4",
+        "*CONNR8* *WERNR* *ZAKRY* *CHESZ* *TYEGR* CHOWW4",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/L",
+        "SMMUR2 HBU",
+        "*CONNR8* *WERNR* *ZAKRY* *CHESZ* *TYEGR* *CHOWW4*",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/L",
+        "DVC",
+        "*CONNR8* *WERNR* *ZAKRY* *CHESZ* *TYEGR* *CHOWW4*",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/L",
+        "BAYLR6 TEHRU SQIRE RKSTR4",
+        "*CONNR8* *WERNR* *ZAKRY* *CHESZ* *TYEGR* *CHOWW4*",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/A",
+        "DVC PGS ISHEE2",
+        "*ROCKI7* DVC PGS ISHEE2",
+    ],
+    [
+        "KDEN KLAS",
+        "B738/A",
+        "DVC",
+        "none: PGA BLAID2 or PGS ISHEE2 last",
+    ],
+    [
+        "KDEN KASE",
+        "CRJ7/L",
+        "COORZ6 COORZ DBL",
+        "*CONNR8* *CONNR* *MMARY* *MMARY1*",
+    ],
+    ["KDEN KASE", "DH8D/G", "COORZ6 COORZ DBL", "*ROCKI7* DBL"],
+    [
+        "KDEN KCOS",
+        "B738/L",
+        "SLEEK2 SLEEK",
+        "*LUFSE* *V389* *ADANE* *BRK*",
+    ],
+    [
+        "KDEN KPUB",
+        "B738/L",
+        "SLEEK2 SLEEK PUB",
+        "*LUFSE* *V389* PUB",
+    ],
+    [
+        "KDEN KORD",
+        "B738/L FL350",
+        "CONNR8 CONNR IRK WYNDE SHAIN SHAIN2",
+        "CONNR8 CONNR IRK SHAIN2",
+    ],
+    [
+        "KDEN KSTP",
+        "B738/L",
+        "CHUWY1 CHUWY HANKI ENCEE4",
+        "CHUWY1 CHUWY HANKI *ENCEE* *ENCEE3*",
+    ],
+    [
+        "KDEN KMCI",
+        "B738/L",
+        "EEONS8 HCT",
+        "EEONS8 HCT *DPEAK* *JSONN4*",
+    ],
+    [
+        "KDEN KMSP",
+        "A359/L",
+        "CHUWY1 CHUWY TECUD SSWAN TORGY4",
+        "none: J114 FSD SSWAN TORGY4 last",
+    ],
+    [
+        "KDEN KSLC",
+        "B738/L",
+        "ZIMMR4 ZIMMR EKR",
+        "none: 8 routes fit",
+    ],
+    ["KDEN KDRO", "B738/L", "ZZZZZ", "none: 20 SIDs fit"],
+    // more than one point of the SID that goes
+    [
+        "KDEN KDRO",
+        "B738/A",
+        "COORZ7 MOLSN COORZ DBL",
+        "*ROCKI7* DBL",
+    ],
+];
+
+/// A line for each flight, with `--nocapture`.
+fn print(plan: &Plan, verdict: &Verdict) {
+    let suffix = match plan.equipment_suffix.as_str() {
+        "" => String::new(),
+        suffix => format!("/{suffix}"),
+    };
+    let rules = verdict
+        .findings
+        .iter()
+        .filter(|f| f.level < VerdictLevel::Info);
+    println!(
+        "{} {}  {}{suffix} {} {}  |  {}  |  {:?}  |  {}  |  {}",
+        plan.departure,
+        plan.arrival,
+        plan.aircraft_type,
+        plan.altitude,
+        plan.true_airspeed,
+        plan.route,
+        verdict.level,
+        suggested(verdict),
+        rules.map(|finding| finding.rule.as_str()).join(", ")
+    );
+}
+
+#[test]
+fn the_shipped_rules_suggest_these_routes() {
+    let checker = shipped();
+    for [legs, aircraft, route, expected] in TABLE {
+        let plan = plan_of(legs, aircraft, route);
+        let verdict = checker.check_once(&plan);
+        print(&plan, &verdict);
+        assert_eq!(suggested(&verdict), *expected, "{legs} {aircraft}: {route}");
+    }
+}
+
+/// Plans of the VATSIM feed between airports in the US, to or from one of the
+/// rules: once as they were and once from KDEN.
+fn plans_of_a_feed() -> Vec<Plan> {
+    let plans = include_str!("../../testdata/vatsim-plans-2026-12-27.json");
+    let plans: Vec<[String; 7]> = serde_json::from_str(plans).unwrap();
+    let plan = |[from, to, aircraft_type, suffix, altitude, rules, route]: &[String; 7]| Plan {
+        departure: from.clone(),
+        arrival: to.clone(),
+        route: route.clone(),
+        altitude: altitude.clone(),
+        flight_rules: rules.clone(),
+        aircraft_type: aircraft_type.clone(),
+        equipment_suffix: suffix.clone(),
+        ..Default::default()
+    };
+    let from_kden = |plan: Plan| Plan {
+        departure: "KDEN".to_string(),
+        ..plan
+    };
+    let as_filed = plans.iter().map(plan);
+    as_filed
+        .chain(plans.iter().map(plan).map(from_kden))
+        .collect()
+}
+
+/// Plans that break a rule: the flights of the two tables and of a feed.
+fn plans() -> Vec<Plan> {
+    let table = TABLE
+        .iter()
+        .map(|[legs, aircraft, route, _]| plan_of(legs, aircraft, route));
+    let rules = a_flight_for_each_rule().into_values();
+    let rules = rules.map(|[legs, aircraft, route]| plan_of(legs, aircraft, route));
+    table.chain(rules).chain(plans_of_a_feed()).collect()
+}
+
+/// A route is only offered when a check of it, filed by the same flight, comes
+/// out as Checked; and each flight that breaks a rule has a route, or what fits.
+#[test]
+fn every_suggested_route_is_checked() {
+    let checker = shipped();
+    let (mut broken, mut offered) = (0, 0);
+    for plan in plans() {
+        let verdict = checker.check_once(&plan);
+        let row = format!("{plan:?}: {verdict:#?}");
+        let is_broken = verdict.level < VerdictLevel::Info;
+        let has_either = verdict.suggestion.is_some() || verdict.no_suggestion.is_some();
+        assert_eq!(is_broken, has_either, "{row}");
+        if !is_broken {
+            continue;
+        }
+        print(&plan, &verdict);
+        broken += 1;
+        let Some(suggestion) = &verdict.suggestion else {
+            assert_ne!(verdict.no_suggestion.as_deref(), Some(""), "{row}");
+            continue;
+        };
+        offered += 1;
+        let texts: Vec<&str> = suggestion.parts.iter().map(|part| &*part.text).collect();
+        assert_eq!(suggestion.route, texts.join(" "), "{row}");
+        assert!(suggestion.revision_known, "{row}");
+        assert!(
+            texts[0] != "DCT" && texts[texts.len() - 1] != "DCT",
+            "{row}"
+        );
+        let again = checker.check_once(&Plan {
+            route: suggestion.route.clone(),
+            ..plan
+        });
+        assert_eq!(again.level, VerdictLevel::Checked, "{row}");
+    }
+    println!("{broken} plans break a rule, {offered} have a route to offer");
+    assert!(broken >= 50 && offered >= 50, "{broken}, {offered}");
+}
+
+/// A rule's own route breaks the other rule, so it isn't offered.
+#[test]
+fn a_route_that_breaks_another_rule_is_not_offered() {
+    let mut start = confirmed("x/start", route_rule("start", json!([["CONNR#"]])));
+    start["suggest"] = json!(["CONNR#", "DBL"]);
+    let end = confirmed("x/end", route_rule("end", json!([["HBU"]])));
+    let alone = checker_of(&[file("x", "SOP", &[start.clone()])]);
+    let both = checker_of(&[file("x", "SOP", &[start, end])]);
+    let of = |checker: &Checker, route| {
+        suggested(&checker.check_once(&plan_of("KDEN KDRO", "B738/L", route)))
+    };
+    assert_eq!(of(&alone, "MTJ HBU"), "*CONNR8* *DBL*");
+    assert_eq!(of(&both, "MTJ HBU"), "none: CONNR8 first");
+    // the mended route, which meets both
+    assert_eq!(of(&both, "CONNR HBU"), "*CONNR8* CONNR HBU");
+}
+
+fn route_rule(at: &str, one_of: Value) -> Value {
+    json!({"route": {"at": at, "one_of": one_of}})
+}
+
+/// What stays of a filed route is as it was filed.
+#[test]
+fn a_mended_route_keeps_the_rest_as_filed() {
+    let checker = shipped();
+    for [legs, route, expected] in [
+        // the airports go and nothing is direct to them
+        [
+            "KDEN KDRO",
+            "KDEN DCT DVC DCT ABQ/N0450F350 DCT KDRO",
+            "*BAYLR6* *TEHRU* DVC DCT ABQ/N0450F350",
+        ],
+        [
+            "KDEN KDRO",
+            "+DVC+ XX9Y9 J60 HEC",
+            "*BAYLR6* *TEHRU* DVC XX9Y9 J60 HEC",
+        ],
+        ["KDEN KDRO", "SMMUR2.DVC", "*BAYLR6* *TEHRU* DVC"],
+        // the fixes of the SID that goes, and those the new one passes
+        [
+            "KDEN KDRO",
+            "ROCKI7 BOBBA TEHRU DCT MTJ DVC",
+            "*BAYLR6* TEHRU DCT MTJ DVC",
+        ],
+        [
+            "KDEN KDRO",
+            "WAKIR HLTON BAYLR TEHRU DVC",
+            "*BAYLR6* TEHRU DVC",
+        ],
+        ["KDEN KDRO", "BAYLR TEHRU DVC", "*BAYLR6* TEHRU DVC"],
+        // two rules are broken, the start first
+        ["KDEN KSLC", "ZZZZZ", "none: 20 SIDs fit"],
+        // no airway may lose its end
+        [
+            "KDEN KPHX",
+            "BAYLR6 HBU J60 GUP PXR",
+            "none: GUP EAGUL6 last",
+        ],
+        [
+            "KDEN KPHX",
+            "BAYLR6 HBU J60 GUP J61 PXR",
+            "none: GUP EAGUL6 last",
+        ],
+        // only the arrival is a new one
+        [
+            "KDEN KOKC",
+            "EEONS8 HCT DCT LANTK DCT WINTR2",
+            "EEONS8 HCT *ROLLS* *CAMET3*",
+        ],
+    ] {
+        let verdict = checker.check_once(&plan_of(legs, "B738/L FL350", route));
+        assert_eq!(suggested(&verdict), expected, "{legs}: {route}");
+    }
+}
+
+/// A route changed in flight has flown its start.
+#[test]
+fn a_route_changed_in_flight_gets_a_new_end_only() {
+    let checker = shipped();
+    for [legs, route, expected] in [
+        [
+            "KDEN KORD",
+            "BRL245009 IRK WYNDE SHAIN2",
+            "BRL245009 IRK SHAIN2",
+        ],
+        [
+            "KDEN KCOS",
+            "PUB010020 ZZZZZ",
+            "none: V389 ADANE BRK or ADANE last",
+        ],
+    ] {
+        let verdict = checker.check_once(&plan_of(legs, "B738/L FL350", route));
+        assert_eq!(suggested(&verdict), expected, "{legs}: {route}");
+    }
+}
+
+#[test]
+fn without_the_procedures_every_level_is_the_same_and_no_number_is_known() {
+    let checker = shipped();
+    let without = Checker::new(checker.rules().clone(), aircraft(), None, &ids());
+    // verdicts are not kept from one to the other
+    assert_ne!(checker.version(), without.version());
+    assert_eq!(without.version(), without.rules().version);
+    for plan in plans() {
+        let (with, without) = (checker.check_once(&plan), without.check_once(&plan));
+        assert_eq!((with.level, with.checked), (without.level, without.checked));
+        assert_eq!(with.findings, without.findings);
+        if let Some(suggestion) = without.suggestion {
+            let is_known = { suggestion.parts.iter() }.all(|part| !part.text.ends_with('#'));
+            assert_eq!(suggestion.revision_known, is_known, "{suggestion:?}");
+        }
+    }
+    let verdict = without.check_once(&plan_of("KDEN KDRO", "B738/L", "DVC"));
+    let suggestion = verdict.suggestion.unwrap();
+    assert_eq!(suggestion.route, "BAYLR# DVC");
+    assert!(!suggestion.revision_known);
+}
+
+/// Of a preference and a required rule that no route can both meet, the required
+/// one judges; but a rule for the way a flight filed isn't one for the preferred
+/// route.
+#[test]
+fn a_preference_gives_way_to_a_required_rule_it_contradicts() {
+    let checker = shipped();
+    let (kase, klas) = (
+        "zdv-preferred-routes/kden-kase",
+        "zdv-preferred-routes/kden-klas",
+    );
+    let props = "den-atct/2-1-2-a-2/props";
+    let (dbl, jets) = (
+        "ase-zdv/6-a/without-rnav",
+        "den-atct/2-1-2-a-2/jets-without-rnav",
+    );
+    for (legs, aircraft, route, level, aside) in [
+        (
+            "KDEN KASE",
+            "DH8D/G",
+            "ROCKI7 DBL",
+            VerdictLevel::Checked,
+            Some((kase, props)),
+        ),
+        (
+            "KDEN KASE",
+            "B738/A",
+            "ROCKI7 DBL",
+            VerdictLevel::Checked,
+            Some((kase, dbl)),
+        ),
+        (
+            "KDEN KLAS",
+            "B738/A",
+            "ROCKI7 PGS ISHEE2",
+            VerdictLevel::Checked,
+            Some((klas, jets)),
+        ),
+        (
+            "KDEN KASE",
+            "CRJ7/L",
+            "CONNR8 DBL",
+            VerdictLevel::PreferredRoute,
+            None,
+        ),
+        // south, with a rule of its own on the SID
+        (
+            "KDEN KLAS",
+            "B738/L",
+            "SMMUR2 ALS TYEGR CHOWW4",
+            VerdictLevel::PreferredRoute,
+            None,
+        ),
+    ] {
+        let verdict = checker.check_once(&plan_of(legs, aircraft, route));
+        assert_eq!(verdict.level, level, "{legs} {aircraft}: {route}");
+        let set_aside: Vec<_> = { verdict.set_aside.iter() }
+            .map(|s| (&*s.rule, &*s.by))
+            .collect();
+        assert_eq!(set_aside, Vec::from_iter(aside), "{legs} {aircraft}");
+    }
+    // for one place, when nothing fits both
+    let rule = |level: &str, sids: Value| {
+        let mut rule = confirmed(&format!("x/{level}"), route_rule("start", sids));
+        rule["level"] = json!(level);
+        rule
+    };
+    let required = rule("required", json!([["BAYLR#"], ["CONNR#"]]));
+    for (sids, route, expected) in [
+        // a preference among them narrows the choice, and one that leaves none doesn't
+        (json!([["CONNR#"]]), "DVC", "none: CONNR8 first"),
+        (
+            json!([["CONNR#"], ["ZIMMR#"]]),
+            "DBL",
+            "*CONNR8* *CONNR* DBL",
+        ),
+        (json!([["SLEEK#"]]), "DVC", "*BAYLR6* *TEHRU* DVC"),
+    ] {
+        let checker = checker_of(&[file(
+            "x",
+            "SOP",
+            &[required.clone(), rule("preferred", sids)],
+        )]);
+        let verdict = checker.check_once(&plan_of("KDEN KDRO", "B738/L", route));
+        assert_eq!(suggested(&verdict), expected);
+    }
+}
+
+/// Neither a route nor what fits where nothing is broken, or two rules disagree.
+#[test]
+fn a_flight_without_a_broken_rule_gets_no_suggestion() {
+    let checker = shipped();
+    for (route, level) in [
+        ("BAYLR6 TEHRU DVC", VerdictLevel::Checked),
+        ("", VerdictLevel::CouldNotValidate),
+    ] {
+        let verdict = checker.check_once(&plan_of("KDEN KDRO", "B738/L", route));
+        assert_eq!((verdict.level, suggested(&verdict)), (level, String::new()));
+    }
+    let start = |id: &str, sid: &str| confirmed(id, route_rule("start", json!([[sid]])));
+    let end = confirmed("x/end", route_rule("end", json!([["HBU"]])));
+    let rules = [start("x/1", "BAYLR#"), start("x/2", "CONNR#"), end];
+    let checker = checker_of(&[file("x", "SOP", &rules)]);
+    // the third is broken beside the two
+    let verdict = checker.check_once(&plan_of("KDEN KDRO", "B738/L", "BAYLR6 DVC"));
+    assert_eq!(verdict.level, VerdictLevel::Invalid);
+    assert_eq!(suggested(&verdict), "");
+}

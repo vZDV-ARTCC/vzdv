@@ -21,6 +21,7 @@
         }
       },
       "level": "required",
+      "short": "TYEGR CHOWW or SQIRE RKSTR",
       "reason": "An RNAV jet to Las Vegas files the CHOWW arrival over TYEGR (the LOA writes TYGER) or, through ZLA's southern sectors, the RKSTR arrival over SQIRE.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -42,6 +43,7 @@
         }
       },
       "level": "required",
+      "short": "PGA BLAID or PGS ISHEE",
       "reason": "A jet without RNAV to Las Vegas files the BLAID arrival over PGA or, through ZLA's southern sectors, the ISHEE arrival over PGS.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -63,6 +65,7 @@
         }
       },
       "level": "required",
+      "short": "MEADS, MMM or SQIRE RKSTR",
       "reason": "An RNAV propeller aircraft to Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the RKSTR arrival over SQIRE.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -84,6 +87,7 @@
         }
       },
       "level": "required",
+      "short": "MEADS, MMM or PGS ISHEE",
       "reason": "A propeller aircraft without RNAV to Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the ISHEE arrival over PGS.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -105,6 +109,7 @@
         }
       },
       "level": "required",
+      "short": "BOEGY over EEEZY or TOADD",
       "reason": "An RNAV jet to Henderson files the BOEGY arrival over EEEZY or, through ZLA's southern sectors, over TOADD.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -121,6 +126,7 @@
       },
       "requires": {"route": {"at": "anywhere", "one_of": [["MMM"], ["V21", "BLD"]]}},
       "level": "required",
+      "short": "MMM or V21 BLD",
       "reason": "A jet without RNAV to Henderson goes over MMM or on V21 to BLD.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -141,6 +147,7 @@
         }
       },
       "level": "required",
+      "short": "MEADS, MMM or TOADD BOEGY",
       "reason": "A propeller aircraft to Henderson goes over MEADS or MMM or, through ZLA's southern sectors, files the BOEGY arrival over TOADD.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -157,6 +164,7 @@
         }
       },
       "level": "required",
+      "short": "MMM or TOADD WYLND",
       "reason": "A jet to North Las Vegas goes over MMM or, through ZLA's southern sectors, files the WYLND arrival over TOADD.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -177,6 +185,7 @@
         }
       },
       "level": "required",
+      "short": "MEADS, MMM or TOADD WYLND",
       "reason": "A propeller aircraft to North Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the WYLND arrival over TOADD.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -197,6 +206,7 @@
         }
       },
       "level": "required",
+      "short": "Q98, EEEZY or JASSE Q90",
       "reason": "A flight to Los Angeles joins Q98 to HAKMN, by way of EEEZY if it comes from north of Q98, or, through ZLA's southern sectors, Q90 from JASSE to DNERO.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -208,6 +218,7 @@
       "applies": {"departure": ["KDEN"], "arrival": ["KSAN"]},
       "requires": {"route": {"at": "anywhere", "one_of": [["EEEZY"], ["PLNDL"]]}},
       "level": "required",
+      "short": "EEEZY or PLNDL",
       "reason": "A flight to San Diego goes over EEEZY or, through ZLA's southern sectors, over PLNDL.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,
@@ -224,6 +235,7 @@
         }
       },
       "level": "required",
+      "short": "BFUNE, ROOLL or MNGGO",
       "reason": "A flight to Burbank, Van Nuys or Santa Monica goes over BFUNE or, through ZLA's southern sectors, over ROOLL or MNGGO.",
       "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
       "page": 2,

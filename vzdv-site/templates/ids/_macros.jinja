@@ -42,14 +42,15 @@
 <p id="ids-flight-plans" class="mb-3">Flight plans and prefiles: <span class="ids-fp-dep"><span id="ids-fp-departures"{{ count_attributes(detail.departures) }}>{{ count_text(detail.departures) }}</span> departing</span> · <span class="ids-fp-arr"><span id="ids-fp-arrivals"{{ count_attributes(detail.arrivals) }}>{{ count_text(detail.arrivals) }}</span> arriving</span> · <span id="ids-fp-total"{{ count_attributes(detail.total) }}>{{ count_text(detail.total) }}</span> total<span id="ids-fp-unknown" class="text-muted"{% if detail.total is not none %} hidden{% endif %}> (the VATSIM data feed can't be read right now)</span></p>
 {% endmacro %}
 
-{# With `live` (the overview), the panel layout's message line follows the time, out of the flow (static/ids_layout.js). #}
-{% macro status(updated_at, updated_z, warning, live=false) %}
-<p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}">Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time>
+{# With `live` (the overview), the panel layout's message line follows the time, out of the flow (static/ids_layout.js).
+   With `oob`, in an answer to htmx, this and the warning replace the page's. #}
+{% macro status(updated_at, updated_z, warning, live=false, oob=false) %}
+<p id="ids-status" class="{% if warning %}text-warning{% else %}text-muted{% endif %}"{% if oob %} hx-swap-oob="true"{% endif %}>Snapshot updated: <time id="ids-updated" datetime="{{ updated_at }}">{{ updated_z }}</time>
 {%- if live %}<span id="ids-layout-live" class="ids-layout-live small" role="status"></span>{% endif %}</p>
 {% endmacro %}
 
-{% macro warning_alert(warning) %}
-<p id="ids-warning" class="alert alert-warning" role="status"{% if not warning %} hidden{% endif %}>{% if warning %}{{ warning }} Displaying last available data; it may be stale.{% endif %}</p>
+{% macro warning_alert(warning, oob=false) %}
+<p id="ids-warning" class="alert alert-warning" role="status"{% if not warning %} hidden{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{% if warning %}{{ warning }} Displaying last available data; it may be stale.{% endif %}</p>
 {% endmacro %}
 
 {# Page styles; goes in the `extra_head` block. #}
