@@ -1,0 +1,42 @@
+{
+  "document": "ZDV preferred routes",
+  "kind": "OWNER",
+  "effective": "2026-12-22",
+  "read_on": "2026-12-22",
+  "source": {
+    "statement": "KDEN - KASE: CONNR7 CONNR MMARY MMARY1 (2026-12-20); KDEN - KLAS: CONNR is preferred (2026-12-22)",
+    "by": "quellen-sol",
+    "on": "2026-12-22",
+    "where": "vzdv-work#92 and vzdv-work#96"
+  },
+  "procedures": ["MMARY"],
+  "rules": [
+    {
+      "id": "zdv-preferred-routes/kden-kase",
+      "applies": {"departure": ["KDEN"], "arrival": ["KASE"]},
+      "requires": {
+        "route": {
+          "at": "whole",
+          "one_of": [["CONNR#", "CONNR", "MMARY", "MMARY#"]]
+        }
+      },
+      "level": "preferred",
+      "reason": "ZDV's preferred route from Denver to Aspen.",
+      "section": "",
+      "page": 0,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zdv-preferred-routes/kden-klas",
+      "applies": {"departure": ["KDEN"], "arrival": ["KLAS"]},
+      "requires": {"route": {"at": "start", "one_of": [["CONNR#"]]}},
+      "level": "preferred",
+      "reason": "ZDV prefers the CONNR departure from Denver to Las Vegas.",
+      "section": "",
+      "page": 0,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

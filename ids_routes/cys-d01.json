@@ -1,0 +1,20 @@
+{
+  "document": "CYS-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2024-10-01",
+  "read_on": "2026-12-22",
+  "rules": [
+    {
+      "id": "cys-d01/5-a-1",
+      "applies": {"departure": ["KDEN"], "arrival": ["KCYS"]},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "The Denver TRACON clears a flight to Cheyenne direct CYS, so its route needs no SID.",
+      "section": "5.a.(1)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

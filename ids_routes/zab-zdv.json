@@ -1,0 +1,49 @@
+{
+  "document": "ZAB-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2022-11-20",
+  "read_on": "2026-12-22",
+  "procedures": ["EAGUL"],
+  "rules": [
+    {
+      "id": "zab-zdv/7/kphx",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KPHX"],
+        "filed_at_or_above_ft": 27000
+      },
+      "requires": {"route": {"at": "end", "one_of": [["GUP", "EAGUL#"]]}},
+      "level": "required",
+      "reason": "A flight to Phoenix at FL270 or above files the EAGUL arrival over GUP.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zab-zdv/7/phx-satellites",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": [
+          "KSDL",
+          "KCHD",
+          "KFFZ",
+          "KGEU",
+          "KGYR",
+          "KDVT",
+          "KIWA",
+          "KCGZ"
+        ],
+        "engine": ["jet"]
+      },
+      "requires": {"route": {"at": "anywhere", "one_of": [["FLG"]]}},
+      "level": "required",
+      "reason": "A jet to one of the smaller Phoenix airports passes over or west of RSK and then goes direct FLG.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

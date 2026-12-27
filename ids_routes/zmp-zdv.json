@@ -1,0 +1,97 @@
+{
+  "document": "ZMP-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2022-12-01",
+  "read_on": "2026-12-22",
+  "procedures": ["TORGY", "ENCEE", "HOWRY", "TIMMO", "FYTTE", "BENKY", "SHAIN"],
+  "rules": [
+    {
+      "id": "zmp-zdv/att-c/kmsp-rnav-jets",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KMSP"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["J114", "FSD", "SSWAN", "TORGY#"]]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV jet to Minneapolis goes on J114 to FSD and files the TORGY arrival over SSWAN.",
+      "section": "Attachment C, from ZDV to ZMP",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zmp-zdv/att-c/msp-satellites",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KANE", "KFCM", "KLVN", "KMIC", "KSTP"]
+      },
+      "requires": {"route": {"at": "end", "one_of": [["HANKI", "ENCEE", "ENCEE#"]]}},
+      "level": "required",
+      "reason": "A flight to one of the smaller Minneapolis airports goes over HANKI and ENCEE to the ENCEE arrival.",
+      "section": "Attachment C, from ZDV to ZMP",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zmp-zdv/att-c/koma-koff",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KOMA", "KOFF"],
+        "rnav": true,
+        "filed_at_or_above_ft": 11000
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["GRI", "HOWRY#"],
+            ["OBH", "HOWRY#"],
+            ["ONL", "HOWRY#"],
+            ["HTHWY", "TIMMO#"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV flight to Omaha or Offutt at 11,000 ft or above files the HOWRY arrival over GRI, OBH or ONL, or the TIMMO arrival over HTHWY.",
+      "section": "Attachment C, from ZDV to ZMP",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zmp-zdv/att-c/kord",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KORD"],
+        "rnav": true,
+        "filed_at_or_above_ft": 24000
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["ZZIPR", "FYTTE#"],
+            ["FOD", "MYRRS", "FYTTE#"],
+            ["IRK", "BENKY#"],
+            ["IRK", "SHAIN#"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV flight to Chicago O'Hare at FL240 or above files the FYTTE arrival over ZZIPR, or over FOD and MYRRS, or the BENKY or SHAIN arrival over IRK.",
+      "section": "Attachment C, from ZDV to ZMP",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

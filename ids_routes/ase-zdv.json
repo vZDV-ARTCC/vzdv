@@ -1,0 +1,53 @@
+{
+  "document": "ASE-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2025-05-03",
+  "read_on": "2026-12-22",
+  "procedures": ["MMARY", "HAREI", "LOYYD"],
+  "rules": [
+    {
+      "id": "ase-zdv/6-a/kase-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KASE"], "rnav": true},
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["MMARY#"],
+            ["HAREI#"],
+            ["LOYYD#"],
+            ["DBL"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV flight to Aspen files the MMARY, HAREI or LOYYD arrival, or comes in over DBL.",
+      "section": "6.a, Table 1",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "ase-zdv/6-a/kril-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KRIL"], "rnav": true},
+      "requires": {"route": {"at": "end", "one_of": [["MMARY#"], ["HAREI#"]]}},
+      "level": "required",
+      "reason": "An RNAV flight to Rifle files the MMARY or HAREI arrival.",
+      "section": "6.a, Table 1",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "ase-zdv/6-a/without-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KASE", "KRIL"], "rnav": false},
+      "requires": {"route": {"at": "end", "one_of": [["DBL"]]}},
+      "level": "required",
+      "reason": "A flight without RNAV to Aspen or Rifle comes in over DBL and from there direct.",
+      "section": "6.a, Table 1",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

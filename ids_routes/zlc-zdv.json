@@ -1,0 +1,128 @@
+{
+  "document": "ZLC-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2025-02-20",
+  "read_on": "2026-12-22",
+  "procedures": ["CARTR", "LHO", "JAZZZ", "PITTT", "SPANE", "TAYTR"],
+  "rules": [
+    {
+      "id": "zlc-zdv/table-2/kslc-jets",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KSLC"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["JAC", "CARTR#"],
+            ["DDY", "CARTR#"],
+            ["CKW", "CARTR#"],
+            ["LHO", "CARTR#"],
+            ["RACER", "JAZZZ#"],
+            ["EKR", "PITTT#"],
+            ["HELPR", "JAZZZ#"],
+            ["HELPR", "PITTT#"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV jet to Salt Lake City files an RNAV arrival, CARTR, JAZZZ or PITTT, over one of the fixes the LOA gives for it.",
+      "section": "Attachment 1, Table 2, with note 1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zlc-zdv/table-2/kslc-jets-without-rnav",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KSLC"],
+        "engine": ["jet"],
+        "rnav": false
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["BPI", "LHO#"],
+            ["OCS", "LHO#"],
+            ["LHO", "LHO#"],
+            ["EKR", "SPANE#"],
+            ["HELPR", "SPANE#"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A jet without RNAV to Salt Lake City files the LHO or SPANE arrival over one of the fixes the LOA gives for it.",
+      "section": "Attachment 1, Table 2",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zlc-zdv/table-2/kslc-props",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": ["KSLC"],
+        "engine": ["turboprop", "piston"]
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["JAC", "CARTR#"],
+            ["DDY", "CARTR#"],
+            ["CKW", "CARTR#"],
+            ["LHO", "CARTR#"],
+            ["RACER", "JAZZZ#"],
+            ["EKR", "PITTT#"],
+            ["HELPR", "JAZZZ#"],
+            ["HELPR", "PITTT#"],
+            ["BPI", "LHO#"],
+            ["OCS", "LHO#"],
+            ["LHO", "LHO#"],
+            ["EKR", "SPANE#"],
+            ["HELPR", "SPANE#"]
+          ]
+        }
+      },
+      "level": "required",
+      "reason": "A propeller aircraft to Salt Lake City files one of the arrivals the LOA gives, over one of the fixes it gives for it.",
+      "section": "Attachment 1, Table 2",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zlc-zdv/table-2/kpvu-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KPVU"], "rnav": true},
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["SPANE", "TAYTR#"], ["YMONT", "TAYTR#"]]
+        }
+      },
+      "level": "required",
+      "reason": "An RNAV flight to Provo files the TAYTR arrival over SPANE or YMONT.",
+      "section": "Attachment 1, Table 2",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "zlc-zdv/table-2/kpvu-without-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KPVU"], "rnav": false},
+      "requires": {"route": {"at": "end", "one_of": [["FFU"]]}},
+      "level": "required",
+      "reason": "A flight without RNAV to Provo goes over FFU and from there direct.",
+      "section": "Attachment 1, Table 2",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    }
+  ]
+}

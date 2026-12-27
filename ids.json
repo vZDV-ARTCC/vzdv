@@ -32,7 +32,11 @@
       },
       "SLEEK": {
         "direction": "South",
-        "gates": ["SLEEK", "V389", "COS", "PUB"]
+        "gates": ["SLEEK"]
+      },
+      "LUFSE": {
+        "direction": "South",
+        "gates": ["LUFSE", "V389", "COS", "PUB"]
       },
       "ZIMMR": {
         "direction": "West",
@@ -70,7 +74,7 @@
     "depFlows": {
       "NORTH CALM": {
         "rwys": {
-          "8": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK"],
+          "8": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK", "LUFSE"],
           "25": ["ZIMMR", "COORZ", "CONNR", "BAYLR", "SMMUR", "SUDDZ"],
           "34L": ["DDRTH", "XXWNG", "HHOTH", "CHUWY"]
         }
@@ -79,7 +83,7 @@
         "rwys": {
           "8": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "HHOTH", "CHUWY"],
           "25": ["ZIMMR", "COORZ", "CONNR", "BAYLR", "DDRTH", "XXWNG"],
-          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK"]
+          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "LUFSE"]
         }
       },
       "NORTH EAST": {
@@ -92,7 +96,8 @@
             "SMMUR",
             "SUDDZ",
             "SABTH",
-            "SLEEK"
+            "SLEEK",
+            "LUFSE"
           ],
           "34L": [
             "DDRTH",
@@ -116,7 +121,8 @@
             "SMMUR",
             "SUDDZ",
             "SABTH",
-            "SLEEK"
+            "SLEEK",
+            "LUFSE"
           ],
           "34L": [
             "DDRTH",
@@ -147,6 +153,7 @@
             "SUDDZ",
             "SABTH",
             "SLEEK",
+            "LUFSE",
             "ZIMMR",
             "COORZ",
             "CONNR",
@@ -158,7 +165,7 @@
         "rwys": {
           "25": ["DDRTH", "XXWNG", "HHOTH", "CHUWY", "ZIMMR", "COORZ", "CONNR"],
           "17L": ["EEONS", "EMMYS", "EXTAN", "EPKEE"],
-          "17R": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "BAYLR"]
+          "17R": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "LUFSE", "BAYLR"]
         }
       },
       "SOUTH WEST (IMC)": {
@@ -181,7 +188,8 @@
             "SMMUR",
             "SUDDZ",
             "SABTH",
-            "SLEEK"
+            "SLEEK",
+            "LUFSE"
           ]
         }
       },
@@ -199,7 +207,7 @@
             "SMMUR",
             "SUDDZ"
           ],
-          "34R": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK"]
+          "34R": ["EEONS", "EMMYS", "EXTAN", "EPKEE", "SABTH", "SLEEK", "LUFSE"]
         }
       },
       "SOUTH ALL": {
@@ -210,6 +218,7 @@
             "SUDDZ",
             "SABTH",
             "SLEEK",
+            "LUFSE",
             "HHOTH",
             "CHUWY",
             "EEONS",
@@ -237,7 +246,8 @@
             "SMMUR",
             "SUDDZ",
             "SABTH",
-            "SLEEK"
+            "SLEEK",
+            "LUFSE"
           ]
         }
       },
@@ -252,6 +262,7 @@
             "SUDDZ",
             "SABTH",
             "SLEEK",
+            "LUFSE",
             "EEONS",
             "EMMYS",
             "EXTAN",
@@ -273,7 +284,8 @@
             "HHOTH",
             "CHUWY",
             "SABTH",
-            "SLEEK"
+            "SLEEK",
+            "LUFSE"
           ],
           "25": [
             "BAYLR",
@@ -289,7 +301,7 @@
       },
       "HONEY BADGER (DEP)": {
         "rwys": {
-          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "EXTAN", "EPKEE"],
+          "17L": ["SMMUR", "SUDDZ", "SABTH", "SLEEK", "LUFSE", "EXTAN", "EPKEE"],
           "17R": ["BAYLR", "CONNR"],
           "34L": ["DDRTH", "XXWNG", "HHOTH", "CHUWY", "ZIMMR", "COORZ"],
           "34R": ["EEONS", "EMMYS"]
