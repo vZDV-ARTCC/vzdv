@@ -174,7 +174,7 @@
 </p>
 {%- endmacro %}
 
-{# Which flights to list. Without the script every flight is listed, so the last tab is the chosen one here. #}
+{# Which flights to list. The page opens at all of them, with and without the script. #}
 {% macro tabs(list) %}
 <ul class="nav nav-tabs mb-2" role="tablist" aria-label="Which flight plans to list">
   {%- for key in ["findings", "could_not_validate", "all"] %}

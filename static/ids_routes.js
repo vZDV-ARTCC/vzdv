@@ -136,9 +136,8 @@
         choose(next);
       });
     });
-    // the first tab, or the first with the flight of the address
-    const level = askedFlight(page)?.dataset.level ?? FINDINGS[0];
-    choose(tabs.find((tab) => TABS[tab.dataset.tab](level)));
+    // the server's choice, which has the address's flight whatever the check found
+    choose(tabs.find((tab) => tab.dataset.tab === "all"));
   }
 
   // The dropdown starts at the address's airport, else at this browser's choice, else, where that leaves out the

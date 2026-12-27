@@ -181,11 +181,11 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", flight = "", 
 
 const ALL = FLIGHTS.map((flight) => flight.key);
 
-test("starts at the flights with a finding, with the count of every level", () => {
+test("starts at all flight plans, with the count of every level (vzdv-work#122 AC4)", () => {
   const page = fixture();
-  assert.deepEqual(page.shown(), ["TST101", "TST102", "TST103"]);
+  assert.deepEqual(page.shown(), ALL);
   assert.equal(page.empty(), null);
-  assert.deepEqual(page.tabs.map((tab) => tab.attributes["aria-selected"]), ["true", "false", "false"]);
+  assert.deepEqual(page.tabs.map((tab) => tab.attributes["aria-selected"]), ["false", "false", "true"]);
   assert.deepEqual(page.number("findings"), ["3"]);
   assert.deepEqual(page.number("could_not_validate"), ["1", "1"]);
   assert.deepEqual(page.number("all"), ["5", "5"]);
@@ -222,7 +222,10 @@ test("a tab is chosen by a click and with the arrow keys, Home and End", () => {
     assert.deepEqual(page.tabs.map((each) => each.classes.has("active")), page.tabs.map((each) => each === tab));
     assert.equal(page.find("#ids-rv-list").attributes["aria-labelledby"], tab.id);
   };
+  chosen(all);
+  findings.dispatch("click");
   chosen(findings);
+  assert.deepEqual(page.shown(), ["TST101", "TST102", "TST103"]);
   unknown.dispatch("click");
   chosen(unknown);
   assert.deepEqual(page.shown(), ["TST105"]);
@@ -354,6 +357,14 @@ test("a refresh keeps the tab, the airports and the typed route, and counts anew
   assert.equal(page.tabs[2].attributes["aria-selected"], "true");
   assert.equal(page.find("#ids-rv-typed").children.length, 1);
   assert.equal(page.find("[data-count-where]").textContent, "to or from the airports of COS");
+  // one that isn't where the page starts
+  page.tabs[1].dispatch("click");
+  page.refresh([
+    { key: "TST106", dep: "KCOS", arr: "KDEN", level: "invalid" },
+    { key: "TST104", dep: "KCOS", arr: "", level: "could_not_validate" },
+  ]);
+  assert.equal(page.tabs[1].attributes["aria-selected"], "true");
+  assert.deepEqual(page.shown(), ["TST104"]);
 });
 
 test("a refresh leaves the page where it was scrolled to", () => {
@@ -404,6 +415,7 @@ test("a route that can't be copied is not said to be", async () => {
 
 test("a typed route shows on every tab and for all airports, and counts as no flight", () => {
   const page = fixture({ typed: true, flights: [FLIGHTS[4]] });
+  page.tabs[0].dispatch("click");
   assert.equal(page.find("table").hidden, false);
   assert.deepEqual(page.shown(), []);
   assert.deepEqual(page.number("all"), ["1", "1"]);
@@ -412,27 +424,35 @@ test("a typed route shows on every tab and for all airports, and counts as no fl
   page.choose("GJT");
   assert.equal(page.find("table").hidden, false);
   assert.deepEqual(page.empty(), ["No flight plans to or from the airports of GJT."]);
-  assert.equal(fixture({ flights: [FLIGHTS[4]] }).find("table").hidden, true);
+  const untyped = fixture({ flights: [FLIGHTS[4]] });
+  assert.equal(untyped.find("table").hidden, false);
+  untyped.tabs[0].dispatch("click");
+  assert.equal(untyped.find("table").hidden, true);
 });
 
 test("a tab without flights says why", () => {
   assert.deepEqual(fixture({ flights: [] }).empty(), ["No flight plans on the IDS lists."]);
   assert.deepEqual(fixture({ flights: [], airport: "KASE" }).empty(), ["No flight plans to or from KASE."]);
-  const page = fixture({ flights: [FLIGHTS[3], FLIGHTS[3], FLIGHTS[4]] });
+  const withAFinding = (options) => {
+    const page = fixture(options);
+    page.tabs[0].dispatch("click");
+    return page;
+  };
+  const page = withAFinding({ flights: [FLIGHTS[3], FLIGHTS[3], FLIGHTS[4]] });
   assert.deepEqual(page.empty(), [
     "No filed route breaks a confirmed rule right now.",
     "2 flight plans were checked against at least one rule. 1 could not be validated: see “Could not validate”.",
   ]);
-  const checked = fixture({ flights: [FLIGHTS[3]] });
+  const checked = withAFinding({ flights: [FLIGHTS[3]] });
   assert.deepEqual(checked.empty()[1], "1 flight plan was checked against at least one rule.");
   checked.tabs[1].dispatch("click");
   assert.deepEqual(checked.empty(), ["Each of these IFR flight plans was checked against at least one rule."]);
-  assert.deepEqual(fixture({ flights: [VFR] }).empty(), ["No IFR flight plans on the IDS lists.", "VFR flight plans are not checked."]);
+  assert.deepEqual(withAFinding({ flights: [VFR] }).empty(), ["No IFR flight plans on the IDS lists.", "VFR flight plans are not checked."]);
   const counts = { all: 25, could_not_validate: 23, vfr: 2 };
   assert.deepEqual(emptyText({ known: true, rules: false, tab: "findings", counts, where: "on the IDS lists" }), [
     "No findings: no rules loaded.", "23 flight plans are under “Could not validate”.",
   ]);
-  assert.equal(fixture({ rules: false, flights: [FLIGHTS[4]] }).empty()[1], "1 flight plan is under “Could not validate”.");
+  assert.equal(withAFinding({ rules: false, flights: [FLIGHTS[4]] }).empty()[1], "1 flight plan is under “Could not validate”.");
 });
 
 test("without the feed every number is unknown, on each tab, until a refresh has it", () => {
@@ -461,7 +481,7 @@ test("a refresh that fails says so, and one without access is the last", () => {
   answered(403);
   assert.match(page.find("#ids-warning").textContent, /^IDS access or session expired\. .* Automatic updates stopped\. /);
   assert.ok(list.dispatch("htmx:beforeRequest").prevented);
-  assert.deepEqual(page.shown(), ["TST101", "TST102", "TST103"]);
+  assert.deepEqual(page.shown(), ALL);
 });
 
 test("the form is left closed or open as the server sent it, and its button says that the check runs", () => {
@@ -473,13 +493,13 @@ test("the form is left closed or open as the server sent it, and its button says
   assert.equal(page.button.textContent, "Check route");
 });
 
-test("opened from a flight's card, it starts at a tab with that flight, marked and in view (vzdv-work#100 AC4)", () => {
+test("opened from a flight's card, it starts at all flight plans with that flight, marked and in view (vzdv-work#100 AC4)", () => {
   const marked = (page) => page.page.querySelectorAll('[aria-current="true"]').map((row) => row.dataset.key);
   const tab = (page) => page.tabs.find((each) => each.attributes["aria-selected"] === "true").dataset.tab;
-  for (const [flight, on] of [["TST101", "findings"], ["TST103", "findings"], ["TST104", "all"], ["TST105", "could_not_validate"], ["TST106", "all"]]) {
+  for (const flight of [...ALL, VFR.key]) {
     Element.scrolledTo = null;
     const page = fixture({ flights: [...FLIGHTS, VFR], flight });
-    assert.equal(tab(page), on, flight);
+    assert.equal(tab(page), "all", flight);
     assert.ok(page.shown().includes(flight));
     assert.deepEqual(marked(page), [flight]);
     // not before what follows the list is there, or its last flights stay at the window's edge
@@ -496,7 +516,7 @@ test("opened from a flight's card, it starts at a tab with that flight, marked a
   for (const flight of ["GONE1", ""]) {
     Element.scrolledTo = null;
     const page = fixture({ flight });
-    assert.equal(tab(page), "findings");
+    assert.equal(tab(page), "all");
     assert.deepEqual(marked(page), []);
     page.window.dispatch("DOMContentLoaded");
     assert.equal(Element.scrolledTo, null);
