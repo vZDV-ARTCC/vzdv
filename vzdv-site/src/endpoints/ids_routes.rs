@@ -1255,9 +1255,9 @@ mod tests {
     const WARNED: Filed = [
         "TST107",
         "KDEN",
-        "KOMA",
-        "PLAIN6 PLAIN OBH",
-        "35000",
+        "KBOI",
+        "ZIMMR4 ZIMMR EKR",
+        "34000",
         "I",
         "B738/L",
     ];
@@ -1304,7 +1304,7 @@ mod tests {
         let state = state_with_rule(|rule| {
             rule.applies = vec![
                 Condition::Departure(vec!["KDEN".to_string()]),
-                Condition::Arrival(vec!["KOMA".to_string()]),
+                Condition::Arrival(vec!["KBOI".to_string()]),
             ];
             rule.level = Level::Advised;
             rule.short = Some("Should start with CONNR".to_string());
@@ -1312,7 +1312,15 @@ mod tests {
         })
         .await;
         insert_facility_documents(&state).await;
-        let no_rule = ["TST103", "KDEN", "KPUB", "DCT", "14000", "I", "B738/L"];
+        let no_rule = [
+            "TST103",
+            "KSEA",
+            "KDEN",
+            "SUMMA J15 HEC",
+            "35000",
+            "I",
+            "B738/L",
+        ];
         let plans = [
             BREAKS_A_RULE,
             NOT_PREFERRED,
@@ -1402,7 +1410,7 @@ mod tests {
             assert_eq!(checks["TST102"].as_object().unwrap().len(), 2);
             assert_eq!(
                 checks["TST103"],
-                json!({ "level": "could_not_validate", "reason": "No confirmed rule covers KDEN to KPUB." })
+                json!({ "level": "could_not_validate", "reason": "No confirmed rule covers KSEA to KDEN." })
             );
             assert_eq!(checks["TST104"], json!({ "level": "vfr" }));
         }
