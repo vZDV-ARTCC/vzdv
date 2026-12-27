@@ -88,13 +88,14 @@ use crate::{
     ids::{AirportProcedure, SplitProcedure, arr_entry, ids_ident},
 };
 use itertools::Itertools;
-use log::warn;
+use log::{error, warn};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
     ops::Range,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -330,8 +331,28 @@ impl Checker {
         self.evaluations.load(Ordering::Relaxed)
     }
 
-    fn evaluate(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
+    /// A check that panics is a fault of this module, not of the plan: that plan
+    /// could not be validated, and the others are still checked.
+    fn evaluate(&self, plan: &Plan, is_filed: bool) -> Verdict {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
+        // a check changes nothing outside its own verdict, which is lost here
+        let verdict = panic::catch_unwind(AssertUnwindSafe(|| self.verdict(plan, is_filed)));
+        verdict.unwrap_or_else(|_| {
+            if is_filed {
+                let (departure, arrival) = (&plan.departure, &plan.arrival);
+                error!(
+                    "The route check of a flight plan {departure:?} to {arrival:?} failed: {:?}",
+                    plan.route
+                );
+            }
+            Verdict {
+                reason: Some("The check itself failed.".to_string()),
+                ..self.no_verdict()
+            }
+        })
+    }
+
+    fn verdict(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
         let flight = self.flight(plan);
         let (mut verdict, judges) = self.judge(&flight, log_conflicts);
         let is_broken = verdict.level < VerdictLevel::Info;
@@ -354,9 +375,9 @@ impl Checker {
         verdict.level == VerdictLevel::Checked
     }
 
-    /// The verdict without a suggestion, and the rules that judge the flight.
-    fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
-        let mut verdict = Verdict {
+    /// That of a plan no rule judged yet.
+    fn no_verdict(&self) -> Verdict {
+        Verdict {
             level: VerdictLevel::CouldNotValidate,
             checked: 0,
             findings: Vec::new(),
@@ -366,7 +387,12 @@ impl Checker {
             suggestion: None,
             no_suggestion: None,
             rules_version: self.version.clone(),
-        };
+        }
+    }
+
+    /// The verdict without a suggestion, and the rules that judge the flight.
+    fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
+        let mut verdict = self.no_verdict();
         let flight_rules = flight.plan.flight_rules.trim().to_uppercase();
         if ["VFR", "V"].contains(&flight_rules.as_str()) {
             verdict.level = VerdictLevel::Vfr;
