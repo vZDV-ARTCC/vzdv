@@ -3,8 +3,8 @@
 use crate::{
     flashed_messages::{self, MessageLevel, push_flashed_message},
     shared::{
-        AppError, AppState, CacheEntry, InitialStatus, SESSION_USER_INFO_KEY, UserInfo,
-        is_user_member_of, latest_initials, post_audit, record_log, reject_if_not_in,
+        AppError, AppState, CacheEntry, InitialStatus, SESSION_USER_INFO_KEY, StaffChange,
+        UserInfo, is_user_member_of, latest_initials, post_audit, record_log, reject_if_not_in,
         remove_controller_from_roster,
     },
     vatusa::{self, add_visiting_controller},
@@ -637,8 +637,16 @@ async fn post_visitor_application_action(
     .await?;
 
     if action_form.action == VisitorApplicationAction::Accept {
+        let mut change = StaffChange::start(
+            &state.db,
+            user_info.cid,
+            request.cid,
+            "POST /admin/visitor_applications/{id}",
+        )
+        .await;
         // add to roster in VATUSA
         add_visiting_controller(request.cid, &state.config.vatsim.vatusa_api_key).await?;
+        change.log_vatusa_accepted("added to the visiting roster");
 
         // update controller record now rather than waiting for the task sync
         sqlx::query(sql::SET_CONTROLLER_ON_ROSTER)
@@ -646,6 +654,7 @@ async fn post_visitor_application_action(
             .bind(true)
             .execute(&state.db)
             .await?;
+        change.log().await;
 
         // generate OIs
         let in_use = retrieve_all_in_use_ois(&state.db)
@@ -662,6 +671,7 @@ async fn post_visitor_application_action(
             .bind(&new_ois)
             .execute(&state.db)
             .await?;
+        change.log().await;
         info!("New visitor {} given OIs {}", request.cid, new_ois);
 
         // inform if possible
@@ -1532,6 +1542,7 @@ async fn page_activity_report_roster_remove(
         if let Err(e) = remove_controller_from_roster(
             cid,
             user_info.cid,
+            "POST /admin/activity_report/roster_remove",
             "Did not meet activity requirements per Facility Policy",
             &state.db,
             &state.config,
@@ -1944,6 +1955,7 @@ mod tests {
 
     use super::*;
     use crate::endpoints::auth::tests::{SITE, TestApp};
+    use crate::endpoints::ids::tests::{capture_logs, logged};
     use axum::{
         body::{Body, Bytes},
         http::{HeaderName, header},
@@ -2917,5 +2929,122 @@ mod tests {
         );
         assert_eq!(app.report_keys(), Vec::<String>::new());
         assert!(app.state.cache.contains_key(&"OTHER".to_owned()));
+    }
+
+    /// The one log line about changes to `cid`'s record that mentions `needle`.
+    fn change_line(cid: u32, needle: &str) -> String {
+        let lines: Vec<_> = logged(&format!("Roster change: {cid} "))
+            .into_iter()
+            .filter(|line| line.contains(needle))
+            .collect();
+        assert_eq!(lines.len(), 1, "{needle}: {lines:?}");
+        assert!(!lines[0].contains("Secret"), "no names: {lines:?}");
+        assert!(!lines[0].contains('@'), "no emails: {lines:?}");
+        lines[0].clone()
+    }
+
+    /// A home controller on the roster, for the tests about log lines.
+    async fn add_home_controller(app: &App, cid: u32) {
+        sqlx::query(
+            "INSERT INTO controller \
+             (cid, first_name, last_name, email, rating, status, home_facility, is_on_roster, \
+             roles, operating_initials, discord_id) \
+             VALUES ($1, 'Secretfirst', 'Secretlast', 'secret@example.com', 4, 'active', 'ZDV', \
+             TRUE, 'MTR', 'AB', '123456789')",
+        )
+        .bind(cid)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    /// vzdv-work#117 AC5: what staff change on a controller's page is logged with who did
+    /// it, for whom, through which route, and what is different.
+    #[tokio::test]
+    async fn staff_changes_to_a_controller_are_logged() {
+        capture_logs();
+        let app = App::new().await;
+        const CID: u32 = 8_100_001;
+        add_home_controller(&app, CID).await;
+        let post = async |page: &str, form: &'static str| {
+            let response = app
+                .send(
+                    "POST",
+                    &format!("/controller/{CID}/{page}"),
+                    AIR_TRAFFIC_MANAGER,
+                    "application/x-www-form-urlencoded",
+                    None,
+                    Body::from(form),
+                )
+                .await;
+            assert_eq!(response.status(), StatusCode::SEE_OTHER, "{page}");
+        };
+
+        post("roles", "MTR=on&WM=on").await;
+        post("ois", "initials=cd").await;
+        post("certs", "GC+T1=training").await;
+        post("certs", "GC+T1=certified").await;
+        post("loa", "loa=2027-01-31T00%3A00").await;
+        post("discord/unlink", "").await;
+        // the same again changes nothing and logs nothing
+        post("ois", "initials=").await;
+        post("ois", "initials=").await;
+
+        let by = "changed by staff 1000004 with POST /controller/{cid}";
+        for (route, what) in [
+            ("roles", "roles added WM."),
+            ("ois", "initials AB -> CD."),
+            ("ois", "initials CD -> none."),
+            ("certs", "added 1 certification (GC T1 training)."),
+            ("certs", "certification GC T1 training -> certified."),
+            ("loa", "LOA until none -> 2027-01-31."),
+            ("discord/unlink", "Discord account unlinked."),
+        ] {
+            let line = change_line(CID, what);
+            assert!(
+                line.ends_with(&format!("Roster change: {CID} {by}/{route}. {what}")),
+                "{line}"
+            );
+        }
+        assert_eq!(logged(&format!("Roster change: {CID} changed")).len(), 7);
+    }
+
+    /// vzdv-work#117 AC5: a removal by staff. The two routes call VATUSA before the DB, so
+    /// this makes the same DB change the way `remove_controller_from_roster` logs it.
+    #[tokio::test]
+    async fn a_removal_by_staff_is_logged() {
+        capture_logs();
+        let app = App::new().await;
+        const CID: u32 = 8_100_002;
+        add_home_controller(&app, CID).await;
+
+        let route = "POST /controller/{cid}/remove";
+        let mut change = StaffChange::start(&app.state.db, 1_000_004, CID, route).await;
+        change.log_vatusa_accepted("removed from the home roster");
+        sqlx::query(sql::UPDATE_REMOVED_FROM_ROSTER)
+            .bind(CID)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        change.log().await;
+
+        let line = change_line(CID, "at VATUSA");
+        assert!(
+            line.ends_with(
+                "8100002 removed from the home roster at VATUSA by staff 1000004 with POST \
+                 /controller/{cid}/remove."
+            ),
+            "{line}"
+        );
+        let line = change_line(CID, "Before:");
+        assert!(
+            line.contains(
+                "8100002 removed by staff 1000004 with POST /controller/{cid}/remove. Before: on \
+                 the roster, home, rating S3, "
+            ),
+            "{line}"
+        );
+        let cleared = line.split("Cleared: ").nth(1).unwrap();
+        assert!(cleared.contains("initials AB"), "{line}");
     }
 }

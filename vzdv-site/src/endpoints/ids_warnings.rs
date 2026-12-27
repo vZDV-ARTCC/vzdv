@@ -9,8 +9,9 @@
 //! A background task, [`refresh_weather_warnings`], reads the AWC's
 //! `airsigmet` and `cwa` endpoints when the site starts and every
 //! [`READ_INTERVAL`] after, through the shared HTTP client. A page request
-//! never reads the source: `/ids/data` builds its list from what the task
-//! stored, with [`WeatherWarnings::list`].
+//! never reads the source: `/ids` and `/ids/data` build their list from what
+//! the task stored, with [`WeatherWarnings::list`]. The words the panel shows
+//! ([`Words`], [`message`]) are made here, once, for both.
 //!
 //! Each endpoint is read on its own. While one can't be read, the warnings of
 //! its last good read are still handed out, marked stale, for up to
@@ -34,6 +35,7 @@ use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
+    collections::HashMap,
     error::Error as _,
     sync::{Arc, PoisonError, RwLock},
     time::Duration,
@@ -457,19 +459,138 @@ fn parse(endpoint: Endpoint, body: &[u8]) -> Result<Answer, String> {
     Ok(answer)
 }
 
-/// A warning that counts for ZDV, as `/ids/data` hands it out.
+/// What the panel on `/ids` says of a warning (vzdv-work#108).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct Words {
+    /// Names the warning, once in a list ([`build_list`]): its id and when it
+    /// starts, "WHISKEY 22 20261220T2255Z".
+    pub key: String,
+    /// Its kind and its hazard: "SIGMET · turbulence", "CWA ZLC · icing".
+    pub title: String,
+    /// Its altitude band: "FL280 to FL370", "below 14,000 ft", or "—".
+    pub altitude: String,
+    /// When it ends: "until 0248Z".
+    pub until: String,
+}
+
+impl Words {
+    fn of(warning: &Warning) -> Self {
+        let kind = match (warning.kind, &warning.center) {
+            (Kind::ConvectiveSigmet, _) => "Convective SIGMET".to_string(),
+            (Kind::Sigmet, _) => "SIGMET".to_string(),
+            (Kind::Cwa, Some(center)) => format!("CWA {center}"),
+            (Kind::Cwa, None) => "CWA".to_string(),
+        };
+        Self {
+            key: format!("{} {}", warning.id, warning.starts.format("%Y%m%dT%H%MZ")),
+            title: format!(
+                "{kind} · {}",
+                hazard_words(&warning.hazard, warning.qualifier.as_deref())
+            ),
+            altitude: altitude_words(warning.low_ft, warning.high_ft),
+            until: format!("until {}", zulu(warning.ends)),
+        }
+    }
+}
+
+/// The hazard in words. A CWA's qualifier that names a mountain wave decides,
+/// as the source files one under turbulence ("TURB"). A code without a word
+/// of its own is given as it came.
+fn hazard_words<'a>(hazard: &'a str, qualifier: Option<&str>) -> &'a str {
+    let mountain_wave = qualifier.is_some_and(|qualifier| {
+        let qualifier = qualifier.to_uppercase();
+        ["MTN WAVE", "MTN WV", "MTW"]
+            .iter()
+            .any(|name| qualifier.contains(name))
+    });
+    if mountain_wave {
+        return "mountain wave";
+    }
+    match hazard.to_uppercase().as_str() {
+        "CONVECTIVE" | "TS" => "thunderstorms",
+        "TURB" => "turbulence",
+        "ICE" => "icing",
+        "DS" => "dust storm",
+        "SS" => "sandstorm",
+        "VA" | "ASH" => "volcanic ash",
+        "TC" => "tropical cyclone",
+        "IFR" => "IFR conditions",
+        "MTN OBSCN" => "mountain obscuration",
+        "LLWS" => "low-level wind shear",
+        "PCPN" => "precipitation",
+        _ => hazard,
+    }
+}
+
+/// The transition altitude, in feet: from there up, altitudes are flight
+/// levels.
+const TRANSITION_FT: u32 = 18_000;
+
+/// "FL280" from 18,000 ft up, "14,000 ft" below.
+fn altitude_text(feet: u32) -> String {
+    if feet >= TRANSITION_FT {
+        format!("FL{}", feet / 100)
+    } else if feet >= 1000 {
+        format!("{},{:03} ft", feet / 1000, feet % 1000)
+    } else {
+        format!("{feet} ft")
+    }
+}
+
+/// The altitude band in words. A bottom of 0 is the surface: the band is then
+/// "below" its top.
+fn altitude_words(low_ft: Option<u32>, high_ft: Option<u32>) -> String {
+    match (low_ft.filter(|low| *low > 0), high_ft) {
+        (Some(low), Some(high)) => format!("{} to {}", altitude_text(low), altitude_text(high)),
+        (None, Some(high)) => format!("below {}", altitude_text(high)),
+        (Some(low), None) => format!("above {}", altitude_text(low)),
+        (None, None) => "—".to_string(),
+    }
+}
+
+/// "0248Z".
+fn zulu(time: DateTime<Utc>) -> String {
+    time.format("%H%MZ").to_string()
+}
+
+/// The panel's line about the list: that there is nothing for ZDV (only when
+/// both endpoints say so), or how far the list can be trusted. None for a
+/// list that is ok and has warnings.
+fn message(state: ListState, read_at: Option<DateTime<Utc>>, empty: bool) -> Option<String> {
+    let at = read_at.map_or_else(|| "—".to_string(), zulu);
+    match state {
+        ListState::Ok if empty => Some(format!("No SIGMETs or CWAs for ZDV · checked {at}")),
+        ListState::Ok => None,
+        ListState::Stale => Some(format!("Last updated {at} · the source is not answering")),
+        ListState::Unavailable => Some("Weather warnings unavailable".to_string()),
+    }
+}
+
+/// A warning that counts for ZDV, as `/ids` and `/ids/data` hand it out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Counted {
     #[serde(flatten)]
     pub warning: Warning,
     pub zdv: NearZdv,
+    #[serde(flatten)]
+    pub words: Words,
+}
+
+impl Counted {
+    fn new(warning: Warning, zdv: NearZdv) -> Self {
+        Self {
+            words: Words::of(&warning),
+            warning,
+            zdv,
+        }
+    }
 }
 
 /// The warnings that count for ZDV, with a margin of `within_nm`.
 fn counted(warnings: Vec<Warning>, within_nm: u32) -> Vec<Counted> {
     warnings
         .into_iter()
-        .filter_map(|warning| near_zdv(&warning, within_nm).map(|zdv| Counted { warning, zdv }))
+        .filter_map(|warning| near_zdv(&warning, within_nm).map(|zdv| Counted::new(warning, zdv)))
         .collect()
 }
 
@@ -519,13 +640,15 @@ pub(crate) enum ListState {
     Unavailable,
 }
 
-/// The weather warnings `/ids/data` hands out.
+/// The weather warnings `/ids` and `/ids/data` hand out.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct WarningList {
     pub state: ListState,
     /// The oldest of the good reads the list is built from; none when the
     /// list is unavailable.
     pub read_at: Option<DateTime<Utc>>,
+    /// The panel's line about the list ([`message`]), if it has one.
+    pub message: Option<String>,
     /// Convective SIGMETs, then SIGMETs, then CWAs; in each, newest issued
     /// first. Those that have ended are left out; those yet to start are in.
     pub warnings: Vec<Counted>,
@@ -576,9 +699,20 @@ fn build_list(endpoints: &[EndpointState], now: DateTime<Utc>, max_stale: Durati
             .then_with(|| b.issued.cmp(&a.issued))
             .then_with(|| a.id.cmp(&b.id))
     });
+    // the source may give one id and start time twice (an advisory in two
+    // areas): the second is numbered, so a key names one row
+    let mut keys: HashMap<String, usize> = HashMap::new();
+    for counted in &mut warnings {
+        let times = keys.entry(counted.words.key.clone()).or_default();
+        *times += 1;
+        if *times > 1 {
+            counted.words.key.push_str(&format!(" ({times})"));
+        }
+    }
     WarningList {
         state,
         read_at,
+        message: message(state, read_at, warnings.is_empty()),
         warnings,
     }
 }
@@ -754,7 +888,6 @@ pub(crate) mod tests {
     use geo::{Bearing, Contains, Destination, InterpolatePoint, Winding};
     use serde_json::json;
     use std::{
-        collections::HashMap,
         sync::{
             Mutex,
             atomic::{AtomicUsize, Ordering},
@@ -1423,8 +1556,8 @@ pub(crate) mod tests {
         starts: DateTime<Utc>,
         ends: DateTime<Utc>,
     ) -> Counted {
-        Counted {
-            warning: Warning {
+        Counted::new(
+            Warning {
                 kind,
                 id: id.to_string(),
                 issued,
@@ -1432,8 +1565,8 @@ pub(crate) mod tests {
                 ends,
                 ..warning_over(square(-104.67, 39.86, 0.2))
             },
-            zdv: NearZdv::Touches,
-        }
+            NearZdv::Touches,
+        )
     }
 
     fn read_at(at: DateTime<Utc>, warnings: Vec<Counted>, failed: bool) -> EndpointState {
@@ -1487,6 +1620,160 @@ pub(crate) mod tests {
         assert_eq!(list.state, ListState::Ok);
         // the older of the two reads
         assert_eq!(list.read_at, Some(now - minutes(3)));
+    }
+
+    // ---- the words of the panel (vzdv-work#108) ---------------------------------------------
+
+    #[test]
+    fn a_hazard_is_in_words_and_a_code_without_one_is_the_code() {
+        for (hazard, words) in [
+            ("CONVECTIVE", "thunderstorms"),
+            ("TS", "thunderstorms"),
+            ("TURB", "turbulence"),
+            ("ICE", "icing"),
+            ("DS", "dust storm"),
+            ("SS", "sandstorm"),
+            ("VA", "volcanic ash"),
+            ("ASH", "volcanic ash"),
+            ("TC", "tropical cyclone"),
+            ("IFR", "IFR conditions"),
+            ("MTN OBSCN", "mountain obscuration"),
+            ("LLWS", "low-level wind shear"),
+            ("PCPN", "precipitation"),
+            ("RDOACT CLD", "RDOACT CLD"),
+        ] {
+            assert_eq!(hazard_words(hazard, None), words);
+        }
+        // the source files a mountain wave under turbulence: the qualifier names it
+        for qualifier in ["MOD/SEV MTN WAVE", "SEV MTN WV", "MTW", "mod mtn wave"] {
+            assert_eq!(hazard_words("TURB", Some(qualifier)), "mountain wave");
+        }
+        assert_eq!(hazard_words("ICE", Some("OCNL MOD")), "icing");
+        assert_eq!(hazard_words("XX", Some("SEV")), "XX");
+    }
+
+    #[test]
+    fn an_altitude_band_is_in_words() {
+        for (low, high, words) in [
+            (Some(28_000), Some(37_000), "FL280 to FL370"),
+            (Some(12_000), Some(24_000), "12,000 ft to FL240"),
+            (Some(17_999), Some(18_000), "17,999 ft to FL180"),
+            (Some(800), Some(1_050), "800 ft to 1,050 ft"),
+            (None, Some(14_000), "below 14,000 ft"),
+            (Some(0), Some(14_000), "below 14,000 ft"),
+            (None, Some(31_000), "below FL310"),
+            (Some(24_000), None, "above FL240"),
+            (None, None, "—"),
+            (Some(0), None, "—"),
+        ] {
+            assert_eq!(altitude_words(low, high), words, "{low:?} {high:?}");
+        }
+    }
+
+    #[test]
+    fn a_warnings_words_name_its_kind_its_hazard_and_its_end() {
+        let words = |warnings: &[Warning], id: &str| Words::of(find(warnings, id));
+        let sigmets = parsed(Endpoint::AirSigmet, AIRSIGMET_1221);
+        assert_eq!(
+            words(&sigmets, "QUEBEC 6"),
+            Words {
+                key: "QUEBEC 6 20261221T0146Z".into(),
+                title: "SIGMET · turbulence".into(),
+                altitude: "FL280 to FL370".into(),
+                until: "until 0545Z".into(),
+            }
+        );
+        let convective = words(&sigmets, "3C");
+        assert_eq!(convective.title, "Convective SIGMET · thunderstorms");
+        assert_eq!(convective.altitude, "below FL310");
+        let cwas = parsed(Endpoint::Cwa, CWA_1220);
+        let wave = words(&cwas, "ZLC CWA 103");
+        assert_eq!(wave.title, "CWA ZLC · mountain wave");
+        assert_eq!(wave.altitude, "FL350 to FL450");
+        assert_eq!(words(&cwas, "ZLC CWA 201").title, "CWA ZLC · icing");
+        assert_eq!(
+            words(&cwas, "ZHU CWA 106").title,
+            "CWA ZHU · IFR conditions"
+        );
+        assert_eq!(words(&cwas, "ZHU CWA 106").altitude, "—");
+    }
+
+    #[test]
+    fn a_key_names_one_warning_of_the_list() {
+        let now = at(1_797_810_000);
+        let w = |id, starts| {
+            counted_warning(
+                Kind::Sigmet,
+                id,
+                now,
+                now + minutes(starts),
+                now + minutes(60),
+            )
+        };
+        // one id and start twice, and the same id later: an advisory given in two areas
+        let read = read_at(now, vec![w("S 1", 0), w("S 1", 0), w("S 1", 10)], false);
+        let list = build_list(&[read, read_at(now, Vec::new(), false)], now, MAX_STALE);
+        let keys: Vec<&str> = list.warnings.iter().map(|c| c.words.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "S 1 20261220T2340Z",
+                "S 1 20261220T2340Z (2)",
+                "S 1 20261220T2350Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_message_says_how_far_the_list_can_be_trusted() {
+        let now = time("2026-12-20T22:55:00Z");
+        let good =
+            |minutes_ago, warnings, failed| read_at(now - minutes(minutes_ago), warnings, failed);
+        let one = || {
+            vec![counted_warning(
+                Kind::Sigmet,
+                "S",
+                now,
+                now,
+                now + minutes(60),
+            )]
+        };
+        let message = |endpoints: [EndpointState; 2]| {
+            let list = build_list(&endpoints, now, MAX_STALE);
+            (list.state, list.message)
+        };
+        // ok: the time of the last good read, or nothing to say
+        assert_eq!(
+            message([good(4, vec![], false), good(4, vec![], false)]),
+            (
+                ListState::Ok,
+                Some("No SIGMETs or CWAs for ZDV · checked 2251Z".into())
+            )
+        );
+        assert_eq!(
+            message([good(4, one(), false), good(4, vec![], false)]),
+            (ListState::Ok, None)
+        );
+        // stale, with a warning or without: never that there is none
+        let stale = Some("Last updated 2241Z · the source is not answering".to_string());
+        for warnings in [one(), vec![]] {
+            assert_eq!(
+                message([good(14, warnings, true), good(4, vec![], false)]),
+                (ListState::Stale, stale.clone())
+            );
+        }
+        // only one of the two could ever be read
+        assert_eq!(
+            message([good(14, vec![], false), EndpointState::default()]),
+            (ListState::Stale, stale)
+        );
+        assert_eq!(
+            message([good(31, one(), true), EndpointState::default()]),
+            (
+                ListState::Unavailable,
+                Some("Weather warnings unavailable".into())
+            )
+        );
     }
 
     #[test]
@@ -1687,6 +1974,51 @@ pub(crate) mod tests {
             item["validTimeTo"] = json!((now + minutes(120)).timestamp());
         }
         serde_json::to_string(&items).unwrap()
+    }
+
+    /// Four warnings in effect at `now` (vzdv-work#108), as the two endpoints
+    /// answer them, in the order the list has: the convective SIGMET 3C, the
+    /// SIGMET QUEBEC 6 (FL280 to FL370), the SIGMET WHISKEY 22 (below 14,000
+    /// ft), whose area is 5 to 15 nm outside ZDV, and ZLC's CWA 103, a
+    /// mountain wave. The fixtures' items, with other areas and times;
+    /// QUEBEC 6's text has markup in it.
+    pub(crate) fn four_warnings(now: DateTime<Utc>) -> (String, String) {
+        let ring = |points: [(f64, f64); 4]| -> Value {
+            points
+                .iter()
+                .chain(&points[..1])
+                .map(|(lon, lat)| json!({"lon": lon, "lat": lat}))
+                .collect()
+        };
+        let denver = ring([
+            (-105.5, 39.0),
+            (-104.0, 39.0),
+            (-104.0, 40.5),
+            (-105.5, 40.5),
+        ]);
+        let outside = ring([(-98.92, 40.6), (-98.7, 40.6), (-98.7, 41.4), (-98.92, 41.4)]);
+        let items: Vec<Value> = serde_json::from_str(&in_effect(AIRSIGMET_1221, now)).unwrap();
+        let item = |series: &str, issued: i64, area: &Value| {
+            let mut item = items
+                .iter()
+                .find(|item| item["seriesId"] == series)
+                .unwrap()
+                .clone();
+            item["creationTime"] = json!((now + minutes(issued)).to_rfc3339());
+            item["coords"] = area.clone();
+            item
+        };
+        let mut quebec = item("QUEBEC 6", -20, &denver);
+        let text = quebec["rawAirSigmet"].as_str().unwrap();
+        quebec["rawAirSigmet"] = json!(text.replace("OCNL SEV", "OCNL <b>SEV</b>"));
+        let airsigmet = json!([
+            item("WHISKEY 22", -25, &outside),
+            quebec,
+            item("3C", -30, &denver)
+        ]);
+        let cwas: Vec<Value> = serde_json::from_str(&in_effect(CWA_1220, now)).unwrap();
+        let cwa: Vec<&Value> = cwas.iter().filter(|cwa| cwa["seriesId"] == "103").collect();
+        (airsigmet.to_string(), json!(cwa).to_string())
     }
 
     async fn stub_with(airsigmet: Reply, cwa: Reply) -> Stub {

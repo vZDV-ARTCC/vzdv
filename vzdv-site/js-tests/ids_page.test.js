@@ -5,6 +5,7 @@ const {
   setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpSidebar, SIDEBAR_STORAGE_KEY, setUpPlanSides,
   SIDES_STORAGE_KEY, setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
   setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
+  setUpWarnings, newWarnings, WARNINGS_STORAGE_KEY, NEW_WARNING_MS, WARNING_KEPT_MS,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -59,6 +60,14 @@ class Element {
   appendChild(child) {
     child.remove();
     this.children.push(child);
+    child.parentNode = this;
+    this.appends++;
+    return child;
+  }
+
+  insertBefore(child, next) {
+    child.remove();
+    this.children.splice(this.children.indexOf(next), 0, child);
     child.parentNode = this;
     this.appends++;
     return child;
@@ -4279,4 +4288,296 @@ test("a failed poll leaves a widget still loading with no data; one already show
   assert.equal(kase.dataset.state, "shown");
   assert.equal(kege.dataset.state, "shown");
   polling.stop();
+});
+
+// ---- the weather warnings (vzdv-work#108) ----
+
+const WARNING_USER = "999999919";
+const WARNING_KEY = `${WARNINGS_STORAGE_KEY}.${WARNING_USER}`;
+const A_MINUTE = 60 * 1000;
+const WARNINGS_T0 = Date.parse("2026-12-21T02:00:00Z");
+
+function warningRow() {
+  const row = new Element();
+  const details = row.appendChild(new Element({ "data-part": "details" }));
+  const summary = details.appendChild(new Element({ "data-part": "summary" }));
+  for (const name of ["new", "title", "altitude", "until", "near"]) summary.appendChild(new Element({ "data-field": name }));
+  field(row, "new").textContent = "new";
+  field(row, "new").hidden = true;
+  field(row, "near").textContent = "near ZDV";
+  details.appendChild(new Element({ "data-field": "raw_text" }));
+  return row;
+}
+
+function weatherWarning(key, changes = {}) {
+  return {
+    key, title: "SIGMET · turbulence", altitude: "FL280 to FL370", until: "until 0545Z", zdv: "touches",
+    raw_text: `${key}\nOCNL SEV TURB BTN FL280 AND FL370.`, kind: "sigmet", hazard: "TURB", ...changes,
+  };
+}
+
+function weatherWarnings(keys, changes = {}) {
+  const warnings = keys.map((key) => (typeof key === "string" ? weatherWarning(key) : key));
+  const message = warnings.length ? null : "No SIGMETs or CWAs for ZDV · checked 0200Z";
+  return { state: "ok", read_at: "2026-12-21T02:00:00Z", message, warnings, ...changes };
+}
+
+// /ids as the server renders it with `list`: KDEN's panel, the plans and the NTML panel beside the warnings
+function warningsPage(list = weatherWarnings([])) {
+  const page = plansPage();
+  for (const id of ["ids-ntml", "ids-ntml-last", "ids-ntml-read-as-notes"]) page.appendChild(new Element({ id }));
+  for (const [name, fields] of Object.entries(NTML_FIELDS)) addSection(page, name, fields);
+  const panel = page.appendChild(new Element({ id: "ids-warnings", "data-user": WARNING_USER }));
+  panel.dataset.state = list.state;
+  const message = panel.appendChild(new Element({ id: "ids-warnings-message" }));
+  message.textContent = list.message ?? "";
+  message.hidden = !list.message;
+  const rows = panel.appendChild(new Element({ id: "ids-warnings-rows" }));
+  panel.appendChild(new Element({ id: "ids-warnings-template" })).content = templateContent(warningRow());
+  for (const warning of list.warnings) {
+    const row = rows.appendChild(warningRow());
+    row.dataset.key = warning.key;
+    for (const name of ["title", "altitude", "until", "raw_text"]) field(row, name).textContent = warning[name];
+    field(row, "near").hidden = warning.zdv !== "near";
+  }
+  return page;
+}
+
+const warningRows = (page) => page.querySelector("#ids-warnings-rows").children;
+const warningKeys = (page) => warningRows(page).map((row) => row.dataset.key);
+const newKeys = (page) => warningRows(page).filter((row) => !field(row, "new").hidden).map((row) => row.dataset.key);
+const warningsLine = (page) => {
+  const line = page.querySelector("#ids-warnings-message");
+  return line.hidden ? null : line.textContent;
+};
+const withWarnings = (weather_warnings, changes = {}) => snapshot([airport()], { weather_warnings, ntml: ntml(), ...changes });
+
+// The page open in a browser whose clock is `clock.now`, with its timers in `clock.timers`.
+function openWarnings(list, storage, clock) {
+  const page = warningsPage(list);
+  clock.timers = new Map();
+  let id = 0;
+  setUpWarnings(page, storage, {
+    now: () => clock.now,
+    environment: {
+      setTimeout: (callback, delay) => (clock.timers.set(++id, { callback, at: clock.now + delay }), id),
+      clearTimeout: (timer) => clock.timers.delete(timer),
+    },
+  });
+  return page;
+}
+
+// Time passes: the timers due run.
+function pass(clock, ms) {
+  clock.now += ms;
+  for (const [id, { callback, at }] of [...clock.timers]) {
+    if (at > clock.now) continue;
+    clock.timers.delete(id);
+    callback();
+  }
+}
+
+test("a weather warning this browser has not shown is added without a reload with a new mark, gone 10 minutes later (#108 AC4)", () => {
+  const clock = { now: WARNINGS_T0 };
+  const browser = storage();
+  const page = openWarnings(weatherWarnings(["S1", "C1"]), browser, clock);
+  // a first visit marks nothing
+  assert.deepEqual(newKeys(page), []);
+  assert.equal(clock.timers.size, 0);
+  pass(clock, A_MINUTE);
+  const kept = [...warningRows(page)];
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(warningKeys(page), ["S2", "S1", "C1"]);
+  assert.deepEqual(newKeys(page), ["S2"]);
+  assert.equal(field(warningRows(page)[0], "title").textContent, "SIGMET · turbulence");
+  // the rows that were there are the same ones
+  assert.equal(warningRows(page)[1], kept[0]);
+  assert.equal(warningRows(page)[2], kept[1]);
+  // still new just before 10 minutes, a poll or not; gone at 10 minutes, without a poll
+  pass(clock, 10 * A_MINUTE - 1);
+  assert.deepEqual(newKeys(page), ["S2"]);
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(newKeys(page), ["S2"]);
+  pass(clock, 1);
+  assert.deepEqual(newKeys(page), []);
+  assert.equal(clock.timers.size, 0);
+  // and it stays gone
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(newKeys(page), []);
+  // kept: identifiers and times, no text
+  assert.deepEqual(JSON.parse(browser.getItem(WARNING_KEY)), { S1: WARNINGS_T0 - NEW_WARNING_MS, C1: WARNINGS_T0 - NEW_WARNING_MS, S2: WARNINGS_T0 + A_MINUTE });
+});
+
+test("the new mark through a reload, another controller, and a first visit's empty, stale or unavailable list (#108 AC4)", () => {
+  const clock = { now: WARNINGS_T0 };
+  const browser = storage();
+  // an empty list first: remembered, so the next warning is new
+  const page = openWarnings(weatherWarnings([]), browser, clock);
+  assert.equal(browser.getItem(WARNING_KEY), "{}");
+  pass(clock, 5 * A_MINUTE);
+  applySnapshot(page, withWarnings(weatherWarnings(["S1"])));
+  assert.deepEqual(newKeys(page), ["S1"]);
+  // a reload keeps the mark for the rest of its 10 minutes
+  pass(clock, 4 * A_MINUTE);
+  const reloaded = openWarnings(weatherWarnings(["S1"]), browser, clock);
+  assert.deepEqual(newKeys(reloaded), ["S1"]);
+  pass(clock, 6 * A_MINUTE);
+  assert.deepEqual(newKeys(reloaded), []);
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S1"]), browser, clock)), []);
+  // new since the last visit: marked on the page as it loads
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S2", "S1"]), browser, clock)), ["S2"]);
+  // nothing kept again: a first visit
+  browser.removeItem(WARNING_KEY);
+  // a stale list counts as a first visit's
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S1"], { state: "stale" }), browser, clock)), []);
+  assert.deepEqual(Object.keys(JSON.parse(browser.getItem(WARNING_KEY))), ["S1"]);
+  // an unavailable one does not: the first list read after it marks nothing
+  browser.removeItem(WARNING_KEY);
+  const later = openWarnings(weatherWarnings([], { state: "unavailable" }), browser, clock);
+  assert.equal(browser.getItem(WARNING_KEY), null);
+  applySnapshot(later, withWarnings(weatherWarnings(["S1", "S2"])));
+  assert.deepEqual(newKeys(later), []);
+  assert.deepEqual(Object.keys(JSON.parse(browser.getItem(WARNING_KEY))), ["S1", "S2"]);
+  // text there that is not what the page keeps is a first visit
+  for (const text of ["{", "[]", "5", "null"]) {
+    browser.setItem(WARNING_KEY, text);
+    assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S3"]), browser, clock)), [], text);
+  }
+});
+
+test("a gap in the source marks nothing new twice; a key is forgotten a day after it was first shown, once it is gone (#108 AC4)", () => {
+  const { marks, fresh } = newWarnings({ gone: WARNINGS_T0 - WARNING_KEPT_MS - 1, day: WARNINGS_T0 - WARNING_KEPT_MS, listed: WARNINGS_T0 - 2 * WARNING_KEPT_MS }, ["listed", "S"], WARNINGS_T0);
+  assert.deepEqual(fresh, ["S"]);
+  assert.deepEqual(marks, { day: WARNINGS_T0 - WARNING_KEPT_MS, listed: WARNINGS_T0 - 2 * WARNING_KEPT_MS, S: WARNINGS_T0 });
+  // exactly 10 minutes is no longer new; a time ahead of the clock (it was set back) is not either
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 }, ["S"], WARNINGS_T0 + NEW_WARNING_MS).fresh, []);
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 }, ["S"], WARNINGS_T0 + NEW_WARNING_MS - 1).fresh, ["S"]);
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 + 1 }, ["S"], WARNINGS_T0).fresh, []);
+  // on the page: gone for three hours, then back
+  const clock = { now: WARNINGS_T0 };
+  const page = openWarnings(weatherWarnings(["S1"]), storage(), clock);
+  applySnapshot(page, withWarnings(weatherWarnings([])));
+  pass(clock, 180 * A_MINUTE);
+  applySnapshot(page, withWarnings(weatherWarnings(["S1"])));
+  assert.deepEqual(newKeys(page), []);
+});
+
+test("with storage blocked the new mark works for the life of the page (#108 AC4)", () => {
+  const refuse = () => { throw new Error("SecurityError"); };
+  for (const blocked of [null, { getItem: refuse, setItem: refuse, removeItem: refuse }, { getItem: () => null, setItem: refuse, removeItem: refuse }]) {
+    const clock = { now: WARNINGS_T0 };
+    const page = openWarnings(weatherWarnings(["S1"]), blocked, clock);
+    assert.deepEqual(newKeys(page), []);
+    applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"])));
+    assert.deepEqual(newKeys(page), ["S2"]);
+    pass(clock, NEW_WARNING_MS);
+    assert.deepEqual(newKeys(page), []);
+  }
+});
+
+test("a warning no longer in the data is gone without a reload; with none left the line says so (#108 AC3, AC5)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "S2"]), storage(), { now: WARNINGS_T0 });
+  assert.equal(warningsLine(page), null);
+  applySnapshot(page, withWarnings(weatherWarnings(["S2"])));
+  assert.deepEqual(warningKeys(page), ["S2"]);
+  applySnapshot(page, withWarnings(weatherWarnings([])));
+  assert.deepEqual(warningKeys(page), []);
+  assert.equal(warningsLine(page), "No SIGMETs or CWAs for ZDV · checked 0200Z");
+});
+
+test("stale: the rows stay and the line says when they were read (#108 AC6)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "S2"]), storage(), { now: WARNINGS_T0 });
+  const rows = [...warningRows(page)];
+  const message = "Last updated 2241Z · the source is not answering";
+  applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"], { state: "stale", message })));
+  assert.deepEqual([...warningRows(page)], rows);
+  assert.equal(warningsLine(page), message);
+  assert.equal(page.querySelector("#ids-warnings").dataset.state, "stale");
+  // good again: no line
+  applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"])));
+  assert.equal(warningsLine(page), null);
+});
+
+// What a page shows, panel by panel, without the weather warnings'.
+const shownBeside = (page) => page.children.filter((child) => child.attributes.id !== "ids-warnings").map(function shown(node) {
+  return [node.attributes, { ...node.dataset }, node.className, node.hidden, node._text, node.children.map(shown)];
+});
+
+test("unavailable, missing or damaged: the panel says so and has no row, everything else is updated as with ok (#108 AC7)", () => {
+  const rows = [airport("KDEN", { wind: "090@22" }), airport("KAPA")];
+  const poll = (value) => snapshot(rows, { ntml: ntml({ last_message: "Last message 0050Z (just now)" }), weather_warnings: value });
+  const ok = openWarnings(weatherWarnings(["S1"]), storage(), { now: WARNINGS_T0 });
+  applySnapshot(ok, poll(weatherWarnings(["S1", "S2"])));
+  const good = weatherWarnings(["S1"]);
+  for (const [what, value] of Object.entries({
+    unavailable: { state: "unavailable", read_at: null, message: "Weather warnings unavailable", warnings: [] },
+    missing: undefined,
+    null: null,
+    "a list": [weatherWarning("S1")],
+    text: "ok",
+    "no state": { ...good, state: undefined },
+    "an unknown state": { ...good, state: "fine" },
+    "no rows": { ...good, warnings: null },
+    "a row that is null": { ...good, warnings: [null] },
+    "a row without its text": { ...good, warnings: [weatherWarning("S1", { raw_text: undefined })] },
+    "a row whose altitude is a number": { ...good, warnings: [weatherWarning("S1", { altitude: 14000 })] },
+    "a row without a key": { ...good, warnings: [weatherWarning("")] },
+    "a key twice": { ...good, warnings: [weatherWarning("S1"), weatherWarning("S1")] },
+    "a message that is no text": { ...good, message: 5 },
+  })) {
+    const page = openWarnings(weatherWarnings(["S1"]), storage(), { now: WARNINGS_T0 });
+    applySnapshot(page, poll(value));
+    assert.equal(warningsLine(page), "Weather warnings unavailable", what);
+    assert.equal(warningRows(page).length, 0, what);
+    assert.equal(page.querySelector("#ids-warnings").dataset.state, "unavailable", what);
+    assert.deepEqual(shownBeside(page), shownBeside(ok), what);
+    assert.equal(field(page.querySelector("#ids-airports-rows").children[0], "wind").textContent, "090@22");
+    assert.equal(page.querySelector("#ids-ntml-last").textContent, "Last message 0050Z (just now)");
+  }
+  // a page without the panel takes no notice of the field
+  applySnapshot(plansPage(), withWarnings("damaged"));
+});
+
+test("an open weather warning stays open through a poll, in its place, and keeps the keyboard; only the new row is put in (#108 AC2)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "C1"]), storage(), { now: WARNINGS_T0 });
+  const body = page.querySelector("#ids-warnings-rows");
+  const row = warningRows(page)[0];
+  row.children[0].open = true;
+  const summary = row.children[0].children[0];
+  summary.focus();
+  const moved = [];
+  for (const element of warningRows(page)) {
+    const remove = element.remove;
+    element.remove = function () { moved.push(this.dataset.key); remove.call(this); };
+  }
+  const appends = body.appends;
+  applySnapshot(page, withWarnings(weatherWarnings([weatherWarning("W1", { title: "Convective SIGMET · thunderstorms" }), weatherWarning("S1", { until: "until 0600Z" }), "C1"])));
+  assert.deepEqual(warningKeys(page), ["W1", "S1", "C1"]);
+  assert.equal(warningRows(page)[1], row);
+  assert.equal(row.children[0].open, true);
+  assert.equal(field(row, "until").textContent, "until 0600Z");
+  // a row taken out and put back would lose the focus: none was
+  assert.deepEqual(moved, []);
+  assert.equal(body.appends, appends + 2);
+  // the same data again writes nothing
+  const writes = textWrites(body);
+  applySnapshot(page, withWarnings(weatherWarnings([weatherWarning("W1", { title: "Convective SIGMET · thunderstorms" }), weatherWarning("S1", { until: "until 0600Z" }), "C1"])));
+  assert.equal(textWrites(body), writes);
+});
+
+test("a weather warning's text is set as text, exactly as written; near ZDV is marked (#108 AC1, AC2)", () => {
+  const page = openWarnings(weatherWarnings([]), storage(), { now: WARNINGS_T0 });
+  const raw_text = "WSUS05 KKCI 210240\n  <b>TEST</b> & <script>alert(1)</script>\n....";
+  const lists = weatherWarnings([weatherWarning("S1", { raw_text, zdv: "near" }), "S2"]);
+  applySnapshot(page, withWarnings(lists));
+  const [row, other] = warningRows(page);
+  const text = field(row, "raw_text");
+  assert.equal(text.textContent, raw_text);
+  assert.equal(text.children.length, 0);
+  assert.equal(text.innerHTML, undefined);
+  assert.equal(field(row, "near").hidden, false);
+  assert.equal(field(other, "near").hidden, true);
+  // nothing of the script writes HTML
+  const source = require("node:fs").readFileSync(require.resolve("../../static/ids_page.js"), "utf8");
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
 });

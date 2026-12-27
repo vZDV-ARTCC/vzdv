@@ -33,6 +33,7 @@ const map = L.map("split-map", {
   zoomSnap: 0.2,
   zoomDelta: 0.2,
   wheelPxPerZoomLevel: 800,
+  trackResize: false, // the ResizeObserver below sees every size change, not only the window's
 }).setView([39.0, -105.0], 6);
 L.tileLayer(
   `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`,
@@ -311,6 +312,32 @@ function getVisibleControllers(split) {
   return Array.from(ids).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 }
 
+// The view that shows all the sectors, until the user moves or zooms the map.
+let fittedView = null;
+function currentView() {
+  return `${map.getZoom()} ${map.getCenter()}`;
+}
+
+// Not animated: a new size during the animation would leave the map fitted to the old size.
+function fitSectors() {
+  const visibleLayers = ["high", "low"]
+    .filter((band) => layers[band] && bandsVisible[band])
+    .map((band) => layers[band]);
+  if (!visibleLayers.length) return;
+  map.fitBounds(L.featureGroup(visibleLayers).getBounds().pad(0.05), {
+    animate: false,
+  });
+  fittedView = currentView();
+}
+
+// The map fills what the navbar and the controls leave of the window, so its size also changes
+// when the navbar opens, the controls wrap or a message is closed.
+new ResizeObserver(() => {
+  const showsAllSectors = fittedView === currentView();
+  map.invalidateSize();
+  if (showsAllSectors) fitSectors();
+}).observe(document.getElementById("split-map"));
+
 function syncBandToggle(split) {
   bandsVisible.high = !showLow;
   bandsVisible.low = showLow;
@@ -318,7 +345,6 @@ function syncBandToggle(split) {
   document.getElementById("btn-high").classList.toggle("active", !showLow);
   document.getElementById("btn-low").classList.toggle("active", showLow);
 
-  const visibleLayers = [];
   for (const band of ["high", "low"]) {
     const layer = layers[band];
     const labels = labelLayers[band];
@@ -326,15 +352,12 @@ function syncBandToggle(split) {
     if (bandsVisible[band]) {
       layer.addTo(map);
       labels.addTo(map);
-      visibleLayers.push(layer);
     } else {
       map.removeLayer(layer);
       map.removeLayer(labels);
     }
   }
-  if (visibleLayers.length > 0) {
-    map.fitBounds(L.featureGroup(visibleLayers).getBounds().pad(0.05));
-  }
+  fitSectors();
   requestAnimationFrame(updateLabels);
 }
 

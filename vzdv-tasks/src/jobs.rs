@@ -150,7 +150,7 @@ pub(crate) mod tests {
         static INSTALL: Once = Once::new();
         INSTALL.call_once(|| {
             log::set_logger(&CAPTURE).expect("no other logger is installed in these tests");
-            log::set_max_level(log::LevelFilter::Warn);
+            log::set_max_level(log::LevelFilter::Info);
         });
     }
 

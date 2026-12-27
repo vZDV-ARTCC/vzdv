@@ -31,7 +31,7 @@ class FakeElement {
 
 /// The page with this server config and URL query; what it gave Leaflet once loaded.
 async function loadPage({ splits = {}, frequencies = {}, currentSplit = "", search = "" }) {
-  const shown = { tooltips: [], labels: [], errors: [] };
+  const shown = { tooltips: [], labels: [], errors: [], fits: 0, sizeChecks: 0 };
   const elements = {};
   for (const id of ["split-select", "btn-high", "btn-low", "copy-link", "band-toggle-col", "legend", "split-map"]) {
     elements[id] = new FakeElement();
@@ -47,12 +47,29 @@ async function loadPage({ splits = {}, frequencies = {}, currentSplit = "", sear
   const geojson = {
     features: [{ properties: { id: 5, alt_lo: 270, alt_hi: 600 } }],
   };
+  const view = { zoom: 6, center: "LatLng(39, -105)" };
   const map = {
     setView: () => map,
     on() {},
     removeLayer() {},
-    fitBounds() {},
+    getZoom: () => view.zoom,
+    getCenter: () => view.center,
+    invalidateSize: () => shown.sizeChecks++,
+    fitBounds() {
+      shown.fits++;
+      view.zoom = 7;
+    },
   };
+  let resized;
+  class ResizeObserver {
+    constructor(callback) {
+      resized = callback;
+    }
+
+    observe(element) {
+      assert.equal(element, elements["split-map"]);
+    }
+  }
   const L = {
     map: () => map,
     tileLayer: () => ({ addTo() {} }),
@@ -90,6 +107,7 @@ async function loadPage({ splits = {}, frequencies = {}, currentSplit = "", sear
     window: { location: { search, href: `https://example.test/airspace/splits${search}` } },
     fetch: async () => ({ json: async () => geojson }),
     requestAnimationFrame() {},
+    ResizeObserver,
     console: { error: (...args) => shown.errors.push(args.join(" ")) },
     URL,
     URLSearchParams,
@@ -99,7 +117,7 @@ async function loadPage({ splits = {}, frequencies = {}, currentSplit = "", sear
   vm.runInContext(SOURCE, context, { filename: "static/splits.js" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(shown.errors, [], "the page logged an error");
-  return { shown, elements, context };
+  return { shown, elements, context, view, resize: () => resized() };
 }
 
 /// `?split=custom&config=` for this custom split, as the page's own links write it.
@@ -159,4 +177,21 @@ test("the legend prints controllers as text", async () => {
   assert.ok(!items[0].includes("<img"), `raw HTML in the legend: ${items[0]}`);
   assert.ok(items[0].endsWith(`Controller ${XSS_TEXT}`), items[0]);
   assert.ok(items[1].endsWith("17 — Denver Center 132.000"), items[1]);
+});
+
+test("a new size of the map redraws it and keeps all sectors in view, until the user moves it", async () => {
+  const { shown, view, resize } = await loadPage({
+    splits: { WEST: { high: { 17: [5] }, low: {} } },
+    currentSplit: "WEST",
+  });
+  assert.equal(shown.fits, 1);
+
+  resize();
+  assert.equal(shown.sizeChecks, 1);
+  assert.equal(shown.fits, 2, "the sectors were not fitted to the new size");
+
+  view.zoom = 9;
+  resize();
+  assert.equal(shown.sizeChecks, 2);
+  assert.equal(shown.fits, 2, "the user's own view was replaced");
 });
