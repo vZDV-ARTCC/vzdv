@@ -47,11 +47,12 @@
     .ids-plans-routes + .ids-plans-legend { margin-left: 0 !important; }
   }
   /* where it is narrow (below 552px: a 576px phone's screen less the page's padding), each flight plan is a block:
-     callsign, aircraft, departure, arrival and altitude, then the route */
+     callsign, aircraft, departure, arrival and altitude, then the route. The gap leaves the hide button its place at
+     the end of the first line at 390px (vzdv-work#122) */
   @container ids-plans (max-width: 551.98px) {
     .ids-plans-table thead { display: none; }
     .ids-plans-table, .ids-plans-table > tbody { display: block; }
-    .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .5rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .375rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
     .ids-plans-table > tbody > tr > td { border-bottom-width: 0; padding: 0; box-shadow: none; background-color: transparent; }
     .ids-plans-table td[data-field="arrival"]::before { content: "→ "; color: var(--bs-secondary-color); }
     .ids-plans-table td[data-field="route"] { order: 1; flex-basis: 100%; }
