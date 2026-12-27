@@ -50,6 +50,10 @@ class Element {
     this.attributes[name] = value;
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
   replaceChildren(...nodes) {
     this.textWrites++;
     this._text = "";
@@ -4580,4 +4584,352 @@ test("a weather warning's text is set as text, exactly as written; near ZDV is m
   // nothing of the script writes HTML
   const source = require("node:fs").readFileSync(require.resolve("../../static/ids_page.js"), "utf8");
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
+});
+
+// ---- the route check in the flight plan lists and in the card (vzdv-work#100) ----
+
+// What the server says of five flights at KDEN, as `checks` has it: what is empty is left out.
+const DEN_ATCT = {
+  cite: "DEN ATCT 2-1-2.a.(1)", page: 23, name: "DEN ATCT - 7110.1G, 2-1-2.a.(1), page 23", link: "https://example.com/den.pdf#page=23",
+};
+const PREFERRED = { cite: "ZDV preferred routes", page: null, name: "ZDV preferred routes", link: null };
+const suggestion = (route, changed, revision_known = true) => ({
+  route, revision_known, parts: route.split(" ").map((text) => ({ text, changed: changed.includes(text) })),
+});
+const CHECKS = {
+  TST1: {
+    level: "invalid", checked: 3, route: [{ text: "DCT " }, { text: "DVC", mark: "invalid" }, { text: " J60 HEC" }],
+    findings: [{ level: "invalid", wants: "No West RNAV SID" }],
+    suggestion: suggestion("BAYLR6 TEHRU DVC J60 HEC", ["BAYLR6", "TEHRU"]), sources: [DEN_ATCT],
+  },
+  TST2: {
+    level: "preferred_route", checked: 2, route: [{ text: "DBL", mark: "preferred_route" }],
+    findings: [{ level: "preferred_route", wants: "Not ZDV's preferred route" }],
+    suggestion: suggestion("CONNR8 CONNR MMARY MMARY1", ["CONNR8", "CONNR", "MMARY", "MMARY1"]), sources: [PREFERRED],
+  },
+  TST3: {
+    level: "warning", checked: 1, route: [{ text: "PLAINS", mark: "warning" }, { text: " OBH" }],
+    findings: [{ level: "warning", wants: "Should go by YELLO" }], no_suggestion: "Any route by YELLO.",
+    sources: [{ cite: "TEST 1", page: 2, name: "TEST, 1, page 2", link: null }],
+  },
+  TST4: { level: "checked", checked: 1 },
+  TST5: { level: "could_not_validate", reason: "No confirmed rule covers KDEN to KPUB." },
+  TST6: { level: "vfr" },
+};
+// TST1 flies between two airports of the list and is local
+const CHECKED_PLANS = [
+  listed("TST1", "KDEN", "KCOS", ["KDEN", "KCOS"], "DCT DVC J60 HEC"),
+  listed("TST2", "KDEN", "KASE", ["KDEN"], "DBL"),
+  listed("TST3", "KDEN", "KOMA", ["KDEN"], "PLAINS OBH"),
+  listed("TST4", "KDEN", "KSFO", ["KDEN"], "TOMSN6 TOMSN J10"),
+  listed("TST5", "KDEN", "KPUB", ["KDEN"], "DCT"),
+  listed("TST6", "KDEN", "KGJT", ["KDEN"], ""),
+];
+const routeOf = (page, key) => field(planRow(page, key), "route");
+// a cell's marks: the word's level first, then each marked name's
+const marksOf = (cell) => cell.querySelectorAll("[data-level]").map((mark) => [mark.getAttribute("data-level"), mark.textContent]);
+const invalidCount = (page) => {
+  const count = page.querySelector("#ids-routes-invalid");
+  return count.hidden ? null : count.textContent;
+};
+
+function addCheckedCard(page, plans, checks, { airport = "", environment } = {}) {
+  const data = new Element({ id: "ids-plans-data" });
+  data.textContent = JSON.stringify(plans);
+  const checkData = new Element({ id: "ids-checks-data" });
+  checkData.textContent = JSON.stringify(checks);
+  const dialog = new Dialog({ id: "ids-plan-card" });
+  for (const name of [...CARD_FIELDS, "gone"]) dialog.appendChild(new Element({ "data-field": name }));
+  const part = new Element({ "data-field": "check" });
+  part.appendChild(new Element({ "data-field": "check_link", "data-airport": airport }));
+  for (const name of ["check_result", "check_said"]) part.appendChild(new Element({ "data-field": name }));
+  dialog.appendChild(part);
+  for (const node of [data, checkData, dialog]) page.appendChild(node);
+  setUpPlanCard(page, environment);
+  return dialog;
+}
+
+const poll = (plans, checks) => snapshot(list(), { plans, checks });
+
+// The overview with both sides on, its count of Invalid routes, and the card.
+function checkedOverview(plans = CHECKED_PLANS, checks = CHECKS, options = {}) {
+  const page = hidingOverview(storage());
+  page.appendChild(new Element({ id: "ids-routes-invalid" }));
+  page.querySelector("#ids-routes-invalid").hidden = true;
+  applySnapshot(page, poll(plans, checks));
+  return { page, dialog: addCheckedCard(page, plans, checks, options) };
+}
+
+const cardLines = (dialog) => field(dialog, "check_result").children.map((line) => line.textContent.replace(/\s+/g, " ").trim());
+const openCard = (page, dialog, key) => {
+  dialog.close();
+  clickCallsign(page, key);
+  assert.equal(dialog.open, true);
+  return dialog;
+};
+
+test("a list marks a route that is Invalid or not the preferred one, and nothing else (vzdv-work#100 AC1)", () => {
+  const { page } = checkedOverview();
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid DCT DVC J60 HEC");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+  assert.equal(routeOf(page, "TST2").textContent, " Preferred route DBL");
+  assert.deepEqual(marksOf(routeOf(page, "TST2")), [["preferred_route", " Preferred route"], ["preferred_route", "DBL"]]);
+  // read without colour: an icon and the word, on a button that opens the card
+  const [flag] = routeOf(page, "TST1").children;
+  assert.equal(flag.children[0].className, "bi bi-x-octagon-fill");
+  assert.equal(flag.getAttribute("type"), "button");
+  assert.equal(flag.getAttribute("aria-haspopup"), "dialog");
+  // the Warning, the one without a finding, the one no rule covers and the VFR one: the route as filed, no element in it
+  for (const [key, route] of [["TST3", "PLAINS OBH"], ["TST4", "TOMSN6 TOMSN J10"], ["TST5", "DCT"], ["TST6", "—"]]) {
+    assert.equal(routeOf(page, key).textContent, route, key);
+    assert.equal(routeOf(page, key).children.length, 0, key);
+  }
+  // the callsign keeps its side's colour: TST1 is local and Invalid (AC3)
+  assert.match(field(planRow(page, "TST1"), "callsign_cell").className, /ids-fp-local/);
+  // the next poll with the same data writes nothing
+  const writes = textWrites(page);
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(textWrites(page), writes);
+});
+
+test("in an Invalid row only the names an Invalid or a Preferred route is about are marked (vzdv-work#100 AC1)", () => {
+  const route = [
+    { text: "AAA", mark: "invalid" }, { text: " " }, { text: "BBB", mark: "preferred_route" }, { text: " " },
+    { text: "CCC", mark: "warning" }, { text: " " }, { text: "DDD", mark: "invalid", conflict: true },
+  ];
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], "AAA BBB CCC DDD");
+  const { page, dialog } = checkedOverview([plan], { TST1: { ...CHECKS.TST1, route } });
+  assert.deepEqual(marksOf(routeOf(page, "TST1")).slice(1), [["invalid", "AAA"], ["preferred_route", "BBB"]]);
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid AAA BBB CCC DDD");
+  // the card has them all
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(marksOf(field(dialog, "route")), [["invalid", "AAA"], ["preferred_route", "BBB"], ["warning", "CCC"], ["conflict", "DDD"]]);
+  assert.equal(field(dialog, "route").textContent, "AAA BBB CCC DDD");
+  // a finding about no name in particular: the word, then the route
+  const unplaced = { ...CHECKS.TST1 };
+  delete unplaced.route;
+  applySnapshot(page, poll([plan], { TST1: unplaced }));
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid AAA BBB CCC DDD");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"]]);
+});
+
+test("a route that now meets the rule loses its highlight at the next poll, without a reload (vzdv-work#100 AC5)", async () => {
+  const { page, dialog } = checkedOverview();
+  const row = planRow(page, "TST1");
+  // opened from the word, not from the callsign
+  bubble(field(row, "flag"), "click");
+  assert.equal(dialog.open, true);
+  assert.equal(card(dialog).callsign, "TST1");
+  assert.equal(invalidCount(page), "1 Invalid");
+  const amended = CHECKED_PLANS.map((plan) => (plan.key === "TST1" ? { ...plan, route: "BAYLR6 TEHRU DVC J60 HEC" } : plan));
+  await pollOnce(page, poll(amended, { ...CHECKS, TST1: { level: "checked", checked: 3 } }));
+  assert.equal(planRow(page, "TST1"), row);
+  assert.equal(routeOf(page, "TST1").textContent, "BAYLR6 TEHRU DVC J60 HEC");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), []);
+  assert.equal(invalidCount(page), null);
+  // the other rows are as they were, and the open card follows
+  assert.deepEqual(marksOf(routeOf(page, "TST2")).length, 2);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(cardLines(dialog), ["Checked against 3 rules"]);
+  assert.deepEqual(marksOf(field(dialog, "route")), []);
+  // the word it was opened from is gone: the focus is on the row's callsign
+  DOCUMENT.activeElement = null;
+  dialog.close();
+  assert.equal(DOCUMENT.activeElement, field(row, "callsign"));
+  // and back again
+  await pollOnce(page, poll(CHECKED_PLANS, CHECKS));
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+});
+
+test("the card says what is wrong, then the route to file, then the document (vzdv-work#100 AC4, AC9, AC10)", () => {
+  const { page, dialog } = checkedOverview();
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "check").hidden, false);
+  assert.deepEqual(cardLines(dialog), [
+    "Invalid No West RNAV SID", "Suggested: BAYLR6 TEHRU DVC J60 HEC", "DEN ATCT 2-1-2.a.(1), page 23",
+  ]);
+  const result = field(dialog, "check_result");
+  const byClass = (name) => descendants(result).filter((node) => node.className.split(" ").includes(name));
+  // what differs is green, in one piece
+  assert.deepEqual(byClass("ids-rv-fix").map((node) => node.textContent), ["BAYLR6 TEHRU"]);
+  const [link] = result.querySelectorAll("[href]");
+  assert.equal(link.textContent, DEN_ATCT.cite);
+  assert.equal(link.getAttribute("href"), DEN_ATCT.link);
+  assert.equal(link.getAttribute("title"), DEN_ATCT.name);
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?flight=TST1");
+
+  // off the preferred route: the whole route can be copied, and only the statement is cited
+  openCard(page, dialog, "TST2");
+  assert.deepEqual(cardLines(dialog), [
+    "Preferred route Not ZDV's preferred route", "Suggested: CONNR8 CONNR MMARY MMARY1", "ZDV preferred routes",
+  ]);
+  assert.equal(result.querySelectorAll("[data-copy]")[0].getAttribute("data-copy"), "CONNR8 CONNR MMARY MMARY1");
+  assert.equal(result.querySelectorAll("[href]").length, 0);
+
+  // a Warning, no list marks it (AC4)
+  openCard(page, dialog, "TST3");
+  assert.deepEqual(cardLines(dialog), ["Warning Should go by YELLO", "No single route: Any route by YELLO.", "TEST 1, page 2"]);
+  assert.deepEqual(marksOf(field(dialog, "route")), [["warning", "PLAINS"]]);
+
+  openCard(page, dialog, "TST4");
+  assert.deepEqual(cardLines(dialog), ["Checked against 1 rule"]);
+  openCard(page, dialog, "TST5");
+  assert.deepEqual(cardLines(dialog), ["Could not validate No confirmed rule covers KDEN to KPUB."]);
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?flight=TST5");
+  openCard(page, dialog, "TST6");
+  assert.deepEqual(cardLines(dialog), ["VFR Not checked."]);
+  // no word that calls a route good, nor one that reads as an altitude
+  for (const key of Object.keys(CHECKS)) {
+    openCard(page, dialog, key);
+    assert.doesNotMatch(dialog.textContent, /\b(level|valid|ok|passed)\b/i, key);
+  }
+});
+
+test("two findings, two rules that disagree, and navigation data that is over, in the card (vzdv-work#100 AC9, AC10)", () => {
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], "DBL");
+  const both = {
+    ...CHECKS.TST2, level: "invalid", findings: [...CHECKS.TST1.findings, ...CHECKS.TST2.findings], sources: [DEN_ATCT, PREFERRED],
+    ended_cycle: "2026-12-23",
+  };
+  const { page, dialog } = checkedOverview([plan], { TST1: both });
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), [
+    "Invalid No West RNAV SID", "Preferred route Not ZDV's preferred route", "Suggested: CONNR8 CONNR MMARY MMARY1",
+    "Navigation data is from the cycle that ended 2026-12-23. Revision numbers may be old.",
+    "DEN ATCT 2-1-2.a.(1), page 23 · ZDV preferred routes",
+  ]);
+  // two rules disagree and no other is broken: it could not be validated, and both documents are named
+  const disagree = { level: "could_not_validate", reason: "Two rules disagree.", sources: [DEN_ATCT, { ...DEN_ATCT, cite: "D01-ZDV 6.c.(9)", page: 4 }] };
+  applySnapshot(page, poll([plan], { TST1: disagree }));
+  assert.deepEqual(cardLines(dialog), [
+    "Could not validate Two rules disagree.", "DEN ATCT 2-1-2.a.(1), page 23 · D01-ZDV 6.c.(9), page 4",
+  ]);
+  // a procedure whose number isn't known: no route to copy, and no sign in its place
+  const unknown = { ...CHECKS.TST2, suggestion: suggestion("CONNR# CONNR MMARY MMARY#", ["CONNR#", "MMARY#"], false) };
+  applySnapshot(page, poll([plan], { TST1: unknown }));
+  assert.equal(cardLines(dialog)[1], "Suggested: CONNR CONNR MMARY MMARY revision not known");
+  assert.equal(field(dialog, "check_result").querySelectorAll("[data-copy]").length, 0);
+});
+
+test("the card's button copies exactly the suggested route and says so for a moment (vzdv-work#100 AC9)", async () => {
+  const copied = [];
+  let later = null;
+  const environment = {
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+    setTimeout: (then) => { later = then; return 1; },
+    clearTimeout: () => {},
+  };
+  const { page, dialog } = checkedOverview(CHECKED_PLANS, CHECKS, { environment });
+  openCard(page, dialog, "TST1");
+  const [button] = field(dialog, "check_result").querySelectorAll("[data-copy]");
+  const said = field(dialog, "check_said");
+  // a click on its icon
+  bubble(button.children[0], "click");
+  await settle();
+  assert.deepEqual(copied, ["BAYLR6 TEHRU DVC J60 HEC"]);
+  assert.equal(button.getAttribute("data-said"), "Copied");
+  assert.equal(said.textContent, "Copied: BAYLR6 TEHRU DVC J60 HEC");
+  assert.equal(dialog.open, true);
+  // a poll with the same data keeps the button, and so the focus on it
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(field(dialog, "check_result").querySelectorAll("[data-copy]")[0], button);
+  later();
+  assert.equal(button.getAttribute("data-said"), null);
+  assert.equal(said.textContent, "");
+  // refused by the browser
+  environment.navigator.clipboard.writeText = async () => { throw new Error("not allowed"); };
+  bubble(button, "click");
+  await settle();
+  assert.equal(button.getAttribute("data-said"), "Not copied");
+});
+
+test("on an airport's page the rows are marked too, and the card links to the flight among that airport's (vzdv-work#100 AC1, AC8)", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  page.appendChild(new Element({ id: "ids-routes-invalid" }));
+  addHiding(page);
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(page, storage(), () => T0);
+  const plans = [
+    planAt("TST1", "KDEN", "KCOS", true, false, "DCT DVC J60 HEC", "350", "1500Z", true),
+    planAt("TST5", "KDEN", "KPUB", true, false),
+  ];
+  applySnapshot(page, detailSnapshot({ ...counts(2, 0), plans }, { checks: CHECKS }));
+  const dialog = addCheckedCard(page, plans, CHECKS, { airport: "KDEN" });
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+  assert.match(field(planRow(page, "TST1"), "callsign_cell").className, /ids-fp-local/);
+  assert.deepEqual(marksOf(routeOf(page, "TST5")), []);
+  assert.equal(invalidCount(page), "1 Invalid");
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?airport=KDEN&flight=TST1");
+  assert.equal(cardLines(dialog)[0], "Invalid No West RNAV SID");
+});
+
+test("the link's number is of the Invalid routes among the plans the list shows (vzdv-work#100 AC8)", () => {
+  const invalid = (key, dep, arr) => listed(key, dep, arr, ["KDEN", "KCOS", "KGXY"], "DCT DVC");
+  const plans = [invalid("TST1", "KDEN", "KSFO"), invalid("TST2", "KLAX", "KDEN"), invalid("TST3", "KCOS", "KORD"), CHECKED_PLANS[3]];
+  const checks = { ...CHECKS, TST2: CHECKS.TST1, TST3: CHECKS.TST1 };
+  const { page } = checkedOverview(plans, checks);
+  assert.equal(invalidCount(page), "3 Invalid");
+  sides(page).arr.change({ checked: false });
+  assert.equal(invalidCount(page), "2 Invalid");
+  // a hidden plan counts only while it is listed
+  hidePlan(page, "TST1");
+  assert.equal(invalidCount(page), "1 Invalid");
+  page.querySelector("#ids-plans-hidden").change({ checked: true });
+  assert.equal(invalidCount(page), "2 Invalid");
+  page.querySelector("#ids-plans-hidden").change({ checked: false });
+  // the airports of the table's filter: without KCOS, TST3 is not listed
+  const row = airportRow(page, "KCOS");
+  row.remove();
+  sides(page).dep.change({ checked: true });
+  assert.equal(invalidCount(page), null);
+  // the feed can't be read: no number
+  sides(page).arr.change({ checked: true });
+  assert.equal(invalidCount(page), "1 Invalid");
+  applySnapshot(page, snapshot(list(), { plans: null, checks: {} }));
+  assert.equal(invalidCount(page), null);
+});
+
+test("a plan without a check, or with one that can't be read, is listed as filed (vzdv-work#100 AC6)", () => {
+  for (const check of [
+    undefined, null, 7, "invalid", {}, { level: "good" }, { level: "invalid", route: "DCT" }, { level: "invalid", findings: [{}] },
+    { level: "invalid", findings: [{ level: "toString", wants: "" }] }, { ...CHECKS.TST1, suggestion: { route: "DVC" } },
+  ]) {
+    const { page, dialog } = checkedOverview(CHECKED_PLANS, { ...CHECKS, TST1: check });
+    const label = JSON.stringify(check);
+    assert.equal(routeOf(page, "TST1").textContent, "DCT DVC J60 HEC", label);
+    openCard(page, dialog, "TST1");
+    assert.equal(field(dialog, "check").hidden, true, label);
+    assert.equal(field(dialog, "route").textContent, "DCT DVC J60 HEC", label);
+    // the others are marked
+    assert.equal(marksOf(routeOf(page, "TST2")).length, 2, label);
+  }
+  // a server from before the check
+  const { page } = checkedOverview(CHECKED_PLANS, null);
+  assert.equal(shownPlans(page).length, 6);
+  assert.deepEqual(marksOf(page.querySelector("#ids-plans-rows")), []);
+});
+
+test("the feed's and the rules' text is set as text in the marks and the card (vzdv-work#100)", () => {
+  const evil = "<img src=x onerror=alert(1)>";
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], evil);
+  const check = {
+    level: "invalid", checked: 1, route: [{ text: evil, mark: "invalid" }], findings: [{ level: "invalid", wants: evil }],
+    suggestion: { route: evil, revision_known: true, parts: [{ text: evil, changed: true }] },
+    sources: [{ cite: evil, page: 1, name: evil, link: null }],
+  };
+  const { page, dialog } = checkedOverview([plan], { TST1: check });
+  assert.deepEqual(marksOf(routeOf(page, "TST1"))[1], ["invalid", evil]);
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), [`Invalid ${evil}`, `Suggested: ${evil}`, `${evil}, page 1`]);
+});
+
+test("an airport's panel on the overview marks its plans, and the word opens the card (vzdv-work#100)", () => {
+  const { page, dialog } = checkedOverview();
+  const kden = addWidgetPanel(page, "KDEN");
+  applySnapshot(page, { ...poll(CHECKED_PLANS, CHECKS), airports: { KDEN: widgetDetail("KDEN") } }, { asked: ["KDEN"] });
+  const [first] = widgetRows(kden, "plans");
+  assert.deepEqual(marksOf(field(first, "route")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
 });

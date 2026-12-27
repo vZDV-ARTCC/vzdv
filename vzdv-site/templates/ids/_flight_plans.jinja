@@ -1,10 +1,13 @@
 {# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
    under the overview's table. Public VATSIM flight-plan data only, never the pilot's name or CID: callsign,
    departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
-   static/ids_page.js renders the same rows and keeps them current. #}
+   static/ids_page.js renders the same rows and keeps them current. `checks` is what the route check says of the plans,
+   by their key (vzdv-work#100): the lists mark a route that is Invalid or not the preferred one, the card has the rest. #}
+{% import "ids/_routes.jinja" as rv %}
 
 {# Page styles; goes in the `extra_head` block after ids.styles(). #}
 {% macro styles() %}
+{{ rv.mark_styles() }}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
   /* the callsign takes the colour of the plan's side, on an airport's page there and on the overview at the airports
@@ -72,6 +75,7 @@
   .ids-fpe-fields .ids-fpe-equipment_suffix dd { min-width: calc(2ch + .5rem); }
   .ids-fpe-lines > div { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: .5rem; margin-bottom: .5rem; }
   .ids-fpe-lines dd { min-height: 3.5em; }
+  .ids-plan-check p { margin-bottom: .25rem; overflow-wrap: anywhere; }
   .ids-plan-card-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
   .ids-plan-card-more dt { color: var(--bs-secondary-color); }
   /* the card is the screen's, not the list's: a window query */
@@ -87,8 +91,9 @@
    back is coloured as departing. A local flight (`plan.local`: both ends among the ZDV airports) is purple instead,
    "Local: departing" (vzdv-work#85). Here only with `sides`: on the overview the side depends on the airports the
    table shows, so it starts uncoloured, `data-local` says whether it is local, and static/ids_page.js colours it
-   (vzdv-work#85), in markPlanSide for both. #}
-{% macro row(plan, sides=false, icao="") %}
+   (vzdv-work#85), in markPlanSide for both. `check` is the route check's word on it, if any. #}
+{% macro row(plan, sides=false, icao="", check=none) %}
+{%- set flagged = check and check.level in ["invalid", "preferred_route"] %}
 {%- set side = ("Departing and arriving (there and back)" if plan.arrives else "Departing") if plan.departs else ("Arriving" if plan.arrives else "") %}
 {%- set side = "Local: " ~ side|lower if side and plan.local else side %}
 <tr data-key="{{ plan.key or '' }}"
@@ -99,12 +104,12 @@
   <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
-  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
+  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{% if flagged %}{{ rv.listed_route(check, plan.route) }}{% else %}{{ plan.route or "—" if plan.key else "" }}{% endif %}</td>
   <td class="ids-plans-hide text-end text-nowrap"><button type="button" data-field="hide" class="btn btn-link btn-sm link-secondary p-0 lh-1" title="Hide flight plan" aria-label="Hide flight plan"><i data-field="hide_icon" class="bi bi-eye-slash" aria-hidden="true"></i> <span data-field="hide_text" hidden>Unhide</span></button></td>
 </tr>
 {% endmacro %}
 
-{% macro table(plans, sides=false, icao="") %}
+{% macro table(plans, sides=false, icao="", checks=none) %}
 <table id="ids-plans-table" class="table table-sm small mb-0 ids-plans-table"{% if not plans %} hidden{% endif %}>
   <thead>
     <tr>
@@ -117,7 +122,7 @@
     </tr>
   </thead>
   <tbody id="ids-plans-rows">
-    {% for plan in plans or [] %}{{ row(plan, sides, icao) }}{% endfor %}
+    {% for plan in plans or [] %}{{ row(plan, sides, icao, checks[plan.key] if checks else none) }}{% endfor %}
   </tbody>
 </table>
 {% endmacro %}
@@ -135,7 +140,8 @@
    that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
    while none is hidden; the script sets its count. Both lists show them with the legend beside them. An
    airport's has the link to the route validation page with that airport's flights (vzdv-work#97); the overview's is
-   in its filter bar. #}
+   in its filter bar. Both carry the number of Invalid routes among the plans listed, which the script sets
+   (vzdv-work#100). #}
 {% macro sides(airport="") %}
 <div class="d-flex flex-wrap align-items-baseline column-gap-3">
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
@@ -153,11 +159,16 @@
   </div>
 </div>
 {%- if airport %}
-<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes?airport={{ airport }}">Route validation</a>
+<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes?airport={{ airport }}">Route validation {{ invalid_count() }}</a>
 {%- endif %}
 {{ legend() }}
 </div>
 {% endmacro %}
+
+{# How many of the plans listed have an Invalid route, in the link to the route validation page; not there at none. #}
+{% macro invalid_count() -%}
+<span id="ids-routes-invalid" class="badge text-bg-danger" hidden></span>
+{%- endmacro %}
 
 {# The handle under the box (vzdv-work#72), on an airport's page: dragging it, the arrow keys, Home and End
    change the list's height, up to the whole list; a double click goes back to the default. static/ids_page.js
@@ -174,10 +185,13 @@
 {# The card a callsign opens (vzdv-work#71): that flight plan as filed, read-only, laid out as CRC's
    Flight Plan Editor (docs.virtualnas.net/crc/overview/#flight-plan-editor): AID, BCN, TYP, EQ, DEP,
    DEST, SPD, ALT, then RTE and RMK. CRC's computer ID (CID) is not in the feed and not shown. The
-   rest of the plan follows. static/ids_page.js fills it from the page's latest data: `plans` here
-   until the first refresh. #}
-{% macro card(plans) %}
+   rest of the plan follows. static/ids_page.js fills it from the page's latest data: `plans` and `checks` here
+   until the first refresh. Between them, what the route check says (vzdv-work#100): what is wrong, the route to file
+   instead and the document, in the words of the route validation page, and a link to the flight there, on an
+   airport's page (`icao`) among that airport's. #}
+{% macro card(plans, checks, icao="") %}
 <script type="application/json" id="ids-plans-data">{{ plans|tojson }}</script>
+<script type="application/json" id="ids-checks-data">{{ (checks or {})|tojson }}</script>
 <dialog id="ids-plan-card" class="ids-plan-card p-0" aria-labelledby="ids-plan-card-title">
   <div class="ids-plan-card-body">
     <div class="ids-plan-card-head d-flex align-items-center gap-2 px-3 py-2">
@@ -196,6 +210,14 @@
         <div><dt><abbr title="Route">RTE</abbr></dt><dd data-field="route" class="font-monospace">—</dd></div>
         <div><dt><abbr title="Remarks">RMK</abbr></dt><dd data-field="remarks">—</dd></div>
       </dl>
+      <section data-field="check" class="ids-plan-check mb-3" aria-labelledby="ids-plan-check-title" hidden>
+        <div class="d-flex flex-wrap align-items-baseline justify-content-between column-gap-3 mb-1">
+          <h3 id="ids-plan-check-title" class="h6 small text-body-secondary mb-0">Route check</h3>
+          <a data-field="check_link" data-airport="{{ icao }}" class="small">Open on the route validation page</a>
+        </div>
+        <div data-field="check_result" class="small"></div>
+        <p data-field="check_said" class="visually-hidden" role="status"></p>
+      </section>
       <h3 class="h6 small text-body-secondary mb-1">More from the filed plan</h3>
       <dl class="ids-plan-card-more small mb-0">
         {%- for key, label in [("flight_rules", "Flight rules"), ("equipment_codes", "ICAO equipment"), ("alternate", "Alternate"), ("departure_time", "Planned departure (Z)"), ("enroute_time", "Enroute time"), ("fuel_time", "Fuel endurance")] %}
@@ -213,18 +235,18 @@
 {% endmacro %}
 
 {# An airport's page: every flight plan its counts count, by EOBT, earliest first. #}
-{% macro section(detail) %}
+{% macro section(detail, checks) %}
 {%- set known = detail.plans is defined and detail.plans is not none %}
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">
   <h4 id="ids-plans-title">Flight plans</h4>
   {{ sides(detail.icao) }}
-  <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}</div>
+  <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao, checks=checks) }}</div>
   {{ resize_handle("airport") }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
   {{ sides_none("text-muted mb-0") }}
   {{ unknown(known) }}
   <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
-  {{ card(detail.plans if known else []) }}
+  {{ card(detail.plans if known else [], checks, icao=detail.icao) }}
 </section>
 {% endmacro %}
 
@@ -232,18 +254,18 @@
    closed until opened. static/ids_page.js applies the filters, the switches and the count. No handle
    under the list here: the panel's height replaces it (vzdv-work#78), and static/ids_layout.js gives the
    list the height #72's handle left. #}
-{% macro accordion(plans) %}
+{% macro accordion(plans, checks) %}
 {%- set known = plans is defined and plans is not none %}
 <details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
   <summary class="px-2 py-1">Show all flight plans <span id="ids-plans-count" class="badge rounded-pill text-bg-secondary">{{ plans|length if known else "?" }}</span></summary>
   <div class="px-2">{{ sides() }}</div>
   <div id="ids-plans-scroll" class="ids-plans-scroll px-2 pb-2">
-    {{ table(plans if known else []) }}
+    {{ table(plans if known else [], checks=checks) }}
     <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
     {{ sides_none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
 </details>
 <template id="ids-plans-template">{{ row({}) }}</template>
-{{ card(plans if known else []) }}
+{{ card(plans if known else [], checks) }}
 {% endmacro %}

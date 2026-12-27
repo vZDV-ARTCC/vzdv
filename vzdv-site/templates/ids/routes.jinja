@@ -9,7 +9,7 @@
 {% block container_class %}container-fluid px-xl-4 ids-container{% endblock %}
 
 {% block body %}
-<div id="ids-rv-page" data-rules="{{ 'true' if rules.any else 'false' }}">
+<div id="ids-rv-page" data-rules="{{ 'true' if rules.any else 'false' }}" data-flight="{{ flight or '' }}">
   {{ ids.header("Route validation", list.updated_at, list.updated_z, list.warning) }}
   <p class="mb-2"><a href="/ids">Back to the IDS</a></p>
   {% if not rules.any %}

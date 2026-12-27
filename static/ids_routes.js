@@ -1,7 +1,7 @@
 (() => {
   // The route validation page (/ids/routes). The server lists every flight, the worst first; this shows those of
   // the chosen tab and airports and counts the airports', again after each refresh by htmx. It also copies a
-  // suggested route.
+  // suggested route, and marks the flight whose card on another IDS page the page was opened from.
 
   // The choice of airports is the one of the overview's table (static/ids_page.js), under the same key in this browser.
   const FILTER_STORAGE_KEY = "vzdv.ids.filter";
@@ -67,6 +67,15 @@
     ];
   }
 
+  const isListed = ({ dataset: { dep, arr } }, airports) => !airports || airports.includes(dep) || airports.includes(arr);
+
+  // The flight of the address (vzdv-work#100), by its key; null without one, or when it has left the feed.
+  function askedFlight(page) {
+    const { flight } = page.dataset;
+    const flights = flight ? Array.from(page.querySelectorAll("tbody[data-level]")) : [];
+    return flights.find((row) => row.dataset.key === flight) ?? null;
+  }
+
   // Show the flights of the chosen tab and airports, and count the airports'. The typed route is no flight: it
   // stays, whatever is chosen.
   function apply(page) {
@@ -78,8 +87,8 @@
     const counts = { all: 0, findings: 0, invalid: 0, warning: 0, preferred_route: 0, checked: 0, could_not_validate: 0, vfr: 0 };
     let shown = 0;
     for (const flight of table.querySelectorAll("tbody[data-level]")) {
-      const { dep, arr, level } = flight.dataset;
-      const listed = !airports || airports.includes(dep) || airports.includes(arr);
+      const { level } = flight.dataset;
+      const listed = isListed(flight, airports);
       if (listed) {
         counts.all++;
         counts[level]++;
@@ -88,6 +97,7 @@
       flight.hidden = !listed || !TABS[tab](level);
       if (!flight.hidden) shown++;
     }
+    askedFlight(page)?.setAttribute("aria-current", "true");
     for (const number of page.querySelectorAll("[data-count]")) {
       number.textContent = known ? counts[number.dataset.count] : "?";
     }
@@ -126,11 +136,14 @@
         choose(next);
       });
     });
-    choose(tabs.find((tab) => tab.dataset.tab === "findings"));
+    // the first tab, or the first with the flight of the address
+    const level = askedFlight(page)?.dataset.level ?? FINDINGS[0];
+    choose(tabs.find((tab) => TABS[tab.dataset.tab](level)));
   }
 
-  // The dropdown starts at the address's airport, else at this browser's choice. Another choice is kept, and takes
-  // the airport out of the address, the form and the link that clears it.
+  // The dropdown starts at the address's airport, else at this browser's choice, else, where that leaves out the
+  // address's flight, at all airports. Another choice is kept, and takes the airport out of the address, the form and
+  // the link that clears it.
   function setUpAirports(page, { storage, location, history }) {
     const select = page.querySelector("#ids-rv-airports");
     const { airport } = select.dataset;
@@ -141,6 +154,8 @@
       select.value = saved;
       // a choice no longer offered leaves nothing selected
       if (select.value !== saved) select.value = "all";
+      const flight = askedFlight(page);
+      if (flight && !isListed(flight, chosenAirports(select).airports)) select.value = "all";
     }
     select.hidden = false;
     select.addEventListener("change", () => {
@@ -238,6 +253,7 @@
     setUpForm(page, environment.window);
     setUpCopy(page, environment);
     setUpRefresh(page, environment.window);
+    askedFlight(page)?.scrollIntoView({ block: "center" });
   }
 
   if (typeof module !== "undefined" && module.exports) {

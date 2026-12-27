@@ -72,6 +72,10 @@ class Element {
   focus() {
     Element.focused = this;
   }
+
+  scrollIntoView() {
+    Element.scrolledTo = this;
+  }
 }
 
 const element = (tag, attributes, children) => new Element(tag, attributes, children);
@@ -99,7 +103,7 @@ function table(flights, typed) {
   ];
 }
 
-function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules = true, address, blocked = false, clipboard } = {}) {
+function fixture({ flights = FLIGHTS, typed = false, airport = "", flight = "", saved, rules = true, address, blocked = false, clipboard } = {}) {
   const store = new Map(saved === undefined ? [] : [[FILTER_STORAGE_KEY, saved]]);
   const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
   const window = element("window");
@@ -122,7 +126,7 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules 
     { role: "tab", id: `ids-rv-tab-${key}`, "data-tab": key, "aria-selected": String(key === "all") }, [count(key)]));
   const button = element("button", { id: "ids-rv-submit" });
   button.textContent = "Check route";
-  const page = element("div", { id: "ids-rv-page", "data-rules": String(rules) }, [
+  const page = element("div", { id: "ids-rv-page", "data-rules": String(rules), "data-flight": flight }, [
     element("p", { id: "ids-status" }), element("p", { id: "ids-warning" }),
     ...["all", "invalid", "preferred_route", "checked", "could_not_validate"].map(count),
     ...["warning", "vfr"].map((key) => element("span", { "data-count-part": key }, [count(key)])),
@@ -467,4 +471,44 @@ test("the form is left closed or open as the server sent it, and its button says
   assert.equal(page.button.textContent, "Checking…");
   page.window.dispatch("pageshow");
   assert.equal(page.button.textContent, "Check route");
+});
+
+test("opened from a flight's card, it starts at a tab with that flight, marked and in view (vzdv-work#100 AC4)", () => {
+  const marked = (page) => page.page.querySelectorAll('[aria-current="true"]').map((row) => row.dataset.key);
+  const tab = (page) => page.tabs.find((each) => each.attributes["aria-selected"] === "true").dataset.tab;
+  for (const [flight, on] of [["TST101", "findings"], ["TST103", "findings"], ["TST104", "all"], ["TST105", "could_not_validate"], ["TST106", "all"]]) {
+    Element.scrolledTo = null;
+    const page = fixture({ flights: [...FLIGHTS, VFR], flight });
+    assert.equal(tab(page), on, flight);
+    assert.ok(page.shown().includes(flight));
+    assert.deepEqual(marked(page), [flight]);
+    assert.equal(Element.scrolledTo.dataset.key, flight);
+    // the refresh's row for it is marked too, and the page isn't moved again
+    Element.scrolledTo = null;
+    page.refresh([...FLIGHTS, VFR]);
+    assert.deepEqual(marked(page), [flight]);
+    assert.equal(Element.scrolledTo, null);
+  }
+  // one that left the feed, and none: the page as without
+  for (const flight of ["GONE1", ""]) {
+    Element.scrolledTo = null;
+    const page = fixture({ flight });
+    assert.equal(tab(page), "findings");
+    assert.deepEqual(marked(page), []);
+    assert.equal(Element.scrolledTo, null);
+  }
+});
+
+test("a kept choice of airports that leaves the card's flight out gives way to all, and stays kept (vzdv-work#100 AC4)", () => {
+  const saved = JSON.stringify({ traffic: true, set: "COS" });
+  const page = fixture({ saved, flight: "TST101" });
+  assert.equal(page.select.value, "all");
+  assert.ok(page.shown().includes("TST101"));
+  assert.deepEqual(page.saved(), { traffic: true, set: "COS" });
+  // one it lists: the choice is as kept
+  assert.equal(fixture({ saved, flight: "TST104" }).select.value, "COS");
+  // from an airport's page, that airport
+  const ofAirport = fixture({ saved, airport: "KDEN", flight: "TST101" });
+  assert.equal(ofAirport.select.value, "airport");
+  assert.deepEqual(ofAirport.shown(), ["TST101", "TST102", "TST103"]);
 });
