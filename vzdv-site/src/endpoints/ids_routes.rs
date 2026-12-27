@@ -275,18 +275,27 @@ impl Source {
             Target::Link(link) => Some(link.clone()),
         });
         let section = finding.section.as_deref();
-        let short = section.and_then(|section| section.split(';').next());
         let page = finding.page.map(|page| format!("page {page}"));
         let name = document.map_or(&finding.document, |document| &document.name);
         let name = [Some(name.as_str()), section, page.as_deref()];
         Self {
-            cite: { [Some(finding.document.as_str()), short].into_iter() }
-                .flatten()
-                .join(" "),
+            cite: match section {
+                Some(section) => format!("{} {}", finding.document, in_short(section)),
+                None => finding.document.clone(),
+            },
             name: name.into_iter().flatten().join(", "),
             link,
         }
     }
+}
+
+/// The place a section starts with, without what a rules file says after it: `6.c.(1)` of `6.c.(1), with (b) to (d)`.
+/// A table's number is part of the place: `Attachment 1, Table 2`.
+fn in_short(section: &str) -> String {
+    let mut parts = section.split(';').next().unwrap_or_default().split(", ");
+    let place = parts.next();
+    let tables = parts.take_while(|part| part.starts_with("Table"));
+    place.into_iter().chain(tables).join(", ")
 }
 
 /// A verdict as the page shows it; the caller fills in the flight.
@@ -794,7 +803,7 @@ mod tests {
         // each document in short, open at the page, with its name on the resources page
         let sources = &row[row.find("<td class=\"ids-rv-doc\">").unwrap()..];
         let sources = sources.replace("&#x2f;", "/");
-        let link = "<a href=\"/assets/865e1fee-21b2-4fc4-855b-455056bcae93_ZDV-D01 LOA (1).pdf#page=3\" title=\"D01-ZDV, 6.c.(1), with (b) to (d), page 3\" target=\"_blank\" rel=\"noopener\">D01-ZDV 6.c.(1), with (b) to (d)</a>";
+        let link = "<a href=\"/assets/865e1fee-21b2-4fc4-855b-455056bcae93_ZDV-D01 LOA (1).pdf#page=3\" title=\"D01-ZDV, 6.c.(1), with (b) to (d), page 3\" target=\"_blank\" rel=\"noopener\">D01-ZDV 6.c.(1)</a>";
         assert!(sources.contains(link), "{sources}");
         assert!(
             sources.contains("Appendix 2, Tables 1 to 5, page 23\""),
@@ -1280,6 +1289,23 @@ mod tests {
         // nor in the session
         for key in ["ZZQXV", "route", "routes"] {
             assert_eq!(session.get::<String>(key).await.unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_section_in_short_is_the_place_it_starts_with() {
+        for (section, short) in [
+            ("2-1-2.a.(1); Appendix 2, Tables 1 to 5", "2-1-2.a.(1)"),
+            ("6.c.(1), with (b) to (d)", "6.c.(1)"),
+            ("6.c.(1)(b)", "6.c.(1)(b)"),
+            ("Appendix 2, Table 5", "Appendix 2, Table 5"),
+            (
+                "Attachment 1, Table 2, with note 1",
+                "Attachment 1, Table 2",
+            ),
+            ("Attachment 1, ZDV to ZLA 54/55 and 35/36", "Attachment 1"),
+        ] {
+            assert_eq!(in_short(section), short);
         }
     }
 

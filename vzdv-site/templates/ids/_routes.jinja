@@ -34,8 +34,8 @@
   .ids-rv-table > tbody:empty { border-top: 0; }
   .ids-rv-table > tbody > tr > td { border-bottom-width: 0; }
   .ids-rv-table thead th { position: sticky; top: 0; z-index: 3; width: 1%; background-color: var(--bs-body-bg); box-shadow: inset 0 -1px var(--bs-border-color); }
-  .ids-rv-table th.ids-rv-route { width: 40%; }
-  .ids-rv-table th.ids-rv-what { width: 30%; }
+  .ids-rv-table th.ids-rv-route { width: 25%; }
+  .ids-rv-table th.ids-rv-what { width: 27%; }
   .ids-rv-table th.ids-rv-doc { width: auto; }
   .ids-rv-table :is([data-field="route"], .ids-rv-suggested) { font-family: var(--bs-font-monospace); overflow-wrap: anywhere; }
   .ids-rv-table .ids-rv-info { color: var(--bs-secondary-color); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
@@ -50,6 +50,7 @@
     .ids-rv-table > tbody > tr > td[data-field="arrival"]::before { content: "\2192\00a0"; color: var(--bs-secondary-color); }
     .ids-rv-table > tbody > tr > :is([data-field="route"], .ids-rv-what, .ids-rv-doc) { flex-basis: 100%; }
     .ids-rv-table > tbody > tr > td:empty { display: none; }
+    .ids-rv-table .ids-rv-doc > .text-nowrap { white-space: normal !important; }
   }
 
   /* the form: the plan's boxes in one line, then the route with its buttons, from 700px of its own width */
