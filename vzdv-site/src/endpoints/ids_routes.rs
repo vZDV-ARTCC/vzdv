@@ -1449,17 +1449,24 @@ mod tests {
     }
 
     /// A rule whose list of names is empty can't come from a file, and the search
-    /// for a suggestion doesn't expect one: a stand-in for a fault in the check.
+    /// for a new start doesn't expect one: a stand-in for a fault in the check.
+    /// No rule offers a whole route to Durango, so that search is reached.
     #[tokio::test]
     async fn a_plan_whose_check_fails_is_still_listed_as_could_not_validate() {
         let state = state_with_rule(|rule| {
+            rule.applies = vec![
+                Condition::Departure(vec!["KDEN".to_string()]),
+                Condition::Arrival(vec!["KDRO".to_string()]),
+            ];
+            rule.suggest = None;
             rule.effect = Effect::Requires(Requirement::Route {
                 at: At::Start,
                 one_of: vec![vec![]],
             });
         })
         .await;
-        set_plans(&state, &[BREAKS_A_RULE, NOT_PREFERRED]);
+        let fails = ["TST101", "KDEN", "KDRO", "DVC", "34000", "I", "B738/L"];
+        set_plans(&state, &[fails, NOT_PREFERRED]);
         let session = roster_session(&state).await;
         let data = response_json(request(&state, &session, "/ids/data").await).await;
         assert_eq!(
@@ -1470,10 +1477,10 @@ mod tests {
         assert_eq!(data["checks"]["TST106"]["level"], "preferred_route");
         let (_, html) = page(&state, &session, "/ids").await;
         let routes = listed_routes(&html);
-        assert!(routes["TST101"].ends_with(">DVC J60 HEC"));
+        assert!(routes["TST101"].ends_with(">DVC"));
         let (_, html) = page(&state, &session, "/ids/routes").await;
         assert!(html.contains(
-            "data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"\" data-level=\"could_not_validate\">"
+            "data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"KDRO\" data-level=\"could_not_validate\">"
         ));
         assert!(html.contains("The check itself failed."));
     }
@@ -1557,7 +1564,7 @@ mod tests {
         let (status, html) = page(&state, &session, "/ids/routes").await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("<div class=\"alert alert-warning\" role=\"alert\"><strong>No rules loaded.</strong> No route can be checked, so every IFR flight plan reads “Could not validate”. The site's log names the file and the error.</div>"), "{html}");
-        assert!(html.contains("<div id=\"ids-rv-page\" data-rules=\"false\">"));
+        assert!(html.contains("<div id=\"ids-rv-page\" data-rules=\"false\" data-flight=\"\">"));
         for block in &blocks(&html)[1..] {
             assert!(block.contains("Could not validate</span>"), "{block}");
             assert!(block.contains(">No rules loaded.</td>"), "{block}");

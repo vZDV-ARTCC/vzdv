@@ -5455,6 +5455,7 @@ pub(crate) mod tests {
         assert_eq!(
             keys,
             [
+                "checks",
                 "kden_gates",
                 "ntml",
                 "plans",
@@ -5589,7 +5590,8 @@ pub(crate) mod tests {
 
     /// The top-level fields of `/ids/data` before the weather warnings, and the
     /// new one.
-    const DATA_FIELDS: [&str; 7] = [
+    const DATA_FIELDS: [&str; 8] = [
+        "checks",
         "kden_gates",
         "ntml",
         "plans",
@@ -6060,11 +6062,12 @@ pub(crate) mod tests {
 
     /// The overview poll's fields without `airports`: those before vzdv-work#106, and
     /// `weather_warnings` (vzdv-work#107).
-    const POLL_FIELDS: [&str; 7] = [
+    const POLL_FIELDS: [&str; 8] = [
         "updated_at",
         "warning",
         "rows",
         "plans",
+        "checks",
         "ntml",
         "kden_gates",
         "weather_warnings",
