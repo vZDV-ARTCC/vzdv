@@ -1,12 +1,18 @@
 (() => {
   // The route validation page (/ids/routes). The server lists every flight, the worst first; this shows those of
-  // the chosen tab and airports and counts the airports', again after each refresh by htmx.
+  // the chosen tab and airports and counts the airports', again after each refresh by htmx. It also copies a
+  // suggested route.
 
   // The choice of airports is the one of the overview's table (static/ids_page.js), under the same key in this browser.
   const FILTER_STORAGE_KEY = "vzdv.ids.filter";
   // The dropdown's option for the one airport of the page's address, which is kept only there.
   const ADDRESS_AIRPORT = "airport";
   const FINDINGS = ["invalid", "warning", "preferred_route"];
+  // The counts that are only named when there is one.
+  const NAMED_WHEN_ANY = ["warning", "vfr"];
+  // How long a button says what it did, in milliseconds.
+  const SAID_FOR = 1500;
+  // A VFR flight plan is only on the tab with all.
   const TABS = {
     findings: (level) => FINDINGS.includes(level),
     could_not_validate: (level) => level === "could_not_validate",
@@ -50,14 +56,13 @@
     if (!known) return ["Unknown: the VATSIM data feed can't be read right now.", ""];
     if (counts.all === 0) return [`No flight plans ${where}.`, ""];
     const unknown = counts.could_not_validate;
-    if (tab === "could_not_validate") return ["Each of these flight plans was checked against at least one rule.", ""];
-    if (!rules) {
-      const all = counts.all === 1 ? "The flight plan is" : `All ${plans(counts.all)} are`;
-      return ["No findings: no rules loaded.", `${all} under “Could not validate”.`];
-    }
+    const checked = counts.all - counts.vfr - unknown;
+    if (unknown + checked === 0) return [`No IFR flight plans ${where}.`, "VFR flight plans are not checked."];
+    if (tab === "could_not_validate") return ["Each of these IFR flight plans was checked against at least one rule.", ""];
+    if (!rules) return ["No findings: no rules loaded.", `${plans(unknown)} ${unknown === 1 ? "is" : "are"} under “Could not validate”.`];
     return [
       "No filed route breaks a confirmed rule right now.",
-      `${plans(counts.all - unknown)} ${counts.all - unknown === 1 ? "was" : "were"} checked against at least one rule.`
+      `${plans(checked)} ${checked === 1 ? "was" : "were"} checked against at least one rule.`
         + (unknown ? ` ${unknown} could not be validated: see “Could not validate”.` : ""),
     ];
   }
@@ -70,7 +75,7 @@
     const { airports, where } = chosenAirports(page.querySelector("#ids-rv-airports"));
     const tab = page.querySelector('[role="tab"][aria-selected="true"]').dataset.tab;
     const known = table.dataset.known === "true";
-    const counts = { all: 0, findings: 0, invalid: 0, warning: 0, preferred_route: 0, checked: 0, could_not_validate: 0 };
+    const counts = { all: 0, findings: 0, invalid: 0, warning: 0, preferred_route: 0, checked: 0, could_not_validate: 0, vfr: 0 };
     let shown = 0;
     for (const flight of table.querySelectorAll("tbody[data-level]")) {
       const { dep, arr, level } = flight.dataset;
@@ -86,6 +91,7 @@
     for (const number of page.querySelectorAll("[data-count]")) {
       number.textContent = known ? counts[number.dataset.count] : "?";
     }
+    for (const key of NAMED_WHEN_ANY) page.querySelector(`[data-count-part="${key}"]`).hidden = !known || counts[key] === 0;
     page.querySelector("[data-count-noun]").textContent = known && counts.all === 1 ? "flight plan" : "flight plans";
     page.querySelector("[data-count-where]").textContent = where;
 
@@ -159,8 +165,6 @@
   }
 
   function setUpForm(page, window) {
-    // on a phone it is one line until it is wanted; with a typed route the server opens it
-    if (window.matchMedia("(min-width: 768px)").matches) page.querySelector("#ids-rv-check").open = true;
     const button = page.querySelector("#ids-rv-submit");
     const { textContent } = button;
     page.querySelector("#ids-rv-form").addEventListener("submit", () => {
@@ -172,11 +176,37 @@
     });
   }
 
-  // htmx refreshes the list; the flights it brought are shown before they are drawn. A refresh that fails changes
-  // nothing on the page, so say so, as the other IDS pages do; the next one that works takes the message away.
-  function setUpRefresh(page) {
+  // The button in front of a suggested route puts the route on the clipboard and says so, over its row and to a
+  // screen reader. The list listens for all of them, so those a refresh brings work too.
+  function setUpCopy(page, { clipboard, window }) {
+    const said = page.querySelector("#ids-rv-said");
+    page.querySelector("#ids-rv-list").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-copy]");
+      if (!button) return;
+      let done = "Copied";
+      try {
+        await clipboard.writeText(button.dataset.copy);
+      } catch {
+        // not allowed, or no clipboard: the route is there to be selected
+        done = "Not copied";
+      }
+      button.dataset.said = done;
+      said.textContent = `${done}: ${button.dataset.copy}`;
+      window.clearTimeout(button.said);
+      button.said = window.setTimeout(() => {
+        delete button.dataset.said;
+        said.textContent = "";
+      }, SAID_FOR);
+    });
+  }
+
+  // htmx refreshes the list; the flights it brought are shown before they are drawn, and the page stays where it was
+  // scrolled to. A refresh that fails changes nothing on the page, so say so, as the other IDS pages do; the next
+  // one that works takes the message away.
+  function setUpRefresh(page, window) {
     const list = page.querySelector("#ids-rv-list");
     let stopped = false;
+    let scrolled = 0;
     const failed = (message) => {
       const warning = page.querySelector("#ids-warning");
       warning.textContent = `${message} Displaying last available data; it may be stale.`;
@@ -186,7 +216,13 @@
     list.addEventListener("htmx:beforeRequest", (event) => {
       if (stopped) event.preventDefault();
     });
-    list.addEventListener("htmx:afterSwap", () => apply(page));
+    list.addEventListener("htmx:beforeSwap", () => {
+      scrolled = window.scrollY;
+    });
+    list.addEventListener("htmx:afterSwap", () => {
+      apply(page);
+      if (window.scrollY !== scrolled) window.scrollTo(window.scrollX, scrolled);
+    });
     list.addEventListener("htmx:afterRequest", (event) => {
       if (event.detail.successful) return;
       stopped = [401, 403].includes(event.detail.xhr.status);
@@ -200,7 +236,8 @@
     setUpAirports(page, environment);
     setUpTabs(page);
     setUpForm(page, environment.window);
-    setUpRefresh(page);
+    setUpCopy(page, environment);
+    setUpRefresh(page, environment.window);
   }
 
   if (typeof module !== "undefined" && module.exports) {
@@ -212,6 +249,6 @@
     } catch {
       // storage blocked: the choice still works, it just isn't kept
     }
-    setUp(document.querySelector("#ids-rv-page"), { storage, location: window.location, history: window.history, window });
+    setUp(document.querySelector("#ids-rv-page"), { storage, location: window.location, history: window.history, clipboard: window.navigator.clipboard, window });
   }
 })();

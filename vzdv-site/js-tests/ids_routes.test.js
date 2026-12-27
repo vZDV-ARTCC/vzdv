@@ -54,6 +54,11 @@ class Element {
     return this.querySelectorAll(selector)[0] ?? null;
   }
 
+  // only the element itself: what stands in a button is not in this page
+  closest(selector) {
+    return this.matches(selector) ? this : null;
+  }
+
   addEventListener(name, listener) {
     (this.listeners[name] ??= []).push(listener);
   }
@@ -78,11 +83,13 @@ const FLIGHTS = [
   { key: "TST104", dep: "KCOS", arr: "", level: "checked" },
   { key: "TST105", dep: "KGXY", arr: "", level: "could_not_validate" },
 ];
+const VFR = { key: "TST106", dep: "KASE", arr: "", level: "vfr" };
 
 // What the server puts in the list, on the page and again at a refresh.
 function table(flights, typed) {
-  const rows = (flights ?? []).map(({ key, dep, arr, level }) =>
-    element("tbody", { "data-key": key, "data-dep": dep, "data-arr": arr, "data-level": level }));
+  const rows = (flights ?? []).map(({ key, dep, arr, level, copy }) =>
+    element("tbody", { "data-key": key, "data-dep": dep, "data-arr": arr, "data-level": level },
+      copy ? [element("button", { "data-copy": copy })] : []));
   return [
     element("table", { "data-known": String(flights !== null) }, [
       element("tbody", { id: "ids-rv-typed" }, typed ? [element("tr")] : []),
@@ -92,11 +99,14 @@ function table(flights, typed) {
   ];
 }
 
-function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules = true, wide = true, address, blocked = false } = {}) {
+function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules = true, address, blocked = false, clipboard } = {}) {
   const store = new Map(saved === undefined ? [] : [[FILTER_STORAGE_KEY, saved]]);
   const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
   const window = element("window");
-  window.matchMedia = (query) => ({ matches: query === "(min-width: 768px)" && wide });
+  Object.assign(window, { scrollX: 0, scrollY: 0, timers: new Map() });
+  window.scrollTo = (x, y) => Object.assign(window, { scrollX: x, scrollY: y });
+  window.setTimeout = (then) => { const id = window.timers.size + 1; window.timers.set(id, then); return id; };
+  window.clearTimeout = (id) => window.timers.set(id, null);
   const location = { href: address ?? `https://example.com/ids/routes${airport ? `?airport=${airport}` : ""}` };
   const history = { state: { kept: true }, replaceState: (state, _, url) => { location.href = String(url); history.state = state; } };
 
@@ -114,7 +124,9 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules 
   button.textContent = "Check route";
   const page = element("div", { id: "ids-rv-page", "data-rules": String(rules) }, [
     element("p", { id: "ids-status" }), element("p", { id: "ids-warning" }),
-    ...["all", "invalid", "warning", "preferred_route", "checked", "could_not_validate"].map(count),
+    ...["all", "invalid", "preferred_route", "checked", "could_not_validate"].map(count),
+    ...["warning", "vfr"].map((key) => element("span", { "data-count-part": key }, [count(key)])),
+    element("p", { id: "ids-rv-said" }),
     element("span", { "data-count-noun": "" }), element("span", { "data-count-where": "" }),
     select,
     element("details", { id: "ids-rv-check" }),
@@ -125,7 +137,7 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules 
     element("div", { id: "ids-rv-list" }, table(flights, typed)),
   ]);
   // with storage blocked the page has none
-  setUp(page, { storage: blocked ? null : storage, location, history, window });
+  setUp(page, { storage: blocked ? null : storage, location, history, clipboard, window });
   const find = (selector) => page.querySelector(selector);
   return {
     page, select, storage, location, history, window, tabs, button, find,
@@ -133,9 +145,23 @@ function fixture({ flights = FLIGHTS, typed = false, airport = "", saved, rules 
       select.value = set;
       select.dispatch("change");
     },
-    // htmx puts the answer in the list, keeping the typed route's block
-    refresh(flights) {
+    // a click on the flight's button, where Enter, the space bar and a tap end too
+    async copy(key) {
+      const button = find(`tbody[data-key="${key}"]`).children[0];
+      find("#ids-rv-list").dispatch("click", { target: button });
+      await new Promise(setImmediate);
+      return button;
+    },
+    // the time a button says what it did is over
+    later() {
+      for (const then of window.timers.values()) then?.();
+      window.timers.clear();
+    },
+    // htmx puts the answer in the list, keeping the typed route's block; `scrolls` is where that leaves the page
+    refresh(flights, scrolls = window.scrollY) {
       const list = find("#ids-rv-list");
+      list.dispatch("htmx:beforeSwap");
+      window.scrollY = scrolls;
       const kept = find("#ids-rv-typed").children;
       list.children = table(flights, false);
       find("#ids-rv-typed").children = kept;
@@ -161,6 +187,26 @@ test("starts at the flights with a finding, with the count of every level", () =
   assert.deepEqual(page.number("all"), ["5", "5"]);
   assert.deepEqual(["invalid", "warning", "preferred_route", "checked"].map((key) => page.number(key)[0]), ["1", "1", "1", "1"]);
   assert.equal(page.find("[data-count-where]").textContent, "on the IDS lists");
+});
+
+test("a VFR flight plan is only on the tab with all, and VFR and Warning are only named when there is one", () => {
+  const named = (page) => ["warning", "vfr"].filter((key) => !page.find(`[data-count-part="${key}"]`).hidden);
+  const page = fixture({ flights: [...FLIGHTS, VFR] });
+  const onTabs = page.tabs.map((tab) => {
+    tab.dispatch("click");
+    return page.shown().includes("TST106");
+  });
+  assert.deepEqual(onTabs, [false, false, true]);
+  assert.deepEqual(page.number("vfr"), ["1"]);
+  assert.deepEqual(named(page), ["warning", "vfr"]);
+  // counted for the chosen airports, and anew at a refresh
+  page.choose("COS");
+  assert.deepEqual(named(page), []);
+  page.choose("all");
+  page.refresh([VFR]);
+  assert.deepEqual(named(page), ["vfr"]);
+  page.refresh(null);
+  assert.deepEqual(named(page), []);
 });
 
 test("a tab is chosen by a click and with the arrow keys, Home and End", () => {
@@ -306,6 +352,52 @@ test("a refresh keeps the tab, the airports and the typed route, and counts anew
   assert.equal(page.find("[data-count-where]").textContent, "to or from the airports of COS");
 });
 
+test("a refresh leaves the page where it was scrolled to", () => {
+  const page = fixture();
+  page.window.scrollTo(3, 640);
+  // the browser moved it, because what it held on to is gone
+  page.refresh([FLIGHTS[0]], 75);
+  assert.deepEqual([page.window.scrollX, page.window.scrollY], [3, 640]);
+  // and nothing is scrolled that did not move
+  page.window.scrollTo = () => assert.fail("scrolled");
+  page.refresh(FLIGHTS);
+});
+
+test("the button copies the suggested route and says so for a moment, after a refresh too", async () => {
+  const copied = [];
+  const flights = [{ ...FLIGHTS[0], copy: "BAYLR6 TEHRU DVC" }, { ...FLIGHTS[1], copy: "CONNR8 CONNR DBL" }];
+  const page = fixture({ flights, clipboard: { writeText: async (text) => { copied.push(text); } } });
+  const said = () => page.find("#ids-rv-said").textContent;
+  const button = await page.copy("TST101");
+  assert.deepEqual(copied, ["BAYLR6 TEHRU DVC"]);
+  assert.equal(button.dataset.said, "Copied");
+  assert.equal(said(), "Copied: BAYLR6 TEHRU DVC");
+  page.later();
+  assert.ok(!("said" in button.dataset));
+  assert.equal(said(), "");
+
+  // the buttons a refresh brought are new ones
+  page.refresh(flights);
+  const next = await page.copy("TST102");
+  assert.deepEqual(copied, ["BAYLR6 TEHRU DVC", "CONNR8 CONNR DBL"]);
+  assert.equal(next.dataset.said, "Copied");
+  // a click beside a button copies nothing
+  page.find("#ids-rv-list").dispatch("click", { target: page.find("table") });
+  assert.equal(copied.length, 2);
+});
+
+test("a route that can't be copied is not said to be", async () => {
+  const flights = [{ ...FLIGHTS[0], copy: "BAYLR6 TEHRU DVC" }];
+  const refused = { writeText: async () => { throw new Error("not allowed"); } };
+  // the browser refuses, or has no clipboard for a page without https
+  for (const clipboard of [refused, undefined]) {
+    const page = fixture({ flights, clipboard });
+    const button = await page.copy("TST101");
+    assert.equal(button.dataset.said, "Not copied");
+    assert.equal(page.find("#ids-rv-said").textContent, "Not copied: BAYLR6 TEHRU DVC");
+  }
+});
+
 test("a typed route shows on every tab and for all airports, and counts as no flight", () => {
   const page = fixture({ typed: true, flights: [FLIGHTS[4]] });
   assert.equal(page.find("table").hidden, false);
@@ -330,12 +422,13 @@ test("a tab without flights says why", () => {
   const checked = fixture({ flights: [FLIGHTS[3]] });
   assert.deepEqual(checked.empty()[1], "1 flight plan was checked against at least one rule.");
   checked.tabs[1].dispatch("click");
-  assert.deepEqual(checked.empty(), ["Each of these flight plans was checked against at least one rule."]);
-  const counts = { all: 23, could_not_validate: 23 };
+  assert.deepEqual(checked.empty(), ["Each of these IFR flight plans was checked against at least one rule."]);
+  assert.deepEqual(fixture({ flights: [VFR] }).empty(), ["No IFR flight plans on the IDS lists.", "VFR flight plans are not checked."]);
+  const counts = { all: 25, could_not_validate: 23, vfr: 2 };
   assert.deepEqual(emptyText({ known: true, rules: false, tab: "findings", counts, where: "on the IDS lists" }), [
-    "No findings: no rules loaded.", "All 23 flight plans are under “Could not validate”.",
+    "No findings: no rules loaded.", "23 flight plans are under “Could not validate”.",
   ]);
-  assert.equal(fixture({ rules: false, flights: [FLIGHTS[4]] }).empty()[1], "The flight plan is under “Could not validate”.");
+  assert.equal(fixture({ rules: false, flights: [FLIGHTS[4]] }).empty()[1], "1 flight plan is under “Could not validate”.");
 });
 
 test("without the feed every number is unknown, on each tab, until a refresh has it", () => {
@@ -367,10 +460,9 @@ test("a refresh that fails says so, and one without access is the last", () => {
   assert.deepEqual(page.shown(), ["TST101", "TST102", "TST103"]);
 });
 
-test("the form is open where there is room, and its button says that the check runs", () => {
-  assert.equal(fixture({ wide: false }).find("#ids-rv-check").open, undefined);
+test("the form is left closed or open as the server sent it, and its button says that the check runs", () => {
   const page = fixture();
-  assert.equal(page.find("#ids-rv-check").open, true);
+  assert.equal(page.find("#ids-rv-check").open, undefined);
   page.find("#ids-rv-form").dispatch("submit");
   assert.equal(page.button.textContent, "Checking…");
   page.window.dispatch("pageshow");

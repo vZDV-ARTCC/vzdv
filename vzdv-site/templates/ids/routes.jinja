@@ -13,7 +13,7 @@
   {{ ids.header("Route validation", list.updated_at, list.updated_z, list.warning) }}
   <p class="mb-2"><a href="/ids">Back to the IDS</a></p>
   {% if not rules.any %}
-  <div class="alert alert-warning" role="alert"><strong>No rules loaded.</strong> No route can be checked, so every flight plan reads “Could not validate”. The site's log names the file and the error.</div>
+  <div class="alert alert-warning" role="alert"><strong>No rules loaded.</strong> No route can be checked, so every IFR flight plan reads “Could not validate”. The site's log names the file and the error.</div>
   {% endif %}
 
   <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mb-1 small">
@@ -31,6 +31,7 @@
     </select>
     <p class="mb-0">{{ rv.counts(list) }}</p>
   </div>
+  {{ rv.cycle(list) }}
   <p class="small text-body-secondary">
     Checked against {{ rules.confirmed }} confirmed rule{{ "s" if rules.confirmed != 1 }} from {{ rules.documents }} document{{ "s" if rules.documents != 1 }}.
     {%- if rules.failed %} {{ rules.failed }} document{{ "s'" if rules.failed != 1 else "'s" }} rules could not be loaded.{% endif %}
@@ -50,6 +51,8 @@
     hx-get="/ids/routes/flights" hx-trigger="every 60s [!document.hidden], visibilitychange[!document.hidden] from:document" hx-request='{"timeout": 20000}'>
     {{ rv.table(list, typed) }}
   </div>
+  {# what the button in front of a suggested route did, for a screen reader #}
+  <p id="ids-rv-said" class="visually-hidden" role="status"></p>
 </div>
 
 {# here and not deferred, so that the flights the choice leaves out are gone before they are drawn #}
