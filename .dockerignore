@@ -10,8 +10,11 @@
 !vzdv-site
 !vzdv-tasks
 
+!aircraft_types.json
 !ids.json
 !ids_documents.json
+!ids_routes
+!procedures.json
 !runways.json
 !splits.json
 !static

@@ -12,6 +12,9 @@ COPY vzdv ./vzdv
 COPY vzdv-site ./vzdv-site
 COPY vzdv-bot ./vzdv-bot
 COPY vzdv-tasks ./vzdv-tasks
+# the site's build puts these into its program
+COPY aircraft_types.json procedures.json ./
+COPY ids_routes ./ids_routes
 # the image's own toolchain, without the lint components rust-toolchain.toml adds
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 RUN grep -qx "channel = \"$RUST_VERSION\"" rust-toolchain.toml \
@@ -21,7 +24,7 @@ RUN grep -qx "channel = \"$RUST_VERSION\"" rust-toolchain.toml \
 # an older checkout would find the other one's programs up to date, and ship those.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target,sharing=locked \
-    find vzdv vzdv-* -type f -exec touch {} + \
+    find . -path ./target -prune -o -type f -exec touch {} + \
     && cargo build --release --locked --features vzdv-site/bundled \
     && install -Dt /out target/release/vzdv-site target/release/vzdv-bot target/release/vzdv-tasks
 
