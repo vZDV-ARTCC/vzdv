@@ -1,0 +1,156 @@
+{
+  "arrivals": {
+    "BENKY": {"revision": 6, "transitions": ["BFORD", "BYLAW", "CASHN", "DRAMS", "IRK", "LOAMY", "TRICH"]},
+    "BLAID": {"revision": 2, "transitions": ["BCE", "EHK", "PGA"]},
+    "BOEGY": {"revision": 2, "transitions": ["EEEZY", "SHAYM", "TOADD"]},
+    "CAMET": {"revision": 3, "transitions": ["ROLLS", "SCUFF"]},
+    "CARTR": {"revision": 2, "transitions": ["BOBRT", "CKW", "DBS", "DDY", "JAC", "OCS"]},
+    "CHOWW": {"revision": 4, "transitions": ["GGAPP", "STEWW", "TYEGR"]},
+    "EAGUL": {"revision": 6, "transitions": ["GUP", "INW", "ZUN"]},
+    "ENCEE": {"revision": 3, "transitions": ["FSD"]},
+    "FYTTE": {
+      "revision": 7,
+      "transitions": ["BENNR", "BHAWK", "BOWNN", "CHMPN", "MYRRS", "SHIKY", "TEEOO", "ZZIPR"]
+    },
+    "HAREI": {"revision": 1, "transitions": ["CUTTZ", "MMUTT"]},
+    "HOWRY": {"revision": 3, "transitions": ["GRI", "ONL"]},
+    "ISHEE": {"revision": 2, "transitions": ["DRK", "PGS"]},
+    "JAZZZ": {"revision": 1, "transitions": ["HELPR", "MTU", "RACER"]},
+    "JOVEM": {
+      "revision": 6,
+      "transitions": ["BELFR", "FAWNT", "HNKER", "HOFFF", "IBAKE", "KLAWW", "MDANO", "RBUKL", "TURKI", "TYPTN", "WLLTR"]
+    },
+    "JSONN": {"revision": 4, "transitions": ["ASIIX", "DPEAK"]},
+    "KAYLA": {"revision": 3, "transitions": ["ANX", "BUM", "KOOOP", "SGF"]},
+    "KOOOP": {"revision": 1, "transitions": ["ANX", "BUM", "SGF"]},
+    "LHO": {"revision": 5, "transitions": ["BPI", "DBS", "JAC", "OCS"]},
+    "LOYYD": {"revision": 1, "transitions": ["ERRDA", "HYPPE", "LLAXX", "PEEDY", "SLAPE", "SLIPY", "TRRBO"]},
+    "MMARY": {"revision": 1, "transitions": ["DORPH"]},
+    "PITTT": {"revision": 3, "transitions": ["BCE", "EKR", "HELPR", "MLF", "MTU"]},
+    "RKSTR": {"revision": 4, "transitions": ["ELLDA", "HAHAA", "SQIRE"]},
+    "SHAIN": {
+      "revision": 2,
+      "transitions": ["BFORD", "CASHN", "DRAMS", "FTZ", "IRK", "LOAMY", "PNTAC", "STL", "TRIDE", "VINCA", "WELTS"]
+    },
+    "SPANE": {"revision": 8, "transitions": ["EKR", "HELPR"]},
+    "TAYTR": {
+      "revision": 4,
+      "transitions": ["BCE", "BERYL", "BVL", "FRNZY", "HELPR", "JAMMN", "KNOLE", "MARNN", "MTU", "OGD", "RAHZL", "SPANE", "STEEN", "THISL", "YMONT"]
+    },
+    "TIMMO": {"revision": 1, "transitions": ["HTHWY"]},
+    "TORGY": {"revision": 4, "transitions": ["ERICX", "SSWAN", "UFFDA"]},
+    "UKW": {"revision": 8, "transitions": ["IRW", "PNH", "SPS", "TUL", "TURKI", "TXO"]},
+    "VKTRY": {
+      "revision": 2,
+      "transitions": ["BELFR", "FAWNT", "HNKER", "HOFFF", "IBAKE", "KLAWW", "MDANO", "RBUKL", "TURKI", "TYPTN", "WLLTR"]
+    },
+    "WYLND": {"revision": 1, "transitions": ["SSKEE", "TOADD"]}
+  },
+  "cycle": {"from": "2026-12-24", "to": "2027-01-20"},
+  "departures": {
+    "BAYLR": {
+      "path": ["WAKIR", "TUULO", "HLTON", "MTSUI", "BAYLR"],
+      "revision": 6,
+      "transitions": {"HBU": ["BAYLR", "BOBBA", "HBU"], "TEHRU": ["BAYLR", "BOBBA", "TEHRU"]}
+    },
+    "CHUWY": {"path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
+    "CONNR": {
+      "path": ["TAVRN", "VONNN", "TEEBO", "CONNR"],
+      "revision": 8,
+      "transitions": {"WERNR": ["CONNR", "WERNR"]}
+    },
+    "COORZ": {
+      "path": ["IPALE", "MOLSN", "BULLT", "COORZ"],
+      "revision": 7,
+      "transitions": {"VOAXA": ["COORZ", "VOAXA"]}
+    },
+    "DDRTH": {"path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
+    "EEONS": {"path": ["EEONS", "WYNDM"], "revision": 8, "transitions": {}},
+    "EMMYS": {"path": ["EMMYS", "ZIRKL"], "revision": 8, "transitions": {}},
+    "EPKEE": {
+      "path": ["EPKEE", "POIZN"],
+      "revision": 7,
+      "transitions": {"DUUZE": ["POIZN", "COTNN", "DUUZE"], "GAETR": ["POIZN", "GAETR"]}
+    },
+    "EXTAN": {"path": ["EXTAN", "CABET", "SHAYK"], "revision": 7, "transitions": {}},
+    "HHOTH": {
+      "path": ["BRYCC", "HHOTH"],
+      "revision": 2,
+      "transitions": {"JOBBA": ["HHOTH", "JOBBA"], "SAABR": ["HHOTH", "SAABR"]}
+    },
+    "PIKES": {
+      "path": [],
+      "revision": 3,
+      "transitions": {
+        "ALS": ["DEN", "TEHEV", "ALS"],
+        "BINKE": ["DEN", "TEHEV", "BINKE"],
+        "PUB": ["DEN", "ADANE", "DRAKE", "PUB"]
+      }
+    },
+    "PLAIN": {
+      "path": [],
+      "revision": 2,
+      "transitions": {
+        "AKO": ["DEN", "AKO"],
+        "ASHBY": ["DEN", "AKO", "ASHBY"],
+        "BELKE": ["DEN", "TEKMY", "BELKE"],
+        "CABET": ["DEN", "TXC", "CABET"],
+        "GCK": ["DEN", "WEEDS", "GCK"],
+        "GLD": ["DEN", "TXC", "GLD"],
+        "HCT": ["DEN", "AKO", "HCT"],
+        "MCK": ["DEN", "TEKMY", "MCK"],
+        "TXC": ["DEN", "TXC"],
+        "WEEDS": ["DEN", "WEEDS"]
+      }
+    },
+    "ROCKI": {
+      "path": [],
+      "revision": 7,
+      "transitions": {
+        "DBL": ["DEN", "CONNR", "DBL"],
+        "DVC": ["DEN", "BAYLR", "BOBBA", "TEHRU", "MTJ", "DVC"],
+        "EKR": ["DEN", "ZIMMR", "RLG", "EKR"],
+        "HBU": ["DEN", "BAYLR", "BOBBA", "HBU"],
+        "MTJ": ["DEN", "BAYLR", "BOBBA", "TEHRU", "MTJ"],
+        "RLG": ["DEN", "ZIMMR", "RLG"]
+      }
+    },
+    "SABTH": {
+      "path": ["SHOJO", "SABTH"],
+      "revision": 2,
+      "transitions": {"JOPLN": ["SABTH", "JOPLN"], "VRONI": ["SABTH", "VRONI"]}
+    },
+    "SLEEK": {"path": ["STAKR", "AZARO", "SLEEK"], "revision": 2, "transitions": {}},
+    "SMMUR": {
+      "path": ["SOLAR", "SMMUR"],
+      "revision": 2,
+      "transitions": {"DAAYE": ["SMMUR", "DAAYE"], "RAITT": ["SMMUR", "RAITT"]}
+    },
+    "SUDDZ": {"path": ["SCAGS", "FRNKE", "SUDDZ"], "revision": 1, "transitions": {}},
+    "XXWNG": {"path": ["RIKKK", "XXWNG"], "revision": 1, "transitions": {}},
+    "YELLO": {
+      "path": [],
+      "revision": 5,
+      "transitions": {
+        "BFF": ["DEN", "BFF"],
+        "CYS": ["DEN", "YALES", "CYS"],
+        "HANKI": ["DEN", "COPLA", "HANKI"],
+        "LAR": ["DEN", "YAMMI", "LAR"],
+        "MBW": ["DEN", "YAMMI", "MBW"],
+        "NATTI": ["DEN", "YAMMI", "LAR", "NATTI"],
+        "RAP": ["DEN", "GLL", "RAP"]
+      }
+    },
+    "ZIMMR": {
+      "path": ["RALFI", "RAPDS", "PCKNS", "ZIMMR"],
+      "revision": 4,
+      "transitions": {"CHNGY": ["ZIMMR", "CHNGY"]}
+    }
+  },
+  "source": {
+    "dp_sha256": "2677d85df4e3479ac673946bfc6f8d3adee83dbf84a803c011afb42c4af61bee",
+    "name": "FAA NASR 28-day subscription, DP and STAR",
+    "star_sha256": "2a243c6585483bfc0ae3ba25f678c08066661f185e880332b37b351c5196547c",
+    "url": "https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/"
+  }
+}
