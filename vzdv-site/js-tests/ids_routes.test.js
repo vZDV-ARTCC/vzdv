@@ -482,6 +482,9 @@ test("opened from a flight's card, it starts at a tab with that flight, marked a
     assert.equal(tab(page), on, flight);
     assert.ok(page.shown().includes(flight));
     assert.deepEqual(marked(page), [flight]);
+    // not before what follows the list is there, or its last flights stay at the window's edge
+    assert.equal(Element.scrolledTo, null);
+    page.window.dispatch("DOMContentLoaded");
     assert.equal(Element.scrolledTo.dataset.key, flight);
     // the refresh's row for it is marked too, and the page isn't moved again
     Element.scrolledTo = null;
@@ -495,6 +498,7 @@ test("opened from a flight's card, it starts at a tab with that flight, marked a
     const page = fixture({ flight });
     assert.equal(tab(page), "findings");
     assert.deepEqual(marked(page), []);
+    page.window.dispatch("DOMContentLoaded");
     assert.equal(Element.scrolledTo, null);
   }
 });

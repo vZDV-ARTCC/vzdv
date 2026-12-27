@@ -253,7 +253,8 @@
     setUpForm(page, environment.window);
     setUpCopy(page, environment);
     setUpRefresh(page, environment.window);
-    askedFlight(page)?.scrollIntoView({ block: "center" });
+    // once all of the page is there: what follows the list makes room to bring its last flights to the middle
+    environment.window.addEventListener("DOMContentLoaded", () => askedFlight(page)?.scrollIntoView({ block: "center" }));
   }
 
   if (typeof module !== "undefined" && module.exports) {
