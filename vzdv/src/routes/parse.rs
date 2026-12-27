@@ -40,6 +40,27 @@ pub struct ParsedRoute {
     /// What rules 1, 2 and 4 to 6 took out: first the marks and groups around
     /// words, then the words.
     pub dropped: Vec<String>,
+    /// All words of the route in order, without the marks and runways around them.
+    pub(super) parts: Vec<Part>,
+}
+
+/// A part of a route as filed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Part {
+    /// A name with the speed and level group after it (`DVC/N0450F350`), `DCT`, a
+    /// group on its own, or an unknown word.
+    pub text: String,
+    /// Which of the route's names it is.
+    pub name: Option<usize>,
+    /// An airport at the route's end, `SID` or `STAR`: no part of the way.
+    pub is_extra: bool,
+}
+
+/// A word between two spaces or two dots.
+struct Word<'a> {
+    text: &'a str,
+    /// The speed and level group filed after it.
+    group: Option<&'a str>,
 }
 
 /// One word of a route.
@@ -161,7 +182,7 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
     // as long as the filed one, byte for byte
     let route = route.to_ascii_uppercase();
     let mut dropped = Vec::new();
-    let mut words: Vec<&str> = Vec::new();
+    let mut words: Vec<Word> = Vec::new();
     for word in route.split_whitespace() {
         // rule 1
         let marks = |c: char| "+*,;".contains(c);
@@ -170,28 +191,40 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
             dropped.push(word.replacen(clean, "", 1));
         }
         // rule 2
+        let mut group = None;
         if let Some((before, after)) = clean.split_once('/')
             && (is_speed_and_level(after) || is_runway(after))
         {
             dropped.push(format!("/{after}"));
             clean = before;
+            group = is_speed_and_level(after).then_some(after);
         }
+        let before = words.len();
+        let mut add = |text| words.push(Word { text, group: None });
         // rule 3
         for part in split_at_dots(clean) {
             if part.matches('.').count() == 1 {
-                words.push(part);
+                add(part);
             } else {
-                words.extend(part.split('.').filter(|part| !part.is_empty()));
+                part.split('.')
+                    .filter(|part| !part.is_empty())
+                    .for_each(&mut add);
             }
+        }
+        if let Some(last) = words[before..].last_mut() {
+            last.group = group;
         }
     }
 
     let ends = [departure, arrival].map(airport_codes).concat();
     let last = words.len().saturating_sub(1);
     let mut left: Vec<&str> = Vec::new();
+    // the words, and whether each is left
+    let mut all: Vec<(Word, bool)> = Vec::new();
     let is_arrivals_faa_code =
         |word: &str| word.len() == 3 && airport_codes(arrival).iter().any(|code| code == word);
-    for (index, word) in words.into_iter().enumerate() {
+    for (index, filed) in words.into_iter().enumerate() {
+        let word = filed.text;
         let leads_to_navaid = match left.as_slice() {
             [] => true,
             [sid] if procedure(sid).is_some() => true,
@@ -200,16 +233,17 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
         let is_navaid = index == last && leads_to_navaid && is_arrivals_faa_code(word);
         let is_end = (index == 0 || index == last) && !is_navaid;
         // rules 4, 5 and 6
-        if word == "DCT"
+        let is_left = !(word == "DCT"
             || is_speed_and_level(word)
             || (is_end && ends.iter().any(|code| code == word))
             || word == "SID"
-            || word == "STAR"
-        {
-            dropped.push(word.to_string());
-        } else {
+            || word == "STAR");
+        if is_left {
             left.push(word);
+        } else {
+            dropped.push(word.to_string());
         }
+        all.push((filed, is_left));
     }
 
     let last = left.len().saturating_sub(1);
@@ -217,12 +251,33 @@ pub fn parse_route(route: &str, departure: &str, arrival: &str) -> ParsedRoute {
         dropped,
         ..Default::default()
     };
-    for (index, word) in left.into_iter().enumerate() {
-        let token = token(word, index == 0, index == last);
-        // each word is a part of the route's text
-        let start = word.as_ptr().addr() - route.as_ptr().addr();
-        parsed.names.extend(token.names(start));
-        parsed.tokens.push(token);
+    for (filed, is_left) in all {
+        let word = filed.text;
+        let from = parsed.names.len();
+        if is_left {
+            let index = parsed.tokens.len();
+            let token = token(word, index == 0, index == last);
+            // each word is a part of the route's text
+            let start = word.as_ptr().addr() - route.as_ptr().addr();
+            parsed.names.extend(token.names(start));
+            parsed.tokens.push(token);
+        }
+        let names = parsed.names[from..].iter().enumerate();
+        parsed.parts.extend(names.map(|(index, name)| Part {
+            text: name.filed.clone(),
+            name: Some(from + index),
+            is_extra: false,
+        }));
+        if parsed.names.len() == from {
+            parsed.parts.push(Part {
+                text: word.to_string(),
+                name: None,
+                is_extra: !(is_left || word == "DCT" || is_speed_and_level(word)),
+            });
+        }
+        if let (Some(group), Some(part)) = (filed.group, parsed.parts.last_mut()) {
+            part.text = format!("{}/{group}", part.text);
+        }
     }
     parsed
 }
@@ -369,7 +424,7 @@ fn is_radial_and_distance(word: &str) -> bool {
 }
 
 /// `J60`, `Q88`, `UL607`.
-fn is_airway(word: &str) -> bool {
+pub(super) fn is_airway(word: &str) -> bool {
     matches!(
         runs(word)[..],
         [Letters(1..=2, _), Digits(1..=4)] | [Letters(1..=2, _), Digits(1..=4), Letters(1, _)]

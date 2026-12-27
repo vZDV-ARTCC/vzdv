@@ -28,6 +28,7 @@
         }
       },
       "level": "required",
+      "short": "PIKES required",
       "reason": "A flight from Denver to Colorado Springs leaves on PIKES.",
       "section": "1",
       "page": 1,

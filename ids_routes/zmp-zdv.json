@@ -21,6 +21,7 @@
         }
       },
       "level": "required",
+      "short": "J114 FSD SSWAN TORGY",
       "reason": "An RNAV jet to Minneapolis goes on J114 to FSD and files the TORGY arrival over SSWAN.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
@@ -35,6 +36,7 @@
       },
       "requires": {"route": {"at": "end", "one_of": [["HANKI", "ENCEE", "ENCEE#"]]}},
       "level": "required",
+      "short": "HANKI ENCEE required",
       "reason": "A flight to one of the smaller Minneapolis airports goes over HANKI and ENCEE to the ENCEE arrival.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
@@ -61,6 +63,7 @@
         }
       },
       "level": "required",
+      "short": "HOWRY or TIMMO required",
       "reason": "An RNAV flight to Omaha or Offutt at 11,000 ft or above files the HOWRY arrival over GRI, OBH or ONL, or the TIMMO arrival over HTHWY.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
@@ -87,6 +90,7 @@
         }
       },
       "level": "required",
+      "short": "FYTTE, BENKY or SHAIN",
       "reason": "An RNAV flight to Chicago O'Hare at FL240 or above files the FYTTE arrival over ZZIPR, or over FOD and MYRRS, or the BENKY or SHAIN arrival over IRK.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,

@@ -1229,6 +1229,7 @@ mod tests {
         let rules = state.route_checker.rules();
         let (sop, loa) = ("den-atct/2-1-2-a-1/west", "d01-zdv/6-c-9");
         let finding = |rule: &str, level, marks: &[(usize, usize)], conflict| Finding {
+            short: None,
             level,
             reason: format!("The reason of {rule}."),
             expected: "CONNR# first".to_string(),
@@ -1246,6 +1247,8 @@ mod tests {
             conflict,
         };
         let verdict = Verdict {
+            suggestion: None,
+            no_suggestion: None,
             level: VerdictLevel::CouldNotValidate,
             checked: 0,
             findings: vec![

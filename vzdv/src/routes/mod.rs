@@ -5,13 +5,19 @@
 //! route. [`aircraft`] tells an aircraft type's engine class, and
 //! [`equipment`] whether it can fly RNAV procedures. [`check`] gives a flight
 //! plan its verdict, and [`conflict`] says when two rules contradict.
+//! [`suggest`] finds a route to offer in place of one that breaks a rule, with
+//! the current SIDs and STARs of [`procedures`].
 
 pub mod aircraft;
 pub mod check;
 pub mod conflict;
 pub mod equipment;
 pub mod parse;
+pub mod procedures;
 pub mod rules;
+pub mod suggest;
 
 #[cfg(test)]
 mod check_tests;
+#[cfg(test)]
+mod suggest_tests;

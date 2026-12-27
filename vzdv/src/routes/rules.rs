@@ -55,6 +55,10 @@
 //! - `level`: `required`, `advised` or `preferred` with `requires`; `info` with
 //!   `expect` and `allows`.
 //! - `reason`: one sentence for the controller.
+//! - `short`, beside `requires` only: what the rule wants, in at most
+//!   [`SHORT_LENGTH`] characters, for a list with one line per flight.
+//! - `suggest` (optional), beside `requires` only: a list of names, one whole
+//!   route to offer to a flight the rule is for. It meets the rule.
 //! - `section`, `page`: where the document says it. An `OWNER` file has neither
 //!   (empty, 0 or left out).
 //! - `status`: `draft`, or `confirmed` with `confirmed`: `by`, `on` (a date) and
@@ -94,11 +98,16 @@
 //!    out a `NAME#` that is no SID or STAR of `ids.json` or the file's
 //!    `procedures`.
 //! 5. A `confirmed` rule without `by`, `on` and `story` counts as a draft.
-//! 6. A rule that breaks the format in another way (two of `requires`, `expect`
+//! 6. Without a `short`, or with one that is too long, a rule still works, and
+//!    its `reason` stands in for it. A `suggest` that is empty, doesn't meet its
+//!    own rule or has a `NAME#` as in 4 is dropped, and so is either beside
+//!    `expect` or `allows`. The rule still works.
+//! 7. A rule that breaks the format in another way (two of `requires`, `expect`
 //!    and `allows`, a level that doesn't fit, an unknown group, no section or
 //!    page, an empty list) is left out. Without a fitting `source`, all of the
 //!    file's rules are.
 
+use super::conflict::is_met_by;
 use crate::{
     config::ConfigIDS,
     ids::{AirportProcedure, SplitProcedure, ids_ident},
@@ -127,6 +136,9 @@ use std::{
 
 /// Default place to look for the rules files, beside `ids.json`.
 pub const DEFAULT_IDS_ROUTES_DIR_NAME: &str = "ids_routes";
+
+/// The most characters a rule's `short` has.
+pub const SHORT_LENGTH: usize = 30;
 
 /// The rules of every file, their references looked up.
 #[derive(Debug, Clone, Default)]
@@ -200,6 +212,12 @@ pub struct Rule {
     pub effect: Effect,
     pub level: Level,
     pub reason: String,
+    /// What it wants, in a few words. Only with [`Effect::Requires`], where every
+    /// shipped rule has one.
+    pub short: Option<String>,
+    /// A whole route to offer, which meets the rule. Only with
+    /// [`Effect::Requires`].
+    pub suggest: Option<Vec<Name>>,
     /// Always there for an SOP or LOA, like the page.
     pub section: Option<String>,
     pub page: Option<u32>,
@@ -502,8 +520,8 @@ impl RouteRules {
             }
             taken_ids.insert(id.clone());
             match lookup.rule(raw, is_owner, &groups) {
-                Ok((rule, draft)) => {
-                    if let Some(fault) = draft {
+                Ok((rule, faults)) => {
+                    for fault in faults {
                         report(Some(&id), fault);
                     }
                     if source_fits {
@@ -614,6 +632,8 @@ struct RawRule {
     allows: Option<RawAllows>,
     level: Level,
     reason: String,
+    short: Option<String>,
+    suggest: Option<Vec<String>>,
     section: Option<String>,
     page: Option<i64>,
     status: RawStatus,
@@ -933,14 +953,14 @@ struct Lookup<'a> {
 }
 
 impl Lookup<'_> {
-    /// The rule, and why it counts as a draft if it says it is confirmed and
-    /// isn't.
+    /// The rule, and its faults that don't keep it from working: a confirmation
+    /// that isn't one, a `short` or `suggest` that can't be used.
     fn rule(
         &self,
         raw: RawRule,
         is_owner: bool,
         groups: &HashMap<String, Result<Group, String>>,
-    ) -> Result<(Rule, Option<String>), String> {
+    ) -> Result<(Rule, Vec<String>), String> {
         let mut raw_conditions = raw.applies;
         let group = raw_conditions.group.take();
         let mut applies = self.conditions(raw_conditions)?;
@@ -977,19 +997,28 @@ impl Lookup<'_> {
             return Err("a rule of an SOP or LOA needs its `section` and `page`".into());
         }
 
-        let (status, draft) = match raw.status {
-            RawStatus::Draft => (Status::Draft, None),
-            RawStatus::Confirmed => match confirmation(raw.confirmed.unwrap_or_default()) {
-                Some(confirmed) => (confirmed, None),
-                None => (
-                    Status::Draft,
-                    Some(
-                        "confirmed without `by`, `on` (a date) and `story`; it counts as a draft"
-                            .to_string(),
-                    ),
-                ),
-            },
+        let mut faults = Vec::new();
+        let status = match raw.status {
+            RawStatus::Draft => Status::Draft,
+            RawStatus::Confirmed => {
+                confirmation(raw.confirmed.unwrap_or_default()).unwrap_or_else(|| {
+                    let fault =
+                        "confirmed without `by`, `on` (a date) and `story`; it counts as a draft";
+                    faults.push(fault.to_string());
+                    Status::Draft
+                })
+            }
         };
+        let short = short(raw.short, &effect).unwrap_or_else(|fault| {
+            faults.push(fault);
+            None
+        });
+        let suggest = raw.suggest.and_then(|names| {
+            let route = self.suggested(names, &effect);
+            route
+                .map_err(|fault| faults.push(format!("{fault}; it is dropped")))
+                .ok()
+        });
         let rule = Rule {
             id: raw.id,
             file: self.file.to_string(),
@@ -997,11 +1026,13 @@ impl Lookup<'_> {
             effect,
             level: raw.level,
             reason: raw.reason,
+            short,
+            suggest,
             section,
             page,
             status,
         };
-        Ok((rule, draft))
+        Ok((rule, faults))
     }
 
     fn group(&self, name: String, sets: Vec<RawConditions>) -> Result<Group, String> {
@@ -1104,6 +1135,23 @@ impl Lookup<'_> {
                 _ => Ok(Requirement::Altitude { min_ft, max_ft }),
             },
             _ => Err("`requires` needs exactly one of `route` and `altitude`".into()),
+        }
+    }
+
+    /// The route of a `suggest`, which must meet the rule it is in.
+    fn suggested(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+        let Effect::Requires(requirement) = effect else {
+            return Err("`suggest` goes with `requires` only".into());
+        };
+        let names = filled("suggest", names)?.into_iter();
+        let route = names
+            .map(|name| self.name(name))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|fault| format!("`suggest`: {fault}"))?;
+        if is_met_by(requirement, &route) {
+            Ok(route)
+        } else {
+            Err("`suggest` does not meet the rule".into())
         }
     }
 
@@ -1283,6 +1331,22 @@ impl Lookup<'_> {
     }
 }
 
+/// A rule's `short`, if it can be used.
+fn short(short: Option<String>, effect: &Effect) -> Result<Option<String>, String> {
+    let short = short.and_then(filled_text);
+    let is_requirement = matches!(effect, Effect::Requires(_));
+    match short.as_ref().map(|short| short.chars().count()) {
+        Some(_) if !is_requirement => {
+            Err("`short` goes with `requires` only; it is dropped".to_string())
+        }
+        Some(length) if length > SHORT_LENGTH => Err(format!(
+            "`short` has {length} characters, more than {SHORT_LENGTH}; the `reason` stands in"
+        )),
+        None if is_requirement => Err("it has no `short`; the `reason` stands in".to_string()),
+        _ => Ok(short),
+    }
+}
+
 /// The confirmation, if all of it is there.
 fn confirmation(raw: RawConfirmed) -> Option<Status> {
     Some(Status::Confirmed {
@@ -1366,7 +1430,11 @@ mod tests {
             "page": 1,
             "status": "draft",
         });
-        changed(good, changes)
+        let mut rule = changed(good, changes.clone());
+        if rule.get("requires").is_some() && changes.get("short").is_none() {
+            rule["short"] = json!("CYS first");
+        }
+        rule
     }
 
     /// A file that loads, with these rules and changes.
@@ -1527,7 +1595,9 @@ mod tests {
         departures.extend(exact(&["CYS", "RAP", "PUB"]));
         assert_start("d01-zdv/6-c-1/group-a", alone(departures));
         // `procedures_of` another file
-        assert_start("den-atct/2-1-2-a-2/props", alone(without_rnav));
+        let mut hybrid = without_rnav;
+        hybrid.extend(exact(&["CYS", "RAP", "PUB", "RLG"]));
+        assert_start("den-atct/2-1-2-a-2/props", alone(hybrid));
         // `preset`, as ICAO codes
         let inside = shipped_rule("den-atct/2-1-2-b");
         let d01 = [
@@ -1558,21 +1628,73 @@ mod tests {
     }
 
     #[test]
-    fn two_shipped_rules_are_drafts_and_the_others_confirmed() {
+    fn every_shipped_rule_is_confirmed_and_says_in_short_what_it_requires() {
         let loaded = load(&shipped_files());
-        let drafts: Vec<&str> = loaded
-            .rules
-            .iter()
-            .filter(|rule| rule.status == Status::Draft)
-            .map(|rule| rule.id.as_str())
+        let mut suggested = Vec::new();
+        for rule in &loaded.rules {
+            assert_ne!(rule.status, Status::Draft, "{}", rule.id);
+            let requires = matches!(rule.effect, Effect::Requires(_));
+            assert_eq!(rule.short.is_some(), requires, "{}", rule.id);
+            let length = rule.short.iter().flat_map(|short| short.chars()).count();
+            assert!(length <= SHORT_LENGTH, "{}: {length}", rule.id);
+            let route = rule.suggest.iter().map(|names| names.iter().join(" "));
+            suggested.extend(route.map(|route| (rule.id.as_str(), route)));
+        }
+        let suggested: Vec<_> = { suggested.iter() }
+            .map(|(id, r)| (*id, r.as_str()))
             .collect();
         assert_eq!(
-            drafts,
+            suggested,
             [
-                "den-atct/2-1-2-a-2/jets-without-rnav",
-                "den-atct/2-1-2-a-2/props"
+                ("cos-d01/2-a-a-1", "LUFSE V389 ADANE BRK"),
+                ("cos-d01/2-a-a-2", "ADANE"),
+                ("den-atct/app-2-table-5/kpub", "LUFSE V389 PUB"),
+                (
+                    "zdv-preferred-routes/kden-klas",
+                    "CONNR# WERNR ZAKRY CHESZ TYEGR CHOWW#"
+                ),
             ]
         );
+    }
+
+    #[test]
+    fn a_short_or_suggested_route_with_a_fault_is_reported_and_the_rule_still_works() {
+        let expect = json!({"requires": null, "expect": {"direct": "CYS"}, "level": "info"});
+        let long = "a".repeat(SHORT_LENGTH + 1);
+        let altitude = json!({"altitude": {"max_ft": 9000}});
+        for (changes, what) in [
+            (json!({"short": null}), "it has no `short`"),
+            (json!({"short": " "}), "it has no `short`"),
+            (json!({"short": long}), "`short` has 31 characters"),
+            (
+                changed(expect.clone(), json!({"short": "CYS"})),
+                "`short` goes with `requires` only",
+            ),
+            (
+                changed(expect, json!({"suggest": ["CYS"]})),
+                "`suggest` goes with `requires` only",
+            ),
+            (json!({"suggest": []}), "`suggest` is empty"),
+            (json!({"suggest": ["CYS", "YELOW#"]}), "`YELOW#` is no SID"),
+            (json!({"suggest": ["LAR", "CYS"]}), "does not meet the rule"),
+            (
+                json!({"requires": altitude, "suggest": ["CYS"]}),
+                "does not meet the rule",
+            ),
+        ] {
+            let loaded = load(&[file("bad", &[rule("bad/1", changes)], json!({}))]);
+            assert_problem(&loaded, "bad", Some("bad/1"), what);
+            assert_eq!(rule_ids(&loaded), ["bad/1"], "{what}");
+            let rule = &loaded.rules[0];
+            let requires = matches!(rule.effect, Effect::Requires(_));
+            let is_kept = requires && !what.contains("`short`");
+            assert_eq!(rule.short.is_some(), is_kept, "{what}");
+            assert_eq!(rule.suggest, None, "{what}");
+        }
+        let good = json!({"short": "é".repeat(SHORT_LENGTH), "suggest": ["CYS", "LAR", "BAYLR#"]});
+        let loaded = load(&[file("bad", &[rule("bad/1", good)], json!({}))]);
+        assert_eq!(loaded.problems, []);
+        assert_eq!(loaded.rules[0].suggest.as_ref().unwrap().len(), 3);
     }
 
     /// Denver's own rules and those of the centers leave these arrivals out.
@@ -1731,6 +1853,8 @@ mod tests {
             effect: Effect::AllowsRoute(At::End),
             level: Level::Info,
             reason: "A test rule.".to_string(),
+            short: None,
+            suggest: None,
             section: None,
             page: None,
             status: Status::Draft,
@@ -1740,6 +1864,7 @@ mod tests {
             [
                 Rule {
                     id: "own/1".to_string(),
+                    short: Some("CYS first".to_string()),
                     applies: vec![
                         Condition::Departure(texts(&["KDEN"])),
                         // PUB and the airport without a K form

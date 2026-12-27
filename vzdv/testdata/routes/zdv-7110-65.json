@@ -37,6 +37,7 @@
         }
       },
       "level": "required",
+      "short": "ZOMBZ required",
       "reason": "An RNAV jet to Buckley from the southwest is cleared on the ZOMBZ arrival.",
       "section": "5-3-5.b",
       "page": 44,

@@ -4,12 +4,12 @@
   "effective": "2026-12-22",
   "read_on": "2026-12-22",
   "source": {
-    "statement": "KDEN - KASE: CONNR7 CONNR MMARY MMARY1 (2026-12-20); KDEN - KLAS: CONNR is preferred (2026-12-22)",
+    "statement": "KDEN - KASE: CONNR7 CONNR MMARY MMARY1 (2026-12-20); KDEN - KLAS: CONNR is preferred, with TYEGR CHOWW (2026-12-22)",
     "by": "quellen-sol",
     "on": "2026-12-22",
     "where": "vzdv-work#92 and vzdv-work#96"
   },
-  "procedures": ["MMARY"],
+  "procedures": ["MMARY", "CHOWW"],
   "rules": [
     {
       "id": "zdv-preferred-routes/kden-kase",
@@ -21,6 +21,7 @@
         }
       },
       "level": "preferred",
+      "short": "ZDV's route to Aspen",
       "reason": "ZDV's preferred route from Denver to Aspen.",
       "section": "",
       "page": 0,
@@ -31,7 +32,9 @@
       "id": "zdv-preferred-routes/kden-klas",
       "applies": {"departure": ["KDEN"], "arrival": ["KLAS"]},
       "requires": {"route": {"at": "start", "one_of": [["CONNR#"]]}},
+      "suggest": ["CONNR#", "WERNR", "ZAKRY", "CHESZ", "TYEGR", "CHOWW#"],
       "level": "preferred",
+      "short": "CONNR preferred",
       "reason": "ZDV prefers the CONNR departure from Denver to Las Vegas.",
       "section": "",
       "page": 0,

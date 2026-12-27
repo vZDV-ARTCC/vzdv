@@ -8,10 +8,11 @@
 //! `anywhere` never do, and neither do requirements for different places.
 //!
 //! An LOA is above an SOP: where they contradict, the LOA's rule judges alone.
-//! Any other two rules that contradict are a [`DisagreementKind::Conflict`],
-//! which someone has to settle in the rules, unless exactly one of them is
-//! `preferred`: a preference is a choice among the routes the other rules leave
-//! open, so both judge.
+//! A preference is a choice among the routes the other rules leave open: where a
+//! `preferred` rule contradicts a `required` one, the required one judges alone
+//! ([`super::check`]). Any other two rules that contradict are a
+//! [`DisagreementKind::Conflict`], which someone has to settle in the rules,
+//! unless exactly one of them is `preferred`.
 
 use super::{
     parse::own_fix,
@@ -20,6 +21,7 @@ use super::{
         Status,
     },
 };
+use itertools::Itertools;
 use serde::Serialize;
 
 /// Two rules that contradict, and can both be for the same flight.
@@ -74,6 +76,33 @@ pub fn contradict(a: &Requirement, b: &Requirement) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the sequence is at this place of a route with these names.
+pub(super) fn is_there(names: &[&Name], at: At, sequence: &[Name]) -> bool {
+    let sequence: Vec<&Name> = sequence.iter().collect();
+    match at {
+        At::Start => names.starts_with(&sequence),
+        At::End => names.ends_with(&sequence),
+        At::Anywhere => names
+            .windows(sequence.len().max(1))
+            .any(|names| names == sequence),
+        At::Whole => names == sequence,
+    }
+}
+
+/// Whether a route of these names meets the requirement. None meets one on the
+/// altitude.
+pub(super) fn is_met_by(requirement: &Requirement, route: &[Name]) -> bool {
+    let Requirement::Route { at, one_of } = requirement else {
+        return false;
+    };
+    let mut readings = vec![route.iter().collect::<Vec<_>>()];
+    if matches!(at, At::End | At::Anywhere) {
+        readings.push(without_own_fix(route));
+    }
+    let mut meets = one_of.iter().cartesian_product(readings);
+    meets.any(|(sequence, names)| is_there(&names, *at, sequence))
 }
 
 /// The sequence without a STAR's own fix right before the STAR: a route with the

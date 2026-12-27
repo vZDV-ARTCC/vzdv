@@ -28,7 +28,9 @@
           "one_of": [["V389", "ADANE", "BRK"], ["ADANE"]]
         }
       },
+      "suggest": ["LUFSE", "V389", "ADANE", "BRK"],
       "level": "required",
+      "short": "V389 ADANE BRK required",
       "reason": "A jet, or a propeller aircraft filed faster than 210 knots, goes to Colorado Springs on V389 to ADANE and then BRK, or east of ELLZA direct ADANE and from there direct.",
       "section": "2.A.a.1",
       "page": 4,
@@ -39,7 +41,9 @@
       "id": "cos-d01/2-a-a-2",
       "applies": {"departure": ["KDEN"], "arrival": [{"preset": "COS"}], "group": "C"},
       "requires": {"route": {"at": "end", "one_of": [["ADANE"]]}},
+      "suggest": ["ADANE"],
       "level": "required",
+      "short": "ADANE required",
       "reason": "A propeller aircraft filed at 210 knots or less goes to Colorado Springs east of ELLZA direct ADANE and from there direct.",
       "section": "2.A.a.2",
       "page": 4,

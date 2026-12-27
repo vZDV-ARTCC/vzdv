@@ -72,6 +72,7 @@
         }
       },
       "level": "required",
+      "short": "FLATI or LONGZ required",
       "reason": "An RNAV jet arriving at Denver through the northwest gate files the FLATI or LONGZ arrival.",
       "section": "6.b.(2)",
       "page": 2,
@@ -122,6 +123,7 @@
         }
       },
       "level": "required",
+      "short": "SID required",
       "reason": "A departure that leaves the Denver terminal area is on a published SID.",
       "section": "6.c.(1)",
       "page": 3,
@@ -186,6 +188,7 @@
         }
       },
       "level": "required",
+      "short": "LARKS required",
       "reason": "A jet to Buckley through the southwest gate arrives on the LARKS arrival.",
       "section": "Attachment 4",
       "page": 14,

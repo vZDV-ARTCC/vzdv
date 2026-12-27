@@ -34,6 +34,7 @@
         }
       },
       "level": "required",
+      "short": "West RNAV SID required",
       "reason": "An RNAV-capable jet leaving Denver to the west is cleared on a West RNAV departure.",
       "section": "2-1-2.a.(1)",
       "page": 23,

@@ -25,6 +25,7 @@
         }
       },
       "level": "required",
+      "short": "SLEEK required",
       "reason": "A flight from Denver to Colorado Springs leaves on SLEEK.",
       "section": "1",
       "page": 1,

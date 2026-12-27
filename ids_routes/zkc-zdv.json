@@ -25,6 +25,7 @@
       },
       "requires": {"route": {"at": "end", "one_of": [["DPEAK", "JSONN#"]]}},
       "level": "required",
+      "short": "DPEAK JSONN required",
       "reason": "An RNAV jet or turboprop to Kansas City files the JSONN arrival over DPEAK.",
       "section": "Attachment B",
       "page": 3,
@@ -41,6 +42,7 @@
         }
       },
       "level": "required",
+      "short": "KAYLA over ANX or BUM",
       "reason": "An RNAV jet to St. Louis files the KAYLA arrival over ANX or BUM.",
       "section": "Attachment B",
       "page": 3,
@@ -57,6 +59,7 @@
         }
       },
       "level": "required",
+      "short": "KOOOP over ANX or BUM",
       "reason": "A propeller aircraft or a jet without RNAV to St. Louis files the KOOOP arrival over ANX or BUM.",
       "section": "Attachment B",
       "page": 3,
@@ -81,6 +84,7 @@
         }
       },
       "level": "required",
+      "short": "LOA route to DFW required",
       "reason": "An RNAV jet to Dallas/Fort Worth files the VKTRY or JOVEM arrival by one of the ways ZKC-ZDV gives or, through Albuquerque Center (ZAB-ZDV, section 7), goes over PNH, BGD or TXO.",
       "section": "Attachment B",
       "page": 3,
@@ -102,6 +106,7 @@
         }
       },
       "level": "required",
+      "short": "LOA route to DFW required",
       "reason": "A propeller aircraft or a jet without RNAV to Dallas/Fort Worth goes over GCK and SPS to the BOWIE (UKW) arrival or, through Albuquerque Center (ZAB-ZDV, section 7), over PNH, BGD or TXO.",
       "section": "Attachment B",
       "page": 3,
@@ -113,6 +118,7 @@
       "applies": {"departure": ["KDEN"], "arrival": ["KOKC"], "group": "RNAV jets"},
       "requires": {"route": {"at": "end", "one_of": [["ROLLS", "CAMET#"]]}},
       "level": "required",
+      "short": "ROLLS CAMET required",
       "reason": "An RNAV jet to Oklahoma City files the CAMET arrival over ROLLS.",
       "section": "Attachment B",
       "page": 3,

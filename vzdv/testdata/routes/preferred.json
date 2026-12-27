@@ -37,6 +37,7 @@
         }
       },
       "level": "preferred",
+      "short": "ZDV's route to Aspen",
       "reason": "ZDV's preferred route from Denver to Aspen.",
       "status": "confirmed",
       "confirmed": {

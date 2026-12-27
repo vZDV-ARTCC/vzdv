@@ -20,6 +20,7 @@
         }
       },
       "level": "advised",
+      "short": "FL340 or lower",
       "reason": "A flight from Denver to Salt Lake City files FL340 or lower.",
       "section": "1",
       "page": 1,

@@ -46,6 +46,10 @@
 //!    neither judges; but a `preferred` rule only conflicts with another one. The
 //!    log names each such pair once, for a plan of [`Checker::check_all`];
 //!    nothing of a route someone typed is logged.
+//! 3. A `preferred` rule gives way to a `required` one that judges and that it
+//!    contradicts, and is listed under `set_aside` too. One on the start or on the
+//!    whole route only does when the same flight, filed as preferred, would break
+//!    the required rule: not one that is only for the way the flight filed.
 //!
 //! Rules that don't contradict each judge for themselves.
 //!
@@ -56,6 +60,12 @@
 //! `allows` accepts it, and else could not be validated, with the reason. An
 //! `expect` rule gives an Info finding, which never changes the level.
 //!
+//! No rule is about a VFR flight: its verdict is only [`VerdictLevel::Vfr`].
+//!
+//! A verdict of a broken rule has one route to offer, which was checked in the
+//! same way and came out as Checked, or what the rule accepts when there is no
+//! single one. The module `suggest` says how it is found.
+//!
 //! A finding about the route marks the names it is about in the text as filed:
 //! the first one, or, for a rule on the end or on the whole route, those that
 //! are in the way of the closest expected one. One on the end never marks a
@@ -63,13 +73,15 @@
 
 use super::{
     aircraft::AircraftTypes,
-    conflict::{conflict, sets_aside},
+    conflict::{conflict, contradict, is_there, sets_aside},
     equipment::rnav,
     parse::{ParsedRoute, RouteName, own_fix, parse_route},
+    procedures::Procedures,
     rules::{
         At, Condition, DocumentKind, Effect, Engine, Expectation, Level, Name, Requirement,
         RouteRules, Rule, RuleFile, Status,
     },
+    suggest::Suggestion,
 };
 use crate::{
     config::ConfigIDS,
@@ -78,6 +90,7 @@ use crate::{
 use itertools::Itertools;
 use log::warn;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
@@ -130,7 +143,11 @@ pub struct Verdict {
     pub not_applied: Vec<NotApplied>,
     /// Why the route could not be validated.
     pub reason: Option<String>,
-    /// [`RouteRules::version`].
+    /// Where a rule is broken and none is in a conflict: the route to offer.
+    pub suggestion: Option<Suggestion>,
+    /// Or, without a single one, what the rule accepts: `20 SIDs fit`.
+    pub no_suggestion: Option<String>,
+    /// [`Checker::version`].
     pub rules_version: String,
 }
 
@@ -149,6 +166,8 @@ pub enum VerdictLevel {
     /// The rules that judged the route are met.
     Checked,
     CouldNotValidate,
+    /// A VFR flight plan, which isn't checked.
+    Vfr,
 }
 
 /// What one rule says about the plan.
@@ -157,6 +176,8 @@ pub struct Finding {
     pub level: VerdictLevel,
     /// The rule's own sentence.
     pub reason: String,
+    /// The same in a few words.
+    pub short: Option<String>,
     /// `CONNR# or BAYLR# first`, `At or below FL340`.
     pub expected: String,
     /// `ROCKI7 first`, `FL380`. None with [`VerdictLevel::Info`].
@@ -174,11 +195,11 @@ pub struct Finding {
     pub conflict: bool,
 }
 
-/// A rule of an SOP that an LOA is above.
+/// A rule of an SOP that an LOA is above, or a preference that gives way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetAside {
     pub rule: String,
-    /// The LOA's rule.
+    /// The rule that judges in its place.
     pub by: String,
 }
 
@@ -195,8 +216,10 @@ pub struct NotApplied {
 pub struct Checker {
     rules: RouteRules,
     aircraft: Option<AircraftTypes>,
+    pub(super) procedures: Option<Procedures>,
+    version: String,
     /// The airports of `ids.json` with corridors, gates and their flows.
-    airports: HashMap<String, SplitProcedure>,
+    pub(super) airports: HashMap<String, SplitProcedure>,
     /// The rules never change in a checker, so the plan alone is the key.
     kept: Mutex<HashMap<Plan, Arc<Verdict>>>,
     evaluations: AtomicU64,
@@ -206,11 +229,11 @@ pub struct Checker {
 type Answer = Result<bool, String>;
 
 /// A plan as the conditions look at it.
-struct Flight<'a> {
-    plan: &'a Plan,
-    departure: String,
+pub(super) struct Flight<'a> {
+    pub plan: &'a Plan,
+    pub departure: String,
     arrival: String,
-    route: ParsedRoute,
+    pub route: ParsedRoute,
     aircraft_type: String,
     engine: Result<Engine, String>,
     rnav: Answer,
@@ -218,15 +241,40 @@ struct Flight<'a> {
     altitude_ft: Result<u32, String>,
 }
 
+/// A rule with a requirement that judges a flight.
+pub(super) struct Judge<'a> {
+    pub rule: &'a Rule,
+    file: &'a RuleFile,
+    pub requirement: &'a Requirement,
+    pub is_met: bool,
+}
+
 impl Checker {
-    pub fn new(rules: RouteRules, aircraft: Option<AircraftTypes>, ids: &ConfigIDS) -> Self {
+    /// Without `procedures` every level is the same, but no suggestion knows a
+    /// revision.
+    pub fn new(
+        rules: RouteRules,
+        aircraft: Option<AircraftTypes>,
+        procedures: Option<Procedures>,
+        ids: &ConfigIDS,
+    ) -> Self {
         let airports = ids.0.iter().filter_map(|(icao, airport)| match airport {
             AirportProcedure::Split(procedure) => Some((icao.clone(), procedure.clone())),
             AirportProcedure::Combined(_) => None,
         });
+        let version = match &procedures {
+            Some(procedures) => {
+                let hash = Sha256::new_with_prefix(&rules.version);
+                let hash = hash.chain_update(&procedures.text).finalize();
+                hash[..6].iter().map(|byte| format!("{byte:02x}")).collect()
+            }
+            None => rules.version.clone(),
+        };
         Self {
             rules,
             aircraft,
+            procedures,
+            version,
             airports: airports.collect(),
             kept: Mutex::default(),
             evaluations: AtomicU64::new(0),
@@ -235,6 +283,16 @@ impl Checker {
 
     pub fn rules(&self) -> &RouteRules {
         &self.rules
+    }
+
+    pub fn procedures(&self) -> Option<&Procedures> {
+        self.procedures.as_ref()
+    }
+
+    /// Tells one state of the rules and procedures from another:
+    /// [`RouteRules::version`] with the text of `procedures.json` hashed in.
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
     /// The verdicts of all plans there are now, in their order. A plan that was
@@ -266,13 +324,38 @@ impl Checker {
         self.evaluate(plan, false)
     }
 
-    /// How many plans were evaluated so far.
+    /// How many plans were evaluated so far. The routes tried for a suggestion
+    /// don't count.
     pub fn evaluations(&self) -> u64 {
         self.evaluations.load(Ordering::Relaxed)
     }
 
     fn evaluate(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
+        let flight = self.flight(plan);
+        let (mut verdict, judges) = self.judge(&flight, log_conflicts);
+        let is_broken = verdict.level < VerdictLevel::Info;
+        if is_broken && !verdict.findings.iter().any(|finding| finding.conflict) {
+            match self.suggest(&flight, &judges) {
+                Ok(suggestion) => verdict.suggestion = Some(suggestion),
+                Err(accepted) => verdict.no_suggestion = Some(accepted),
+            }
+        }
+        verdict
+    }
+
+    /// Whether the check of the same plan with this route comes out as Checked.
+    pub(super) fn is_checked(&self, plan: &Plan, route: String) -> bool {
+        let plan = Plan {
+            route,
+            ..plan.clone()
+        };
+        let (verdict, _) = self.judge(&self.flight(&plan), false);
+        verdict.level == VerdictLevel::Checked
+    }
+
+    /// The verdict without a suggestion, and the rules that judge the flight.
+    fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
         let mut verdict = Verdict {
             level: VerdictLevel::CouldNotValidate,
             checked: 0,
@@ -280,25 +363,30 @@ impl Checker {
             set_aside: Vec::new(),
             not_applied: Vec::new(),
             reason: None,
-            rules_version: self.rules.version.clone(),
+            suggestion: None,
+            no_suggestion: None,
+            rules_version: self.version.clone(),
         };
-        let flight = self.flight(plan);
-        verdict.reason = if self.rules.rules.is_empty() {
-            Some("No rules loaded.")
-        } else {
-            match plan.flight_rules.trim().to_uppercase().as_str() {
-                "IFR" | "I" if plan.route.trim().is_empty() => Some("The filed route is empty."),
-                "IFR" | "I" if flight.route.names.is_empty() => {
-                    Some("The filed route could not be read.")
-                }
-                "IFR" | "I" => None,
-                "VFR" | "V" => Some("This is a VFR flight plan."),
-                _ => Some("This is not an IFR flight plan."),
-            }
+        let flight_rules = flight.plan.flight_rules.trim().to_uppercase();
+        if ["VFR", "V"].contains(&flight_rules.as_str()) {
+            verdict.level = VerdictLevel::Vfr;
+            return (verdict, Vec::new());
         }
-        .map(str::to_string);
-        if verdict.reason.is_some() {
-            return verdict;
+        let is_ifr = ["IFR", "I"].contains(&flight_rules.as_str());
+        let reason = if self.rules.rules.is_empty() {
+            Some("No rules loaded.")
+        } else if !is_ifr {
+            Some("This is not an IFR flight plan.")
+        } else if flight.plan.route.trim().is_empty() {
+            Some("The filed route is empty.")
+        } else if flight.route.names.is_empty() {
+            Some("The filed route could not be read.")
+        } else {
+            None
+        };
+        if reason.is_some() {
+            verdict.reason = reason.map(str::to_string);
+            return (verdict, Vec::new());
         }
 
         // the rules that are for the flight
@@ -307,7 +395,7 @@ impl Checker {
             if rule.status == Status::Draft {
                 continue;
             }
-            match self.is_for(rule, &flight) {
+            match self.is_for(rule, flight) {
                 Ok(true) => applied.extend(self.rules.file(&rule.file).map(|file| (rule, file))),
                 Ok(false) => {}
                 Err(reason) => verdict.not_applied.push(NotApplied {
@@ -318,7 +406,7 @@ impl Checker {
         }
 
         // those that judge it, without the SOPs' that an LOA is above
-        let mut judges: Vec<(&Rule, &RuleFile, &Requirement)> = Vec::new();
+        let mut judges: Vec<Judge> = Vec::new();
         for (rule, file) in &applied {
             let Effect::Requires(requirement) = &rule.effect else {
                 continue;
@@ -333,31 +421,60 @@ impl Checker {
                     rule: rule.id.clone(),
                     by: loa.id.clone(),
                 }),
-                None => judges.push((rule, file, requirement)),
+                None => judges.push(Judge {
+                    rule,
+                    file,
+                    requirement,
+                    is_met: false,
+                }),
             }
         }
-        let mut in_conflict = BTreeSet::new();
-        for (a, b) in (0..judges.len()).tuple_combinations() {
-            if conflict((judges[a].0, judges[a].2), (judges[b].0, judges[b].2)) {
-                in_conflict.extend([a, b]);
-                if log_conflicts {
-                    log_conflict(judges[a].0, judges[b].0, &flight);
+        // a preference never conflicts with a required rule, so those that give
+        // way to one can go when the conflicts among the others are known
+        let in_conflict = conflicts(&judges);
+        let required: Vec<(&Rule, &Requirement)> = judges
+            .iter()
+            .filter(|judge| judge.rule.level == Level::Required)
+            .filter(|judge| !in_conflict.contains(judge.rule.id.as_str()))
+            .map(|judge| (judge.rule, judge.requirement))
+            .collect();
+        judges.retain(|judge| {
+            let above = required.iter().find(|required| {
+                judge.rule.level == Level::Preferred
+                    && self.gives_way(flight, judge.requirement, required)
+            });
+            verdict.set_aside.extend(above.map(|(above, _)| SetAside {
+                rule: judge.rule.id.clone(),
+                by: above.id.clone(),
+            }));
+            above.is_none()
+        });
+        let in_conflict = conflicts(&judges);
+        if log_conflicts {
+            for (a, b) in judges.iter().tuple_combinations() {
+                if conflict((a.rule, a.requirement), (b.rule, b.requirement)) {
+                    log_conflict(a.rule, b.rule, flight);
                 }
             }
         }
 
-        for (index, (rule, file, requirement)) in judges.iter().enumerate() {
-            let conflict = in_conflict.contains(&index);
+        for judge in &mut judges {
+            let conflict = in_conflict.contains(judge.rule.id.as_str());
             if !conflict {
                 verdict.checked += 1;
             }
-            let (is_met, filed) = flight.meets(requirement);
+            let (is_met, filed) = flight.meets(judge.requirement);
+            judge.is_met = is_met;
             if conflict || !is_met {
                 verdict.findings.push(Finding {
                     filed: Some(filed),
-                    marks: flight.marks(requirement),
+                    marks: flight.marks(judge.requirement),
                     conflict,
-                    ..finding(rule, file, expected(requirement))
+                    ..finding(
+                        judge.rule,
+                        judge.file,
+                        expected(judge.requirement, &Name::to_string),
+                    )
                 });
             }
         }
@@ -394,7 +511,37 @@ impl Checker {
             });
             (VerdictLevel::CouldNotValidate, Some(reason))
         };
-        verdict
+        (verdict, judges)
+    }
+
+    /// Whether a preference leaves the flight no route that meets the required
+    /// rule.
+    fn gives_way(
+        &self,
+        flight: &Flight,
+        preference: &Requirement,
+        (rule, required): &(&Rule, &Requirement),
+    ) -> bool {
+        let (at, one_of) = match (preference, required) {
+            (
+                Requirement::Route {
+                    at: at @ (At::Start | At::Whole),
+                    one_of,
+                },
+                Requirement::Route { .. },
+            ) => (at, one_of),
+            _ => return contradict(preference, required),
+        };
+        (*at == At::Whole || contradict(preference, required))
+            && one_of.iter().all(|route| {
+                let names = route.iter().map(|name| filed_name(&name.to_string()));
+                let plan = Plan {
+                    route: { names }.join(" "),
+                    ..flight.plan.clone()
+                };
+                let flight = self.flight(&plan);
+                self.is_for(rule, &flight) == Ok(true) && !flight.meets(required).0
+            })
     }
 
     fn flight<'a>(&self, plan: &'a Plan) -> Flight<'a> {
@@ -621,15 +768,8 @@ impl Flight<'_> {
         [Some(names), short].into_iter().flatten().any(|names| {
             let names: Vec<&Name> = names.iter().map(|name| &name.name).collect();
             one_of.iter().any(|sequence| {
+                let is_there = is_there(&names, at, sequence);
                 let sequence: Vec<&Name> = sequence.iter().collect();
-                let is_there = match at {
-                    At::Start => names.starts_with(&sequence),
-                    At::End => names.ends_with(&sequence),
-                    At::Anywhere => names
-                        .windows(sequence.len().max(1))
-                        .any(|names| names == sequence),
-                    At::Whole => names == sequence,
-                };
                 let is_rest_ahead = |flown| match at {
                     At::End => names[1..] == sequence[flown..],
                     At::Anywhere => names[1..].starts_with(&sequence[flown..]),
@@ -678,7 +818,7 @@ impl Flight<'_> {
     }
 
     /// The part of the filed route that a finding on this requirement is about.
-    fn marks(&self, requirement: &Requirement) -> Vec<Range<usize>> {
+    pub(super) fn marks(&self, requirement: &Requirement) -> Vec<Range<usize>> {
         let names = &self.route.names;
         let marked: Vec<&RouteName> = match requirement {
             Requirement::Route { at, one_of } => match at {
@@ -793,6 +933,19 @@ impl Verdict {
     }
 }
 
+/// `CONNR#` as someone would file it. The checker takes any number.
+pub(super) fn filed_name(name: &str) -> String {
+    name.replace('#', "1")
+}
+
+/// The rules that are in a conflict with another one, by id.
+fn conflicts<'a>(judges: &[Judge<'a>]) -> BTreeSet<&'a str> {
+    let pairs = judges.iter().tuple_combinations();
+    let pairs = pairs.filter(|(a, b)| conflict((a.rule, a.requirement), (b.rule, b.requirement)));
+    let rules = pairs.flat_map(|(a, b)| [a.rule, b.rule]);
+    rules.map(|rule| rule.id.as_str()).collect()
+}
+
 /// What the rule and its document give a finding.
 fn finding(rule: &Rule, file: &RuleFile, expected: String) -> Finding {
     Finding {
@@ -803,6 +956,7 @@ fn finding(rule: &Rule, file: &RuleFile, expected: String) -> Finding {
             Level::Info => VerdictLevel::Info,
         },
         reason: rule.reason.clone(),
+        short: rule.short.clone(),
         expected,
         filed: None,
         marks: Vec::new(),
@@ -815,12 +969,15 @@ fn finding(rule: &Rule, file: &RuleFile, expected: String) -> Finding {
     }
 }
 
-/// `CONNR# or BAYLR# first`, `At or below FL340`.
-fn expected(requirement: &Requirement) -> String {
+/// `CONNR# or BAYLR# first`, `At or below FL340`, with each name as the function
+/// writes it.
+pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> String) -> String {
     match requirement {
         Requirement::Route { at, one_of } => {
-            let sequences: Vec<String> =
-                one_of.iter().map(|names| names.iter().join(" ")).collect();
+            let sequences: Vec<String> = one_of
+                .iter()
+                .map(|names| names.iter().map(write).join(" "))
+                .collect();
             let sequences = match sequences.as_slice() {
                 [others @ .., last] if !others.is_empty() => {
                     format!("{} or {last}", others.join(", "))

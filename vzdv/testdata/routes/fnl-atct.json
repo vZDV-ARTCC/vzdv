@@ -27,6 +27,7 @@
         }
       },
       "level": "required",
+      "short": "SID required",
       "reason": "A departure from Northern Colorado gets a SID.",
       "section": "4-2.a",
       "page": 5,

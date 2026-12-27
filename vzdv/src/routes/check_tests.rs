@@ -6,6 +6,7 @@ use super::{
     check::{Checker, Finding, NotApplied, Plan, SetAside, Verdict, VerdictLevel},
     conflict::{Disagreement, DisagreementKind, contradict, disagreements},
     parse::parse_route,
+    procedures::{DEFAULT_PROCEDURES_FILE_NAME, Procedures},
     rules::{
         At, DEFAULT_IDS_ROUTES_DIR_NAME, Effect, Name, Requirement, RouteRules, Status,
         read_rule_files,
@@ -26,17 +27,22 @@ use std::{
 
 const FIXTURES: &str = "testdata/routes";
 
-fn ids() -> ConfigIDS {
+pub(super) fn ids() -> ConfigIDS {
     ConfigIDS::load_from_disk(Path::new("../ids.json")).unwrap()
 }
 
-fn aircraft() -> Option<AircraftTypes> {
+pub(super) fn aircraft() -> Option<AircraftTypes> {
     let path = Path::new("..").join(DEFAULT_AIRCRAFT_TYPES_FILE_NAME);
     AircraftTypes::load_from_disk(&path).unwrap()
 }
 
+pub(super) fn procedures() -> Option<Procedures> {
+    let path = Path::new("..").join(DEFAULT_PROCEDURES_FILE_NAME);
+    Procedures::load_from_disk(&path).unwrap()
+}
+
 /// The files' rules, whatever their documents are called.
-fn rules_of(files: &[(String, String)]) -> RouteRules {
+pub(super) fn rules_of(files: &[(String, String)]) -> RouteRules {
     let titles = files.iter().filter_map(|(_, text)| {
         let file: Value = serde_json::from_str(text).ok()?;
         Some(file["document"].as_str()?.to_string())
@@ -45,33 +51,33 @@ fn rules_of(files: &[(String, String)]) -> RouteRules {
     RouteRules::load(files, &ids(), &documents)
 }
 
-fn checker_of(files: &[(String, String)]) -> Checker {
-    Checker::new(rules_of(files), aircraft(), &ids())
+pub(super) fn checker_of(files: &[(String, String)]) -> Checker {
+    Checker::new(rules_of(files), aircraft(), procedures(), &ids())
 }
 
-fn fixture_files() -> Vec<(String, String)> {
+pub(super) fn fixture_files() -> Vec<(String, String)> {
     let (files, problems) = read_rule_files(Path::new(FIXTURES));
     assert_eq!(problems, []);
     files
 }
 
-fn fixtures() -> Checker {
+pub(super) fn fixtures() -> Checker {
     let checker = checker_of(&fixture_files());
     assert_eq!(checker.rules().problems, []);
     checker
 }
 
-fn shipped() -> Checker {
+pub(super) fn shipped() -> Checker {
     let documents = Path::new("..").join(DEFAULT_IDS_DOCUMENTS_FILE_NAME);
     let documents = IdsDocuments::load_from_disk(&documents).unwrap().unwrap();
     let dir = Path::new("..").join(DEFAULT_IDS_ROUTES_DIR_NAME);
     let rules = RouteRules::load_from_dir(&dir, &ids(), &documents);
     assert_eq!(rules.problems, []);
-    Checker::new(rules, aircraft(), &ids())
+    Checker::new(rules, aircraft(), procedures(), &ids())
 }
 
 /// An IFR plan: "KDEN KLAS", "B738/L", and its route.
-fn plan(legs: &str, aircraft: &str, route: &str) -> Plan {
+pub(super) fn plan(legs: &str, aircraft: &str, route: &str) -> Plan {
     let (departure, arrival) = legs.split_once(' ').unwrap();
     let (aircraft_type, suffix) = aircraft.split_once('/').unwrap_or((aircraft, ""));
     Plan {
@@ -146,7 +152,7 @@ fn a_broken_required_rule_is_invalid_with_every_field_of_its_finding() {
     let verdict = checker.check_once(&met);
     assert_checked(&verdict, 2);
     assert_eq!(verdict.findings, []);
-    assert_eq!(verdict.rules_version, checker.rules().version);
+    assert_eq!(verdict.rules_version, checker.version());
 
     let broken = plan("KDEN KLAS", "B738/L", "ROCKI7 EKR J60 HEC");
     let verdict = checker.check_once(&broken);
@@ -156,6 +162,7 @@ fn a_broken_required_rule_is_invalid_with_every_field_of_its_finding() {
     assert_eq!(
         verdict.findings,
         [Finding {
+            short: Some("West RNAV SID required".to_string()),
             level: VerdictLevel::Invalid,
             reason:
                 "An RNAV-capable jet leaving Denver to the west is cleared on a West RNAV departure."
@@ -330,7 +337,7 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
     let answer = |applies: Value, change: &dyn Fn(&mut Plan)| {
         let rule = json!({
             "id": "x/1", "applies": applies, "expect": {"speed": "slow"}, "level": "info",
-            "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+            "reason": "A test.", "short": "A test", "section": "1", "page": 1, "status": "confirmed",
             "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
         });
         let groups = json!({"or": {"any": [{"tas_over": 200}, {"type": ["C172"]}]}});
@@ -708,11 +715,25 @@ fn a_plan_no_confirmed_rule_covers_could_not_be_validated() {
         let rules = rules.to_string();
         with(&|plan| plan.flight_rules = rules.clone())
     };
-    assert_not_validated(&rules("VFR"), "This is a VFR flight plan.");
     assert_not_validated(&rules(""), "This is not an IFR flight plan.");
+    assert_not_validated(&rules("Y"), "This is not an IFR flight plan.");
     assert_eq!(rules("i").level, VerdictLevel::Invalid);
-    // no rule was looked at
-    assert_eq!(rules("VFR").not_applied, []);
+}
+
+/// Whatever is filed, and without any rules.
+#[test]
+fn a_vfr_plan_is_not_checked() {
+    for checker in [fixtures(), shipped(), checker_of(&[])] {
+        for (rules, route) in [("VFR", "DVC J60 HEC"), (" v ", "")] {
+            let mut plan = plan("KDEN KLAS", "", route);
+            plan.flight_rules = rules.to_string();
+            let verdict = checker.check_once(&plan);
+            assert_eq!(verdict.level, VerdictLevel::Vfr);
+            assert_eq!((verdict.reason, verdict.checked), (None, 0));
+            assert_eq!((verdict.findings, verdict.not_applied), (vec![], vec![]));
+            assert_eq!((verdict.suggestion, verdict.no_suggestion), (None, None));
+        }
+    }
 }
 
 #[test]
@@ -746,7 +767,7 @@ fn a_faulty_rules_file_costs_its_own_rules_only() {
         &ids(),
         &IdsDocuments::default(),
     );
-    let checker = Checker::new(rules, aircraft(), &ids());
+    let checker = Checker::new(rules, aircraft(), procedures(), &ids());
     assert_not_validated(&checker.check_once(&filed), "No rules loaded.");
 
     // a file cut short among good ones, and a reference that finds nothing
@@ -1107,7 +1128,7 @@ fn without_a_known_type_or_a_list_the_engine_rules_are_not_applied() {
         "1 rule not applied: aircraft type ZZZZ is not in the aircraft list.",
     );
 
-    let no_list = Checker::new(rules_of(&fixture_files()), None, &ids());
+    let no_list = Checker::new(rules_of(&fixture_files()), None, procedures(), &ids());
     let west = plan("KDEN KLAS", "B738/L", "DVC J60 HEC");
     let verdict = no_list.check_once(&west);
     let reason = not_applied(&verdict, WEST);
@@ -1167,7 +1188,7 @@ fn the_other_rules_judge_a_route_that_starts_at_a_radial_and_distance() {
     let rule = |id: &str, requires: Value| {
         json!({
             "id": id, "applies": {}, "requires": requires, "level": "required",
-            "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+            "reason": "A test.", "short": "A test", "section": "1", "page": 1, "status": "confirmed",
             "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
         })
     };
@@ -1305,9 +1326,10 @@ fn judged(at: &str, sequence: &Value, route: &str) -> &'static str {
 #[test]
 fn an_loa_that_allows_any_start_leaves_a_lost_start_unjudged() {
     let rule = |id: &str, level: &str, effect: (&str, Value)| {
+        let short = (effect.0 == "requires").then_some("A test");
         json!({
             "id": id, "applies": {"departure": ["KDEN"]}, effect.0: effect.1, "level": level,
-            "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+            "reason": "A test.", "short": short, "section": "1", "page": 1, "status": "confirmed",
             "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
         })
     };
@@ -1643,7 +1665,7 @@ fn the_rules_version_changes_with_one_byte_of_one_file_that_loaded() {
 
 /// A plan as [`plan`] makes it, its aircraft with more after it: a true airspeed
 /// (`C172/G 110`) or an altitude (`B738/L FL120`).
-fn plan_of(legs: &str, aircraft: &str, route: &str) -> Plan {
+pub(super) fn plan_of(legs: &str, aircraft: &str, route: &str) -> Plan {
     let mut parts = aircraft.split_whitespace();
     let mut plan = plan(legs, parts.next().unwrap(), route);
     for part in parts {
@@ -1662,6 +1684,8 @@ fn the_shipped_rules_give_these_verdicts() {
     use VerdictLevel::{Checked, CouldNotValidate, Info, Invalid, PreferredRoute};
     const DEN: &str = "den-atct/2-1-2-a-1/west";
     const PROPS: &str = "d01-zdv/6-c-1/group-b-c";
+    const HYBRID_PROPS: &str = "den-atct/2-1-2-a-2/props";
+    const HYBRID_JETS: &str = "den-atct/2-1-2-a-2/jets-without-rnav";
     const INSIDE_ALTITUDE: &str = "den-atct/2-1-3-b-1";
     const PROP_ALTITUDE: &str = "den-atct/2-1-3-b-2";
     const KASE: &str = "zdv-preferred-routes/kden-kase";
@@ -1767,7 +1791,7 @@ fn the_shipped_rules_give_these_verdicts() {
             "AKO",
             (Checked, 1),
             &[(PROP_ALTITUDE, Info)],
-            &[],
+            &[HYBRID_PROPS],
         ),
         (
             "KDEN KCOS",
@@ -1863,9 +1887,9 @@ fn the_shipped_rules_give_these_verdicts() {
             "KDEN KLAS",
             "B350/G 280",
             "CONNR8 CONNR SQIRE RKSTR4",
-            (Checked, 3),
-            &[(PROP_ALTITUDE, Info)],
-            &[],
+            (Invalid, 3),
+            &[(HYBRID_PROPS, Invalid), (PROP_ALTITUDE, Info)],
+            &[KLAS],
         ),
         (
             "KDEN KLAS",
@@ -1873,18 +1897,19 @@ fn the_shipped_rules_give_these_verdicts() {
             "CONNR8 CONNR SQIRE RKSTR4",
             (Invalid, 3),
             &[
+                (HYBRID_PROPS, Invalid),
                 ("zla-zdv/att-1/klas-props-without-rnav", Invalid),
                 (PROP_ALTITUDE, Info),
             ],
-            &[],
+            &[KLAS],
         ),
         (
             "KDEN KLAS",
             "B350/A 280",
             "CONNR8 CONNR PGS ISHEE2",
-            (Checked, 3),
-            &[(PROP_ALTITUDE, Info)],
-            &[],
+            (Invalid, 3),
+            &[(HYBRID_PROPS, Invalid), (PROP_ALTITUDE, Info)],
+            &[KLAS],
         ),
         (
             "KDEN KLAS",
@@ -1892,10 +1917,11 @@ fn the_shipped_rules_give_these_verdicts() {
             "CONNR8 CONNR SQIRE RKSTR4",
             (Invalid, 3),
             &[
+                (HYBRID_JETS, Invalid),
                 ("zla-zdv/att-1/klas-jets-without-rnav", Invalid),
                 ("den-atct/2-1-3-b-3", Info),
             ],
-            &[],
+            &[KLAS],
         ),
         (
             "KDEN KMSP",
@@ -2008,7 +2034,7 @@ fn the_shipped_rules_give_these_verdicts() {
             "KDEN KGJT",
             "C172/G 110",
             "ROCKI7 EKR",
-            (Checked, 1),
+            (Checked, 2),
             &[(PROP_ALTITUDE, Info)],
             &[],
         ),
@@ -2016,8 +2042,12 @@ fn the_shipped_rules_give_these_verdicts() {
             "KDEN KGJT",
             "C172/G 110",
             "DVC HBU",
-            (Invalid, 1),
-            &[(PROPS, Invalid), (PROP_ALTITUDE, Info)],
+            (Invalid, 2),
+            &[
+                (PROPS, Invalid),
+                (HYBRID_PROPS, Invalid),
+                (PROP_ALTITUDE, Info),
+            ],
             &[],
         ),
         // no rule asks for an altitude
@@ -2079,13 +2109,11 @@ fn the_shipped_rules_give_these_verdicts() {
     }
 }
 
-/// Each requirement of the shipped files can be met and broken: by a flight it is
-/// for, with each of its sequences and with a route that has none.
-#[test]
-fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another() {
+/// Each rule with a requirement of the shipped files: a flight it is for, and a
+/// route that breaks it.
+pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 3]> {
     const OTHER: &str = "CONNR8 CONNR ZZZZZ";
-    // a rule, a flight it is for, and a route that breaks it
-    let flights: BTreeMap<&str, (&str, &str, &str)> = [
+    [
         ("ase-zdv/6-a/kase-rnav", "KDEN KASE", "B738/L", OTHER),
         ("ase-zdv/6-a/kril-rnav", "KDEN KRIL", "B738/L", OTHER),
         ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
@@ -2214,23 +2242,16 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
         ),
         ("zmp-zdv/att-c/kord", "KDEN KORD", "B738/L FL240", OTHER),
     ]
-    .map(|(rule, legs, aircraft, broken)| (rule, (legs, aircraft, broken)))
-    .into();
+    .map(|(rule, legs, aircraft, broken)| (rule, [legs, aircraft, broken]))
+    .into()
+}
 
-    // a draft is never looked at: the two are confirmed here
-    let dir = Path::new("..").join(DEFAULT_IDS_ROUTES_DIR_NAME);
-    let (mut files, problems) = read_rule_files(&dir);
-    assert_eq!(problems, []);
-    for (_, text) in &mut files {
-        let mut file: Value = serde_json::from_str(text).unwrap();
-        for rule in file["rules"].as_array_mut().unwrap() {
-            rule["status"] = json!("confirmed");
-            rule["confirmed"] = json!({"by": "test", "on": "2026-12-26", "story": "test"});
-        }
-        *text = file.to_string();
-    }
-    let checker = checker_of(&files);
-    assert_eq!(checker.rules().problems, []);
+/// Each requirement of the shipped files can be met and broken: by a flight it is
+/// for, with each of its sequences and with a route that has none.
+#[test]
+fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another() {
+    let flights = a_flight_for_each_rule();
+    let checker = shipped();
 
     let mut in_files = Vec::new();
     for rule in &checker.rules().rules {
@@ -2239,7 +2260,7 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
             continue;
         };
         in_files.push(rule.id.as_str());
-        let Some((legs, aircraft, broken)) = flights.get(rule.id.as_str()) else {
+        let Some([legs, aircraft, broken]) = flights.get(rule.id.as_str()) else {
             panic!("{} has no flight in this test", rule.id);
         };
         let judge = |route: &str| {
@@ -2335,19 +2356,19 @@ fn a_verdict_never_calls_a_route_valid_or_ok() {
 // Small rules files.
 
 /// A confirmed rule for every flight.
-fn confirmed(id: &str, requires: Value) -> Value {
+pub(super) fn confirmed(id: &str, requires: Value) -> Value {
     json!({
         "id": id, "applies": {}, "requires": requires, "level": "required",
-        "reason": "A test.", "section": "1", "page": 1, "status": "confirmed",
+        "reason": "A test.", "short": "A test", "section": "1", "page": 1, "status": "confirmed",
         "confirmed": {"by": "test", "on": "2026-12-21", "story": "test"},
     })
 }
 
-fn file(name: &str, kind: &str, rules: &[Value]) -> (String, String) {
+pub(super) fn file(name: &str, kind: &str, rules: &[Value]) -> (String, String) {
     file_with(name, kind, rules, json!({}))
 }
 
-fn file_with(name: &str, kind: &str, rules: &[Value], more: Value) -> (String, String) {
+pub(super) fn file_with(name: &str, kind: &str, rules: &[Value], more: Value) -> (String, String) {
     let mut file = json!({
         "document": format!("{name} (made up)"), "kind": kind, "effective": "2026-01-01",
         "read_on": "2026-01-01", "rules": rules,
