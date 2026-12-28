@@ -434,12 +434,12 @@ mod tests {
             })
             .collect();
         // DEN#: the DENVER departure, radar vectors only, isn't in the FAA's data.
-        // BKF#: nor is Buckley's own departure.
+        // BKF#: nor is Buckley's own departure. APRES#: nor is Eagle's unpublished one.
         // FOD: the TACAN of Fort Dodge, Iowa is just outside the area.
         // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside it too.
         // COS, another: only a VOR test facility has that name in the FAA's data.
         // DCT is a direct flight.
-        let expected = ["BKF#", "COS", "DCT", "DEN#", "FOD", "OAL"];
+        let expected = ["APRES#", "BKF#", "COS", "DCT", "DEN#", "FOD", "OAL"];
         assert_eq!(missing, expected.map(String::from).into());
     }
 

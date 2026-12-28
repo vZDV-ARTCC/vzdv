@@ -15,8 +15,12 @@ subscription and the rules files. The file has
     fixes its transitions start at.
 The site suggests routes with it (`vzdv/src/routes/`).
 
+Two airports can have a procedure of the same name: GRAND is Grand Junction's and
+Grand Canyon's. The one that serves an airport of the site (`runways.json`) is meant.
+
 It stops when
   - a file or a column it needs is missing, or the two archives are of two cycles;
+  - two procedures of one name are left;
   - a revision is no number from ONE to NINE, or isn't the one in the code;
   - a procedure a rules file names is in neither archive (but see NOT_THERE).
 """
@@ -42,6 +46,7 @@ NUMBERS = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE
 NOT_THERE = {
     "DEN",  # the DENVER departure, radar vectors only
     "BKF",  # Buckley's own departure, which Satellite-D01 names
+    "APRES",  # Eagle's unpublished departure for some airlines, which EGE FCT names
 }
 
 
@@ -97,17 +102,33 @@ ROUTE_COLUMNS = [
 ]
 
 
-def departures(archive, names):
+def without_namesakes(base, column, side, airports):
+    """The rows of DP_BASE.csv (side 0 of `BAYLR6.BAYLR`) or STAR_BASE.csv (side -1 of
+    `GGAPP.CHOWW4`), but for a procedure that serves none of the airports and has the
+    name of one that does."""
+    def is_ours(row):
+        return bool(airports.intersection(row["SERVED_ARPT"].split()))
+
+    def name(row):
+        return row[column].split(".")[side][:-1]
+
+    ours = {name(row) for row in base if is_ours(row)}
+    return [row for row in base if is_ours(row) or name(row) not in ours]
+
+
+def departures(archive, names, airports):
     base = rows(archive, "DP_BASE.csv", ["EFF_DATE", "AMENDMENT_NO", "DP_COMPUTER_CODE", "SERVED_ARPT"])
     parts = routes(rows(archive, "DP_RTE.csv", ["DP_COMPUTER_CODE", *ROUTE_COLUMNS]), "DP_COMPUTER_CODE")
     found = {}
-    for row in base:
+    for row in without_namesakes(base, "DP_COMPUTER_CODE", 0, airports):
         code = row["DP_COMPUTER_CODE"].split(".")[0]
         served = row["SERVED_ARPT"].split()
         name = code[:-1]
         is_wanted = AIRPORT in served or name in names
         if not is_wanted or not re.fullmatch("[A-Z]+[0-9]", code):
             continue
+        if name in found:
+            sys.exit(f"nothing written: two SIDs {name}")
         bodies, transitions = [], {}
         for (portion, _, _, transition), points in parts.get(row["DP_COMPUTER_CODE"], {}).items():
             if portion == "BODY":
@@ -123,14 +144,17 @@ def departures(archive, names):
     return found, {row["EFF_DATE"] for row in base}
 
 
-def arrivals(archive, names):
-    base = rows(archive, "STAR_BASE.csv", ["EFF_DATE", "AMENDMENT_NO", "STAR_COMPUTER_CODE"])
+def arrivals(archive, names, airports):
+    columns = ["EFF_DATE", "AMENDMENT_NO", "STAR_COMPUTER_CODE", "SERVED_ARPT"]
+    base = rows(archive, "STAR_BASE.csv", columns)
     parts = routes(rows(archive, "STAR_RTE.csv", ["STAR_COMPUTER_CODE", *ROUTE_COLUMNS]), "STAR_COMPUTER_CODE")
     found = {}
-    for row in base:
+    for row in without_namesakes(base, "STAR_COMPUTER_CODE", -1, airports):
         code = row["STAR_COMPUTER_CODE"].split(".")[-1]
         if code[:-1] not in names:
             continue
+        if code[:-1] in found:
+            sys.exit(f"nothing written: two STARs {code[:-1]}")
         found[code[:-1]] = {
             "revision": revision(row, code[:-1], code),
             "transitions": sorted(
@@ -152,11 +176,11 @@ def named_by_rules(directory):
     return names
 
 
-def document(dp, star, rules):
-    """The contents of procedures.json."""
+def document(dp, star, rules, airports):
+    """The contents of procedures.json. `airports`: the site's, as a set of FAA codes."""
     names = named_by_rules(rules)
-    sids, sid_dates = departures(dp, names)
-    stars, star_dates = arrivals(star, names)
+    sids, sid_dates = departures(dp, names, airports)
+    stars, star_dates = arrivals(star, names, airports)
     if len(sid_dates | star_dates) != 1:
         sys.exit(f"more than one cycle: {', '.join(sorted(sid_dates | star_dates))}")
     missing = names - sids.keys() - stars.keys() - NOT_THERE

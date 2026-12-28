@@ -1,0 +1,22 @@
+{
+  "document": "CPR ATCT/TRACON",
+  "kind": "SOP",
+  "revision": "7110.14A",
+  "effective": "2022-04-22",
+  "read_on": "2026-12-28",
+  "procedures": ["CPR"],
+  "rules": [
+    {
+      "id": "cpr-atct-tracon/4-2-a-i",
+      "applies": {"departure": ["KCPR"]},
+      "requires": {"route": {"at": "start", "one_of": [["CPR#"]]}},
+      "level": "preferred",
+      "short": "CPR# preferred",
+      "reason": "Casper prefers the CPR departure for its IFR departures.",
+      "section": "4-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    }
+  ]
+}

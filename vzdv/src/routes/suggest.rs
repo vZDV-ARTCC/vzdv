@@ -38,6 +38,10 @@
 //! A SID of radar vectors only (`CANYN`) leads over no point. Where it is the one
 //! accepted SID, it takes the place of the filed one, and the route stays as filed.
 //!
+//! Where no name singles out a SID, the broken rule's `fallback` is the new start:
+//! before what is left, from its last name on if that is filed too. No airway may
+//! lose its start.
+//!
 //! # A departure gate
 //!
 //! A rule on a sequence `anywhere` that names no arrival is about the way out of an
@@ -49,14 +53,15 @@
 //!
 //! # The end
 //!
-//! The sequence is the rule's only one, or the one with the filed STAR. The
-//! route is cut where the sequence's first name is, or before the STAR and the
-//! marked names right before that, and the sequence is added. No airway may be
-//! left without an end.
+//! The sequence is the rule's only one, the one with the filed STAR, or else its
+//! `fallback`. The route is cut where the sequence's first name is, or before the
+//! STAR and the marked names right before that, and the sequence is added. No airway
+//! may be left without an end.
 //!
 //! # What it can't see
 //!
-//! But for a departure gate, nothing here knows where a fix is. Each name of a
+//! But for a departure gate and a `fallback`, of which the one that makes the
+//! shortest route is taken, nothing here knows where a fix is. Each name of a
 //! suggestion is a filed one or one of the files', and the rules are met, but a
 //! detour in it goes unseen: a controller reads it before it is given to anyone.
 
@@ -64,6 +69,7 @@ use super::{
     check::{Checker, Flight, Judge, either, expected, filed_name},
     conflict::is_met_by,
     excerpt::{LEFT_OUT, excerpt},
+    navdata::Position,
     parse,
     procedures::Departure,
     rules::{At, Condition, DIRECT, Level, Name, Requirement},
@@ -167,9 +173,11 @@ impl Checker {
                 parts.insert(0, self.part(&Name::Procedure(sid.to_string())));
                 parts
             } else {
-                let new = self.new_sid(flight, judges, parts);
-                let (sid, rest) = new.ok_or_else(|| self.accepted(judge.requirement))?;
-                self.with_transition(sid, rest, &flight.departure)?
+                match self.new_sid(flight, judges, &mut parts) {
+                    Some(sid) => self.with_transition(sid, parts, &flight.departure)?,
+                    None => { self.fallback_start(flight, judge, parts) }
+                        .ok_or_else(|| self.accepted(judge.requirement))?,
+                }
             };
         }
         for judge in broken(&[At::End, At::Anywhere]) {
@@ -275,13 +283,14 @@ impl Checker {
         Some(parts)
     }
 
-    /// The one SID that fits, and what stays of the filed route after it.
+    /// The one SID that fits. What stays of the filed route after it is left in
+    /// `parts`, also when none fits.
     fn new_sid<'a>(
         &self,
         flight: &Flight,
         judges: &[Judge<'a>],
-        mut parts: Vec<Part>,
-    ) -> Option<(&'a str, Vec<Part>)> {
+        parts: &mut Vec<Part>,
+    ) -> Option<&'a str> {
         let accepted = accepted_sids(judges);
         let is_point =
             |sid: &str, name: &str| self.departure(sid).is_some_and(|sid| sid.has_point(name));
@@ -300,14 +309,9 @@ impl Checker {
                 })
         };
 
-        let first = parts.iter().position(|part| part.name.is_some())?;
-        let taken = match &parts[first].name {
-            Some(Name::Procedure(sid)) => Some(sid.clone()),
-            _ => None,
-        };
-        parts.drain(..first + usize::from(taken.is_some()));
+        let taken = self.take_sid(parts);
         loop {
-            let (index, fix) = first_fix(&parts)?;
+            let (index, fix) = first_fix(parts)?;
             parts.drain(..index);
             let fits = |sid: &&&str| fix != "DEN" && (is_gate(sid, &fix) || is_point(sid, &fix));
             let mut fitting: Vec<&&str> = accepted.iter().filter(fits).collect();
@@ -315,11 +319,83 @@ impl Checker {
                 fitting.extend(accepted.iter().filter(|sid| passes_gate(sid, &fix)));
             }
             match fitting[..] {
-                [sid] => return Some((*sid, parts)),
+                [sid] => return Some(*sid),
                 _ if taken.as_ref().is_some_and(|taken| is_point(taken, &fix)) => parts.remove(0),
                 _ => return None,
             };
         }
+    }
+
+    /// The rule's `fallback` for the start, and the rest of the route after it.
+    fn fallback_start(
+        &self,
+        flight: &Flight,
+        judge: &Judge,
+        mut parts: Vec<Part>,
+    ) -> Option<Vec<Part>> {
+        let next = first_fix(&parts);
+        if next.as_ref().is_some_and(|(_, fix)| parse::is_airway(fix)) {
+            return None;
+        }
+        let start = self.shortest(judge, || {
+            let navdata = self.navdata.as_ref()?;
+            let from = navdata.airport(&flight.departure)?;
+            let next = fixes(&parts).find_map(|fix| navdata.position(fix, Some(from)));
+            Some((from, next.or_else(|| navdata.airport(&flight.arrival))?))
+        })?;
+        let filed = { parts.iter() }.position(|part| part.name.as_ref() == start.last());
+        let rest = match (filed, next) {
+            (Some(last), _) => last + 1,
+            (None, Some((next, _))) => next,
+            (None, None) => 0,
+        };
+        parts.splice(..rest, self.parts(start));
+        Some(parts)
+    }
+
+    /// The rule's `fallback` for the end after these parts.
+    fn fallback_end<'a>(
+        &self,
+        flight: &Flight,
+        judge: &Judge<'a>,
+        parts: &[Part],
+    ) -> Option<&'a [Name]> {
+        self.shortest(judge, || {
+            let navdata = self.navdata.as_ref()?;
+            let to = navdata.airport(&flight.arrival)?;
+            let last = fixes(parts).rev();
+            let last = { last }.find_map(|fix| navdata.position(fix, Some(to)));
+            Some((last.or_else(|| navdata.airport(&flight.departure))?, to))
+        })
+    }
+
+    /// The rule's `fallback` that makes the way between two places the shortest. A
+    /// single one needs no places.
+    fn shortest<'a>(
+        &self,
+        judge: &Judge<'a>,
+        places: impl Fn() -> Option<(Position, Position)>,
+    ) -> Option<&'a [Name]> {
+        if let [only] = &judge.rule.fallback[..] {
+            return Some(only);
+        }
+        let navdata = self.navdata.as_ref()?;
+        let (from, to) = places()?;
+        let length = |names: &[Name]| {
+            let (mut length, mut last) = (0.0, from);
+            for name in names {
+                if let Name::Exact(fix) = name {
+                    let place = navdata.position(fix, Some(last))?;
+                    length += last.distance(place);
+                    last = place;
+                }
+            }
+            Some(length + last.distance(to))
+        };
+        let lengths =
+            { judge.rule.fallback.iter() }.filter_map(|names| Some((&names[..], length(names)?)));
+        let shortest = lengths.min_by(|a, b| a.1.total_cmp(&b.1));
+        shortest.map(|(names, _)| names)
     }
 
     /// The SID, the point where it ends or one of its transitions, and the rest of
@@ -428,8 +504,9 @@ impl Checker {
         if one_of.len() > 1 {
             one_of.retain(|sequence| star.is_some() && sequence.last() == star.as_ref());
         }
-        let [sequence] = one_of[..] else {
-            return None;
+        let sequence = match one_of[..] {
+            [sequence] => &sequence[..],
+            _ => self.fallback_end(flight, judge, &parts)?,
         };
         let is_airway = |name: &Name| matches!(name, Name::Exact(name) if parse::is_airway(name));
         if sequence.first().is_none_or(is_airway) {
@@ -578,6 +655,14 @@ fn accepted_sids<'a>(judges: &[Judge<'a>]) -> BTreeSet<&'a str> {
         });
     }
     accepted.unwrap_or_default()
+}
+
+/// The fixes and airways among the parts.
+fn fixes(parts: &[Part]) -> impl DoubleEndedIterator<Item = &str> {
+    parts.iter().filter_map(|part| match &part.name {
+        Some(Name::Exact(name)) => Some(name.as_str()),
+        _ => None,
+    })
 }
 
 /// The first name with its index, if it isn't a procedure.

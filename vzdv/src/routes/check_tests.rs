@@ -2261,7 +2261,32 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ),
         ("ase-zdv/6-a/kase-rnav", "KDEN KASE", "B738/L", OTHER),
         ("ase-zdv/6-a/kril-rnav", "KDEN KRIL", "B738/L", OTHER),
-        ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
+        (
+            "ase-zdv/6-a/kase-without-rnav",
+            "KEGE KASE",
+            "B350/A 280",
+            "GYPSM6 RLG",
+        ),
+        (
+            "ase-zdv/6-a/kril-without-rnav",
+            "KDEN KRIL",
+            "B738/A",
+            OTHER,
+        ),
+        ("ase-atct-tracab/4-1-1-a", "KASE KDFW", "C56X/L", "DBL ALS"),
+        ("cpr-atct-tracon/4-2-a-i", "KCPR KSLC", "C56X/L", "OCS"),
+        ("cys-d01/5-b-2", "KCYS KDEN", "C56X/L", "CYS V81 GLL"),
+        ("cys-d01/5-b-3", "KCYS KFNL", "C172/G 110", "CYS V81 GLL"),
+        ("cys-d01/5-b-3-a", "KCYS KAPA", "C172/G 110", "DCT"),
+        ("ege-fct/3-2-a-i/with-rnav", "KEGE KDFW", "C56X/L", OTHER),
+        (
+            "ege-fct/3-2-a-i/without-rnav",
+            "KEGE KDFW",
+            "C56X/A",
+            "BEVVR1 APRES",
+        ),
+        ("gjt-d01/8-b-1-a", "KGJT KDFW", "C56X/L", "HBU ALS"),
+        ("gjt-fct/3-3-a-i", "KGJT KDFW", "C56X/L", "HBU ALS"),
         ("cos-d01/2-a-a-1", "KDEN KCOS", "B738/L", OTHER),
         ("cos-d01/2-a-a-2", "KDEN KFLY", "C172/G 110", OTHER),
         (
@@ -2466,7 +2491,8 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
 }
 
 /// A SID that a shipped rule asks for at an airport serves it: each one of a rule
-/// on the start, for each airport the rule names. DEN# and BKF# aren't in the data.
+/// on the start, for each airport the rule names. DEN#, BKF# and APRES# aren't in
+/// the data.
 #[test]
 fn every_sid_a_shipped_rule_asks_for_serves_the_rules_airports() {
     let checker = shipped();
@@ -2488,7 +2514,7 @@ fn every_sid_a_shipped_rule_asks_for_serves_the_rules_airports() {
             let Name::Procedure(sid) = &names[0] else {
                 continue;
             };
-            if ["DEN", "BKF"].contains(&sid.as_str()) {
+            if ["DEN", "BKF", "APRES"].contains(&sid.as_str()) {
                 continue;
             }
             assert!(

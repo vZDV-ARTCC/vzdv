@@ -3,12 +3,12 @@
   "kind": "LOA",
   "revision": "",
   "effective": "2025-05-03",
-  "read_on": "2026-12-22",
+  "read_on": "2026-12-28",
   "procedures": ["MMARY", "HAREI", "LOYYD"],
   "rules": [
     {
       "id": "ase-zdv/6-a/kase-rnav",
-      "applies": {"departure": ["KDEN"], "arrival": ["KASE"], "rnav": true},
+      "applies": {"departure_not": ["KASE"], "arrival": ["KASE"], "rnav": true},
       "requires": {
         "route": {
           "at": "end",
@@ -22,11 +22,12 @@
       },
       "level": "required",
       "short": "MMARY, HAREI, LOYYD or DBL",
+      "fallback": [["MMARY", "MMARY#"], ["DUMBR", "HAREI#"], ["PRTTY", "LOYYD#"], ["TRUEL", "DBL"]],
       "reason": "An RNAV flight to Aspen files the MMARY, HAREI or LOYYD arrival, or comes in over DBL.",
       "section": "6.a, Table 1",
       "page": 2,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
     },
     {
       "id": "ase-zdv/6-a/kril-rnav",
@@ -41,12 +42,24 @@
       "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
-      "id": "ase-zdv/6-a/without-rnav",
-      "applies": {"departure": ["KDEN"], "arrival": ["KASE", "KRIL"], "rnav": false},
+      "id": "ase-zdv/6-a/kase-without-rnav",
+      "applies": {"departure_not": ["KASE"], "arrival": ["KASE"], "rnav": false},
       "requires": {"route": {"at": "end", "one_of": [["DBL"]]}},
       "level": "required",
       "short": "DBL required",
-      "reason": "A flight without RNAV to Aspen or Rifle comes in over DBL and from there direct.",
+      "reason": "A flight without RNAV to Aspen comes in over DBL and from there direct.",
+      "section": "6.a, Table 1",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "ase-zdv/6-a/kril-without-rnav",
+      "applies": {"departure": ["KDEN"], "arrival": ["KRIL"], "rnav": false},
+      "requires": {"route": {"at": "end", "one_of": [["DBL"]]}},
+      "level": "required",
+      "short": "DBL required",
+      "reason": "A flight without RNAV to Rifle comes in over DBL and from there direct.",
       "section": "6.a, Table 1",
       "page": 2,
       "status": "confirmed",

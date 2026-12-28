@@ -1,0 +1,49 @@
+{
+  "document": "EGE FCT",
+  "kind": "SOP",
+  "revision": "7110.4A",
+  "effective": "2023-02-23",
+  "read_on": "2026-12-28",
+  "procedures": ["APRES", "BEVVR", "EKR", "GYPSM"],
+  "rules": [
+    {
+      "id": "ege-fct/3-2-a-i/with-rnav",
+      "applies": {"departure": ["KEGE"], "sid": true, "rnav": true},
+      "requires": {
+        "route": {"at": "start", "one_of": [["BEVVR#"], ["EKR#"], ["GYPSM#"], ["APRES#"]]}
+      },
+      "level": "required",
+      "short": "SID of this airport required",
+      "fallback": [["BEVVR#", "APRES"], ["EKR#", "EKR"], ["GYPSM#", "RLG"]],
+      "reason": "A departure from Eagle that files a SID files a current one of Eagle, or the APRES departure of some airlines.",
+      "section": "3-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "ege-fct/3-2-a-i/without-rnav",
+      "applies": {"departure": ["KEGE"], "sid": true, "rnav": false},
+      "requires": {"route": {"at": "start", "one_of": [["EKR#"], ["GYPSM#"]]}},
+      "level": "required",
+      "short": "EKR# or GYPSM# required",
+      "fallback": [["EKR#", "EKR"], ["GYPSM#", "RLG"]],
+      "reason": "BEVVR and APRES are RNAV departures, so a flight without RNAV that files a SID of Eagle files EKR or GYPSM.",
+      "section": "3-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "ege-fct/3-2-a-i/no-sid",
+      "applies": {"departure": ["KEGE"], "sid": false},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A departure from Eagle may leave without a SID: it then gets the obstacle departure of runway 25, which is not filed.",
+      "section": "3-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    }
+  ]
+}

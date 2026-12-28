@@ -105,7 +105,7 @@ impl Procedures {
     }
 
     /// The SIDs and STARs that the rules files list or their rules ask for, and
-    /// that are not here. `DEN` and `BKF` are left out: no such SID is in the FAA's
+    /// that are not here. `DEN`, `BKF` and `APRES` are left out: no such SID is in the FAA's
     /// data.
     pub fn missing<'a>(&self, rules: &'a RouteRules) -> BTreeSet<&'a str> {
         let listed = rules.files.iter().flat_map(|file| &file.procedures);
@@ -119,7 +119,7 @@ impl Procedures {
         });
         let names = listed.chain(asked).map(String::as_str);
         names
-            .filter(|name| !["DEN", "BKF"].contains(name) && self.revision(name).is_none())
+            .filter(|name| !["DEN", "BKF", "APRES"].contains(name) && self.revision(name).is_none())
             .collect()
     }
 }
@@ -160,13 +160,14 @@ mod tests {
     fn the_shipped_procedures_load_with_their_cycle_and_numbers() {
         let procedures = shipped();
         let counts = (procedures.departures.len(), procedures.arrivals.len());
-        assert_eq!(counts, (26, 31));
+        assert_eq!(counts, (32, 31));
         // 28 days with the first and the last
         let Cycle { from, to } = procedures.cycle;
         assert_eq!((to - from).num_days(), 27);
         for (name, revision) in [
             ("BAYLR", Some(6)),
             ("CHOWW", Some(4)),
+            ("GRAND", Some(2)),
             // no SID of the FAA's data, and a fix
             ("DEN", None),
             ("TEHRU", None),
@@ -183,6 +184,9 @@ mod tests {
             ("KBKF", 4),
             ("KLMO", 4),
             ("KEIK", 0),
+            // its own, not the one at the Grand Canyon
+            ("KGJT", 1),
+            ("KEGE", 3),
         ] {
             assert_eq!(serving(icao), count, "{icao}");
         }
@@ -211,7 +215,7 @@ mod tests {
         let (files, _) = super::super::rules::read_rule_files(Path::new("../ids_routes"));
         let rules = RouteRules::load(&files, &ids, &IdsDocuments(BTreeMap::new()));
         let mut procedures = shipped();
-        // DEN and BKF are known not to be there
+        // DEN, BKF and APRES are known not to be there
         assert_eq!(procedures.missing(&rules), BTreeSet::new());
         procedures.departures.remove("BAYLR");
         procedures.arrivals.remove("CHOWW");

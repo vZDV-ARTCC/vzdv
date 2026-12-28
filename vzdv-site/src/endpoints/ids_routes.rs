@@ -1058,7 +1058,7 @@ mod tests {
 
         // a Warning is not named without one
         assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>:<span> <strong><span data-count=\"invalid\">1</span></strong> Invalid</span><span data-count-part=\"warning\" hidden>, <strong><span data-count=\"warning\">0</span></strong> Warning</span><span>, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route</span><span>, <strong><span data-count=\"checked\">1</span></strong> Checked</span><span>, <strong><span data-count=\"could_not_validate\">2</span></strong> Could not validate</span><span data-count-part=\"vfr\">, <strong><span data-count=\"vfr\">1</span></strong> VFR (not checked)</span>.</span>"), "{html}");
-        assert!(html.contains("Checked against 105 confirmed rules from 20 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(html.contains("Checked against 116 confirmed rules from 25 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign
         assert!(!html.contains("A PILOT"));
@@ -1795,8 +1795,8 @@ mod tests {
             loaded,
             RulesLoaded {
                 any: true,
-                confirmed: 105,
-                documents: 20,
+                confirmed: 116,
+                documents: 25,
                 failed: 1
             }
         );

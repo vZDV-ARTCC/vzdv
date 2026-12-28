@@ -55,6 +55,16 @@
       "revision": 6,
       "transitions": {"HBU": ["BAYLR", "BOBBA", "HBU"], "TEHRU": ["BAYLR", "BOBBA", "TEHRU"]}
     },
+    "BEVVR": {
+      "airports": ["EGE"],
+      "path": ["COPER", "HNDES", "BEVVR", "APRES"],
+      "revision": 1,
+      "transitions": {
+        "BELGN": ["APRES", "ZAMRU", "GGIRO", "BELGN"],
+        "RUBAY": ["APRES", "ZILOP", "PARIZ", "RUBAY"],
+        "SPRKT": ["APRES", "GORMN", "SPRKT"]
+      }
+    },
     "CANYN": {"airports": ["PUB"], "path": [], "revision": 4, "transitions": {}},
     "CHUWY": {"airports": ["DEN"], "path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
     "CONNR": {
@@ -70,6 +80,7 @@
       "transitions": {"VOAXA": ["COORZ", "VOAXA"]}
     },
     "COS": {"airports": ["COS"], "path": [], "revision": 6, "transitions": {}},
+    "CPR": {"airports": ["CPR"], "path": [], "revision": 4, "transitions": {}},
     "DDRTH": {"airports": ["DEN"], "path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
     "ECHOO": {
       "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],
@@ -83,6 +94,7 @@
       }
     },
     "EEONS": {"airports": ["DEN"], "path": ["EEONS", "WYNDM"], "revision": 8, "transitions": {}},
+    "EKR": {"airports": ["EGE"], "path": ["MELVL", "EKR"], "revision": 4, "transitions": {}},
     "EMMYS": {"airports": ["DEN"], "path": ["EMMYS", "ZIRKL"], "revision": 8, "transitions": {}},
     "EPKEE": {
       "airports": ["DEN"],
@@ -91,11 +103,25 @@
       "transitions": {"DUUZE": ["POIZN", "COTNN", "DUUZE"], "GAETR": ["POIZN", "GAETR"]}
     },
     "EXTAN": {"airports": ["DEN"], "path": ["EXTAN", "CABET", "SHAYK"], "revision": 7, "transitions": {}},
+    "GRAND": {"airports": ["GJT"], "path": [], "revision": 2, "transitions": {}},
+    "GYPSM": {"airports": ["EGE"], "path": ["RLG"], "revision": 6, "transitions": {}},
     "HHOTH": {
       "airports": ["DEN"],
       "path": ["BRYCC", "HHOTH"],
       "revision": 2,
       "transitions": {"JOBBA": ["HHOTH", "JOBBA"], "SAABR": ["HHOTH", "SAABR"]}
+    },
+    "LINDZ": {
+      "airports": ["ASE"],
+      "path": ["LINDZ"],
+      "revision": 1,
+      "transitions": {
+        "DBL": ["LINDZ", "DBL"],
+        "EKR": ["LINDZ", "SLOLM", "RIL", "EKR"],
+        "JNC": ["LINDZ", "SLOLM", "PACES", "JNC"],
+        "RIL": ["LINDZ", "SLOLM", "RIL"],
+        "RLG": ["LINDZ", "SXW", "JESIE", "RLG"]
+      }
     },
     "MRSHH": {
       "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],

@@ -96,7 +96,7 @@ def main():
     cycle = {"from": first.isoformat(), "to": (first + datetime.timedelta(days=DAYS - 1)).isoformat()}
     sums = {group: sha256_of(archives[group]) for group in GROUPS}
     nasr = Nasr(archives, first)
-    named = procedures.document(archives["DP"], archives["STAR"], ROOT / "ids_routes")
+    named = procedures.document(archives["DP"], archives["STAR"], ROOT / "ids_routes", set(runways()))
     navdata = {
         "source": {
             "name": SOURCE_NAME,
@@ -281,7 +281,7 @@ class Nasr:
         route_rows = self.rows(group, f"{group}_RTE", columns)
         parts = procedures.routes(route_rows, code_column)
         found, codes = {}, set()
-        for row in base:
+        for row in procedures.without_namesakes(base, code_column, side, config):
             code = row[code_column].split(".")[side]
             airports = sorted(config.intersection(row["SERVED_ARPT"].split()))
             # one without a code can't be filed

@@ -1,0 +1,22 @@
+{
+  "document": "GJT-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2026-04-05",
+  "read_on": "2026-12-28",
+  "procedures": ["GRAND"],
+  "rules": [
+    {
+      "id": "gjt-d01/8-b-1-a",
+      "applies": {"departure": ["KGJT"]},
+      "requires": {"route": {"at": "start", "one_of": [["GRAND#"]]}},
+      "level": "required",
+      "short": "GRAND# required",
+      "reason": "Grand Junction Tower gives every IFR departure the GRAND departure.",
+      "section": "8.b.(1)(a)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    }
+  ]
+}

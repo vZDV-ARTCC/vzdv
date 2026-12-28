@@ -64,6 +64,10 @@
 //! - `suggest` (optional), beside `requires` only: a list of names, one whole
 //!   route to offer to a flight the rule is for. It meets the rule. `["DCT"]` is
 //!   the direct flight.
+//! - `fallback` (optional), beside a `requires` on the `start` or the `end` only:
+//!   lists of names, each a start or an end to offer when the filed route doesn't
+//!   say which of `one_of` fits: `[["EKR#", "EKR"], ["GYPSM#", "RLG"]]`. Each meets
+//!   the rule. The one that makes the shortest route is offered.
 //! - `section`, `page`: where the document says it. An `OWNER` file has neither
 //!   (empty, 0 or left out).
 //! - `status`: `draft`, or `confirmed` with `confirmed`: `by`, `on` (a date) and
@@ -104,9 +108,9 @@
 //!    `procedures`, or a `DCT` that isn't a sequence of its own.
 //! 5. A `confirmed` rule without `by`, `on` and `story` counts as a draft.
 //! 6. Without a `short`, or with one that is too long, a rule still works, and
-//!    its `reason` stands in for it. A `suggest` that is empty, doesn't meet its
-//!    own rule or has a `NAME#` as in 4 is dropped, and so is either beside
-//!    `expect` or `allows`. The rule still works.
+//!    its `reason` stands in for it. A `suggest`, or a list of `fallback`, that is
+//!    empty, doesn't meet its own rule or has a `NAME#` as in 4 is dropped, and so
+//!    is either beside `expect` or `allows`. The rule still works.
 //! 7. A rule that breaks the format in another way (two of `requires`, `expect`
 //!    and `allows`, a level that doesn't fit, an unknown group, no section or
 //!    page, an empty list) is left out. Without a fitting `source`, all of the
@@ -232,6 +236,9 @@ pub struct Rule {
     /// A whole route to offer, which meets the rule. Only with
     /// [`Effect::Requires`].
     pub suggest: Option<Vec<Name>>,
+    /// What to offer at the start or the end, whichever the rule is about, when the
+    /// filed route singles out none of the accepted sequences. Each meets the rule.
+    pub fallback: Vec<Vec<Name>>,
     /// Always there for an SOP or LOA, like the page.
     pub section: Option<String>,
     pub page: Option<u32>,
@@ -655,6 +662,8 @@ struct RawRule {
     reason: String,
     short: Option<String>,
     suggest: Option<Vec<String>>,
+    #[serde(default)]
+    fallback: Vec<Vec<String>>,
     section: Option<String>,
     page: Option<i64>,
     status: RawStatus,
@@ -978,7 +987,7 @@ struct Lookup<'a> {
 
 impl Lookup<'_> {
     /// The rule, and its faults that don't keep it from working: a confirmation
-    /// that isn't one, a `short` or `suggest` that can't be used.
+    /// that isn't one, a `short`, `suggest` or `fallback` that can't be used.
     fn rule(
         &self,
         raw: RawRule,
@@ -1037,12 +1046,18 @@ impl Lookup<'_> {
             faults.push(fault);
             None
         });
-        let suggest = raw.suggest.and_then(|names| {
-            let route = self.suggested(names, &effect);
-            route
+        let mut usable = |names: Result<Vec<Name>, String>| {
+            names
                 .map_err(|fault| faults.push(format!("{fault}; it is dropped")))
                 .ok()
-        });
+        };
+        let suggest = raw
+            .suggest
+            .and_then(|names| usable(self.offered("suggest", names, &effect)));
+        let fallback = raw.fallback.into_iter();
+        let fallback = fallback
+            .filter_map(|names| usable(self.fallback(names, &effect)))
+            .collect();
         let rule = Rule {
             id: raw.id,
             file: self.file.to_string(),
@@ -1052,6 +1067,7 @@ impl Lookup<'_> {
             reason: raw.reason,
             short,
             suggest,
+            fallback,
             section,
             page,
             status,
@@ -1161,18 +1177,34 @@ impl Lookup<'_> {
         }
     }
 
-    /// The route of a `suggest`, which must meet the rule it is in.
-    fn suggested(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+    /// The names of a `suggest` or a `fallback`, which must meet the rule they are in.
+    fn offered(
+        &self,
+        field: &str,
+        names: Vec<String>,
+        effect: &Effect,
+    ) -> Result<Vec<Name>, String> {
         let Effect::Requires(requirement) = effect else {
-            return Err("`suggest` goes with `requires` only".into());
+            return Err(format!("`{field}` goes with `requires` only"));
         };
-        let route = self
-            .sequence("suggest", names)
-            .map_err(|fault| format!("`suggest`: {fault}"))?;
-        if is_met_by(requirement, &route) {
-            Ok(route)
+        let names = self
+            .sequence(field, names)
+            .map_err(|fault| format!("`{field}`: {fault}"))?;
+        if is_met_by(requirement, &names) {
+            Ok(names)
         } else {
-            Err("`suggest` does not meet the rule".into())
+            Err(format!("`{field}` does not meet the rule"))
+        }
+    }
+
+    fn fallback(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+        let names = self.offered("fallback", names, effect)?;
+        match effect {
+            Effect::Requires(Requirement::Route {
+                at: At::Start | At::End,
+                ..
+            }) => Ok(names),
+            _ => Err("`fallback` goes with a route at the `start` or the `end` only".into()),
         }
     }
 
@@ -1571,16 +1603,21 @@ mod tests {
             file_names(&loaded),
             [
                 "apa-atct",
+                "ase-atct-tracab",
                 "ase-zdv",
                 "bjc-atct",
                 "cfo-atct",
                 "cos-d01",
                 "cos-zdv",
+                "cpr-atct-tracon",
                 "cys-d01",
                 "d01-tracon",
                 "d01-zdv",
                 "den-atct",
+                "ege-fct",
                 "fnl-atct",
+                "gjt-d01",
+                "gjt-fct",
                 "pub-atct",
                 "pub-d01",
                 "satellite-d01",
@@ -1592,9 +1629,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 105);
+        assert_eq!(loaded.rules.len(), 116);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 105);
+        assert_eq!(ids.len(), 116);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1706,6 +1743,9 @@ mod tests {
                 ("cos-d01/2-b-b-3", "DCT"),
                 ("cos-d01/2-b-d-1/kpub", "PUB"),
                 ("cos-d01/2-b-d-1/1v6", "PUB"),
+                ("cys-d01/5-b-2", "DEN"),
+                ("cys-d01/5-b-3", "DCT"),
+                ("cys-d01/5-b-3-a", "CYS V81 BJC"),
                 ("den-atct/app-2-table-5/kpub", "LUFSE V389 PUB"),
                 (
                     "zdv-preferred-routes/kden-klas",
@@ -1737,6 +1777,15 @@ mod tests {
             (json!({"suggest": ["CYS", "DCT"]}), "`DCT` is no name"),
             (json!({"suggest": ["DCT"]}), "does not meet the rule"),
             (json!({"suggest": ["LAR", "CYS"]}), "does not meet the rule"),
+            (json!({"fallback": [[]]}), "`fallback` is empty"),
+            (
+                json!({"fallback": [["YELOW#", "CYS"]]}),
+                "`YELOW#` is no SID",
+            ),
+            (
+                json!({"fallback": [["LAR", "CYS"]]}),
+                "`fallback` does not meet the rule",
+            ),
             (
                 json!({"requires": altitude, "suggest": ["CYS"]}),
                 "does not meet the rule",
@@ -1750,7 +1799,26 @@ mod tests {
             let is_kept = requires && !what.contains("`short`");
             assert_eq!(rule.short.is_some(), is_kept, "{what}");
             assert_eq!(rule.suggest, None, "{what}");
+            assert_eq!(rule.fallback, Vec::<Vec<Name>>::new(), "{what}");
         }
+        // one list with a fault leaves the others
+        let some = json!({"fallback": [["LAR"], ["CYS"], ["CYS", "LAR"]]});
+        let loaded = load(&[file("bad", &[rule("bad/1", some)], json!({}))]);
+        assert_eq!(loaded.problems.len(), 1);
+        assert_eq!(loaded.rules[0].fallback.len(), 2);
+        // a whole route has `suggest`
+        let whole = json!({
+            "requires": {"route": {"at": "whole", "one_of": [["CYS"]]}},
+            "fallback": [["CYS"]],
+        });
+        let loaded = load(&[file("bad", &[rule("bad/1", whole)], json!({}))]);
+        assert_problem(
+            &loaded,
+            "bad",
+            Some("bad/1"),
+            "at the `start` or the `end` only",
+        );
+        assert_eq!(rule_ids(&loaded), ["bad/1"]);
         let good = json!({"short": "é".repeat(SHORT_LENGTH), "suggest": ["CYS", "LAR", "BAYLR#"]});
         let loaded = load(&[file("bad", &[rule("bad/1", good)], json!({}))]);
         assert_eq!(loaded.problems, []);
@@ -1766,7 +1834,7 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 75);
+        assert_eq!(requirements.len(), 85);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
@@ -1918,6 +1986,7 @@ mod tests {
             reason: "A test rule.".to_string(),
             short: None,
             suggest: None,
+            fallback: Vec::new(),
             section: None,
             page: None,
             status: Status::Draft,
