@@ -1554,9 +1554,12 @@ mod tests {
             [
                 "ase-zdv",
                 "cos-d01",
+                "cos-zdv",
                 "cys-d01",
                 "d01-zdv",
                 "den-atct",
+                "pub-atct",
+                "pub-d01",
                 "zab-zdv",
                 "zdv-preferred-routes",
                 "zkc-zdv",
@@ -1565,9 +1568,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 57);
+        assert_eq!(loaded.rules.len(), 70);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 57);
+        assert_eq!(ids.len(), 70);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1670,6 +1673,15 @@ mod tests {
             [
                 ("cos-d01/2-a-a-1", "LUFSE V389 ADANE BRK"),
                 ("cos-d01/2-a-a-2", "ADANE"),
+                ("cos-d01/2-a-c-1/kpub", "CANYN# V389 DRAKE"),
+                ("cos-d01/2-a-c-1/1v6", "V389 DRAKE"),
+                ("cos-d01/2-b-a-1", "ADANE V389 LUFSE JEFEL FQF"),
+                ("cos-d01/2-b-a-2", "DCT"),
+                ("cos-d01/2-b-b-1", "ELLZA"),
+                ("cos-d01/2-b-b-2", "ELLZA"),
+                ("cos-d01/2-b-b-3", "DCT"),
+                ("cos-d01/2-b-d-1/kpub", "PUB"),
+                ("cos-d01/2-b-d-1/1v6", "PUB"),
                 ("den-atct/app-2-table-5/kpub", "LUFSE V389 PUB"),
                 (
                     "zdv-preferred-routes/kden-klas",
@@ -1721,7 +1733,7 @@ mod tests {
         assert_eq!(loaded.rules[0].suggest.as_ref().unwrap().len(), 3);
     }
 
-    /// Denver's own rules and those of the centers leave these arrivals out.
+    /// Denver's own rules and those of the centers leave these arrivals from KDEN out.
     #[test]
     fn the_shipped_requirements_for_kpub_and_the_cos_airports_are_their_own() {
         let loaded = load(&shipped_files());
@@ -1730,10 +1742,11 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 45);
+        assert_eq!(requirements.len(), 58);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
+                    Condition::Departure(airports) => airports.contains(&"KDEN".to_string()),
                     Condition::Arrival(airports) => airports.contains(icao),
                     Condition::ArrivalNot(airports) => !airports.contains(icao),
                     _ => true,

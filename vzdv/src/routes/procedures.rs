@@ -25,7 +25,8 @@ pub const DEFAULT_PROCEDURES_FILE_NAME: &str = "procedures.json";
 pub struct Procedures {
     pub source: ProcedureSource,
     pub cycle: Cycle,
-    /// KDEN's SIDs, by the name a flight plan files, without the revision.
+    /// KDEN's SIDs, and those the rules files name, by the name a flight plan files,
+    /// without the revision.
     pub departures: BTreeMap<String, Departure>,
     pub arrivals: BTreeMap<String, Arrival>,
     /// The file's text.
@@ -150,7 +151,7 @@ mod tests {
     fn the_shipped_procedures_load_with_their_cycle_and_numbers() {
         let procedures = shipped();
         let counts = (procedures.departures.len(), procedures.arrivals.len());
-        assert_eq!(counts, (20, 30));
+        assert_eq!(counts, (22, 31));
         // 28 days with the first and the last
         let Cycle { from, to } = procedures.cycle;
         assert_eq!((to - from).num_days(), 27);

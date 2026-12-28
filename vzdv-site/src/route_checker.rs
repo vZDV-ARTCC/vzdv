@@ -177,7 +177,7 @@ pub(crate) mod tests {
         let checker = loaded("../ids.json");
         assert_eq!(checker.rules().problems, []);
         let summary = summary(&checker);
-        assert!(summary.starts_with("11 files, "), "{summary}");
+        assert!(summary.starts_with("14 files, "), "{summary}");
         assert!(summary.ends_with(checker.version()), "{summary}");
         let verdict = verdict(&checker);
         assert_eq!(verdict.level, VerdictLevel::Invalid);

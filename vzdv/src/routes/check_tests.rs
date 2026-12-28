@@ -2175,6 +2175,27 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
         ("cos-d01/2-a-a-1", "KDEN KCOS", "B738/L", OTHER),
         ("cos-d01/2-a-a-2", "KDEN KFLY", "C172/G 110", OTHER),
+        (
+            "cos-d01/2-a-c-1/kpub",
+            "KPUB KCOS",
+            "B738/L",
+            "CANYN4 DRAKE",
+        ),
+        ("cos-d01/2-a-c-1/1v6", "1V6 KCOS", "C172/G 110", "PUB DRAKE"),
+        ("cos-d01/2-b-a-1", "KCOS KDEN", "B738/L", "FQF"),
+        ("cos-d01/2-b-a-2", "KCOS KDEN", "C172/G 110", "V389 FQF"),
+        ("cos-d01/2-b-b-1", "KCOS KAPA", "B738/L", "ADANE V389 FQF"),
+        ("cos-d01/2-b-b-2", "KAFF KBJC", "B350/G 250", "CAARS DUNNN6"),
+        ("cos-d01/2-b-b-3", "KFLY KAPA", "C172/G 110", "ELLZA"),
+        ("cos-d01/2-b-d-1/kpub", "KCOS KPUB", "B738/L", "V83 PUB"),
+        ("cos-d01/2-b-d-1/1v6", "KFCS 1V6", "C172/G 110", "DCT"),
+        ("cos-zdv/4-c/without-academy", "KCOS KDFW", "B738/L", "LAA"),
+        (
+            "cos-zdv/4-c/with-academy",
+            "KCOS KSLC",
+            "C172/G 110 FL120",
+            "BASEE DBL",
+        ),
         // CONNR8 is a departure these two ask for
         ("d01-zdv/6-c-1/group-a", "KDEN KSEA", "B738/L", "DVC ZZZZZ"),
         (
@@ -2216,6 +2237,8 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ),
         ("den-atct/2-1-2-a-2/props", "KDEN KSEA", "C172/G 110", OTHER),
         ("den-atct/app-2-table-5/kpub", "KDEN KPUB", "B738/L", OTHER),
+        ("pub-atct/3-2-a-i", "KPUB KDEN", "B738/L", "V389 FQF"),
+        ("pub-d01/8-b-2-a", "KPUB KDEN", "B738/L", "V389 FQF"),
         ("zab-zdv/7/kphx", "KDEN KPHX", "B738/L FL270", OTHER),
         ("zab-zdv/7/phx-satellites", "KDEN KSDL", "B738/L", OTHER),
         (
@@ -2339,6 +2362,7 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
             });
             let names = names.collect::<Vec<_>>().join(" ");
             let route = match at {
+                _ if names == "DCT" => names,
                 At::Start | At::Whole => names,
                 At::End | At::Anywhere => format!("CONNR8 CONNR {names}"),
             };

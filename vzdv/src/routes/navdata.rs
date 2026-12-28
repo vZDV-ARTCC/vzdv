@@ -437,7 +437,8 @@ mod tests {
         // FOD: the TACAN of Fort Dodge, Iowa is just outside the area.
         // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside it too.
         // COS, another: only a VOR test facility has that name in the FAA's data.
-        let expected = ["COS", "DEN#", "FOD", "OAL"];
+        // DCT is a direct flight.
+        let expected = ["COS", "DCT", "DEN#", "FOD", "OAL"];
         assert_eq!(missing, expected.map(String::from).into());
     }
 

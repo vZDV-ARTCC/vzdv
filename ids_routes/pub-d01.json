@@ -1,0 +1,22 @@
+{
+  "document": "PUB-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2026-04-05",
+  "read_on": "2026-12-28",
+  "procedures": ["CANYN"],
+  "rules": [
+    {
+      "id": "pub-d01/8-b-2-a",
+      "applies": {"departure": ["KPUB"]},
+      "requires": {"route": {"at": "start", "one_of": [["CANYN#"]]}},
+      "level": "required",
+      "short": "CANYN# required",
+      "reason": "Pueblo Tower gives every IFR departure the CANYN departure.",
+      "section": "8.b.(2)(a)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    }
+  ]
+}

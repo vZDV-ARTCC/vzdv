@@ -6,6 +6,7 @@
     "CAMET": {"revision": 3, "transitions": ["ROLLS", "SCUFF"]},
     "CARTR": {"revision": 2, "transitions": ["BOBRT", "CKW", "DBS", "DDY", "JAC", "OCS"]},
     "CHOWW": {"revision": 4, "transitions": ["GGAPP", "STEWW", "TYEGR"]},
+    "DUNNN": {"revision": 6, "transitions": ["CAARS", "FRAAY"]},
     "EAGUL": {"revision": 6, "transitions": ["GUP", "INW", "ZUN"]},
     "ENCEE": {"revision": 3, "transitions": ["FSD"]},
     "FYTTE": {
@@ -53,6 +54,7 @@
       "revision": 6,
       "transitions": {"HBU": ["BAYLR", "BOBBA", "HBU"], "TEHRU": ["BAYLR", "BOBBA", "TEHRU"]}
     },
+    "CANYN": {"path": [], "revision": 4, "transitions": {}},
     "CHUWY": {"path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
     "CONNR": {
       "path": ["TAVRN", "VONNN", "TEEBO", "CONNR"],
@@ -64,6 +66,7 @@
       "revision": 7,
       "transitions": {"VOAXA": ["COORZ", "VOAXA"]}
     },
+    "COS": {"path": [], "revision": 6, "transitions": {}},
     "DDRTH": {"path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
     "EEONS": {"path": ["EEONS", "WYNDM"], "revision": 8, "transitions": {}},
     "EMMYS": {"path": ["EMMYS", "ZIRKL"], "revision": 8, "transitions": {}},

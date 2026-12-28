@@ -835,8 +835,8 @@ mod tests {
     ];
     const NO_RULE: Filed = [
         "TST103",
-        "KCOS",
         "KLAS",
+        "KCOS",
         "ALS J60 HEC",
         "14000",
         "I",
@@ -1029,7 +1029,7 @@ mod tests {
         assert!(checked.contains(nothing), "{checked}");
         let unknown = "</i> Could not validate</span>";
         for (callsign, badge, reason) in [
-            ("TST103", unknown, "No confirmed rule covers KCOS to KLAS."),
+            ("TST103", unknown, "No confirmed rule covers KLAS to KCOS."),
             ("TST105", unknown, "The filed route is empty."),
             ("TST104", "ids-rv-vfr\">VFR</span>", "Not checked."),
         ] {
@@ -1045,7 +1045,7 @@ mod tests {
 
         // a Warning is not named without one
         assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>:<span> <strong><span data-count=\"invalid\">1</span></strong> Invalid</span><span data-count-part=\"warning\" hidden>, <strong><span data-count=\"warning\">0</span></strong> Warning</span><span>, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route</span><span>, <strong><span data-count=\"checked\">1</span></strong> Checked</span><span>, <strong><span data-count=\"could_not_validate\">2</span></strong> Could not validate</span><span data-count-part=\"vfr\">, <strong><span data-count=\"vfr\">1</span></strong> VFR (not checked)</span>.</span>"), "{html}");
-        assert!(html.contains("Checked against 57 confirmed rules from 11 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(html.contains("Checked against 70 confirmed rules from 14 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign
         assert!(!html.contains("A PILOT"));
@@ -1782,8 +1782,8 @@ mod tests {
             loaded,
             RulesLoaded {
                 any: true,
-                confirmed: 57,
-                documents: 11,
+                confirmed: 70,
+                documents: 14,
                 failed: 1
             }
         );
