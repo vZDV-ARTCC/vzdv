@@ -17,8 +17,8 @@
 //! - `groups` (optional): sets of conditions by name, for a rule's `group`. A
 //!   group is one set, or `{"any": [sets]}`, of which one must hold. A set has
 //!   the conditions of `applies`, without `group`.
-//! - `procedures` (optional): the SIDs and STARs this file's rules use that
-//!   `ids.json` does not have, without `#`.
+//! - `procedures` (optional): SIDs and STARs that `ids.json` does not have,
+//!   without `#`, for the rules of every file.
 //! - `source`: for kind `OWNER`, always and only: `statement`, `by`, `on` (a
 //!   date) and `where`.
 //! - `rules`: the rules.
@@ -41,6 +41,7 @@
 //!   - `filed_at_or_above_ft`: feet; the filed altitude is this or more.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
+//!   - `sid`: `true` or `false`: the route files a SID, any, or none.
 //!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
 //!     departure flow gives the flight's SID is one of these; or `{"arr_runway":
 //!     [runways]}`: the same with the arrival flow and the STAR.
@@ -49,7 +50,8 @@
 //!     `{"altitude": {"min_ft": .., "max_ft": ..}}` with at least one of the two.
 //!     `at` is `start`, `end`, `anywhere` or `whole`.
 //!   - `expect`: at least one of `altitude_ft` (a number), `speed`, `where`,
-//!     `instead_of` (texts) and `direct` (a name).
+//!     `instead_of` (texts), `direct` (a name) and `sid` (a `NAME#`: the SID a
+//!     controller gives the flight).
 //!   - `allows`: `{"route": {"at": ..}}`: the document accepts what is filed at
 //!     this place. From an LOA it sets an SOP's route requirement there aside.
 //! - `level`: `required`, `advised` or `preferred` with `requires`; `info` with
@@ -95,7 +97,7 @@
 //! 2. A `document` that isn't in `ids_documents.json` is only reported.
 //! 3. A second rule with the same `id` is left out.
 //! 4. A rule is left out when a reference in it finds nothing, or when it writes
-//!    out a `NAME#` that is no SID or STAR of `ids.json` or the file's
+//!    out a `NAME#` that is no SID or STAR of `ids.json` or of a file's
 //!    `procedures`.
 //! 5. A `confirmed` rule without `by`, `on` and `story` counts as a draft.
 //! 6. Without a `short`, or with one that is too long, a rule still works, and
@@ -175,7 +177,8 @@ pub struct RuleFile {
     pub revision: Option<String>,
     pub effective: NaiveDate,
     pub read_on: NaiveDate,
-    /// SIDs and STARs that `ids.json` doesn't have, without `#`.
+    /// SIDs and STARs that `ids.json` doesn't have, without `#`. The rules of
+    /// every file can name them.
     pub procedures: Vec<String>,
     /// For [`DocumentKind::Owner`] only.
     pub source: Option<Source>,
@@ -250,6 +253,8 @@ pub enum Condition {
     /// The filed altitude, in feet, is this or more.
     FiledAtOrAboveFt(u32),
     Rnav(bool),
+    /// Whether the route files a SID, be it one of the airport's or not.
+    Sid(bool),
     /// The runway that the airport's active departure flow gives the flight's
     /// SID is one of these.
     DepRunway(Vec<String>),
@@ -314,6 +319,8 @@ pub struct Expectation {
     pub place: Option<String>,
     pub instead_of: Option<String>,
     pub direct: Option<Name>,
+    /// The SID a controller gives the flight; a [`Name::Procedure`].
+    pub sid: Option<Name>,
 }
 
 /// A place in the route.
@@ -667,6 +674,7 @@ struct RawConditions {
     /// Only a rule's conditions can name a group.
     group: Option<String>,
     rnav: Option<bool>,
+    sid: Option<bool>,
     flow: Option<RawFlow>,
 }
 
@@ -719,6 +727,7 @@ struct RawExpect {
     place: Option<String>,
     instead_of: Option<String>,
     direct: Option<String>,
+    sid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1065,6 +1074,7 @@ impl Lookup<'_> {
             filed_at_or_above_ft,
             group: _,
             rnav,
+            sid,
             flow,
         } = raw;
         [
@@ -1092,6 +1102,7 @@ impl Lookup<'_> {
             tas_max.map(|knots| Ok(Condition::TasMax(knots))),
             filed_at_or_above_ft.map(|feet| Ok(Condition::FiledAtOrAboveFt(feet))),
             rnav.map(|rnav| Ok(Condition::Rnav(rnav))),
+            sid.map(|sid| Ok(Condition::Sid(sid))),
             flow.map(|flow| match (flow.dep_runway, flow.arr_runway) {
                 (Some(list), None) => Ok(Condition::DepRunway(filled("dep_runway", list)?)),
                 (None, Some(list)) => Ok(Condition::ArrRunway(filled("arr_runway", list)?)),
@@ -1162,6 +1173,7 @@ impl Lookup<'_> {
             place: raw.place.and_then(filled_text),
             instead_of: raw.instead_of.and_then(filled_text),
             direct: raw.direct.map(|name| self.name(name)).transpose()?,
+            sid: raw.sid.map(|name| self.procedure(name)).transpose()?,
         };
         let nothing = Expectation {
             altitude_ft: None,
@@ -1169,6 +1181,7 @@ impl Lookup<'_> {
             place: None,
             instead_of: None,
             direct: None,
+            sid: None,
         };
         if expectation == nothing {
             return Err("`expect` says nothing".into());
@@ -1213,6 +1226,14 @@ impl Lookup<'_> {
         }
     }
 
+    /// A name of an `expect`'s `sid`.
+    fn procedure(&self, name: String) -> Result<Name, String> {
+        match self.name(name)? {
+            Name::Exact(fix) => Err(format!("`sid` has `{fix}`; it is for a `NAME#` only")),
+            procedure => Ok(procedure),
+        }
+    }
+
     /// A name a rule writes out. A `NAME#` must be a known SID or STAR.
     fn name(&self, name: String) -> Result<Name, String> {
         let Some(procedure) = name.strip_suffix('#') else {
@@ -1230,15 +1251,12 @@ impl Lookup<'_> {
                         .values()
                         .any(|gate| gate.stars.iter().any(|star| star == procedure))
             });
-        let in_file = self
-            .procedures
-            .get(self.file)
-            .is_some_and(|own| own.iter().any(|own| own == procedure));
-        if in_ids || in_file {
+        let mut listed = self.procedures.values().flatten();
+        if in_ids || listed.any(|listed| listed == procedure) {
             Ok(Name::Procedure(procedure.to_string()))
         } else {
             Err(format!(
-                "`{name}` is no SID or STAR of ids.json or the file's `procedures`"
+                "`{name}` is no SID or STAR of ids.json or of a file's `procedures`"
             ))
         }
     }
@@ -1530,11 +1548,17 @@ mod tests {
         assert_eq!(
             file_names(&loaded),
             [
+                "apa-atct",
                 "ase-zdv",
+                "bjc-atct",
+                "cfo-atct",
                 "cos-d01",
                 "cys-d01",
+                "d01-tracon",
                 "d01-zdv",
                 "den-atct",
+                "fnl-atct",
+                "satellite-d01",
                 "zab-zdv",
                 "zdv-preferred-routes",
                 "zkc-zdv",
@@ -1543,9 +1567,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 57);
+        assert_eq!(loaded.rules.len(), 92);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 57);
+        assert_eq!(ids.len(), 92);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1706,7 +1730,7 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 45);
+        assert_eq!(requirements.len(), 62);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
@@ -1780,6 +1804,7 @@ mod tests {
                 "filed_at_or_above_ft": 24000,
                 "group": "either",
                 "rnav": true,
+                "sid": false,
                 "flow": {"dep_runway": ["8", "25"]},
             },
             "requires": {"altitude": {"min_ft": 17000, "max_ft": 23000}},
@@ -1792,7 +1817,7 @@ mod tests {
             "requires": null,
             "expect": {
                 "altitude_ft": 9000, "speed": "210 kt", "where": "at CYS",
-                "instead_of": "climb via SID", "direct": "DEN#",
+                "instead_of": "climb via SID", "direct": "CYS", "sid": "DEN#",
             },
             "level": "info",
             "section": null,
@@ -1884,6 +1909,7 @@ mod tests {
                         Condition::TasMax(300),
                         Condition::FiledAtOrAboveFt(24000),
                         Condition::Rnav(true),
+                        Condition::Sid(false),
                         Condition::DepRunway(texts(&["8", "25"])),
                         Condition::Group(either),
                     ],
@@ -1909,7 +1935,8 @@ mod tests {
                         speed: Some("210 kt".to_string()),
                         place: Some("at CYS".to_string()),
                         instead_of: Some("climb via SID".to_string()),
-                        direct: Some(Name::Procedure("DEN".to_string())),
+                        direct: Some(Name::Exact("CYS".to_string())),
+                        sid: Some(Name::Procedure("DEN".to_string())),
                     }),
                     ..blank.clone()
                 },
@@ -2164,10 +2191,11 @@ mod tests {
             json!({"requires": {"route": {"at": "start", "one_of": [["CYS"], ["CYS", "YELOW#"]]}}}),
             json!({"applies": {"first_names_in": ["CYS", "YELOW#"]}}),
             json!({"requires": null, "expect": {"direct": "YELOW#"}, "level": "info"}),
+            json!({"requires": null, "expect": {"sid": "YELOW#"}, "level": "info"}),
         ] {
             assert_rule_left_out(changes, what);
         }
-        // known in its own file only
+        // known from its own file or another one
         let first_name = |name: &str| json!({"applies": {"first_names_in": [name]}});
         let own = file(
             "own",
@@ -2178,10 +2206,20 @@ mod tests {
             ],
             json!({"procedures": ["YELOW"]}),
         );
-        let bad = file("bad", &[rule("bad/1", first_name("YELOW#"))], json!({}));
-        let loaded = load(&[own, bad]);
-        assert_problem(&loaded, "bad", Some("bad/1"), what);
-        assert_eq!(rule_ids(&loaded), ["own/file", "own/sid", "own/star"]);
+        let other = file(
+            "other",
+            &[
+                rule("other/file", first_name("YELOW#")),
+                rule("other/none", first_name("YELLW#")),
+            ],
+            json!({}),
+        );
+        let loaded = load(&[own, other]);
+        assert_problem(&loaded, "other", Some("other/none"), "`YELLW#` is no SID");
+        assert_eq!(
+            rule_ids(&loaded),
+            ["own/file", "own/sid", "own/star", "other/file"]
+        );
     }
 
     #[test]
@@ -2199,7 +2237,7 @@ mod tests {
         assert_eq!(
             problems,
             [
-                "bad: group `A`: `YELOW#` is no SID or STAR of ids.json or the file's \
+                "bad: group `A`: `YELOW#` is no SID or STAR of ids.json or of a file's \
                  `procedures`; the rules that use it are left out",
                 "bad, rule bad/1: its group `A` has a fault; the rule is left out",
             ]
@@ -2257,6 +2295,10 @@ mod tests {
             (
                 json!({"requires": null, "expect": {}, "level": "info"}),
                 "`expect` says nothing",
+            ),
+            (
+                json!({"requires": null, "expect": {"sid": "CYS"}, "level": "info"}),
+                "`sid` has `CYS`; it is for a `NAME#` only",
             ),
             (
                 json!({"requires": {}}),

@@ -1,0 +1,206 @@
+{
+  "document": "Satellite-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2026-08-03",
+  "read_on": "2026-12-28",
+  "groups": {
+    "no RNAV SID needed": {
+      "any": [
+        {"engine": ["turboprop", "piston"]},
+        {"rnav": false},
+        {"arrival": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"]}
+      ]
+    }
+  },
+  "procedures": ["BKF", "ECHOO", "MRSHH", "SKYEE", "WNGSS"],
+  "rules": [
+    {
+      "id": "satellite-d01/8-b-1",
+      "applies": {
+        "departure": ["KAPA"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"]]}},
+      "level": "required",
+      "short": "KAPA RNAV SID required",
+      "reason": "An RNAV jet that leaves the Denver terminal area from Centennial starts on one of the airport's RNAV SIDs.",
+      "section": "8.b.(1)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-b-2",
+      "applies": {
+        "departure": ["KAPA"],
+        "arrival_not": [{"preset": "COS"}, "KCYS"],
+        "sid": false,
+        "group": "no RNAV SID needed"
+      },
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight from Centennial that needs no RNAV SID may file none.",
+      "section": "8.b.(2)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-b-2/den",
+      "applies": {"departure": ["KAPA"], "sid": false, "group": "no RNAV SID needed"},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that files no SID.",
+      "section": "8.b.(2)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-c-1",
+      "applies": {
+        "departure": ["KBJC"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"]]}},
+      "level": "required",
+      "short": "KBJC RNAV SID required",
+      "reason": "An RNAV jet that leaves the Denver terminal area from Metro starts on one of the airport's RNAV SIDs.",
+      "section": "8.c.(1)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-c-2",
+      "applies": {
+        "departure": ["KBJC"],
+        "arrival_not": [{"preset": "COS"}, "KCYS"],
+        "sid": false,
+        "group": "no RNAV SID needed"
+      },
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight from Metro that needs no RNAV SID may file none.",
+      "section": "8.c.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-c-2/den",
+      "applies": {"departure": ["KBJC"], "sid": false, "group": "no RNAV SID needed"},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that files no SID.",
+      "section": "8.c.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-d-2",
+      "applies": {"departure": ["KBKF"], "arrival_not": [{"preset": "COS"}, "KCYS"], "sid": false},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight from Buckley may file no SID.",
+      "section": "8.d.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-d-2/den",
+      "applies": {"departure": ["KBKF"], "sid": false},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that files no SID.",
+      "section": "8.d.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-e-1",
+      "applies": {
+        "departure": ["KCFO"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"]]}},
+      "level": "required",
+      "short": "KCFO RNAV SID required",
+      "reason": "An RNAV jet that leaves the Denver terminal area from Space Port starts on one of the airport's RNAV SIDs.",
+      "section": "8.e.(1)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-e-2",
+      "applies": {
+        "departure": ["KCFO"],
+        "arrival_not": [{"preset": "COS"}, "KCYS"],
+        "sid": false,
+        "group": "no RNAV SID needed"
+      },
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight from Space Port that needs no RNAV SID may file none.",
+      "section": "8.e.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-e-2/den",
+      "applies": {"departure": ["KCFO"], "sid": false, "group": "no RNAV SID needed"},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that files no SID.",
+      "section": "8.e.(2)",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-f-1",
+      "applies": {
+        "departure": ["KFNL"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"]]}},
+      "level": "required",
+      "short": "KFNL RNAV SID required",
+      "reason": "An RNAV jet that leaves the Denver terminal area from NoCo starts on one of the airport's RNAV SIDs.",
+      "section": "8.f.(1)",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "satellite-d01/8-f-2",
+      "applies": {
+        "departure": ["KFNL"],
+        "arrival_not": [{"preset": "COS"}, "KCYS"],
+        "sid": false,
+        "group": "no RNAV SID needed"
+      },
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight from NoCo that needs no RNAV SID may file none. It is cleared as filed.",
+      "section": "8.f.(2)",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    }
+  ]
+}

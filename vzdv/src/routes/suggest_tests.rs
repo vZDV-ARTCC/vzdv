@@ -241,6 +241,219 @@ fn the_shipped_rules_suggest_these_routes() {
     }
 }
 
+/// What the tower tells a flight without one of the airport's SIDs.
+const DEN: &str = "Expect DEN#";
+
+/// From each satellite tower with an RNAV rule: an aircraft and its route, and what
+/// is suggested, or how the note begins of a route that is Checked. With no SID,
+/// with one of the airport's and with one that is only KDEN's.
+#[test]
+fn a_flight_from_a_satellite_airport_gets_a_sid_it_can_fly() {
+    let checker = shipped();
+    let table = [
+        // an RNAV jet
+        ("C56X/L", "HBU", "*WNGSS1* HBU"),
+        ("C56X/L", "ROCKI7 HBU", "*WNGSS1* HBU"),
+        ("C56X/L", "BAYLR6 HBU", "*WNGSS1* HBU"),
+        ("C56X/L", "DEN3 HBU", "*WNGSS1* HBU"),
+        ("C56X/L", "WNGSS1 HBU", ""),
+        ("C56X/L", "CONNR8 WERNR ZAKRY", "*WNGSS1* WERNR ZAKRY"),
+        // a jet without RNAV
+        ("LJ35/A", "HBU", DEN),
+        ("LJ35/A", "ROCKI7 HBU", ""),
+        ("LJ35/A", "DEN3 HBU", ""),
+        ("LJ35/A", "WNGSS1 HBU", "*ROCKI7* HBU"),
+        ("LJ35/A", "BAYLR6 HBU", "*ROCKI7* HBU"),
+        // a piston, without RNAV and with it
+        ("C172/A 110", "HBU", DEN),
+        ("C172/A 110", "ROCKI7 HBU", ""),
+        ("C172/A 110", "WNGSS1 HBU", "*ROCKI7* HBU"),
+        ("C172/G 110", "HBU", DEN),
+        ("C172/G 110", "ROCKI7 HBU", ""),
+        ("C172/G 110", "WNGSS1 HBU", ""),
+        ("C172/G 110", "BAYLR6 HBU", "none: 9 SIDs fit"),
+    ];
+    for airport in ["KAPA", "KBJC", "KCFO", "KFNL"] {
+        for (aircraft, route, expected) in table {
+            let expected = match (airport, aircraft, route, expected) {
+                // no tower departure is given there: cleared as filed
+                ("KFNL", _, _, DEN) => "",
+                // its RNAV SIDs are for jets only
+                ("KCFO", "C172/G 110", "WNGSS1 HBU" | "BAYLR6 HBU", _) => "*ROCKI7* HBU",
+                (_, _, _, expected) => expected,
+            };
+            let legs = format!("{airport} KDRO");
+            let plan = plan_of(&legs, aircraft, route);
+            let verdict = checker.check_once(&plan);
+            let row = format!("{legs} {aircraft}: {route}: {verdict:#?}");
+            print(&plan, &verdict);
+
+            let is_broken = !(expected.is_empty() || expected == DEN);
+            let level = match is_broken {
+                true => VerdictLevel::Invalid,
+                false => VerdictLevel::Checked,
+            };
+            assert_eq!(verdict.level, level, "{row}");
+            let shown = match is_broken {
+                true => suggested(&verdict),
+                false => verdict.findings.iter().map(|f| &f.reason).join(" "),
+            };
+            let is_as_expected = match expected {
+                DEN => shown.starts_with(DEN),
+                _ => shown == expected,
+            };
+            assert!(is_as_expected, "{expected}, but {shown}: {row}");
+            // the same flight on the suggested route, and as a VFR flight
+            if let Some(suggestion) = &verdict.suggestion {
+                assert!(suggestion.revision_known, "{row}");
+                let route = suggestion.route.clone();
+                let again = checker.check_once(&Plan {
+                    route,
+                    ..plan.clone()
+                });
+                assert_eq!(again.level, VerdictLevel::Checked, "{row}");
+                assert_eq!(again.findings, [], "{row}");
+            }
+            let vfr = checker.check_once(&Plan {
+                flight_rules: "VFR".to_string(),
+                ..plan
+            });
+            assert_eq!(vfr.level, VerdictLevel::Vfr, "{row}");
+            assert_eq!(vfr.findings, [], "{row}");
+        }
+    }
+}
+
+/// The other satellites, flights inside the TRACON, and those another agreement
+/// sends on its own way: the level, and the suggestion or the note.
+#[test]
+fn a_flight_from_a_satellite_airport_is_judged_by_where_it_goes() {
+    use VerdictLevel::{Checked, CouldNotValidate, Invalid};
+    let checker = shipped();
+    let direct_timeh = "The TRACON may send this RNAV departure direct TIMEH.";
+    let table = [
+        // inside the TRACON, with no SID and with one
+        ("KAPA KFNL", "C56X/L", "GLL", Checked, DEN),
+        ("KAPA KFNL", "C172/G 110", "GLL", Checked, DEN),
+        ("KAPA KFNL", "C172/G 110", "DEN3 GLL", Checked, DEN),
+        ("KFNL KAPA", "C172/G 110", "GLL", Checked, ""),
+        ("KFNL KAPA", "C172/G 110", "YELLO5 GLL", Checked, DEN),
+        ("KBKF KFNL", "C56X/L", "GLL", Checked, DEN),
+        // Buckley: no rule for RNAV jets, and no RNAV SID
+        ("KBKF KDRO", "C56X/L", "HBU", Checked, DEN),
+        ("KBKF KDRO", "C56X/L", "ROCKI7 HBU", Checked, ""),
+        ("KBKF KDRO", "C56X/L", "BKF5 HBU", Checked, ""),
+        ("KBKF KDRO", "C56X/L", "WNGSS1 HBU", Invalid, "*ROCKI7* HBU"),
+        // no tower, so nothing is said of a flight without a SID
+        ("KGXY KDRO", "C172/G 110", "HBU", CouldNotValidate, ""),
+        ("KGXY KDRO", "C172/G 110", "ROCKI7 HBU", Checked, ""),
+        (
+            "KGXY KDRO",
+            "C172/A 110",
+            "WNGSS1 HBU",
+            Invalid,
+            "*ROCKI7* HBU",
+        ),
+        (
+            "KLMO KDRO",
+            "C172/G 110",
+            "ROCKI7 HBU",
+            Invalid,
+            "*WNGSS1* HBU",
+        ),
+        (
+            "KLMO KDRO",
+            "C172/A 110",
+            "ROCKI7 HBU",
+            CouldNotValidate,
+            "",
+        ),
+        (
+            "KEIK KDRO",
+            "C172/G 110",
+            "ROCKI7 HBU",
+            CouldNotValidate,
+            "",
+        ),
+        // other agreements have the way there
+        ("KAPA KCOS", "C56X/L", "ADANE", CouldNotValidate, DEN),
+        ("KFNL KCOS", "C56X/L", "ADANE", CouldNotValidate, ""),
+        ("KAPA KFMM", "C56X/L", "AKO", Checked, DEN),
+        // no equipment filed
+        ("KAPA KDRO", "C56X", "HBU", CouldNotValidate, ""),
+        // a gate of KDEN's SIDs: the RNAV SID that passes the same gate
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "DVC",
+            Invalid,
+            "*WNGSS1* *TEHRU* DVC",
+        ),
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "ROCKI7 DVC",
+            Invalid,
+            "*WNGSS1* *TEHRU* DVC",
+        ),
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "EKR",
+            Invalid,
+            "*WNGSS1* *WNGSS* EKR",
+        ),
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "PLAIN2 AKO",
+            Invalid,
+            "*ECHOO1* *ECHOO* AKO",
+        ),
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "ALS",
+            Invalid,
+            "*SKYEE1* *SKYEE* ALS",
+        ),
+        (
+            "KAPA KDRO",
+            "C56X/L",
+            "RAP",
+            Invalid,
+            "*MRSHH2* *MRSHH* RAP",
+        ),
+        ("KAPA KDRO", "C56X/L", "ZZZZZ", Invalid, "none: 4 SIDs fit"),
+        // both the filed name's own SID and the one of its gate would do
+        (
+            "KAPA KDRO",
+            "C172/G 110",
+            "CONNR8 DBL",
+            Invalid,
+            "*ROCKI7* DBL",
+        ),
+        ("KAPA KDRO", "C56X/L", "MRSHH2 DDRTH", Checked, direct_timeh),
+        ("KAPA KDRO", "C56X/L", "MRSHH2 SAABR", Checked, ""),
+    ];
+    for (legs, aircraft, route, level, expected) in table {
+        let plan = plan_of(legs, aircraft, route);
+        let verdict = checker.check_once(&plan);
+        print(&plan, &verdict);
+        let row = format!("{legs} {aircraft}: {route}: {verdict:#?}");
+        assert_eq!(verdict.level, level, "{row}");
+        let shown = match level {
+            Invalid => suggested(&verdict),
+            _ => verdict.findings.iter().map(|f| &f.reason).join(" "),
+        };
+        let is_as_expected = match expected {
+            DEN => shown.starts_with(DEN),
+            _ => shown == expected,
+        };
+        assert!(is_as_expected, "{expected}, but {shown}: {row}");
+    }
+}
+
 /// Plans of the VATSIM feed between airports in the US, to or from one of the
 /// rules: once as they were and once from KDEN.
 fn plans_of_a_feed() -> Vec<Plan> {

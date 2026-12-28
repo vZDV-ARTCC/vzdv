@@ -4,8 +4,9 @@
 the archives of departures ("DP") and arrivals ("STAR") of the FAA's NASR
 subscription and the rules files. The file has
   - `cycle`: the first and the last day the data is in force;
-  - `departures`: every SID that serves Denver, by the name a flight plan files
-    (PLAIN for the PLAINS departure). `revision` is its number. `path` is the
+  - `departures`: every SID that serves Denver, and each one a rules file names, by
+    the name a flight plan files (PLAIN for the PLAINS departure). `airports` is every
+    airport it serves, by its FAA code. `revision` is its number. `path` is the
     points all of its runways' routes end with, in order; it is empty for a SID
     that starts at DEN. `transitions` has each transition by its name, the fix it
     ends at, with its points in order;
@@ -39,6 +40,7 @@ NUMBERS = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE
 # Procedures the rules name that the FAA's data does not have.
 NOT_THERE = {
     "DEN",  # the DENVER departure, radar vectors only
+    "BKF",  # Buckley's own departure, which Satellite-D01 names
 }
 
 
@@ -94,15 +96,17 @@ ROUTE_COLUMNS = [
 ]
 
 
-def departures(archive):
+def departures(archive, names):
     base = rows(archive, "DP_BASE.csv", ["EFF_DATE", "AMENDMENT_NO", "DP_COMPUTER_CODE", "SERVED_ARPT"])
     parts = routes(rows(archive, "DP_RTE.csv", ["DP_COMPUTER_CODE", *ROUTE_COLUMNS]), "DP_COMPUTER_CODE")
     found = {}
     for row in base:
         code = row["DP_COMPUTER_CODE"].split(".")[0]
-        if AIRPORT not in row["SERVED_ARPT"].split() or not re.fullmatch("[A-Z]+[0-9]", code):
-            continue
+        served = row["SERVED_ARPT"].split()
         name = code[:-1]
+        is_wanted = AIRPORT in served or name in names
+        if not is_wanted or not re.fullmatch("[A-Z]+[0-9]", code):
+            continue
         bodies, transitions = [], {}
         for (portion, _, _, transition), points in parts.get(row["DP_COMPUTER_CODE"], {}).items():
             if portion == "BODY":
@@ -110,6 +114,7 @@ def departures(archive):
             else:
                 transitions[transition.split(".")[1]] = points
         found[name] = {
+            "airports": sorted(served),
             "path": common_end(bodies),
             "revision": revision(row, name, code),
             "transitions": transitions,
@@ -149,7 +154,7 @@ def named_by_rules(directory):
 def document(dp, star, rules):
     """The contents of procedures.json."""
     names = named_by_rules(rules)
-    sids, sid_dates = departures(dp)
+    sids, sid_dates = departures(dp, names)
     stars, star_dates = arrivals(star, names)
     if len(sid_dates | star_dates) != 1:
         sys.exit(f"more than one cycle: {', '.join(sorted(sid_dates | star_dates))}")

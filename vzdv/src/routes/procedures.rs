@@ -6,6 +6,7 @@
 //! Nothing is known of a procedure that isn't in it.
 
 use super::rules::{Effect, Name, Requirement, RouteRules};
+use crate::ids::ids_ident;
 use anyhow::Result;
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -25,7 +26,8 @@ pub const DEFAULT_PROCEDURES_FILE_NAME: &str = "procedures.json";
 pub struct Procedures {
     pub source: ProcedureSource,
     pub cycle: Cycle,
-    /// KDEN's SIDs, by the name a flight plan files, without the revision.
+    /// KDEN's SIDs, and those the rules files name, by the name a flight plan files,
+    /// without the revision.
     pub departures: BTreeMap<String, Departure>,
     pub arrivals: BTreeMap<String, Arrival>,
     /// The file's text.
@@ -54,6 +56,8 @@ pub struct Cycle {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Departure {
+    /// Every airport it serves, by its FAA code: `APA`.
+    pub airports: Vec<String>,
     pub revision: u8,
     /// The points that the routes from every runway end with. None for a SID
     /// that starts at DEN.
@@ -101,7 +105,8 @@ impl Procedures {
     }
 
     /// The SIDs and STARs that the rules files list or their rules ask for, and
-    /// that are not here. `DEN` is left out: no such SID is in the FAA's data.
+    /// that are not here. `DEN` and `BKF` are left out: no such SID is in the FAA's
+    /// data.
     pub fn missing<'a>(&self, rules: &'a RouteRules) -> BTreeSet<&'a str> {
         let listed = rules.files.iter().flat_map(|file| &file.procedures);
         let sequences = rules.rules.iter().filter_map(|rule| match &rule.effect {
@@ -114,12 +119,17 @@ impl Procedures {
         });
         let names = listed.chain(asked).map(String::as_str);
         names
-            .filter(|name| *name != "DEN" && self.revision(name).is_none())
+            .filter(|name| !["DEN", "BKF"].contains(name) && self.revision(name).is_none())
             .collect()
     }
 }
 
 impl Departure {
+    /// Whether it serves the airport with this ICAO code.
+    pub(super) fn serves(&self, icao: &str) -> bool {
+        self.airports.iter().any(|faa| ids_ident(faa) == icao)
+    }
+
     /// Whether it leads over this point, on its path or on a transition.
     pub(super) fn has_point(&self, point: &str) -> bool {
         let mut points = self.path.iter().chain(self.transitions.values().flatten());
@@ -144,7 +154,7 @@ mod tests {
     fn the_shipped_procedures_load_with_their_cycle_and_numbers() {
         let procedures = shipped();
         let counts = (procedures.departures.len(), procedures.arrivals.len());
-        assert_eq!(counts, (20, 30));
+        assert_eq!(counts, (24, 30));
         // 28 days with the first and the last
         let Cycle { from, to } = procedures.cycle;
         assert_eq!((to - from).num_days(), 27);
@@ -156,6 +166,19 @@ mod tests {
             ("TEHRU", None),
         ] {
             assert_eq!(procedures.revision(name), revision, "{name}");
+        }
+        let serving = |icao: &str| {
+            let sids = procedures.departures.values();
+            sids.filter(|sid| sid.serves(icao)).count()
+        };
+        for (icao, count) in [
+            ("KDEN", 20),
+            ("KAPA", 8),
+            ("KBKF", 4),
+            ("KLMO", 4),
+            ("KEIK", 0),
+        ] {
+            assert_eq!(serving(icao), count, "{icao}");
         }
         for (name, sid) in &procedures.departures {
             for (transition, points) in &sid.transitions {
@@ -182,7 +205,7 @@ mod tests {
         let (files, _) = super::super::rules::read_rule_files(Path::new("../ids_routes"));
         let rules = RouteRules::load(&files, &ids, &IdsDocuments(BTreeMap::new()));
         let mut procedures = shipped();
-        // DEN is known not to be there
+        // DEN and BKF are known not to be there
         assert_eq!(procedures.missing(&rules), BTreeSet::new());
         procedures.departures.remove("BAYLR");
         procedures.arrivals.remove("CHOWW");

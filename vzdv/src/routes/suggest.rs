@@ -17,16 +17,18 @@
 //! The SID is one that all judging rules on the start accept. The filed SID goes,
 //! and the first name left singles out the new one: it is a gate of it in
 //! `ids.json`, or a point of it in `procedures.json` (never `DEN`), and of no
-//! other accepted SID. A name that doesn't, and is a point of the SID that went,
-//! goes too. What the new SID passes before its last point goes as well. Then,
-//! with `P` the first fixes left:
+//! other accepted SID. If it is of none, a gate of another airport's SID will do,
+//! when the accepted SID passes the fix that one is named after: ECHOO, for KAPA,
+//! passes EEONS, and AKO is a gate of KDEN's EEONS. A name that doesn't single one
+//! out, and is a point of the SID that went, goes too. What the new SID passes
+//! before its last point goes as well. Then, with `P` the first fixes left:
 //!
 //! - `SID P2 ..` when `P1 P2` are on one of its transitions, which ends at `P2`;
 //! - `SID P1 ..` when its path ends at `P1`;
 //! - `SID T ..` when `P1` is on one transition of it only, which ends at `T`: what
 //!   is filed up to `T` goes, or `P1` alone when `T` isn't filed;
-//! - `SID F P1 ..` when every transition of any SID that has `P1` comes there
-//!   over the same `F`, a point where the new SID or a transition of it ends;
+//! - `SID F P1 ..` when every transition of the airport's SIDs that has `P1` comes
+//!   there over the same `F`, a point where the new SID or a transition of it ends;
 //! - `SID E P1 ..` else, with the point `E` where its path ends.
 //!
 //! So a new SID is always followed by the point where it ends or by one of its
@@ -148,7 +150,7 @@ impl Checker {
         if let Some(judge) = start {
             let new = self.new_sid(flight, judges, parts);
             let (sid, rest) = new.ok_or_else(|| self.accepted(judge.requirement))?;
-            parts = self.with_transition(sid, rest)?;
+            parts = self.with_transition(sid, rest, &flight.departure)?;
         }
         for judge in broken(&[At::End, At::Anywhere]) {
             let names: Vec<Name> = { parts.iter() }.filter_map(|p| p.name.clone()).collect();
@@ -183,6 +185,15 @@ impl Checker {
             corridor.is_some_and(|corridor| corridor.gates.iter().any(|gate| gate == name))
         };
 
+        // the airports of a TRACON share its gates, but only the largest has corridors
+        let all_corridors = || { self.airports.values() }.flat_map(|a| &a.dep_corridors);
+        let passes_gate = |sid: &str, name: &str| {
+            corridors.is_none()
+                && all_corridors().any(|(corridor, info)| {
+                    info.gates.iter().any(|gate| gate == name) && is_point(sid, corridor)
+                })
+        };
+
         let first = parts.iter().position(|part| part.name.is_some())?;
         let taken = match &parts[first].name {
             Some(Name::Procedure(sid)) => Some(sid.clone()),
@@ -192,11 +203,13 @@ impl Checker {
         loop {
             let (index, fix) = first_fix(&parts)?;
             parts.drain(..index);
-            let mut fitting = accepted
-                .iter()
-                .filter(|sid| fix != "DEN" && (is_gate(sid, &fix) || is_point(sid, &fix)));
-            match (fitting.next(), fitting.next()) {
-                (Some(sid), None) => return Some((*sid, parts)),
+            let fits = |sid: &&&str| fix != "DEN" && (is_gate(sid, &fix) || is_point(sid, &fix));
+            let mut fitting: Vec<&&str> = accepted.iter().filter(fits).collect();
+            if fitting.is_empty() {
+                fitting.extend(accepted.iter().filter(|sid| passes_gate(sid, &fix)));
+            }
+            match fitting[..] {
+                [sid] => return Some((*sid, parts)),
                 _ if taken.as_ref().is_some_and(|taken| is_point(taken, &fix)) => parts.remove(0),
                 _ => return None,
             };
@@ -205,7 +218,12 @@ impl Checker {
 
     /// The SID, the point where it ends or one of its transitions, and the rest of
     /// the route. Or the transitions to choose from.
-    fn with_transition(&self, sid: &str, mut parts: Vec<Part>) -> Result<Vec<Part>, String> {
+    fn with_transition(
+        &self,
+        sid: &str,
+        mut parts: Vec<Part>,
+        departure: &str,
+    ) -> Result<Vec<Part>, String> {
         let sid_part = self.part(&Name::Procedure(sid.to_string()));
         let Some(new) = self.departure(sid) else {
             return Err(format!("{} first", sid_part.text));
@@ -248,7 +266,8 @@ impl Checker {
                 (!is_airway(next.as_ref())).then(|| (added(transition), 1))
             })
             .or_else(|| {
-                let before = first.as_ref().and_then(|first| self.before(first, new));
+                let before = first.as_ref();
+                let before = before.and_then(|first| self.before(first, new, departure));
                 let point = before.or(end).filter(|_| !is_airway(first.as_ref()));
                 point.map(|point| (added(point), 0))
             });
@@ -270,10 +289,11 @@ impl Checker {
         Ok(parts)
     }
 
-    /// The point over which every transition of any SID comes to the fix, if the
-    /// new SID or a transition of it ends there.
-    fn before(&self, fix: &str, new: &Departure) -> Option<&String> {
+    /// The point over which every transition of the airport's SIDs comes to the fix,
+    /// if the new SID or a transition of it ends there.
+    fn before(&self, fix: &str, new: &Departure, airport: &str) -> Option<&String> {
         let departures = { self.procedures.iter() }.flat_map(|p| p.departures.values());
+        let departures = departures.filter(|sid| sid.serves(airport));
         let transitions = departures.flat_map(|sid| sid.transitions.values());
         let before = transitions.filter_map(|points| {
             let at = points.iter().position(|point| point == fix)?;

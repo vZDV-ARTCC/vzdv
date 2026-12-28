@@ -11,7 +11,8 @@
 //! `first_names_in` and `last_names_in` look at two names, and there a filed
 //! procedure is also its plain name: CONNR8 is `CONNR#` and `CONNR`. In
 //! `requires`, `CONNR#` is only the filed procedure and `CONNR` only the fix.
-//! `first_fixes_not_in` looks at the fixes among the first two names only.
+//! `first_fixes_not_in` looks at the fixes among the first two names only. `sid`
+//! holds for any procedure filed first, whether the airport has it or not.
 //!
 //! # A STAR's own fix
 //!
@@ -687,6 +688,11 @@ impl Checker {
                 flight.altitude_ft.clone().map(|filed| filed >= *feet)
             }
             Condition::Rnav(wanted) => flight.rnav.clone().map(|rnav| rnav == *wanted),
+            // its SID may have been flown
+            Condition::Sid(_) if flight.route.starts_at_radial_and_distance() => {
+                Err(NO_START.to_string())
+            }
+            Condition::Sid(wanted) => Ok(flight.route.sid().is_some() == *wanted),
             Condition::DepRunway(list) => is_on(self.departure_runways(flight)?, list),
             Condition::ArrRunway(list) => is_on(self.arrival_runways(flight)?, list),
             Condition::Group(group) => {
@@ -744,7 +750,8 @@ impl Checker {
 }
 
 const NO_TYPE: &str = "no aircraft type filed";
-const NO_START: &str = "the route starts at a radial and distance, as one changed in flight does";
+pub(super) const NO_START: &str =
+    "the route starts at a radial and distance, as one changed in flight does";
 
 fn no_flow(icao: &str) -> String {
     format!("no flow is known for {icao}")
@@ -1034,7 +1041,7 @@ pub(super) fn either(names: &[impl Display]) -> String {
     }
 }
 
-/// `10,000 ft instead of climb via SID`, `direct CYS`.
+/// `10,000 ft instead of climb via SID`, `direct CYS`, `DEN# departure`.
 fn expectation_text(expectation: &Expectation) -> String {
     let parts = [
         expectation.altitude_ft.map(altitude),
@@ -1044,6 +1051,10 @@ fn expectation_text(expectation: &Expectation) -> String {
             .direct
             .as_ref()
             .map(|name| format!("direct {name}")),
+        expectation
+            .sid
+            .as_ref()
+            .map(|name| format!("{name} departure")),
     ];
     let given = parts.into_iter().flatten().join(", ");
     match &expectation.instead_of {

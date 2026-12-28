@@ -398,7 +398,7 @@ mod tests {
             Effect::Requires(Requirement::Route { one_of, .. }) => {
                 names.extend(one_of.iter().flatten());
             }
-            Effect::Expects(expected) => names.extend(&expected.direct),
+            Effect::Expects(expected) => names.extend(expected.direct.iter().chain(&expected.sid)),
             _ => {}
         }
         names.extend(rule.suggest.iter().flatten());
@@ -429,10 +429,11 @@ mod tests {
             })
             .collect();
         // DEN#: the DENVER departure, radar vectors only, isn't in the FAA's data.
+        // BKF#: nor is Buckley's own departure.
         // FOD: the TACAN of Fort Dodge, Iowa is just outside the area.
         // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside it too.
         // COS, another: only a VOR test facility has that name in the FAA's data.
-        let expected = ["COS", "DEN#", "FOD", "OAL"];
+        let expected = ["BKF#", "COS", "DEN#", "FOD", "OAL"];
         assert_eq!(missing, expected.map(String::from).into());
     }
 

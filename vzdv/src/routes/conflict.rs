@@ -134,8 +134,8 @@ pub(super) fn conflict(a: (&Rule, &Requirement), b: (&Rule, &Requirement)) -> bo
 }
 
 /// Every two confirmed rules that contradict and can be for the same flight, as
-/// far as their airports, engines, RNAV, types, speeds and the route's first
-/// names tell. Two that only differ in its last names, in the filed altitude or
+/// far as their airports, engines, RNAV, types, speeds, and the route's SID and
+/// first names tell. Two that only differ in its last names, in the filed altitude or
 /// in the flow are listed.
 pub fn disagreements(rules: &RouteRules) -> Vec<Disagreement> {
     let requirements: Vec<(&Rule, &Requirement)> = rules
@@ -216,6 +216,7 @@ fn can_hold(conditions: &[&Condition]) -> bool {
     let mut engines: Choice<Engine> = Choice::default();
     let (mut first_names, mut not_first_fixes) = (Vec::new(), Vec::new());
     let (mut rnav, mut not_rnav) = (false, false);
+    let (mut sid, mut no_sid) = (false, false);
     let (mut tas_over, mut tas_max) = (0, u32::MAX);
     for condition in conditions {
         match condition {
@@ -228,6 +229,8 @@ fn can_hold(conditions: &[&Condition]) -> bool {
             Condition::Engine(list) => engines.within.push(list),
             Condition::Rnav(true) => rnav = true,
             Condition::Rnav(false) => not_rnav = true,
+            Condition::Sid(true) => sid = true,
+            Condition::Sid(false) => no_sid = true,
             Condition::TasOver(knots) => tas_over = tas_over.max(*knots),
             Condition::TasMax(knots) => tas_max = tas_max.min(*knots),
             Condition::FirstNamesIn(list) => first_names.push(list),
@@ -249,6 +252,7 @@ fn can_hold(conditions: &[&Condition]) -> bool {
         && engines.is_open()
         && first_names.into_iter().all(some_first_name)
         && !(rnav && not_rnav)
+        && !(sid && no_sid)
         && tas_over < tas_max
 }
 

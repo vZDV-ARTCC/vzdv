@@ -8,7 +8,7 @@ use super::{
     parse::parse_route,
     procedures::{DEFAULT_PROCEDURES_FILE_NAME, Procedures},
     rules::{
-        At, DEFAULT_IDS_ROUTES_DIR_NAME, Effect, Name, Requirement, RouteRules, Status,
+        At, Condition, DEFAULT_IDS_ROUTES_DIR_NAME, Effect, Name, Requirement, RouteRules, Status,
         read_rule_files,
     },
 };
@@ -384,6 +384,8 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"filed_at_or_above_ft": 34001}), false),
         (json!({"rnav": true}), true),
         (json!({"rnav": false}), false),
+        (json!({"sid": true}), true),
+        (json!({"sid": false}), false),
         (json!({"group": "or"}), true),
         (json!({"rnav": true, "engine": ["piston"]}), false),
     ] {
@@ -400,6 +402,18 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         answer(json!({"first_fixes_not_in": ["CONNR"]}), &fix),
         Ok(false)
     );
+    assert_eq!(answer(json!({"sid": false}), &fix), Ok(true));
+    // a STAR is none, nor is a procedure in mid-route
+    let star = |plan: &mut Plan| plan.route = "DBL BAYLR6 HBU CHOWW4".to_string();
+    assert_eq!(answer(json!({"sid": false}), &star), Ok(true));
+    // the SID of a route changed in the air may be behind it
+    let in_flight = |plan: &mut Plan| plan.route = "HBU245009 HEC CHOWW4".to_string();
+    for sid in [true, false] {
+        assert_eq!(
+            answer(json!({"sid": sid}), &in_flight),
+            Err(super::check::NO_START.to_string())
+        );
+    }
     // an FAA code is the same airport
     let faa = |plan: &mut Plan| plan.departure = "den".to_string();
     assert_eq!(answer(json!({"departure": ["KDEN"]}), &faa), Ok(true));
@@ -1068,6 +1082,7 @@ fn disagreements_are_the_pairs_that_can_be_for_one_flight() {
             false,
         ),
         (json!({"rnav": true}), json!({"rnav": false}), false),
+        (json!({"sid": true}), json!({"sid": false}), false),
         (
             json!({"type": ["SF50"]}),
             json!({"type_not": ["SF50"]}),
@@ -2114,6 +2129,80 @@ fn the_shipped_rules_give_these_verdicts() {
 pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 3]> {
     const OTHER: &str = "CONNR8 CONNR ZZZZZ";
     [
+        // CONNR8 is no SID of a satellite airport
+        ("apa-atct/2-2-1-1/with-rnav", "KAPA KSEA", "C56X/L", OTHER),
+        (
+            "apa-atct/2-2-1-1/without-rnav",
+            "KAPA KSEA",
+            "C172/A 110",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
+        ("bjc-atct/2-2-1-1/with-rnav", "KBJC KSEA", "C56X/L", OTHER),
+        (
+            "bjc-atct/2-2-1-1/without-rnav",
+            "KBJC KSEA",
+            "C56X/A",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
+        ("cfo-atct/4-2-a-i/with-rnav", "KCFO KSEA", "C56X/L", OTHER),
+        (
+            "cfo-atct/4-2-a-i/without-rnav",
+            "KCFO KSEA",
+            "C56X/A",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
+        (
+            "cfo-atct/4-2-a-i-1",
+            "KCFO KSEA",
+            "B350/G 280",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
+        (
+            "fnl-atct/4-2-a-i/with-rnav",
+            "KFNL KSEA",
+            "C172/G 110",
+            OTHER,
+        ),
+        (
+            "fnl-atct/4-2-a-i/without-rnav",
+            "KFNL KSEA",
+            "C56X/A",
+            OTHER,
+        ),
+        ("satellite-d01/8-b-1", "KAPA KSEA", "C56X/L", "DVC ZZZZZ"),
+        ("satellite-d01/8-c-1", "KBJC KSEA", "C56X/L", "DVC ZZZZZ"),
+        (
+            "satellite-d01/8-e-1",
+            "KCFO KSEA",
+            "C56X/L",
+            "PIKES3 PUB ZZZZZ",
+        ),
+        ("satellite-d01/8-f-1", "KFNL KSEA", "C56X/L", "DVC ZZZZZ"),
+        (
+            "d01-zdv/6-c-1/satellites-with-rnav",
+            "KGXY KSEA",
+            "C56X/L",
+            OTHER,
+        ),
+        (
+            "d01-zdv/6-c-1/satellites-without-rnav",
+            "KGXY KSEA",
+            "C172/A 110",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
+        (
+            "d01-zdv/6-c-1/klmo",
+            "KLMO KSEA",
+            "C172/G 110",
+            "PIKES3 PUB ZZZZZ",
+        ),
+        // no RNAV SID serves it
+        (
+            "d01-zdv/6-c-1/kbkf",
+            "KBKF KSEA",
+            "C56X/L",
+            "WNGSS1 WERNR ZZZZZ",
+        ),
         ("ase-zdv/6-a/kase-rnav", "KDEN KASE", "B738/L", OTHER),
         ("ase-zdv/6-a/kril-rnav", "KDEN KRIL", "B738/L", OTHER),
         ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
@@ -2294,6 +2383,43 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
     }
     in_files.sort();
     assert_eq!(in_files, flights.keys().copied().collect::<Vec<_>>());
+}
+
+/// A SID that a shipped rule asks for at an airport serves it: each one of a rule
+/// on the start, for each airport the rule names. DEN# and BKF# aren't in the data.
+#[test]
+fn every_sid_a_shipped_rule_asks_for_serves_the_rules_airports() {
+    let checker = shipped();
+    let departures = &checker.procedures().unwrap().departures;
+    let mut asked = 0;
+    for rule in &checker.rules().rules {
+        let Effect::Requires(Requirement::Route {
+            at: At::Start,
+            one_of,
+        }) = &rule.effect
+        else {
+            continue;
+        };
+        let airports = rule.applies.iter().find_map(|condition| match condition {
+            Condition::Departure(airports) => Some(airports),
+            _ => None,
+        });
+        for (airport, names) in airports.expect(&rule.id).iter().cartesian_product(one_of) {
+            let Name::Procedure(sid) = &names[0] else {
+                continue;
+            };
+            if ["DEN", "BKF"].contains(&sid.as_str()) {
+                continue;
+            }
+            assert!(
+                departures[sid].serves(airport),
+                "{}: {sid} at {airport}",
+                rule.id
+            );
+            asked += 1;
+        }
+    }
+    assert!(asked > 150, "{asked}");
 }
 
 /// Run with `--nocapture` for the list.

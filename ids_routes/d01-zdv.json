@@ -85,9 +85,81 @@
       "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
     },
     {
+      "id": "d01-zdv/6-c-1/satellites-with-rnav",
+      "applies": {
+        "departure": ["KAPA", "KBJC", "KCFO", "KFNL", "KGXY"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"], {"procedures_of": "d01-zdv"}, ["DEN#"]]
+        }
+      },
+      "level": "required",
+      "short": "SID of this airport required",
+      "reason": "A flight that leaves the Denver terminal area from a satellite airport and files a SID files one that is published for the airport.",
+      "section": "6.c.(1)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "d01-zdv/6-c-1/satellites-without-rnav",
+      "applies": {
+        "departure": ["KAPA", "KBJC", "KCFO", "KFNL", "KGXY"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "rnav": false
+      },
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["DEN#"]]}},
+      "level": "required",
+      "short": "Non-RNAV SID required",
+      "reason": "An aircraft without RNAV that leaves the Denver terminal area from a satellite airport and files a SID files PIKES, PLAINS, ROCKIES, YELLOWSTONE or DENVER.",
+      "section": "6.c.(1)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "d01-zdv/6-c-1/klmo",
+      "applies": {
+        "departure": ["KLMO"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "rnav": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"]]}},
+      "level": "required",
+      "short": "SID of this airport required",
+      "reason": "A flight that leaves the Denver terminal area from Longmont and files a SID files one of the four RNAV SIDs, the only ones published for the airport.",
+      "section": "6.c.(1)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "d01-zdv/6-c-1/kbkf",
+      "applies": {
+        "departure": ["KBKF"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true
+      },
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["DEN#"], ["BKF#"]]}},
+      "level": "required",
+      "short": "SID of this airport required",
+      "reason": "A flight that leaves the Denver terminal area from Buckley and files a SID files one that is published for the airport, or Buckley's own.",
+      "section": "6.c.(1)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
       "id": "d01-zdv/6-c-1-b",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"preset": "D01"}],
         "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
         "first_names_in": ["CYS"]
       },
@@ -97,12 +169,12 @@
       "section": "6.c.(1)(b)",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
     },
     {
       "id": "d01-zdv/6-c-1-c",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"preset": "D01"}],
         "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
         "first_names_in": ["RAP"]
       },
@@ -112,12 +184,12 @@
       "section": "6.c.(1)(c)",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
     },
     {
       "id": "d01-zdv/6-c-1-d",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"preset": "D01"}],
         "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
         "first_names_in": ["PUB"]
       },
@@ -127,12 +199,12 @@
       "section": "6.c.(1)(d)",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
     },
     {
       "id": "d01-zdv/6-c-1-e",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"preset": "D01"}],
         "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
         "group": "B or C",
         "first_names_in": ["RLG"]
@@ -143,18 +215,18 @@
       "section": "6.c.(1)(e)",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
     },
     {
       "id": "d01-zdv/6-c-9",
-      "applies": {"departure": ["KDEN"], "arrival": ["KFMM"]},
+      "applies": {"departure": [{"preset": "D01"}], "arrival": ["KFMM"]},
       "allows": {"route": {"at": "start"}},
       "level": "info",
       "reason": "A flight to Fort Morgan may go straight to the airport without a SID.",
       "section": "6.c.(9)",
       "page": 4,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-21", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
     }
   ]
 }
