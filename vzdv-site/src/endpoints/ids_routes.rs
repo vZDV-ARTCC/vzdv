@@ -37,6 +37,7 @@ use vzdv::{
     ids_documents::resources_titled,
     routes::{
         check::{Checker, Finding, Plan, Verdict, VerdictLevel},
+        excerpt::{LEFT_OUT, excerpt},
         rules::{RouteRules, RuleFile, Status},
         suggest::Suggestion,
     },
@@ -78,6 +79,8 @@ struct CheckedFlight {
     /// In hundreds of feet, as the IDS lists write it.
     altitude: String,
     route: Vec<RoutePart>,
+    /// What the page shows of it: of a long route the marks and the names around them.
+    shown_route: Vec<RoutePart>,
     level: VerdictLevel,
     /// How many rules judged it.
     checked: usize,
@@ -454,6 +457,7 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
     };
     let sources = named.iter().map(|finding| Source::of(finding, documents));
     let wants = broken.iter().map(|finding| wants(finding));
+    let whole_route = route_parts(route, &verdict.findings);
     CheckedFlight {
         typed: false,
         key: String::new(),
@@ -465,7 +469,8 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
         dep_airport: None,
         arr_airport: None,
         altitude: String::new(),
-        route: route_parts(route, &verdict.findings),
+        shown_route: shown_parts(&whole_route),
+        route: whole_route,
         level: verdict.level,
         checked: verdict.checked,
         wants: wants.unique().join("; "),
@@ -511,6 +516,50 @@ fn route_parts(route: &str, findings: &[Finding]) -> Vec<RoutePart> {
     }
     add(route.get(at..).unwrap_or_default(), None);
     parts
+}
+
+/// The pieces of a route to show: all of a short one or of one without a mark,
+/// else the marks and the names around them, with [`LEFT_OUT`] for the rest.
+fn shown_parts(parts: &[RoutePart]) -> Vec<RoutePart> {
+    // a dot too is between two names: `BAYLR6.TEHRU`
+    let is_between = |c: char| c.is_whitespace() || c == '.';
+    // the words, each with what follows it
+    let words: Vec<RoutePart> = { parts.iter() }
+        .flat_map(|part| {
+            let words = part.text.split_inclusive(is_between);
+            words.map(|word| RoutePart {
+                text: word.to_string(),
+                ..*part
+            })
+        })
+        .collect();
+    // the group after a marked name, `/N0450F350`, is a word of its own here, and no name
+    let is_name = |word: &RoutePart| {
+        let text = word.text.trim_end_matches(is_between);
+        text.contains(char::is_alphanumeric)
+            && !text.starts_with('/')
+            && !text.eq_ignore_ascii_case("DCT")
+    };
+    let is_name: Vec<bool> = words.iter().map(is_name).collect();
+    let marked = words.iter().positions(|word| word.mark.is_some());
+    let shown = excerpt(&is_name, marked.map(|word| word..word + 1));
+    if shown.iter().map(ExactSizeIterator::len).sum::<usize>() == words.len() {
+        return parts.to_vec();
+    }
+    let left_out = || RoutePart {
+        text: format!("{LEFT_OUT} "),
+        mark: None,
+        conflict: false,
+    };
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    for range in shown {
+        pieces.extend((range.start > at).then(left_out));
+        pieces.extend_from_slice(&words[range.clone()]);
+        at = range.end;
+    }
+    pieces.extend((at < words.len()).then(left_out));
+    pieces
 }
 
 impl Counts {
@@ -1064,6 +1113,98 @@ mod tests {
             "{cells}"
         );
         assert!(cells.contains(">DEN ATCT 2-1-3.b.(1)<"), "{cells}");
+    }
+
+    /// A long route is shown as what is wrong with it and the names around that
+    /// (vzdv-work#141). The button copies all of the suggestion, and the card's box
+    /// has all of the filed route.
+    #[tokio::test]
+    async fn a_long_route_is_shown_in_part_and_copied_whole() {
+        const REST: &str =
+            "DVC J60 HEC J9 AAAAA/N0450F360 DCT BBBBB DCT CCCCC DCT DDDDD DCT EEEEE DCT FFFFF";
+        let long = "ROCKI7 DVC J60 HEC J9 AAAAA/N0450F360 DCT BBBBB DCT CCCCC DCT DDDDD DCT EEEEE DCT FFFFF";
+        let plan = ["TST107", "KDEN", "RJTT", long, "34000", "I", "B738/L"];
+        let state = state().await;
+        insert_facility_documents(&state).await;
+        set_plans(&state, &[plan]);
+        let session = roster_session(&state).await;
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        let mark = "<mark class=\"ids-rv-mark\" data-level=\"invalid\">ROCKI7</mark>";
+        let new = "<ins class=\"ids-rv-fix\">BAYLR6 TEHRU</ins>";
+        let row = blocks(&html)[1].replace("&#x2f;", "/");
+        for shown in [
+            format!(
+                "<td data-field=\"route\" title=\"{long}\">{mark} DVC J60 HEC J9 AAAAA/N0450F360 … </td>"
+            ),
+            format!("data-copy=\"BAYLR6 TEHRU {REST}\""),
+            format!(
+                "<span class=\"ids-rv-suggested\">{new} DVC J60 HEC J9 AAAAA/N0450F360 …</span>"
+            ),
+        ] {
+            assert!(row.contains(&shown), "{shown} in {row}");
+        }
+        for path in ["/ids/data", "/ids/KDEN/data"] {
+            let data = response_json(request(&state, &session, path).await).await;
+            let check = &data["checks"]["TST107"];
+            let of_a_route = |parts: &serde_json::Value, between: &str| {
+                let parts = parts.as_array().unwrap().iter();
+                parts
+                    .map(|part| part["text"].as_str().unwrap())
+                    .join(between)
+            };
+            assert_eq!(of_a_route(&check["route"], ""), long, "{path}");
+            let suggestion = &check["suggestion"];
+            assert_eq!(suggestion["route"], format!("BAYLR6 TEHRU {REST}"));
+            assert_eq!(
+                of_a_route(&suggestion["parts"], " "),
+                "BAYLR6 TEHRU DVC J60 HEC J9 AAAAA/N0450F360 …"
+            );
+        }
+    }
+
+    #[test]
+    fn a_filed_route_is_cut_around_its_marks() {
+        // the marked names between stars
+        let shown = |route: &str| {
+            let parts: Vec<RoutePart> = { route.split('*').enumerate() }
+                .filter(|(_, text)| !text.is_empty())
+                .map(|(index, text)| RoutePart {
+                    text: text.to_string(),
+                    mark: (index % 2 == 1).then_some(VerdictLevel::Invalid),
+                    conflict: false,
+                })
+                .collect();
+            let shown = shown_parts(&parts);
+            let is_whole = shown == parts;
+            let texts = shown.iter().map(|part| match part.mark {
+                Some(_) => format!("*{}*", part.text),
+                None => part.text.clone(),
+            });
+            (texts.collect::<String>(), is_whole)
+        };
+        for (route, expected) in [
+            ("A B C D E F *G* H I J K L", "… E F *G* H I J … "),
+            // the group after a marked name stays with it and is no name
+            (
+                "A B C D E F *G*/N0450F350 DCT H I J K L",
+                "… E F *G*/N0450F350 DCT H I J … ",
+            ),
+            // two far apart
+            (
+                "*A* B C D E F G H I J K L M *N*",
+                "*A* B C D E F … I J K L M *N*",
+            ),
+            // names with dots between them, and small letters
+            (
+                "*BAYLR6*.TEHRU..DVC..dct..A..B..C D E F G H I",
+                "*BAYLR6*.TEHRU..DVC..dct..A..B..C … ",
+            ),
+        ] {
+            assert_eq!(shown(route), (expected.to_string(), false), "{route}");
+        }
+        for whole in ["*A* B  C D E F G H I J", "A B C D E F G H I J K L M", ""] {
+            assert_eq!(shown(whole), (whole.to_string(), true));
+        }
     }
 
     #[tokio::test]

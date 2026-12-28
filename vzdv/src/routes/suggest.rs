@@ -43,6 +43,7 @@
 use super::{
     check::{Checker, Flight, Judge, expected, filed_name},
     conflict::is_met_by,
+    excerpt::{LEFT_OUT, excerpt},
     parse,
     procedures::Departure,
     rules::{At, Level, Name, Requirement},
@@ -54,9 +55,11 @@ use std::{collections::BTreeSet, ops::Range};
 /// A route that is Checked, in place of the filed one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Suggestion {
-    /// At least one.
+    /// What to show of it, at least one part: a short route whole, of a long one
+    /// what differs from the filed route and the names around it, with [`LEFT_OUT`]
+    /// in place of the rest, which is as filed.
     pub parts: Vec<SuggestedPart>,
-    /// The parts with one space between them.
+    /// All of it, with one space between its parts.
     pub route: String,
     /// Whether every SID and STAR of it has its current number. One without is
     /// written `CONNR#`, so the route can't be filed as it is.
@@ -123,8 +126,7 @@ impl Checker {
                     stopped.map_or_else(String::new, |judge| self.accepted(judge.requirement))
                 })?,
         };
-        let filed = flight.route.parts.iter().map(|part| part.text.as_str());
-        Ok(suggestion(&filed.collect::<Vec<_>>(), found))
+        Ok(suggestion(&flight.route.parts, found))
     }
 
     /// The filed route with its broken start and end put right, or the rule at
@@ -443,7 +445,7 @@ fn filed_parts(flight: &Flight) -> Vec<Part> {
 
 /// The suggestion, with the parts marked that are not in the filed route: those
 /// not in the longest common subsequence.
-fn suggestion(filed: &[&str], mut parts: Vec<Part>) -> Suggestion {
+fn suggestion(filed: &[parse::Part], mut parts: Vec<Part>) -> Suggestion {
     // `DCT` led to an airport that is not in the route
     while parts.last().is_some_and(Part::is_direct) {
         parts.pop();
@@ -455,33 +457,51 @@ fn suggestion(filed: &[&str], mut parts: Vec<Part>) -> Suggestion {
     for (old, new) in (0..filed.len()).cartesian_product(0..parts.len()) {
         // from the end on
         let (old, new) = (filed.len() - 1 - old, parts.len() - 1 - new);
-        common[old][new] = if filed[old] == parts[new].text {
+        common[old][new] = if filed[old].text == parts[new].text {
             common[old + 1][new + 1] + 1
         } else {
             common[old + 1][new].max(common[old][new + 1])
         };
     }
     let mut changed = vec![true; parts.len()];
+    // where a filed name is gone: before which part
+    let mut gone = Vec::new();
     let (mut old, mut new) = (0, 0);
-    while old < filed.len() && new < parts.len() {
-        if filed[old] == parts[new].text {
+    while old < filed.len() {
+        if new < parts.len() && filed[old].text == parts[new].text {
             changed[new] = false;
             (old, new) = (old + 1, new + 1);
-        } else if common[old + 1][new] >= common[old][new + 1] {
+        } else if new == parts.len() || common[old + 1][new] >= common[old][new + 1] {
+            gone.extend(filed[old].name.map(|_| new));
             old += 1;
         } else {
             new += 1;
         }
     }
+
+    let is_name: Vec<bool> = parts.iter().map(|part| !part.is_direct()).collect();
+    let new = changed.iter().positions(|changed| *changed);
+    let differs = new.map(|part| part..part + 1);
+    let shown = excerpt(&is_name, differs.chain(gone.into_iter().map(|at| at..at)));
+    let part = |index: usize| SuggestedPart {
+        text: parts[index].text.clone(),
+        changed: changed[index],
+    };
+    let left_out = || SuggestedPart {
+        text: LEFT_OUT.to_string(),
+        changed: false,
+    };
+    let mut shown_parts = Vec::new();
+    let mut at = 0;
+    for range in shown {
+        shown_parts.extend((range.start > at).then(left_out));
+        shown_parts.extend(range.clone().map(part));
+        at = range.end;
+    }
+    shown_parts.extend((at < parts.len()).then(left_out));
     Suggestion {
         route: parts.iter().map(|part| &part.text).join(" "),
         revision_known: !parts.iter().any(Part::has_no_revision),
-        parts: { parts.into_iter() }
-            .zip(changed)
-            .map(|(part, changed)| SuggestedPart {
-                text: part.text,
-                changed,
-            })
-            .collect(),
+        parts: shown_parts,
     }
 }
