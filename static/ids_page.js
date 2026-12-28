@@ -1436,7 +1436,8 @@
     const lines = box.querySelector("#ids-plan-tip-lines");
     const said = box.querySelector("#ids-plan-tip-said");
     const { document } = environment;
-    // the mark it is open at, null while it is closed: `anchor` (the word or a name), and its row and that row's word
+    // the mark it is open at, null while it is closed: `anchor` (the word or a name), its row and that row's word, and
+    // whether it has been in view since (`seen`)
     let open = null;
     // whether the keyboard's focus keeps it open
     let held = false;
@@ -1479,6 +1480,12 @@
       box.style.top = `${below + box.offsetHeight + TIP_EDGE <= clientHeight ? below : above}px`;
     }
 
+    function isInView() {
+      const mark = open.anchor.getBoundingClientRect();
+      const list = open.anchor.closest("#ids-plans-scroll")?.getBoundingClientRect() ?? mark;
+      return mark.bottom > Math.max(list.top, 0) && mark.top < Math.min(list.bottom, document.documentElement.clientHeight);
+    }
+
     function stay() {
       environment.clearTimeout(timer);
       closing = false;
@@ -1507,6 +1514,7 @@
       mark.flag.setAttribute("aria-describedby", "ids-plan-tip-lines");
       box.showPopover({ source: mark.flag });
       place();
+      open.seen = isInView();
     }
 
     function arrive(mark) {
@@ -1593,14 +1601,14 @@
       flag?.focus();
       quiet = false;
     });
-    // the list, a panel or the page scrolls, or the window changes: with the focus it follows its mark while that is seen
+    // the list, a panel or the page scrolls, or the window changes: with the focus it follows its mark while that is in
+    // view, and waits for one that the browser is still scrolling into view
     function moved({ target }) {
       if (!open || target.contains?.(open.anchor) === false) return;
-      const mark = open.anchor.getBoundingClientRect();
-      const list = open.anchor.closest("#ids-plans-scroll")?.getBoundingClientRect() ?? mark;
-      const isSeen = mark.bottom > Math.max(list.top, 0) && mark.top < Math.min(list.bottom, document.documentElement.clientHeight);
-      if (held && isSeen) place();
-      else close();
+      if (held && isInView()) {
+        open.seen = true;
+        place();
+      } else if (!held || open.seen) close();
     }
     document.addEventListener("scroll", moved, true);
     environment.addEventListener("resize", moved);

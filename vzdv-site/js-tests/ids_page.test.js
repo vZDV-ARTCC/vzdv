@@ -5242,6 +5242,24 @@ test("scrolling closes a hovered tooltip, and one with the focus follows its mar
   assert.equal(tip.open, false);
 });
 
+test("the keyboard's focus on a word out of view: the tooltip waits while the browser scrolls there (vzdv-work#140)", () => {
+  const { page, tip, mark, focusOn, fire } = tipOverview();
+  const word = mark("TST1");
+  const at = (top) => { word.getBoundingClientRect = () => ({ left: 100, top, right: 160, bottom: top + 20 }); };
+  at(900);
+  focusOn(word);
+  for (const top of [900, 750, 590, 300]) {
+    at(top);
+    fire("scroll", { target: page });
+    assert.equal(tip.open, true, `${top}`);
+  }
+  assert.equal(tip.style.top, "324px");
+  // once it was in view, it closes when it leaves
+  at(-30);
+  fire("scroll", { target: page });
+  assert.equal(tip.open, false);
+});
+
 // ---- the aircraft in the flight plan lists (vzdv-work#122) ----
 
 test("a list shows each plan's aircraft type and equipment suffix as filed, and follows an amended one (vzdv-work#122 AC1, AC2)", () => {
