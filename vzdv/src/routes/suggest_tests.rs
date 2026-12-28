@@ -5,6 +5,7 @@ use super::{
     check_tests::{
         a_flight_for_each_rule, aircraft, checker_of, confirmed, file, ids, plan_of, shipped,
     },
+    excerpt::LEFT_OUT,
 };
 use itertools::Itertools;
 use serde_json::{Value, json};
@@ -239,11 +240,16 @@ fn every_suggested_route_is_checked() {
             continue;
         };
         offered += 1;
-        let texts: Vec<&str> = suggestion.parts.iter().map(|part| &*part.text).collect();
-        assert_eq!(suggestion.route, texts.join(" "), "{row}");
+        let shown = suggestion.parts.iter().map(|part| &part.text).join(" ");
+        for piece in shown.split(LEFT_OUT) {
+            assert!(suggestion.route.contains(piece.trim()), "{row}");
+        }
+        if !shown.contains(LEFT_OUT) {
+            assert_eq!(suggestion.route, shown, "{row}");
+        }
         assert!(suggestion.revision_known, "{row}");
         assert!(
-            texts[0] != "DCT" && texts[texts.len() - 1] != "DCT",
+            !suggestion.route.starts_with("DCT ") && !suggestion.route.ends_with(" DCT"),
             "{row}"
         );
         let again = checker.check_once(&Plan {
@@ -328,6 +334,42 @@ fn a_mended_route_keeps_the_rest_as_filed() {
     ] {
         let verdict = checker.check_once(&plan_of(legs, "B738/L FL350", route));
         assert_eq!(suggested(&verdict), expected, "{legs}: {route}");
+    }
+}
+
+/// Of a long route only what differs is shown, with the names around it; the route
+/// itself is whole.
+#[test]
+fn a_long_route_is_shown_in_part() {
+    let checker = shipped();
+    for [legs, route, whole, shown] in [
+        [
+            "KDEN KDRO",
+            "ROCKI7 DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC/N0450F360 DCT DDDDD DCT EEEEE DCT FFFFF",
+            "BAYLR6 TEHRU DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC/N0450F360 DCT DDDDD DCT EEEEE DCT FFFFF",
+            "*BAYLR6* *TEHRU* DVC J60 HEC J9 AAAAA …",
+        ],
+        // both ends are new
+        [
+            "KDEN KPHX",
+            "DVC J1 AAAAA J2 BBBBB J3 CCCCC J4 DDDDD J5 EEEEE DCT GUP DCT PXR",
+            "BAYLR6 TEHRU DVC J1 AAAAA J2 BBBBB J3 CCCCC J4 DDDDD J5 EEEEE GUP EAGUL6",
+            "*BAYLR6* *TEHRU* DVC J1 AAAAA J2 BBBBB … J4 DDDDD J5 EEEEE GUP *EAGUL6*",
+        ],
+        // a filed name is only taken out, so nothing is new
+        [
+            "KDEN KPHX",
+            "BAYLR6 TEHRU DVC J1 AAAAA J2 BBBBB J3 CCCCC DCT GUP ZZZZZ EAGUL6",
+            "BAYLR6 TEHRU DVC J1 AAAAA J2 BBBBB J3 CCCCC GUP EAGUL6",
+            "… BBBBB J3 CCCCC GUP EAGUL6",
+        ],
+    ] {
+        let verdict = checker.check_once(&plan_of(legs, "B738/L FL350", route));
+        let Some(suggestion) = &verdict.suggestion else {
+            panic!("{route}: {verdict:?}");
+        };
+        assert_eq!(suggestion.route, whole, "{legs}: {route}");
+        assert_eq!(suggested(&verdict), shown, "{legs}: {route}");
     }
 }
 
