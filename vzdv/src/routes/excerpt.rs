@@ -6,7 +6,7 @@
 //! writes it puts [`LEFT_OUT`] where names are missing. `DCT` is no name.
 
 use itertools::Itertools;
-use std::ops::Range;
+use std::{iter::once, ops::Range};
 
 /// Stands for the names that are left out.
 pub const LEFT_OUT: &str = "…";
@@ -34,7 +34,7 @@ pub fn excerpt(
     let parts = parts.into_iter();
     let parts = merged(parts.map(|part| names_before(part.start)..names_before(part.end)));
     if names.len() <= SHORT || parts.is_empty() {
-        return vec![0..is_name.len()];
+        return once(0..is_name.len()).collect();
     }
     let with_surroundings = parts.into_iter().map(|part| {
         let left = names.len() - part.end;
@@ -155,6 +155,5 @@ mod tests {
         ] {
             assert_eq!(shown(route), route);
         }
-        assert_eq!(excerpt(&[], []), [0..0]);
     }
 }

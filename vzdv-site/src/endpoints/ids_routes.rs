@@ -543,7 +543,7 @@ fn shown_parts(parts: &[RoutePart]) -> Vec<RoutePart> {
     let is_name: Vec<bool> = words.iter().map(is_name).collect();
     let marked = words.iter().positions(|word| word.mark.is_some());
     let shown = excerpt(&is_name, marked.map(|word| word..word + 1));
-    if shown == [0..words.len()] {
+    if shown.iter().map(ExactSizeIterator::len).sum::<usize>() == words.len() {
         return parts.to_vec();
     }
     let left_out = || RoutePart {
