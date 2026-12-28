@@ -94,6 +94,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
+    fmt::Display,
     ops::Range,
     panic::{self, AssertUnwindSafe},
     sync::{
@@ -146,7 +147,8 @@ pub struct Verdict {
     pub reason: Option<String>,
     /// Where a rule is broken and none is in a conflict: the route to offer.
     pub suggestion: Option<Suggestion>,
-    /// Or, without a single one, what the rule accepts: `20 SIDs fit`.
+    /// Or, without a single one, what the rule accepts: `20 SIDs fit`. For a SID,
+    /// the transitions to choose from: `ROCKI7 with transition DVC or MTJ`.
     pub no_suggestion: Option<String>,
     /// [`Checker::version`].
     pub rules_version: String,
@@ -1004,12 +1006,7 @@ pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> Strin
                 .iter()
                 .map(|names| names.iter().map(write).join(" "))
                 .collect();
-            let sequences = match sequences.as_slice() {
-                [others @ .., last] if !others.is_empty() => {
-                    format!("{} or {last}", others.join(", "))
-                }
-                all => all.concat(),
-            };
+            let sequences = either(&sequences);
             match at {
                 At::Start => format!("{sequences} first"),
                 At::End => format!("{sequences} last"),
@@ -1024,6 +1021,16 @@ pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> Strin
             (None, Some(max)) => format!("At or below {}", altitude(*max)),
             (None, None) => String::new(),
         },
+    }
+}
+
+/// `DBL, DVC or EKR`.
+pub(super) fn either(names: &[impl Display]) -> String {
+    match names {
+        [others @ .., last] if !others.is_empty() => {
+            format!("{} or {last}", others.iter().join(", "))
+        }
+        all => all.iter().join(""),
     }
 }
 
