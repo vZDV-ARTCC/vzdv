@@ -116,6 +116,13 @@ impl ParsedRoute {
         })
     }
 
+    /// Whether it leads straight from the departure to the arrival: there is nothing
+    /// in it but `DCT`, speed and level groups and the two airports.
+    pub fn is_direct(&self) -> bool {
+        let is_word = |word: &String| word == "SID" || word == "STAR";
+        self.tokens.is_empty() && !self.parts.is_empty() && !self.dropped.iter().any(is_word)
+    }
+
     /// Whether its first name is a fix with radial and distance. A client writes
     /// the point where the flight is there when a route is changed in the air, so
     /// the start as filed is gone.

@@ -382,6 +382,8 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"tas_max": 449}), false),
         (json!({"filed_at_or_above_ft": 34000}), true),
         (json!({"filed_at_or_above_ft": 34001}), false),
+        (json!({"filed_at_or_below_ft": 34000}), true),
+        (json!({"filed_at_or_below_ft": 33999}), false),
         (json!({"rnav": true}), true),
         (json!({"rnav": false}), false),
         (json!({"group": "or"}), true),
@@ -419,6 +421,7 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"tas_max": 210}), "no filed true airspeed"),
         (json!({"rnav": false}), "no equipment filed"),
         (json!({"filed_at_or_above_ft": 1}), "no altitude filed"),
+        (json!({"filed_at_or_below_ft": 1}), "no altitude filed"),
         // the first unknown one
         (json!({"group": "or"}), "no filed true airspeed"),
         (
@@ -506,6 +509,34 @@ fn a_route_is_compared_name_by_name_at_each_place() {
         let found = is_met(at, one_of.clone(), route);
         assert_eq!(found.as_deref(), shown, "{at} {route}");
     }
+    // a direct flight, however it is filed, meets `DCT` and nothing else
+    let direct = json!([["DCT"], ["J60"]]);
+    for at in ["start", "end", "anywhere", "whole"] {
+        for route in [
+            "DCT",
+            "dct",
+            "KDEN DCT KLAS",
+            "N0450F350 DCT",
+            "KLAS",
+            // the navaid at the arrival
+            "LAS",
+            "DCT LAS",
+        ] {
+            assert_eq!(is_met(at, direct.clone(), route), None, "{at} {route}");
+            assert!(is_met(at, two.clone(), route).is_some(), "{at} {route}");
+        }
+        for route in ["DVC", "DCT DVC DCT", "CONNR8", "HEC LAS"] {
+            assert!(is_met(at, direct.clone(), route).is_some(), "{at} {route}");
+        }
+    }
+    assert_eq!(
+        is_met("end", two, "DCT").unwrap(),
+        "CONNR# DBL or J60 last / DCT"
+    );
+    assert_eq!(
+        is_met("whole", direct, "DVC HEC").unwrap(),
+        "DCT or J60 / DVC HEC"
+    );
 }
 
 #[test]
@@ -710,7 +741,11 @@ fn a_plan_no_confirmed_rule_covers_could_not_be_validated() {
     };
     assert_not_validated(&route(""), "The filed route is empty.");
     assert_not_validated(&route(" \t"), "The filed route is empty.");
-    assert_not_validated(&route("12345 A KDEN"), "The filed route could not be read.");
+    for unread in ["12345 A KDEN", "SID DCT STAR", "+"] {
+        assert_not_validated(&route(unread), "The filed route could not be read.");
+    }
+    // a direct flight can be read
+    assert_eq!(route("DCT").level, VerdictLevel::Invalid);
     let rules = |rules: &str| {
         let rules = rules.to_string();
         with(&|plan| plan.flight_rules = rules.clone())
@@ -995,6 +1030,7 @@ fn requirements_contradict_when_no_plan_can_meet_both() {
         (route(At::Whole, &[fix]), route(At::Whole, &[no_fix]), true),
         (route(At::Whole, &[a]), route(At::Whole, &[ab]), true),
         (route(At::Whole, &[a, ab]), route(At::Whole, &[ab]), false),
+        (route(At::Whole, &[&["DCT"]]), route(At::Whole, &[a]), true),
         (route(At::Anywhere, &[a]), route(At::Anywhere, &[b]), false),
         // different places, and different kinds
         (route(At::Start, &[a]), route(At::End, &[b]), false),
@@ -1099,7 +1135,17 @@ fn disagreements_are_the_pairs_that_can_be_for_one_flight() {
             json!({"first_fixes_not_in": ["CONNR"]}),
             true,
         ),
-        // unsure: the last names, the filed altitude and the flow aren't compared
+        (
+            json!({"filed_at_or_below_ft": 17000}),
+            json!({"filed_at_or_above_ft": 17001}),
+            false,
+        ),
+        (
+            json!({"filed_at_or_below_ft": 17000}),
+            json!({"filed_at_or_above_ft": 17000}),
+            true,
+        ),
+        // unsure: the last names and the flow aren't compared
         (
             json!({"last_names_in": ["DVC"], "filed_at_or_above_ft": 24000}),
             json!({"last_names_in": ["HBU"], "flow": {"dep_runway": ["8"]}}),

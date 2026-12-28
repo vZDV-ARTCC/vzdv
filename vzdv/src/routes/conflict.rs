@@ -134,9 +134,9 @@ pub(super) fn conflict(a: (&Rule, &Requirement), b: (&Rule, &Requirement)) -> bo
 }
 
 /// Every two confirmed rules that contradict and can be for the same flight, as
-/// far as their airports, engines, RNAV, types, speeds and the route's first
-/// names tell. Two that only differ in its last names, in the filed altitude or
-/// in the flow are listed.
+/// far as their airports, engines, RNAV, types, speeds, altitudes and the route's
+/// first names tell. Two that only differ in its last names or in the flow are
+/// listed.
 pub fn disagreements(rules: &RouteRules) -> Vec<Disagreement> {
     let requirements: Vec<(&Rule, &Requirement)> = rules
         .rules
@@ -217,6 +217,7 @@ fn can_hold(conditions: &[&Condition]) -> bool {
     let (mut first_names, mut not_first_fixes) = (Vec::new(), Vec::new());
     let (mut rnav, mut not_rnav) = (false, false);
     let (mut tas_over, mut tas_max) = (0, u32::MAX);
+    let (mut lowest_ft, mut highest_ft) = (0, u32::MAX);
     for condition in conditions {
         match condition {
             Condition::Departure(list) => departures.within.push(list),
@@ -230,10 +231,11 @@ fn can_hold(conditions: &[&Condition]) -> bool {
             Condition::Rnav(false) => not_rnav = true,
             Condition::TasOver(knots) => tas_over = tas_over.max(*knots),
             Condition::TasMax(knots) => tas_max = tas_max.min(*knots),
+            Condition::FiledAtOrAboveFt(feet) => lowest_ft = lowest_ft.max(*feet),
+            Condition::FiledAtOrBelowFt(feet) => highest_ft = highest_ft.min(*feet),
             Condition::FirstNamesIn(list) => first_names.push(list),
             Condition::FirstFixesNotIn(list) => not_first_fixes.extend(list),
             Condition::LastNamesIn(_)
-            | Condition::FiledAtOrAboveFt(_)
             | Condition::DepRunway(_)
             | Condition::ArrRunway(_)
             | Condition::Group(_) => {}
@@ -250,6 +252,7 @@ fn can_hold(conditions: &[&Condition]) -> bool {
         && first_names.into_iter().all(some_first_name)
         && !(rnav && not_rnav)
         && tas_over < tas_max
+        && lowest_ft <= highest_ft
 }
 
 /// A value that must be in every list of the one kind and in none of the other.

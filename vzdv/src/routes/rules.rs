@@ -38,7 +38,8 @@
 //!   - `engine`: a list of `jet`, `turboprop`, `piston`.
 //!   - `type`, `type_not`: lists of ICAO type designators.
 //!   - `tas_over`, `tas_max`: knots.
-//!   - `filed_at_or_above_ft`: feet; the filed altitude is this or more.
+//!   - `filed_at_or_above_ft`, `filed_at_or_below_ft`: feet; the filed altitude is
+//!     this or more, or this or less.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
 //!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
@@ -47,7 +48,8 @@
 //! - exactly one of:
 //!   - `requires`: `{"route": {"at": .., "one_of": [name sequences]}}`, or
 //!     `{"altitude": {"min_ft": .., "max_ft": ..}}` with at least one of the two.
-//!     `at` is `start`, `end`, `anywhere` or `whole`.
+//!     `at` is `start`, `end`, `anywhere` or `whole`. The sequence `["DCT"]` is a
+//!     flight direct to its arrival, a route without names, wherever `at` is.
 //!   - `expect`: at least one of `altitude_ft` (a number), `speed`, `where`,
 //!     `instead_of` (texts) and `direct` (a name).
 //!   - `allows`: `{"route": {"at": ..}}`: the document accepts what is filed at
@@ -58,7 +60,8 @@
 //! - `short`, beside `requires` only: what the rule wants, in at most
 //!   [`SHORT_LENGTH`] characters, for a list with one line per flight.
 //! - `suggest` (optional), beside `requires` only: a list of names, one whole
-//!   route to offer to a flight the rule is for. It meets the rule.
+//!   route to offer to a flight the rule is for. It meets the rule. `["DCT"]` is
+//!   the direct flight.
 //! - `section`, `page`: where the document says it. An `OWNER` file has neither
 //!   (empty, 0 or left out).
 //! - `status`: `draft`, or `confirmed` with `confirmed`: `by`, `on` (a date) and
@@ -96,7 +99,7 @@
 //! 3. A second rule with the same `id` is left out.
 //! 4. A rule is left out when a reference in it finds nothing, or when it writes
 //!    out a `NAME#` that is no SID or STAR of `ids.json` or the file's
-//!    `procedures`.
+//!    `procedures`, or a `DCT` that isn't a sequence of its own.
 //! 5. A `confirmed` rule without `by`, `on` and `story` counts as a draft.
 //! 6. Without a `short`, or with one that is too long, a rule still works, and
 //!    its `reason` stands in for it. A `suggest` that is empty, doesn't meet its
@@ -136,6 +139,14 @@ use std::{
 
 /// Default place to look for the rules files, beside `ids.json`.
 pub const DEFAULT_IDS_ROUTES_DIR_NAME: &str = "ids_routes";
+
+/// How a direct flight is filed, and how the files write it.
+pub(super) const DIRECT: &str = "DCT";
+
+/// Whether the sequence is a direct flight.
+pub(super) fn is_direct(sequence: &[Name]) -> bool {
+    matches!(sequence, [Name::Exact(name)] if name == DIRECT)
+}
 
 /// The most characters a rule's `short` has.
 pub const SHORT_LENGTH: usize = 30;
@@ -249,6 +260,8 @@ pub enum Condition {
     TasMax(u32),
     /// The filed altitude, in feet, is this or more.
     FiledAtOrAboveFt(u32),
+    /// It is this or less.
+    FiledAtOrBelowFt(u32),
     Rnav(bool),
     /// The runway that the airport's active departure flow gives the flight's
     /// SID is one of these.
@@ -296,7 +309,8 @@ pub enum Effect {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Requirement {
-    /// One of these sequences of names is at this place in the route.
+    /// One of these sequences of names is at this place in the route. The one of
+    /// `DCT` alone is a route without names.
     Route { at: At, one_of: Vec<Vec<Name>> },
     /// At least one of the two is there.
     Altitude {
@@ -664,6 +678,7 @@ struct RawConditions {
     tas_over: Option<u32>,
     tas_max: Option<u32>,
     filed_at_or_above_ft: Option<u32>,
+    filed_at_or_below_ft: Option<u32>,
     /// Only a rule's conditions can name a group.
     group: Option<String>,
     rnav: Option<bool>,
@@ -1063,6 +1078,7 @@ impl Lookup<'_> {
             tas_over,
             tas_max,
             filed_at_or_above_ft,
+            filed_at_or_below_ft,
             group: _,
             rnav,
             flow,
@@ -1091,6 +1107,7 @@ impl Lookup<'_> {
             tas_over.map(|knots| Ok(Condition::TasOver(knots))),
             tas_max.map(|knots| Ok(Condition::TasMax(knots))),
             filed_at_or_above_ft.map(|feet| Ok(Condition::FiledAtOrAboveFt(feet))),
+            filed_at_or_below_ft.map(|feet| Ok(Condition::FiledAtOrBelowFt(feet))),
             rnav.map(|rnav| Ok(Condition::Rnav(rnav))),
             flow.map(|flow| match (flow.dep_runway, flow.arr_runway) {
                 (Some(list), None) => Ok(Condition::DepRunway(filled("dep_runway", list)?)),
@@ -1109,12 +1126,7 @@ impl Lookup<'_> {
                 let mut one_of = Vec::new();
                 for entry in filled("one_of", route.one_of)? {
                     match entry {
-                        Entry::Own(sequence) => one_of.push(
-                            filled("one_of", sequence)?
-                                .into_iter()
-                                .map(|name| self.name(name))
-                                .collect::<Result<_, _>>()?,
-                        ),
+                        Entry::Own(names) => one_of.push(self.sequence("one_of", names)?),
                         Entry::Ref(reference) => one_of.extend(
                             self.reference(reference)?
                                 .into_iter()
@@ -1143,10 +1155,8 @@ impl Lookup<'_> {
         let Effect::Requires(requirement) = effect else {
             return Err("`suggest` goes with `requires` only".into());
         };
-        let names = filled("suggest", names)?.into_iter();
-        let route = names
-            .map(|name| self.name(name))
-            .collect::<Result<Vec<_>, _>>()
+        let route = self
+            .sequence("suggest", names)
             .map_err(|fault| format!("`suggest`: {fault}"))?;
         if is_met_by(requirement, &route) {
             Ok(route)
@@ -1213,8 +1223,20 @@ impl Lookup<'_> {
         }
     }
 
+    /// The names of a sequence a rule writes out.
+    fn sequence(&self, field: &str, names: Vec<String>) -> Result<Vec<Name>, String> {
+        let names = filled(field, names)?;
+        if names == [DIRECT] {
+            return Ok(vec![Name::Exact(DIRECT.to_string())]);
+        }
+        names.into_iter().map(|name| self.name(name)).collect()
+    }
+
     /// A name a rule writes out. A `NAME#` must be a known SID or STAR.
     fn name(&self, name: String) -> Result<Name, String> {
+        if name == DIRECT {
+            return Err("`DCT` is no name; alone in a sequence it is a direct flight".into());
+        }
         let Some(procedure) = name.strip_suffix('#') else {
             return Ok(Name::Exact(name));
         };
@@ -1676,6 +1698,8 @@ mod tests {
             ),
             (json!({"suggest": []}), "`suggest` is empty"),
             (json!({"suggest": ["CYS", "YELOW#"]}), "`YELOW#` is no SID"),
+            (json!({"suggest": ["CYS", "DCT"]}), "`DCT` is no name"),
+            (json!({"suggest": ["DCT"]}), "does not meet the rule"),
             (json!({"suggest": ["LAR", "CYS"]}), "does not meet the rule"),
             (
                 json!({"requires": altitude, "suggest": ["CYS"]}),
@@ -1778,6 +1802,7 @@ mod tests {
                 "tas_over": 200,
                 "tas_max": 300,
                 "filed_at_or_above_ft": 24000,
+                "filed_at_or_below_ft": 38000,
                 "group": "either",
                 "rnav": true,
                 "flow": {"dep_runway": ["8", "25"]},
@@ -1883,6 +1908,7 @@ mod tests {
                         Condition::TasOver(200),
                         Condition::TasMax(300),
                         Condition::FiledAtOrAboveFt(24000),
+                        Condition::FiledAtOrBelowFt(38000),
                         Condition::Rnav(true),
                         Condition::DepRunway(texts(&["8", "25"])),
                         Condition::Group(either),
@@ -2235,6 +2261,21 @@ mod tests {
         assert_eq!(loaded.rules[0].status, Status::Draft);
     }
 
+    #[test]
+    fn a_direct_flight_is_a_sequence_of_its_own() {
+        let route = json!({"route": {"at": "whole", "one_of": [["DCT"], ["CYS"]]}});
+        let direct = rule("x/1", json!({"requires": route, "suggest": ["DCT"]}));
+        let loaded = load(&[file("x", &[direct], json!({}))]);
+        assert_eq!(loaded.problems, []);
+        let rule = &loaded.rules[0];
+        assert!(is_direct(rule.suggest.as_ref().unwrap()));
+        let Effect::Requires(Requirement::Route { one_of, .. }) = &rule.effect else {
+            panic!("{rule:?}");
+        };
+        let direct: Vec<bool> = one_of.iter().map(|sequence| is_direct(sequence)).collect();
+        assert_eq!(direct, [true, false]);
+    }
+
     // Check 6: the shape.
 
     #[test]
@@ -2281,6 +2322,14 @@ mod tests {
             (
                 json!({"requires": {"route": {"at": "start", "one_of": [[]]}}}),
                 "`one_of` is empty",
+            ),
+            (
+                json!({"requires": {"route": {"at": "start", "one_of": [["CYS", "DCT"]]}}}),
+                "`DCT` is no name",
+            ),
+            (
+                json!({"applies": {"first_names_in": ["DCT"]}}),
+                "`DCT` is no name",
             ),
             (json!({"applies": {"arrival": []}}), "`arrival` is empty"),
             (json!({"applies": {"engine": []}}), "`engine` is empty"),
