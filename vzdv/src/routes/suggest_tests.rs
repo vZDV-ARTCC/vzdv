@@ -3,7 +3,8 @@
 use super::{
     check::{Checker, Plan, Verdict, VerdictLevel},
     check_tests::{
-        a_flight_for_each_rule, aircraft, checker_of, confirmed, file, ids, plan_of, shipped,
+        a_flight_for_each_rule, aircraft, checker_of, confirmed, file, ids, plan_of, procedures,
+        shipped,
     },
     excerpt::LEFT_OUT,
 };
@@ -37,7 +38,9 @@ const TABLE: &[[&str; 4]] = &[
     ["KDEN KDRO", "B738/L", "HBU", "*BAYLR6* HBU"],
     ["KDEN KDRO", "B738/L", "DBL", "*CONNR8* *CONNR* DBL"],
     ["KDEN KDRO", "B738/L", "EKR", "*ZIMMR4* *ZIMMR* EKR"],
-    ["KDEN KDRO", "B738/L", "OAL", "*COORZ7* OAL"],
+    // on no transition: the fix where the SID ends
+    ["KDEN KDRO", "B738/L", "OAL", "*COORZ7* *COORZ* OAL"],
+    ["KDEN KDRO", "B738/L", "AKO", "*EEONS8* *WYNDM* AKO"],
     ["KDEN KDRO", "B738/L", "ROCKI7 DVC", "*BAYLR6* *TEHRU* DVC"],
     ["KDEN KDRO", "B738/L", "SMMUR2 DVC", "*BAYLR6* *TEHRU* DVC"],
     ["KDEN KDRO", "B738/A", "BAYLR6 TEHRU DVC", "*ROCKI7* DVC"],
@@ -145,6 +148,61 @@ const TABLE: &[[&str; 4]] = &[
         "B738/A",
         "COORZ7 MOLSN COORZ DBL",
         "*ROCKI7* DBL",
+    ],
+    // the owner's example: the preferred route, whole
+    [
+        "KDEN KASE",
+        "B737/L",
+        "CONNR8 DBL",
+        "CONNR8 *CONNR* *MMARY* *MMARY1*",
+    ],
+    // the one transition with CONNR
+    [
+        "KDEN KDRO",
+        "B738/A",
+        "CONNR8 CONNR ZZZZZ",
+        "*ROCKI7* *DBL* ZZZZZ",
+    ],
+    ["KDEN KDRO", "B738/A", "CONNR8 CONNR", "*ROCKI7* *DBL*"],
+    // it goes to PUB, which is filed
+    [
+        "KDEN KDRO",
+        "B738/A",
+        "DRAKE V83 PUB/N0450F350 ALS",
+        "*PIKES3* PUB/N0450F350 ALS",
+    ],
+    // no airway may lose its start
+    [
+        "KDEN KDRO",
+        "B738/A",
+        "CONNR8 CONNR J60 HEC",
+        "none: ROCKI7 with transition DBL",
+    ],
+    [
+        "KDEN KDRO",
+        "B738/L",
+        "TUULO J60 HEC",
+        "none: BAYLR6 with transition HBU or TEHRU",
+    ],
+    // on two transitions of a SID without an end, and of one with an end
+    [
+        "KDEN KDRO",
+        "B738/A",
+        "BAYLR6 TEHRU ZZZZZ",
+        "none: ROCKI7 with transition DVC or MTJ",
+    ],
+    [
+        "KDEN KDRO",
+        "B738/L",
+        "BOBBA ZZZZZ",
+        "*BAYLR6* *BAYLR* BOBBA ZZZZZ",
+    ],
+    // a new end leaves the transition there
+    [
+        "KDEN KLAS",
+        "B738/A",
+        "DVC BLAID2",
+        "*ROCKI7* DVC *PGA* BLAID2",
     ],
 ];
 
@@ -260,6 +318,68 @@ fn every_suggested_route_is_checked() {
     }
     println!("{broken} plans break a rule, {offered} have a route to offer");
     assert!(broken >= 50 && offered >= 50, "{broken}, {offered}");
+}
+
+/// The fix after a SID that isn't the filed one is where the SID ends or one of
+/// its transitions: for the flights above, and for each point of KDEN's SIDs as
+/// the first fix, after the SID or without it.
+#[test]
+fn a_new_sid_is_followed_by_its_end_or_a_transition() {
+    let checker = shipped();
+    let departures = procedures().unwrap().departures;
+    let sid_of = |route: &str| {
+        let first = route.split([' ', '.']).next().unwrap();
+        let name = first.trim_end_matches(|c: char| c.is_ascii_digit());
+        departures.contains_key(name).then(|| name.to_string())
+    };
+    let mut from_each_point = Vec::new();
+    for (name, sid) in &departures {
+        let points = sid.path.iter().chain(sid.transitions.values().flatten());
+        for point in points.unique() {
+            for (rest, legs) in [
+                ("ZZZZZ", "KDEN KDRO"),
+                ("J60 HEC", "KDEN KDRO"),
+                ("ISHEE2", "KDEN KLAS"),
+            ] {
+                let alone = format!("{point} {rest}");
+                let with_sid = format!("{name}{} {alone}", sid.revision);
+                for route in [alone, with_sid] {
+                    for aircraft in ["B738/L", "B738/A", "B350/G 280", "B350/A 280"] {
+                        from_each_point.push(plan_of(legs, aircraft, &route));
+                    }
+                }
+            }
+        }
+    }
+
+    let count = |plans: Vec<Plan>| {
+        let mut new = 0;
+        for plan in plans {
+            let Some(suggestion) = checker.check_once(&plan).suggestion else {
+                continue;
+            };
+            let sid = sid_of(&suggestion.route);
+            let Some(name) = sid.filter(|name| Some(name) != sid_of(&plan.route).as_ref()) else {
+                continue;
+            };
+            new += 1;
+            let row = format!("{plan:?}: {}", suggestion.route);
+            let sid = &departures[&name];
+            let next = suggestion.route.split(' ').nth(1).expect(&row);
+            let next = next.split('/').next().unwrap().to_string();
+            assert!(
+                sid.path.last() == Some(&next) || sid.transitions.contains_key(&next),
+                "{row}"
+            );
+        }
+        new
+    };
+    let (of_plans, of_points) = (count(plans()), count(from_each_point));
+    println!("new SIDs: {of_plans} for the plans, {of_points} for the points");
+    assert!(
+        of_plans >= 40 && of_points >= 500,
+        "{of_plans}, {of_points}"
+    );
 }
 
 /// A rule's own route breaks the other rule, so it isn't offered.
@@ -410,10 +530,13 @@ fn without_the_procedures_every_level_is_the_same_and_no_number_is_known() {
             assert_eq!(suggestion.revision_known, is_known, "{suggestion:?}");
         }
     }
-    let verdict = without.check_once(&plan_of("KDEN KDRO", "B738/L", "DVC"));
+    let verdict = without.check_once(&plan_of("KDEN KASE", "B738/L", "DBL"));
     let suggestion = verdict.suggestion.unwrap();
-    assert_eq!(suggestion.route, "BAYLR# DVC");
+    assert_eq!(suggestion.route, "CONNR# CONNR MMARY MMARY#");
     assert!(!suggestion.revision_known);
+    // nor is a transition known
+    let verdict = without.check_once(&plan_of("KDEN KDRO", "B738/L", "DVC"));
+    assert_eq!(suggested(&verdict), "none: BAYLR# first");
 }
 
 /// Of a preference and a required rule that no route can both meet, the required
