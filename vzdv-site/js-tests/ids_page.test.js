@@ -4844,6 +4844,34 @@ test("the card's button copies exactly the suggested route and says so for a mom
   assert.equal(button.getAttribute("data-said"), "Not copied");
 });
 
+test("a long suggested route is shown in part and copied whole, and RTE has the whole filed route (vzdv-work#141)", async () => {
+  const copied = [];
+  const environment = {
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } }, setTimeout: () => 1, clearTimeout: () => {},
+  };
+  const rest = " DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC DCT DDDDD DCT EEEEE";
+  const parts = [
+    ...["BAYLR6", "TEHRU"].map((text) => ({ text, changed: true })),
+    ...["DVC", "J60", "HEC", "J9", "AAAAA", "…"].map((text) => ({ text, changed: false })),
+  ];
+  const check = {
+    ...CHECKS.TST1, route: [{ text: "ROCKI7", mark: "invalid" }, { text: rest }],
+    suggestion: { route: `BAYLR6 TEHRU${rest}`, revision_known: true, parts },
+  };
+  const { page, dialog } = checkedOverview(
+    [listed("TST1", "KDEN", "RJTT", ["KDEN"], `ROCKI7${rest}`)], { TST1: check }, { environment },
+  );
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "route").textContent, `ROCKI7${rest}`);
+  assert.equal(cardLines(dialog)[1], "Suggested: BAYLR6 TEHRU DVC J60 HEC J9 AAAAA …");
+  const result = field(dialog, "check_result");
+  const marks = descendants(result).filter((node) => node.className === "ids-rv-fix");
+  assert.deepEqual(marks.map((mark) => mark.textContent), ["BAYLR6 TEHRU"]);
+  bubble(result.querySelectorAll("[data-copy]")[0], "click");
+  await settle();
+  assert.deepEqual(copied, [`BAYLR6 TEHRU${rest}`]);
+});
+
 test("on an airport's page the rows are marked too, and the card links to the flight among that airport's (vzdv-work#100 AC1, AC8)", () => {
   const page = fixture("airport");
   addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
