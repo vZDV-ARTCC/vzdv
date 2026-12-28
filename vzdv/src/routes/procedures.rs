@@ -1,8 +1,9 @@
 //! The current SIDs and STARs, for the routes the check suggests.
 //!
 //! `procedures.json` at the repository root is made from the FAA's NASR
-//! subscription by `scripts/procedures/make_procedures.py`. It names its source
-//! and the 28 days it is for. Nothing is known of a procedure that isn't in it.
+//! subscription by `scripts/navdata/make_navdata.py`, together with the navigation
+//! data ([`super::navdata`]). It names its source and the 28 days it is for.
+//! Nothing is known of a procedure that isn't in it.
 
 use super::rules::{Effect, Name, Requirement, RouteRules};
 use anyhow::Result;
@@ -67,6 +68,12 @@ pub struct Arrival {
     pub revision: u8,
     /// The fixes its transitions start at.
     pub transitions: Vec<String>,
+}
+
+impl Cycle {
+    pub fn has_ended(self, today: NaiveDate) -> bool {
+        today > self.to
+    }
 }
 
 impl Procedures {

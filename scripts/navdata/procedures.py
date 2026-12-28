@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
-"""Make procedures.json: the current revision of the SIDs and STARs the route rules name.
+"""procedures.json: the current revision of the SIDs and STARs the route rules name.
 
-Reads two archives of the FAA's 28-day NASR subscription
-(https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/,
-"DP" and "STAR", as CSV) and the rules files, and writes one JSON file with
+`make_navdata.py` writes it with the navigation data, from the same cycle. It reads
+the archives of departures ("DP") and arrivals ("STAR") of the FAA's NASR
+subscription and the rules files. The file has
   - `cycle`: the first and the last day the data is in force;
   - `departures`: every SID that serves Denver, by the name a flight plan files
     (PLAIN for the PLAINS departure). `revision` is its number. `path` is the
@@ -14,23 +13,12 @@ Reads two archives of the FAA's 28-day NASR subscription
     fixes its transitions start at.
 The site suggests routes with it (`vzdv/src/routes/`).
 
-It stops, and writes nothing, when
+It stops when
   - a file or a column it needs is missing, or the two archives are of two cycles;
   - a revision is no number from ONE to NINE, or isn't the one in the code;
   - a procedure a rules file names is in neither archive (but see NOT_THERE).
-
-The output only depends on the input: keys are sorted, and the file records the
-archives' sha256 instead of a timestamp.
-
-Usage, from the repository root:
-    python3 scripts/procedures/make_procedures.py \\
-        --dp 24_Dec_2026_DP_CSV.zip --star 24_Dec_2026_STAR_CSV.zip \\
-        [--rules ids_routes] [--out procedures.json]
-
-Needs Python 3.10 or newer; standard library only.
 """
 
-import argparse
 import csv
 import datetime
 import hashlib
@@ -158,24 +146,18 @@ def named_by_rules(directory):
     return names
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--dp", required=True, help="the FAA's archive of departures")
-    parser.add_argument("--star", required=True, help="the FAA's archive of arrivals")
-    parser.add_argument("--rules", default="ids_routes", help="the directory of the rules files")
-    parser.add_argument("--out", default="procedures.json", help="file to write")
-    args = parser.parse_args()
-
-    names = named_by_rules(args.rules)
-    sids, sid_dates = departures(args.dp)
-    stars, star_dates = arrivals(args.star, names)
+def document(dp, star, rules):
+    """The contents of procedures.json."""
+    names = named_by_rules(rules)
+    sids, sid_dates = departures(dp)
+    stars, star_dates = arrivals(star, names)
     if len(sid_dates | star_dates) != 1:
         sys.exit(f"more than one cycle: {', '.join(sorted(sid_dates | star_dates))}")
     missing = names - sids.keys() - stars.keys() - NOT_THERE
     if missing:
         sys.exit(f"nothing written: not in the FAA's data: {', '.join(sorted(missing))}")
     first = datetime.datetime.strptime(sid_dates.pop(), "%Y/%m/%d").date()
-    document = {
+    return {
         "arrivals": stars,
         "cycle": {
             "from": first.isoformat(),
@@ -183,17 +165,12 @@ def main():
         },
         "departures": sids,
         "source": {
-            "dp_sha256": sha256_of(args.dp),
+            "dp_sha256": sha256_of(dp),
             "name": SOURCE_NAME,
-            "star_sha256": sha256_of(args.star),
+            "star_sha256": sha256_of(star),
             "url": SOURCE_URL,
         },
     }
-    with open(args.out, "w", encoding="utf-8", newline="\n") as file:
-        file.write(show(document) + "\n")
-    print(f"{SOURCE_NAME}, {document['cycle']['from']} to {document['cycle']['to']}")
-    print(f"{len(sids)} departures, {len(stars)} arrivals; not there: {', '.join(sorted(names & NOT_THERE))}")
-    print(f"Wrote {args.out}")
 
 
 def show(value, indent=0):
@@ -205,6 +182,3 @@ def show(value, indent=0):
     entries = (f"{pad}{json.dumps(key)}: {show(value[key], indent + 2)}" for key in sorted(value))
     return "{\n" + ",\n".join(entries) + "\n" + " " * indent + "}"
 
-
-if __name__ == "__main__":
-    main()

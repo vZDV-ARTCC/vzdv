@@ -243,6 +243,7 @@ pub(crate) mod tests {
                 vatis_keys: crate::vatis_jwt::VatisKeys::default(),
                 weather_warnings: Default::default(),
                 route_checker: Default::default(),
+                navdata: None,
                 db,
                 templates,
                 cache: Cache::new(30),

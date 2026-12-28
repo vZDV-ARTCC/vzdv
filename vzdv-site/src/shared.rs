@@ -248,6 +248,9 @@ pub struct AppState {
     pub weather_warnings: crate::endpoints::ids_warnings::WeatherWarnings,
     /// The rules filed routes are checked against, and the last verdicts
     pub route_checker: vzdv::routes::check::Checker,
+    /// Where the points of a route are, if the file could be read
+    #[expect(dead_code, reason = "for the map of a route, vzdv-work#99")]
+    pub navdata: Option<vzdv::routes::navdata::NavData>,
     /// Access to the DB
     pub db: SqlitePool,
     /// Loaded templates
