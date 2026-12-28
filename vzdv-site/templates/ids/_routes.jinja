@@ -100,11 +100,12 @@
 {%- endmacro %}
 
 {# A flight's route in a flight-plan list, for a route that is Invalid or not the preferred one (vzdv-work#100): that
-   word first, a button that opens the flight's card, then the route with the names it is about marked. A list marks
-   nothing else: not a Warning, and not two rules that disagree. static/ids_page.js writes the same. #}
+   word first, a button that opens the flight's card, then the route with the names it is about marked. The word and
+   the marked names open the tooltip (`tip` in ids/_flight_plans.jinja). A list marks nothing else: not a Warning, and
+   not two rules that disagree. static/ids_page.js writes the same. #}
 {% macro listed_route(check, route) -%}
 {%- set invalid = check.level == "invalid" -%}
-<button type="button" data-field="flag" data-level="{{ check.level }}" class="ids-rv-flag badge {{ 'text-bg-danger' if invalid else 'text-bg-info' }}" title="Show flight plan" aria-haspopup="dialog"><i class="bi {{ 'bi-x-octagon-fill' if invalid else 'bi-signpost-2-fill' }}" aria-hidden="true"></i> {{ "Invalid" if invalid else "Preferred route" }}</button>{{ " " }}
+<button type="button" data-field="flag" data-level="{{ check.level }}" class="ids-rv-flag badge {{ 'text-bg-danger' if invalid else 'text-bg-info' }}" aria-haspopup="dialog"><i class="bi {{ 'bi-x-octagon-fill' if invalid else 'bi-signpost-2-fill' }}" aria-hidden="true"></i> {{ "Invalid" if invalid else "Preferred route" }}</button>{{ " " }}
 {%- for part in check.route or [{"text": route or "—"}] -%}
 {%- if part.mark in ["invalid", "preferred_route"] and not part.conflict -%}<mark class="ids-rv-mark" data-level="{{ part.mark }}">{{ part.text }}</mark>{%- else -%}{{ part.text }}{%- endif -%}
 {%- endfor -%}

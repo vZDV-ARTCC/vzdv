@@ -4633,7 +4633,8 @@ const invalidCount = (page) => {
   return count.hidden ? null : count.textContent;
 };
 
-function addCheckedCard(page, plans, checks, { airport = "", environment } = {}) {
+function addCheckedCard(page, plans, checks, { airport = "", environment, tip } = {}) {
+  if (tip) page.appendChild(tip);
   const data = new Element({ id: "ids-plans-data" });
   data.textContent = JSON.stringify(plans);
   const checkData = new Element({ id: "ids-checks-data" });
@@ -4932,6 +4933,282 @@ test("an airport's panel on the overview marks its plans, and the word opens the
   applySnapshot(page, { ...poll(CHECKED_PLANS, CHECKS), airports: { KDEN: widgetDetail("KDEN") } }, { asked: ["KDEN"] });
   const [first] = widgetRows(kden, "plans");
   assert.deepEqual(marksOf(field(first, "route")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+});
+
+// ---- the tooltip of a marked route (vzdv-work#140) ----
+
+// The overview with the tooltip, in a window of 1000 by 600; every mark is 60 by 20 at 100, 200 and the tooltip 300 by 50.
+function tipOverview(plans = CHECKED_PLANS, checks = CHECKS) {
+  const listeners = {};
+  const listen = (name, callback) => (listeners[name] ??= []).push(callback);
+  const copied = [];
+  const browser = {
+    ...environment(),
+    document: {
+      addEventListener: listen, documentElement: { clientWidth: 1000, clientHeight: 600 },
+      get activeElement() { return DOCUMENT.activeElement; },
+    },
+    addEventListener: listen,
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+  };
+  DOCUMENT.activeElement = null;
+  const tip = new Element({ id: "ids-plan-tip" });
+  Object.assign(tip, { offsetWidth: 300, offsetHeight: 50, open: false });
+  tip.showPopover = ({ source }) => {
+    assert.equal(tip.open, false);
+    Object.assign(tip, { open: true, source });
+  };
+  tip.hidePopover = () => { tip.open = false; };
+  for (const id of ["ids-plan-tip-lines", "ids-plan-tip-said"]) tip.appendChild(new Element({ id }));
+  const { page, dialog } = checkedOverview(plans, checks, { environment: browser, tip });
+  const fire = (name, event = {}) => {
+    for (const callback of listeners[name] ?? []) callback({ target: page, pointerType: "mouse", ...event });
+  };
+  let under = page;
+  const point = (target) => {
+    fire("pointerover", { target, relatedTarget: under });
+    under = target;
+  };
+  // a mark of a row: its word, or its first marked name
+  const mark = (key, name = false) => {
+    const found = name ? routeOf(page, key).querySelectorAll("[data-level]")[1] : field(planRow(page, key), "flag");
+    found.getBoundingClientRect = () => ({ left: 100, top: 200, right: 160, bottom: 220 });
+    return found;
+  };
+  // what a browser does with the focus: the events, then where it is
+  const focusOn = (target) => {
+    const from = DOCUMENT.activeElement;
+    if (from) fire("focusout", { target: from, relatedTarget: target });
+    DOCUMENT.activeElement = target;
+    if (target) fire("focusin", { target, relatedTarget: from });
+  };
+  const tap = (target) => {
+    fire("pointerover", { target, pointerType: "touch" });
+    fire("pointerdown", { target, pointerType: "touch" });
+    fire("pointerout", { target, pointerType: "touch", relatedTarget: null });
+    if (target.getAttribute("data-field") === "flag") focusOn(target);
+    bubble(target, "click");
+  };
+  const said = () => tip.children[0].children.map((line) => line.textContent.replace(/\s+/g, " ").trim());
+  return { page, dialog, tip, browser, copied, fire, point, mark, focusOn, tap, said };
+}
+
+const TIP_LINES = ["Suggested: BAYLR6 TEHRU DVC J60 HEC", "DEN ATCT 2-1-2.a.(1), page 23"];
+
+test("hovering the word or a marked name shows the suggested route, its change green, and the document (vzdv-work#140 AC1)", async () => {
+  const { page, dialog, tip, browser, point, mark, said } = tipOverview();
+  for (const name of [false, true]) {
+    point(mark("TST1", name));
+    // not for a pointer that only passes
+    assert.equal(tip.open, false);
+    await browser.tick(150);
+    assert.equal(tip.open, true);
+    assert.deepEqual(said(), TIP_LINES);
+    const green = descendants(tip).filter((node) => node.className === "ids-rv-fix");
+    assert.deepEqual(green.map((node) => node.textContent), ["BAYLR6 TEHRU"]);
+    assert.equal(tip.querySelectorAll("[href]")[0].getAttribute("href"), DEN_ATCT.link);
+    // under its mark, and the word is described by it
+    assert.deepEqual([tip.style.left, tip.style.top], ["100px", "224px"]);
+    assert.equal(tip.source, mark("TST1"));
+    assert.equal(mark("TST1").getAttribute("aria-describedby"), "ids-plan-tip-lines");
+    point(page);
+    await browser.tick(300);
+    assert.equal(tip.open, false);
+    assert.equal(mark("TST1").getAttribute("aria-describedby"), null);
+  }
+  point(mark("TST2"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Suggested: CONNR8 CONNR MMARY MMARY1", "ZDV preferred routes"]);
+  // a click with the mouse opens the card, as before, and the tooltip makes way
+  bubble(mark("TST2"), "click");
+  assert.equal(tip.open, false);
+  assert.equal(dialog.open, true);
+  // the word has no second tooltip
+  assert.equal(mark("TST1").getAttribute("title"), null);
+});
+
+test("the tooltip stays in the window: over a mark at the bottom, and left of the right edge (vzdv-work#140)", async () => {
+  const { tip, browser, point, mark } = tipOverview();
+  const word = mark("TST1");
+  word.getBoundingClientRect = () => ({ left: 900, top: 570, right: 960, bottom: 590 });
+  point(word);
+  await browser.tick(150);
+  assert.deepEqual([tip.style.left, tip.style.top], ["692px", "516px"]);
+});
+
+test("the keyboard's focus opens the tooltip and goes on into it, and Escape closes it (vzdv-work#140 AC1, AC4)", () => {
+  const { page, dialog, tip, fire, focusOn, point, mark, said } = tipOverview();
+  const word = mark("TST1");
+  focusOn(word);
+  assert.equal(tip.open, true);
+  assert.deepEqual(said(), TIP_LINES);
+  // the pointer, elsewhere, doesn't close it
+  point(page);
+  assert.equal(tip.open, true);
+  const [copy] = tip.querySelectorAll("[data-copy]");
+  focusOn(copy);
+  assert.equal(tip.open, true);
+  fire("keydown", { key: "Tab" });
+  assert.equal(tip.open, true);
+  // the focus is back at the word, which doesn't open it again
+  word.focus = () => focusOn(word);
+  fire("keydown", { key: "Escape" });
+  assert.equal(tip.open, false);
+  assert.equal(DOCUMENT.activeElement, word);
+  // another row's word, then out of the list
+  focusOn(mark("TST2"));
+  assert.deepEqual(said()[1], "ZDV preferred routes");
+  focusOn(field(planRow(page, "TST2"), "hide"));
+  assert.equal(tip.open, false);
+  assert.equal(dialog.open, false);
+});
+
+test("a tap on a mark opens the tooltip and not the card, and a tap elsewhere closes it (vzdv-work#140 AC1)", () => {
+  const { page, dialog, tip, fire, tap, mark, said } = tipOverview();
+  for (const name of [false, true]) {
+    tap(mark("TST1", name));
+    assert.equal(tip.open, true);
+    assert.deepEqual(said(), TIP_LINES);
+    // a second tap closes it, or one elsewhere
+    if (name) tap(page);
+    else tap(mark("TST1"));
+    assert.equal(tip.open, false);
+  }
+  assert.equal(dialog.open, false);
+  // the keyboard still opens the card from the word, also after a tap that became a scroll
+  fire("pointerdown", { target: mark("TST1"), pointerType: "touch" });
+  fire("keydown", { key: "Enter" });
+  bubble(mark("TST1"), "click");
+  assert.equal(dialog.open, true);
+  dialog.close();
+  // and a tap on the callsign
+  tap(field(planRow(page, "TST1"), "callsign"));
+  assert.equal(dialog.open, true);
+});
+
+test("the tooltip stays open while the pointer moves onto it (vzdv-work#140 AC2)", async () => {
+  const { page, tip, browser, point, mark, fire } = tipOverview();
+  point(mark("TST1"));
+  await browser.tick(150);
+  // over the gap between them, onto the tooltip and its button
+  point(page);
+  assert.equal(browser.timers.size, 1);
+  point(tip);
+  assert.equal(browser.timers.size, 0);
+  point(tip.querySelectorAll("[data-copy]")[0]);
+  assert.equal(browser.timers.size, 0);
+  assert.equal(tip.open, true);
+  // off it: going on over the page doesn't put the closing off
+  point(page);
+  const [closing] = browser.timers.keys();
+  point(field(planRow(page, "TST3"), "callsign"));
+  assert.deepEqual([...browser.timers.keys()], [closing]);
+  await browser.tick(300);
+  assert.equal(tip.open, false);
+  // out of the window
+  point(mark("TST1"));
+  await browser.tick(150);
+  fire("pointerout", { relatedTarget: null });
+  await browser.tick(300);
+  assert.equal(tip.open, false);
+});
+
+test("Escape closes a tooltip under the pointer, which stays closed until the pointer comes back (vzdv-work#140 AC4)", async () => {
+  const { page, tip, browser, point, mark, fire } = tipOverview();
+  const word = mark("TST1");
+  point(word);
+  await browser.tick(150);
+  fire("keydown", { key: "Escape" });
+  assert.equal(tip.open, false);
+  // onto the word's icon
+  point(word.children[0]);
+  assert.equal(browser.timers.size, 0);
+  point(page);
+  point(word);
+  await browser.tick(150);
+  assert.equal(tip.open, true);
+});
+
+test("the tooltip's button copies exactly the suggested route, also one shown in part (vzdv-work#140 AC3)", async () => {
+  const whole = "BAYLR6 TEHRU DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC";
+  const long = {
+    ...CHECKS.TST2,
+    suggestion: {
+      route: whole, revision_known: true,
+      parts: [["BAYLR6", true], ["TEHRU", true], ["DVC", false], ["J60", false], ["…", false]].map(([text, changed]) => ({ text, changed })),
+    },
+  };
+  const { tip, browser, copied, point, mark, said } = tipOverview(CHECKED_PLANS, { ...CHECKS, TST2: long });
+  const status = tip.children[1];
+  for (const [key, route] of [["TST1", "BAYLR6 TEHRU DVC J60 HEC"], ["TST2", whole]]) {
+    point(mark(key));
+    await browser.tick(150);
+    const [button] = tip.querySelectorAll("[data-copy]");
+    // a click on its icon
+    bubble(button.children[0], "click");
+    await settle();
+    assert.equal(copied.at(-1), route);
+    assert.equal(button.getAttribute("data-said"), "Copied");
+    assert.equal(status.textContent, `Copied: ${route}`);
+    assert.equal(tip.open, true);
+    await browser.tick(1500);
+    assert.equal(button.getAttribute("data-said"), null);
+  }
+  assert.equal(copied.length, 2);
+  assert.equal(said()[0], "Suggested: BAYLR6 TEHRU DVC J60 …");
+});
+
+test("without a suggested route the tooltip says what is wrong and names the document (vzdv-work#140 AC5)", async () => {
+  const none = { ...CHECKS.TST1, suggestion: null };
+  const several = { ...none, no_suggestion: "20 SIDs fit" };
+  const { tip, browser, point, mark, said } = tipOverview(CHECKED_PLANS, { ...CHECKS, TST1: none, TST2: several });
+  point(mark("TST1"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Invalid No West RNAV SID", "DEN ATCT 2-1-2.a.(1), page 23"]);
+  assert.equal(tip.querySelectorAll("[data-copy]").length, 0);
+  point(mark("TST2"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Invalid No West RNAV SID", "No single route: 20 SIDs fit", "DEN ATCT 2-1-2.a.(1), page 23"]);
+});
+
+test("a refresh keeps the tooltip and its button, brings it up to date, and closes it with its mark (vzdv-work#140)", async () => {
+  const { page, tip, browser, point, mark, said } = tipOverview();
+  point(mark("TST1"));
+  await browser.tick(150);
+  const [button] = tip.querySelectorAll("[data-copy]");
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(tip.open, true);
+  assert.equal(tip.querySelectorAll("[data-copy]")[0], button);
+  const other = { ...CHECKS.TST1, suggestion: suggestion("ROCKI7 DVC J60 HEC", ["ROCKI7"]) };
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST1: other }));
+  assert.equal(said()[0], "Suggested: ROCKI7 DVC J60 HEC");
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST1: { level: "checked", checked: 3 } }));
+  assert.equal(tip.open, false);
+  // the flight leaves the feed while the pointer is on its way
+  point(page);
+  point(mark("TST2"));
+  applySnapshot(page, poll(CHECKED_PLANS.filter(({ key }) => key !== "TST2"), CHECKS));
+  await browser.tick(150);
+  assert.equal(tip.open, false);
+});
+
+test("scrolling closes a hovered tooltip, and one with the focus follows its mark while that is seen (vzdv-work#140)", async () => {
+  const { page, tip, browser, point, mark, focusOn, fire } = tipOverview();
+  const word = mark("TST1");
+  point(word);
+  await browser.tick(150);
+  // a box that doesn't hold the list
+  fire("scroll", { target: { contains: () => false } });
+  assert.equal(tip.open, true);
+  fire("scroll");
+  assert.equal(tip.open, false);
+  focusOn(word);
+  word.getBoundingClientRect = () => ({ left: 100, top: 40, right: 160, bottom: 60 });
+  fire("scroll");
+  assert.equal(tip.style.top, "64px");
+  word.getBoundingClientRect = () => ({ left: 100, top: -30, right: 160, bottom: -10 });
+  fire("scroll", { target: page });
+  assert.equal(tip.open, false);
 });
 
 // ---- the aircraft in the flight plan lists (vzdv-work#122) ----

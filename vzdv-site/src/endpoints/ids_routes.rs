@@ -1351,7 +1351,7 @@ mod tests {
             };
             let flag = |level: &str, badge: &str, icon: &str, word: &str| {
                 format!(
-                    "<td data-field=\"route\" class=\"font-monospace\"><button type=\"button\" data-field=\"flag\" data-level=\"{level}\" class=\"ids-rv-flag badge {badge}\" title=\"Show flight plan\" aria-haspopup=\"dialog\"><i class=\"bi {icon}\" aria-hidden=\"true\"></i> {word}</button> "
+                    "<td data-field=\"route\" class=\"font-monospace\"><button type=\"button\" data-field=\"flag\" data-level=\"{level}\" class=\"ids-rv-flag badge {badge}\" aria-haspopup=\"dialog\"><i class=\"bi {icon}\" aria-hidden=\"true\"></i> {word}</button> "
                 )
             };
             let invalid = flag("invalid", "text-bg-danger", "bi-x-octagon-fill", "Invalid");
@@ -1371,6 +1371,8 @@ mod tests {
                 assert_eq!(routes[key], plain, "{path}");
             }
             assert_eq!(html.matches("data-field=\"flag\"").count(), 2, "{path}");
+            // one tooltip for all of them, which the script fills (vzdv-work#140)
+            assert_eq!(html.matches("id=\"ids-plan-tip\"").count(), 1, "{path}");
 
             // the card's data, on the page and in each refresh
             let checks = response_json(request(&state, &session, data).await).await;
