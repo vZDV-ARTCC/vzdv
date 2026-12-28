@@ -13,7 +13,7 @@ COPY vzdv-site ./vzdv-site
 COPY vzdv-bot ./vzdv-bot
 COPY vzdv-tasks ./vzdv-tasks
 # the site's build puts these into its program
-COPY aircraft_types.json procedures.json ./
+COPY aircraft_types.json navdata.json procedures.json ./
 COPY ids_routes ./ids_routes
 # the image's own toolchain, without the lint components rust-toolchain.toml adds
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
