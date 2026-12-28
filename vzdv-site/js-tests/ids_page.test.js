@@ -5063,6 +5063,37 @@ test("the keyboard's focus opens the tooltip and goes on into it, and Escape clo
   assert.equal(dialog.open, false);
 });
 
+test("Tab goes from the word into the tooltip, and Shift+Tab from its first control back (vzdv-work#140 AC1)", () => {
+  const { tip, fire, focusOn, mark } = tipOverview();
+  const word = mark("TST1");
+  focusOn(word);
+  const [copy] = tip.querySelectorAll("[data-copy]");
+  const [link] = tip.querySelectorAll("[href]");
+  for (const node of [word, copy, link]) node.focus = () => focusOn(node);
+  // true when the script moved the focus instead of the browser
+  const tab = (shiftKey = false) => {
+    let moved = false;
+    fire("keydown", { key: "Tab", shiftKey, preventDefault: () => { moved = true; } });
+    return moved;
+  };
+  assert.equal(tab(), true);
+  assert.equal(DOCUMENT.activeElement, copy);
+  assert.equal(tip.open, true);
+  // the browser goes on from there, and back to there
+  assert.equal(tab(), false);
+  focusOn(link);
+  assert.equal(tab(), false);
+  assert.equal(tab(true), false);
+  focusOn(copy);
+  assert.equal(tab(true), true);
+  assert.equal(DOCUMENT.activeElement, word);
+  assert.equal(tip.open, true);
+  assert.equal(tab(true), false);
+  // closed, the word is as any other
+  fire("keydown", { key: "Escape" });
+  assert.equal(tab(), false);
+});
+
 test("a tap on a mark opens the tooltip and not the card, and a tap elsewhere closes it (vzdv-work#140 AC1)", () => {
   const { page, dialog, tip, fire, tap, mark, said } = tipOverview();
   for (const name of [false, true]) {

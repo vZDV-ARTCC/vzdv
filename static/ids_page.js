@@ -1420,8 +1420,9 @@
   // the document, or without a suggested route what is wrong and the document, all as the card writes them. It opens under
   // the word before the route or a marked name when the pointer rests there, at the word when the keyboard's focus comes
   // to it, and on a touch screen at a tap on either, which then doesn't open the card. It stays while the pointer is on
-  // it, and the focus goes on from the word into it (`source`). Leaving both, Escape, a tap elsewhere, opening the card
-  // or scrolling the list away closes it, and so does a refresh that takes its mark away. One for the page.
+  // it, and Tab goes on from the word into it and from it to the row's next control (`source`). Leaving both, Escape, a
+  // tap elsewhere, opening the card or scrolling the list away closes it, and so does a refresh that takes its mark away.
+  // One for the page.
   // how long the pointer rests on a mark before it opens, and has left before it closes, in milliseconds
   const TIP_OPENS_AFTER = 150;
   const TIP_CLOSES_AFTER = 300;
@@ -1573,8 +1574,18 @@
     document.addEventListener("focusout", ({ relatedTarget }) => {
       if (held && relatedTarget !== open.flag && !isInside(relatedTarget)) close();
     });
-    document.addEventListener("keydown", ({ key }) => {
+    document.addEventListener("keydown", (event) => {
+      const { key, shiftKey } = event;
       touch = null;
+      if (key === "Tab" && open) {
+        // the two steps that Chromium doesn't take by itself: from the word into it, and from its first control back
+        const [first] = [...box.querySelectorAll("[data-copy]"), ...box.querySelectorAll("[href]")];
+        const [from, to] = shiftKey ? [first, open.flag] : [open.flag, first];
+        if (!to || document.activeElement !== from) return;
+        event.preventDefault();
+        held = true;
+        to.focus();
+      }
       if (key !== "Escape") return;
       const flag = isInside(document.activeElement) ? open?.flag : null;
       close();
