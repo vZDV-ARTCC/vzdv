@@ -80,6 +80,7 @@ use super::{
     aircraft::AircraftTypes,
     conflict::{conflict, contradict, is_there, sets_aside},
     equipment::rnav,
+    navdata::NavData,
     parse::{ParsedRoute, RouteName, own_fix, parse_route},
     procedures::Procedures,
     rules::{
@@ -225,6 +226,7 @@ pub struct Checker {
     rules: RouteRules,
     aircraft: Option<AircraftTypes>,
     pub(super) procedures: Option<Procedures>,
+    pub(super) navdata: Option<Arc<NavData>>,
     version: String,
     /// The airports of `ids.json` with corridors, gates and their flows.
     pub(super) airports: HashMap<String, SplitProcedure>,
@@ -240,7 +242,7 @@ type Answer = Result<bool, String>;
 pub(super) struct Flight<'a> {
     pub plan: &'a Plan,
     pub departure: String,
-    arrival: String,
+    pub arrival: String,
     pub route: ParsedRoute,
     aircraft_type: String,
     engine: Result<Engine, String>,
@@ -282,11 +284,18 @@ impl Checker {
             rules,
             aircraft,
             procedures,
+            navdata: None,
             version,
             airports: airports.collect(),
             kept: Mutex::default(),
             evaluations: AtomicU64::new(0),
         }
+    }
+
+    /// With the places of fixes, which a suggestion needs to choose a departure gate.
+    /// Every level is the same without them.
+    pub fn with_navdata(self, navdata: Option<Arc<NavData>>) -> Self {
+        Self { navdata, ..self }
     }
 
     pub fn rules(&self) -> &RouteRules {

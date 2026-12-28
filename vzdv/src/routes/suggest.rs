@@ -33,6 +33,18 @@
 //! transitions. Where neither follows (`ROCKI` has no path), or an airway would
 //! lose its start, there is no route, but the transitions to choose from.
 //!
+//! A SID of radar vectors only (`CANYN`) leads over no point. Where it is the one
+//! accepted SID, it takes the place of the filed one, and the route stays as filed.
+//!
+//! # A departure gate
+//!
+//! A rule on a sequence `anywhere` that names no arrival is about the way out of an
+//! area, and the fixes that meet it alone are the area's gates. The new route goes
+//! over the gate that makes it the shortest. What is filed up to the first fix that
+//! is farther from the departure airport than the gate goes, but for a SID of radar
+//! vectors. Without navigation data, or when no point behind the gate has a known
+//! place, there is no route.
+//!
 //! # The end
 //!
 //! The sequence is the rule's only one, or the one with the filed STAR. The
@@ -42,9 +54,9 @@
 //!
 //! # What it can't see
 //!
-//! Nothing here knows where a fix is. Each name of a suggestion is a filed one or
-//! one of the files', and the rules are met, but a detour in it goes unseen: a
-//! controller reads it before it is given to anyone.
+//! But for a departure gate, nothing here knows where a fix is. Each name of a
+//! suggestion is a filed one or one of the files', and the rules are met, but a
+//! detour in it goes unseen: a controller reads it before it is given to anyone.
 
 use super::{
     check::{Checker, Flight, Judge, either, expected, filed_name},
@@ -52,7 +64,7 @@ use super::{
     excerpt::{LEFT_OUT, excerpt},
     parse,
     procedures::Departure,
-    rules::{At, Level, Name, Requirement},
+    rules::{At, Condition, DIRECT, Level, Name, Requirement},
 };
 use itertools::Itertools;
 use serde::Serialize;
@@ -90,7 +102,7 @@ struct Part {
 
 impl Part {
     fn is_direct(&self) -> bool {
-        self.text == "DCT"
+        self.text == DIRECT
     }
 
     /// A SID or STAR that `procedures.json` doesn't have.
@@ -146,14 +158,25 @@ impl Checker {
         // the narrowest of the broken rules says most
         let start = broken(&[At::Start]).min_by_key(|judge| count(judge.requirement));
         if let Some(judge) = start {
-            let new = self.new_sid(flight, judges, parts);
-            let (sid, rest) = new.ok_or_else(|| self.accepted(judge.requirement))?;
-            parts = self.with_transition(sid, rest)?;
+            parts = if let Some(sid) = self.vectors_sid(judges) {
+                self.take_sid(&mut parts);
+                let first = parts.iter().position(|part| part.name.is_some());
+                parts.drain(..first.unwrap_or(parts.len()));
+                parts.insert(0, self.part(&Name::Procedure(sid.to_string())));
+                parts
+            } else {
+                let new = self.new_sid(flight, judges, parts);
+                let (sid, rest) = new.ok_or_else(|| self.accepted(judge.requirement))?;
+                self.with_transition(sid, rest)?
+            };
         }
         for judge in broken(&[At::End, At::Anywhere]) {
             let names: Vec<Name> = { parts.iter() }.filter_map(|p| p.name.clone()).collect();
             if !is_met_by(judge.requirement, &names) {
-                let new = self.new_end(flight, judge, parts);
+                let new = match is_about_the_way_out(judge) {
+                    true => self.over_a_gate(flight, judge, parts),
+                    false => self.new_end(flight, judge, parts),
+                };
                 parts = new.ok_or_else(|| self.accepted(judge.requirement))?;
             }
         }
@@ -165,6 +188,89 @@ impl Checker {
             Some(judge) => Err(self.accepted(judge.requirement)),
             None => Ok(parts),
         }
+    }
+
+    /// The one accepted SID, if it is one of radar vectors.
+    fn vectors_sid<'a>(&self, judges: &[Judge<'a>]) -> Option<&'a str> {
+        let sid = accepted_sids(judges).into_iter().exactly_one().ok()?;
+        self.departure(sid)
+            .filter(|sid| sid.is_vectors())
+            .map(|_| sid)
+    }
+
+    /// Take the filed SID out. A lone procedure may be the STAR, and stays unless it
+    /// is a known SID.
+    fn take_sid(&self, parts: &mut Vec<Part>) -> Option<String> {
+        let mut names = { parts.iter() }.filter_map(|part| part.name.as_ref());
+        let Some(Name::Procedure(sid)) = names.next() else {
+            return None;
+        };
+        if names.next().is_none() && self.departure(sid).is_none() {
+            return None;
+        }
+        let sid = sid.clone();
+        let index = parts.iter().position(|part| part.name.is_some())?;
+        parts.drain(..=index);
+        Some(sid)
+    }
+
+    /// The route over the departure gate that makes it the shortest.
+    fn over_a_gate(
+        &self,
+        flight: &Flight,
+        judge: &Judge,
+        mut parts: Vec<Part>,
+    ) -> Option<Vec<Part>> {
+        let Requirement::Route { one_of, .. } = judge.requirement else {
+            return None;
+        };
+        let navdata = self.navdata.as_ref()?;
+        let from = navdata.airport(&flight.departure)?;
+        let to = navdata.airport(&flight.arrival);
+        let is_vectors = |sid: &String| self.departure(sid).is_some_and(Departure::is_vectors);
+        let sid = self.take_sid(&mut parts).filter(is_vectors);
+
+        let gates = one_of.iter().filter_map(|sequence| match &sequence[..] {
+            [gate @ Name::Exact(name)] if !parse::is_airway(name) => Some((gate, name)),
+            _ => None,
+        });
+        let routes = gates.filter_map(|(gate, name)| {
+            let mut last = navdata.position(name, Some(from))?;
+            let mut length = from.distance(last);
+            let is_behind = |part: &Part| match &part.name {
+                Some(Name::Exact(name)) if parse::is_airway(name) => false,
+                Some(Name::Exact(name)) => {
+                    let place = navdata.position(name, Some(last));
+                    place.is_none_or(|place| from.distance(place) > length)
+                }
+                // the STAR
+                Some(Name::Procedure(_)) => true,
+                None => false,
+            };
+            let first = parts.iter().position(is_behind);
+            let first = first.unwrap_or(parts.len());
+
+            let names = parts[first..].iter().filter_map(|part| match &part.name {
+                Some(Name::Exact(name)) => Some(name),
+                _ => None,
+            });
+            let mut is_known = false;
+            for name in names {
+                if let Some(place) = navdata.position(name, Some(last)) {
+                    length += last.distance(place);
+                    (last, is_known) = (place, true);
+                }
+            }
+            length += to.map_or(0.0, |to| last.distance(to));
+            (is_known || to.is_some()).then_some((gate, first, length))
+        });
+        let (gate, first, _) = routes.min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let sid = sid.map(Name::Procedure);
+        parts.splice(
+            ..first,
+            sid.iter().chain([gate]).map(|name| self.part(name)),
+        );
+        Some(parts)
     }
 
     /// The one SID that fits, and what stays of the filed route after it.
@@ -392,6 +498,12 @@ fn whole_route<'a>(judge: &Judge<'a>) -> Option<&'a [Name]> {
     }
 }
 
+/// Whether the rule is about the way out of an area, wherever the flight goes.
+fn is_about_the_way_out(judge: &Judge) -> bool {
+    let names_arrival = |condition: &Condition| matches!(condition, Condition::Arrival(_));
+    at(judge.requirement) == Some(At::Anywhere) && !judge.rule.applies.iter().any(names_arrival)
+}
+
 fn at(requirement: &Requirement) -> Option<At> {
     match requirement {
         Requirement::Route { at, .. } => Some(*at),
@@ -504,8 +616,8 @@ fn filed_parts(flight: &Flight) -> Vec<Part> {
 /// The suggestion, with the parts marked that are not in the filed route: those
 /// not in the longest common subsequence.
 fn suggestion(filed: &[parse::Part], mut parts: Vec<Part>) -> Suggestion {
-    // `DCT` led to an airport that is not in the route
-    while parts.last().is_some_and(Part::is_direct) {
+    // `DCT` led to an airport that is not in the route; alone it is all of it
+    while parts.len() > 1 && parts.last().is_some_and(Part::is_direct) {
         parts.pop();
     }
     let first = parts.iter().position(|part| !part.is_direct());

@@ -1,10 +1,10 @@
-//! Where the points of a route are, for drawing it: fixes, navaids and airports in
-//! and around ZDV, and the points that airways, SIDs and STARs pass.
+//! Where the points of a route are: fixes, navaids and airports in and around ZDV,
+//! and the points that airways, SIDs and STARs pass.
 //!
 //! `navdata.json` at the repository root is made by
 //! `scripts/navdata/make_navdata.py`, whose docstring says what is in it and where
-//! it comes from. The [`super::check`] doesn't use it: a verdict is the same
-//! without it.
+//! it comes from. It is for drawing a route, and for [`super::suggest`] to choose a
+//! departure gate. No level of a verdict depends on it.
 
 use super::procedures::Cycle;
 use anyhow::Result;
@@ -88,6 +88,12 @@ pub struct ChartedProcedure {
     pub transitions: BTreeMap<String, Vec<String>>,
 }
 
+impl Position {
+    pub(super) fn distance(self, to: Self) -> f64 {
+        haversine(self.lat, self.lon, to.lat, to.lon)
+    }
+}
+
 impl NavData {
     /// Read the file at the path; `None` if there isn't one.
     pub fn load_from_disk(path: &Path) -> Result<Option<Self>> {
@@ -111,10 +117,9 @@ impl NavData {
         let fix = self.fixes.get(name).copied().into_iter();
         let mut places = fix.chain(navaids).chain(others);
         match previous {
-            Some(Position { lat, lon }) => places.min_by(|a, b| {
-                let distance = |place: &Position| haversine(lat, lon, place.lat, place.lon);
-                distance(a).total_cmp(&distance(b))
-            }),
+            Some(previous) => {
+                places.min_by(|a, b| previous.distance(*a).total_cmp(&previous.distance(*b)))
+            }
             None => places.next(),
         }
     }

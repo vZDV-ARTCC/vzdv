@@ -56,7 +56,7 @@ pub struct Cycle {
 pub struct Departure {
     pub revision: u8,
     /// The points that the routes from every runway end with. None for a SID
-    /// that starts at DEN.
+    /// that starts at DEN, and for one of radar vectors only.
     pub path: Vec<String>,
     /// By name, the fix it ends at: its points, from the path's last on.
     pub transitions: BTreeMap<String, Vec<String>>,
@@ -120,6 +120,12 @@ impl Procedures {
 }
 
 impl Departure {
+    /// Whether it is flown on radar vectors: it leads over no point, so the filed
+    /// route follows it as it is.
+    pub(super) fn is_vectors(&self) -> bool {
+        self.path.is_empty() && self.transitions.is_empty()
+    }
+
     /// Whether it leads over this point, on its path or on a transition.
     pub(super) fn has_point(&self, point: &str) -> bool {
         let mut points = self.path.iter().chain(self.transitions.values().flatten());

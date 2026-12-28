@@ -5,6 +5,7 @@ use super::{
     aircraft::{AircraftTypes, DEFAULT_AIRCRAFT_TYPES_FILE_NAME},
     check::{Checker, Finding, NotApplied, Plan, SetAside, Verdict, VerdictLevel},
     conflict::{Disagreement, DisagreementKind, contradict, disagreements},
+    navdata::{DEFAULT_NAVDATA_FILE_NAME, NavData},
     parse::parse_route,
     procedures::{DEFAULT_PROCEDURES_FILE_NAME, Procedures},
     rules::{
@@ -41,6 +42,15 @@ pub(super) fn procedures() -> Option<Procedures> {
     Procedures::load_from_disk(&path).unwrap()
 }
 
+pub(super) fn navdata() -> Option<Arc<NavData>> {
+    static NAVDATA: OnceLock<Option<Arc<NavData>>> = OnceLock::new();
+    let load = || {
+        let path = Path::new("..").join(DEFAULT_NAVDATA_FILE_NAME);
+        NavData::load_from_disk(&path).unwrap().map(Arc::new)
+    };
+    NAVDATA.get_or_init(load).clone()
+}
+
 /// The files' rules, whatever their documents are called.
 pub(super) fn rules_of(files: &[(String, String)]) -> RouteRules {
     let titles = files.iter().filter_map(|(_, text)| {
@@ -73,7 +83,7 @@ pub(super) fn shipped() -> Checker {
     let dir = Path::new("..").join(DEFAULT_IDS_ROUTES_DIR_NAME);
     let rules = RouteRules::load_from_dir(&dir, &ids(), &documents);
     assert_eq!(rules.problems, []);
-    Checker::new(rules, aircraft(), procedures(), &ids())
+    Checker::new(rules, aircraft(), procedures(), &ids()).with_navdata(navdata())
 }
 
 /// An IFR plan: "KDEN KLAS", "B738/L", and its route.
