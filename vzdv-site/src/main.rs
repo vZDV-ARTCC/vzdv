@@ -355,6 +355,7 @@ async fn main() {
     };
     debug!("Loading IDS route rules");
     let route_checker = route_checker::load(&ids_config_path, &ids_config, &ids_documents);
+    let navdata = route_checker::load_navdata(&ids_config_path, Utc::now().date_naive());
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
@@ -386,6 +387,7 @@ async fn main() {
         vatis_keys: vatis_jwt::VatisKeys::default(),
         weather_warnings,
         route_checker,
+        navdata,
         db: db.clone(),
         templates,
         cache: Cache::new(30),

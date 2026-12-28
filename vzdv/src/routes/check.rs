@@ -88,13 +88,15 @@ use crate::{
     ids::{AirportProcedure, SplitProcedure, arr_entry, ids_ident},
 };
 use itertools::Itertools;
-use log::warn;
+use log::{error, warn};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
+    fmt::Display,
     ops::Range,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -145,7 +147,8 @@ pub struct Verdict {
     pub reason: Option<String>,
     /// Where a rule is broken and none is in a conflict: the route to offer.
     pub suggestion: Option<Suggestion>,
-    /// Or, without a single one, what the rule accepts: `20 SIDs fit`.
+    /// Or, without a single one, what the rule accepts: `20 SIDs fit`. For a SID,
+    /// the transitions to choose from: `ROCKI7 with transition DVC or MTJ`.
     pub no_suggestion: Option<String>,
     /// [`Checker::version`].
     pub rules_version: String,
@@ -330,8 +333,28 @@ impl Checker {
         self.evaluations.load(Ordering::Relaxed)
     }
 
-    fn evaluate(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
+    /// A check that panics is a fault of this module, not of the plan: that plan
+    /// could not be validated, and the others are still checked.
+    fn evaluate(&self, plan: &Plan, is_filed: bool) -> Verdict {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
+        // a check changes nothing outside its own verdict, which is lost here
+        let verdict = panic::catch_unwind(AssertUnwindSafe(|| self.verdict(plan, is_filed)));
+        verdict.unwrap_or_else(|_| {
+            if is_filed {
+                let (departure, arrival) = (&plan.departure, &plan.arrival);
+                error!(
+                    "The route check of a flight plan {departure:?} to {arrival:?} failed: {:?}",
+                    plan.route
+                );
+            }
+            Verdict {
+                reason: Some("The check itself failed.".to_string()),
+                ..self.no_verdict()
+            }
+        })
+    }
+
+    fn verdict(&self, plan: &Plan, log_conflicts: bool) -> Verdict {
         let flight = self.flight(plan);
         let (mut verdict, judges) = self.judge(&flight, log_conflicts);
         let is_broken = verdict.level < VerdictLevel::Info;
@@ -354,9 +377,9 @@ impl Checker {
         verdict.level == VerdictLevel::Checked
     }
 
-    /// The verdict without a suggestion, and the rules that judge the flight.
-    fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
-        let mut verdict = Verdict {
+    /// That of a plan no rule judged yet.
+    fn no_verdict(&self) -> Verdict {
+        Verdict {
             level: VerdictLevel::CouldNotValidate,
             checked: 0,
             findings: Vec::new(),
@@ -366,7 +389,12 @@ impl Checker {
             suggestion: None,
             no_suggestion: None,
             rules_version: self.version.clone(),
-        };
+        }
+    }
+
+    /// The verdict without a suggestion, and the rules that judge the flight.
+    fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
+        let mut verdict = self.no_verdict();
         let flight_rules = flight.plan.flight_rules.trim().to_uppercase();
         if ["VFR", "V"].contains(&flight_rules.as_str()) {
             verdict.level = VerdictLevel::Vfr;
@@ -978,12 +1006,7 @@ pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> Strin
                 .iter()
                 .map(|names| names.iter().map(write).join(" "))
                 .collect();
-            let sequences = match sequences.as_slice() {
-                [others @ .., last] if !others.is_empty() => {
-                    format!("{} or {last}", others.join(", "))
-                }
-                all => all.concat(),
-            };
+            let sequences = either(&sequences);
             match at {
                 At::Start => format!("{sequences} first"),
                 At::End => format!("{sequences} last"),
@@ -998,6 +1021,16 @@ pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> Strin
             (None, Some(max)) => format!("At or below {}", altitude(*max)),
             (None, None) => String::new(),
         },
+    }
+}
+
+/// `DBL, DVC or EKR`.
+pub(super) fn either(names: &[impl Display]) -> String {
+    match names {
+        [others @ .., last] if !others.is_empty() => {
+            format!("{} or {last}", others.iter().join(", "))
+        }
+        all => all.iter().join(""),
     }
 }
 

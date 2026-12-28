@@ -6,8 +6,9 @@ fn main() {
     }
 }
 
-/// Write the rules in `ids_routes/`, the aircraft list and the SIDs and STARs, all
-/// at the repository root, as constants that `src/route_checker.rs` includes.
+/// Write the rules in `ids_routes/`, the aircraft list, the SIDs and STARs and the
+/// navigation data, all at the repository root, as constants that
+/// `src/route_checker.rs` includes.
 #[cfg(feature = "bundled")]
 fn embed_route_rules() {
     use std::{env, fs, path::Path};
@@ -15,9 +16,11 @@ fn embed_route_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let (rules, aircraft) = (root.join("ids_routes"), root.join("aircraft_types.json"));
     let procedures = root.join("procedures.json");
+    let navdata = root.join("navdata.json");
     println!("cargo:rerun-if-changed={}", rules.display());
     println!("cargo:rerun-if-changed={}", aircraft.display());
     println!("cargo:rerun-if-changed={}", procedures.display());
+    println!("cargo:rerun-if-changed={}", navdata.display());
 
     let mut files: Vec<_> = fs::read_dir(&rules)
         .expect("ids_routes/ can be read")
@@ -36,6 +39,7 @@ fn embed_route_rules() {
     source += "];\n";
     source += &format!("pub const AIRCRAFT_TYPES: &str = include_str!({aircraft:?});\n");
     source += &format!("pub const PROCEDURES: &str = include_str!({procedures:?});\n");
+    source += &format!("pub const NAVDATA: &str = include_str!({navdata:?});\n");
     let out = env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");
     fs::write(Path::new(&out).join("route_rules.rs"), source).expect("OUT_DIR can be written");
 }

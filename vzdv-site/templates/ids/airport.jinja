@@ -72,7 +72,7 @@
           <template id="ids-atis-template">{{ atis_card({}) }}</template>
         </div>
       </div>
-      {{ plans_list.section(detail) }}
+      {{ plans_list.section(detail, checks) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
       {{ docs.section(detail.icao, documents, external) }}

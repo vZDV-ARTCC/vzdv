@@ -23,9 +23,15 @@
 //!
 //! - `SID P2 ..` when `P1 P2` are on one of its transitions, which ends at `P2`;
 //! - `SID P1 ..` when its path ends at `P1`;
+//! - `SID T ..` when `P1` is on one transition of it only, which ends at `T`: what
+//!   is filed up to `T` goes, or `P1` alone when `T` isn't filed;
 //! - `SID F P1 ..` when every transition of any SID that has `P1` comes there
 //!   over the same `F`, a point where the new SID or a transition of it ends;
-//! - `SID P1 ..` else.
+//! - `SID E P1 ..` else, with the point `E` where its path ends.
+//!
+//! So a new SID is always followed by the point where it ends or by one of its
+//! transitions. Where neither follows (`ROCKI` has no path), or an airway would
+//! lose its start, there is no route, but the transitions to choose from.
 //!
 //! # The end
 //!
@@ -41,8 +47,9 @@
 //! controller reads it before it is given to anyone.
 
 use super::{
-    check::{Checker, Flight, Judge, expected, filed_name},
+    check::{Checker, Flight, Judge, either, expected, filed_name},
     conflict::is_met_by,
+    excerpt::{LEFT_OUT, excerpt},
     parse,
     procedures::Departure,
     rules::{At, Level, Name, Requirement},
@@ -54,9 +61,11 @@ use std::{collections::BTreeSet, ops::Range};
 /// A route that is Checked, in place of the filed one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Suggestion {
-    /// At least one.
+    /// What to show of it, at least one part: a short route whole, of a long one
+    /// what differs from the filed route and the names around it, with [`LEFT_OUT`]
+    /// in place of the rest, which is as filed.
     pub parts: Vec<SuggestedPart>,
-    /// The parts with one space between them.
+    /// All of it, with one space between its parts.
     pub route: String,
     /// Whether every SID and STAR of it has its current number. One without is
     /// written `CONNR#`, so the route can't be filed as it is.
@@ -112,28 +121,21 @@ impl Checker {
             .find(|parts| is_offered(parts));
         let found = match whole {
             Some(parts) => parts,
-            None => self
-                .mended(flight, judges)
-                .and_then(|parts| {
-                    let first = judges.iter().filter(|judge| !judge.is_met);
-                    let first = first.min_by_key(|judge| place(judge));
-                    is_offered(&parts).then_some(parts).ok_or(first)
-                })
-                .map_err(|stopped| {
-                    stopped.map_or_else(String::new, |judge| self.accepted(judge.requirement))
-                })?,
+            None => {
+                let parts = self.mended(flight, judges)?;
+                let first = judges.iter().filter(|judge| !judge.is_met);
+                let first = first.min_by_key(|judge| place(judge));
+                let accepted =
+                    || first.map_or_else(String::new, |judge| self.accepted(judge.requirement));
+                is_offered(&parts).then_some(parts).ok_or_else(accepted)?
+            }
         };
-        let filed = flight.route.parts.iter().map(|part| part.text.as_str());
-        Ok(suggestion(&filed.collect::<Vec<_>>(), found))
+        Ok(suggestion(&flight.route.parts, found))
     }
 
-    /// The filed route with its broken start and end put right, or the rule at
-    /// which that stopped.
-    fn mended<'a, 'b>(
-        &self,
-        flight: &Flight,
-        judges: &'b [Judge<'a>],
-    ) -> Result<Vec<Part>, Option<&'b Judge<'a>>> {
+    /// The filed route with its broken start and end put right, or what is
+    /// accepted where that stopped.
+    fn mended(&self, flight: &Flight, judges: &[Judge]) -> Result<Vec<Part>, String> {
         let broken = |places: &'static [At]| {
             judges.iter().filter(move |judge| {
                 let at = at(judge.requirement);
@@ -143,13 +145,16 @@ impl Checker {
         let mut parts = filed_parts(flight);
         // the narrowest of the broken rules says most
         let start = broken(&[At::Start]).min_by_key(|judge| count(judge.requirement));
-        if start.is_some() {
-            parts = self.new_start(flight, judges, parts).ok_or(start)?;
+        if let Some(judge) = start {
+            let new = self.new_sid(flight, judges, parts);
+            let (sid, rest) = new.ok_or_else(|| self.accepted(judge.requirement))?;
+            parts = self.with_transition(sid, rest)?;
         }
         for judge in broken(&[At::End, At::Anywhere]) {
             let names: Vec<Name> = { parts.iter() }.filter_map(|p| p.name.clone()).collect();
             if !is_met_by(judge.requirement, &names) {
-                parts = self.new_end(flight, judge, parts).ok_or(Some(judge))?;
+                let new = self.new_end(flight, judge, parts);
+                parts = new.ok_or_else(|| self.accepted(judge.requirement))?;
             }
         }
         // nothing else can be mended
@@ -157,22 +162,21 @@ impl Checker {
             .iter()
             .find(|judge| !judge.is_met && matches!(at(judge.requirement), None | Some(At::Whole)));
         match other {
-            Some(judge) => Err(Some(judge)),
+            Some(judge) => Err(self.accepted(judge.requirement)),
             None => Ok(parts),
         }
     }
 
-    fn new_start(
+    /// The one SID that fits, and what stays of the filed route after it.
+    fn new_sid<'a>(
         &self,
         flight: &Flight,
-        judges: &[Judge],
+        judges: &[Judge<'a>],
         mut parts: Vec<Part>,
-    ) -> Option<Vec<Part>> {
+    ) -> Option<(&'a str, Vec<Part>)> {
         let accepted = accepted_sids(judges);
-        let departures = self.procedures.as_ref().map(|p| &p.departures);
-        let departure = |sid: &str| departures.and_then(|departures| departures.get(sid));
         let is_point =
-            |sid: &str, name: &str| departure(sid).is_some_and(|sid| sid.has_point(name));
+            |sid: &str, name: &str| self.departure(sid).is_some_and(|sid| sid.has_point(name));
         let corridors = { self.airports.get(&flight.departure) }.map(|a| &a.dep_corridors);
         let is_gate = |sid: &str, name: &str| {
             let corridor = corridors.and_then(|corridors| corridors.get(sid));
@@ -185,21 +189,27 @@ impl Checker {
             _ => None,
         };
         parts.drain(..first + usize::from(taken.is_some()));
-        let sid = loop {
+        loop {
             let (index, fix) = first_fix(&parts)?;
             parts.drain(..index);
             let mut fitting = accepted
                 .iter()
                 .filter(|sid| fix != "DEN" && (is_gate(sid, &fix) || is_point(sid, &fix)));
             match (fitting.next(), fitting.next()) {
-                (Some(sid), None) => break *sid,
+                (Some(sid), None) => return Some((*sid, parts)),
                 _ if taken.as_ref().is_some_and(|taken| is_point(taken, &fix)) => parts.remove(0),
                 _ => return None,
             };
-        };
+        }
+    }
 
-        let none = Departure::default();
-        let new = departure(sid).unwrap_or(&none);
+    /// The SID, the point where it ends or one of its transitions, and the rest of
+    /// the route. Or the transitions to choose from.
+    fn with_transition(&self, sid: &str, mut parts: Vec<Part>) -> Result<Vec<Part>, String> {
+        let sid_part = self.part(&Name::Procedure(sid.to_string()));
+        let Some(new) = self.departure(sid) else {
+            return Err(format!("{} first", sid_part.text));
+        };
         let (end, passed) = match new.path.split_last() {
             Some((end, passed)) => (Some(end), passed),
             None => (None, &[][..]),
@@ -209,27 +219,74 @@ impl Checker {
         {
             parts.drain(..=index);
         }
-        let (index, first) = first_fix(&parts)?;
-        parts.drain(..index);
+        let first = first_fix(&parts).map(|(index, fix)| {
+            parts.drain(..index);
+            fix
+        });
+        let has_first =
+            |points: &Vec<String>| first.as_ref().is_some_and(|first| points.contains(first));
+        let transitions = new.transitions.iter();
+        let transitions = transitions.filter(|(_, points)| has_first(points));
+        let mut transitions: Vec<&String> = transitions.map(|(name, _)| name).collect();
 
-        let mut start = self.parts(&[Name::Procedure(sid.to_string())]);
-        if let Some(last) = last_on_a_transition(&parts, new) {
-            parts.drain(..last);
-        } else if end != Some(&first) {
-            let transitions = departures.into_iter().flatten();
-            let transitions = transitions.flat_map(|(_, sid)| sid.transitions.values());
-            let before = transitions.filter_map(|points| {
-                let at = points.iter().position(|point| *point == first)?;
-                let is_end =
-                    |point: &&String| Some(*point) == end || new.transitions.contains_key(*point);
-                Some(points[..at].iter().rev().find(is_end))
+        // the point after the SID, and how many of the parts it takes the place of
+        let filed = |index: usize| (parts[index].clone(), index + 1);
+        let added = |fix: &String| self.part(&Name::Exact(fix.clone()));
+        let is_airway = |fix: Option<&String>| fix.is_some_and(|fix| parse::is_airway(fix));
+        let point = last_on_a_transition(&parts, new)
+            .or((end.is_some() && first.as_ref() == end).then_some(0))
+            .map(filed)
+            .or_else(|| {
+                let [transition] = transitions[..] else {
+                    return None;
+                };
+                let name = Some(Name::Exact(transition.clone()));
+                if let Some(index) = parts.iter().position(|part| part.name == name) {
+                    return Some(filed(index));
+                }
+                let next = first_fix(&parts[1..]).map(|(_, fix)| fix);
+                (!is_airway(next.as_ref())).then(|| (added(transition), 1))
+            })
+            .or_else(|| {
+                let before = first.as_ref().and_then(|first| self.before(first, new));
+                let point = before.or(end).filter(|_| !is_airway(first.as_ref()));
+                point.map(|point| (added(point), 0))
             });
-            if let Ok(Some(from)) = before.unique().exactly_one() {
-                start.extend(self.parts(&[Name::Exact(from.clone())]));
+        let Some((point, count)) = point else {
+            if transitions.is_empty() {
+                transitions = new.transitions.keys().collect();
             }
-        }
-        start.extend(parts);
-        Some(start)
+            return Err(match transitions.is_empty() {
+                true => format!("{} first", sid_part.text),
+                false => format!("{} with transition {}", sid_part.text, either(&transitions)),
+            });
+        };
+        // without its place in the filed route, so a new end doesn't take it out
+        let point = Part {
+            place: None,
+            ..point
+        };
+        parts.splice(..count, [sid_part, point]);
+        Ok(parts)
+    }
+
+    /// The point over which every transition of any SID comes to the fix, if the
+    /// new SID or a transition of it ends there.
+    fn before(&self, fix: &str, new: &Departure) -> Option<&String> {
+        let departures = { self.procedures.iter() }.flat_map(|p| p.departures.values());
+        let transitions = departures.flat_map(|sid| sid.transitions.values());
+        let before = transitions.filter_map(|points| {
+            let at = points.iter().position(|point| point == fix)?;
+            let is_end = |point: &&String| {
+                Some(*point) == new.path.last() || new.transitions.contains_key(*point)
+            };
+            Some(points[..at].iter().rev().find(is_end))
+        });
+        before.unique().exactly_one().ok().flatten()
+    }
+
+    fn departure(&self, sid: &str) -> Option<&Departure> {
+        self.procedures.as_ref()?.departures.get(sid)
     }
 
     fn new_end(&self, flight: &Flight, judge: &Judge, mut parts: Vec<Part>) -> Option<Vec<Part>> {
@@ -278,12 +335,15 @@ impl Checker {
 
     /// The names a rule writes, a SID or STAR with its current number.
     fn parts(&self, names: &[Name]) -> Vec<Part> {
-        let part = |name: &Name| Part {
+        names.iter().map(|name| self.part(name)).collect()
+    }
+
+    fn part(&self, name: &Name) -> Part {
+        Part {
             text: self.text(name),
             name: Some(name.clone()),
             place: None,
-        };
-        names.iter().map(part).collect()
+        }
     }
 
     fn text(&self, name: &Name) -> String {
@@ -443,7 +503,7 @@ fn filed_parts(flight: &Flight) -> Vec<Part> {
 
 /// The suggestion, with the parts marked that are not in the filed route: those
 /// not in the longest common subsequence.
-fn suggestion(filed: &[&str], mut parts: Vec<Part>) -> Suggestion {
+fn suggestion(filed: &[parse::Part], mut parts: Vec<Part>) -> Suggestion {
     // `DCT` led to an airport that is not in the route
     while parts.last().is_some_and(Part::is_direct) {
         parts.pop();
@@ -455,33 +515,51 @@ fn suggestion(filed: &[&str], mut parts: Vec<Part>) -> Suggestion {
     for (old, new) in (0..filed.len()).cartesian_product(0..parts.len()) {
         // from the end on
         let (old, new) = (filed.len() - 1 - old, parts.len() - 1 - new);
-        common[old][new] = if filed[old] == parts[new].text {
+        common[old][new] = if filed[old].text == parts[new].text {
             common[old + 1][new + 1] + 1
         } else {
             common[old + 1][new].max(common[old][new + 1])
         };
     }
     let mut changed = vec![true; parts.len()];
+    // where a filed name is gone: before which part
+    let mut gone = Vec::new();
     let (mut old, mut new) = (0, 0);
-    while old < filed.len() && new < parts.len() {
-        if filed[old] == parts[new].text {
+    while old < filed.len() {
+        if new < parts.len() && filed[old].text == parts[new].text {
             changed[new] = false;
             (old, new) = (old + 1, new + 1);
-        } else if common[old + 1][new] >= common[old][new + 1] {
+        } else if new == parts.len() || common[old + 1][new] >= common[old][new + 1] {
+            gone.extend(filed[old].name.map(|_| new));
             old += 1;
         } else {
             new += 1;
         }
     }
+
+    let is_name: Vec<bool> = parts.iter().map(|part| !part.is_direct()).collect();
+    let new = changed.iter().positions(|changed| *changed);
+    let differs = new.map(|part| part..part + 1);
+    let shown = excerpt(&is_name, differs.chain(gone.into_iter().map(|at| at..at)));
+    let part = |index: usize| SuggestedPart {
+        text: parts[index].text.clone(),
+        changed: changed[index],
+    };
+    let left_out = || SuggestedPart {
+        text: LEFT_OUT.to_string(),
+        changed: false,
+    };
+    let mut shown_parts = Vec::new();
+    let mut at = 0;
+    for range in shown {
+        shown_parts.extend((range.start > at).then(left_out));
+        shown_parts.extend(range.clone().map(part));
+        at = range.end;
+    }
+    shown_parts.extend((at < parts.len()).then(left_out));
     Suggestion {
         route: parts.iter().map(|part| &part.text).join(" "),
         revision_known: !parts.iter().any(Part::has_no_revision),
-        parts: { parts.into_iter() }
-            .zip(changed)
-            .map(|(part, changed)| SuggestedPart {
-                text: part.text,
-                changed,
-            })
-            .collect(),
+        parts: shown_parts,
     }
 }

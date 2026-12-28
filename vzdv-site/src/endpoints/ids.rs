@@ -5,7 +5,7 @@ use crate::{
         ids_layout,
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
-        ids_routes::{self, RouteChecks},
+        ids_routes::{self, PlanCheck, RouteChecks},
         ids_traffic::{
             AirportMatcher, AirportPlan, Feed, FeedRead, FlightPlanCounts, ListedPlan, TrafficState,
         },
@@ -1030,6 +1030,21 @@ impl IdsSnapshot {
     fn gate_panel(&self) -> Option<GatePanel> {
         self.airports.get(GATE_PANEL_AIRPORT).map(GatePanel::of)
     }
+
+    /// What the route rules say about each of `plans`, by key, for the
+    /// overview's list and its card (vzdv-work#100).
+    fn plan_checks(&self) -> BTreeMap<&str, &PlanCheck> {
+        let plans = self.plans.iter().flatten();
+        self.routes.of(plans.map(|plan| &plan.key))
+    }
+
+    /// The same for the flight plans on an airport's page.
+    fn airport_plan_checks(&self, icao: &str) -> BTreeMap<&str, &PlanCheck> {
+        let detail = self.airports.get(icao).map(|detail| &detail.plans);
+        let plans = detail.or_else(|| self.estimates.get(icao).map(|detail| &detail.plans));
+        let plans = plans.into_iter().flatten().flatten();
+        self.routes.of(plans.map(|plan| &plan.key))
+    }
 }
 
 fn build_snapshot(
@@ -1311,6 +1326,7 @@ async fn data_home(
         "warning": snapshot.warning,
         "rows": snapshot.rows,
         "plans": snapshot.plans,
+        "checks": snapshot.plan_checks(),
         "ntml": snapshot.ntml.as_ref().map(|view| &view.panel),
         "kden_gates": snapshot.gate_panel(),
         // from what the background task read: no request to the source here
@@ -1357,6 +1373,7 @@ async fn data_airport(
         AirportPage::Procedure => data["detail"] = json!(snapshot.airports.get(&icao)),
         AirportPage::Estimate => data["estimate"] = json!(snapshot.estimates.get(&icao)),
     }
+    data["checks"] = json!(snapshot.airport_plan_checks(&icao));
     Ok(JsonR(data).into_response())
 }
 
@@ -1419,6 +1436,7 @@ async fn page_airport(
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
         user_info, flashed_messages, detail, documents, external,
+        checks => snapshot.airport_plan_checks(&icao),
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
@@ -1531,6 +1549,7 @@ async fn page_home(
         layout_presets => ids_layout::PRESETS,
         rows => snapshot.rows,
         plans => snapshot.plans,
+        checks => snapshot.plan_checks(),
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
         kden_gates => snapshot.gate_panel(),
         // as `/ids/data` has it: from what the background task read
@@ -1705,6 +1724,7 @@ pub(crate) mod tests {
             vatis_keys: VatisKeys::from_jwks(TEST_JWKS),
             // the shipped rules
             route_checker: crate::route_checker::tests::loaded("../ids.json"),
+            navdata: None,
             // never read unless a test starts its task
             weather_warnings: Default::default(),
             db,
@@ -4575,7 +4595,7 @@ pub(crate) mod tests {
         // no drag handle under the list here (vzdv-work#72): the panel's height replaces it (vzdv-work#78)
         assert!(!html.contains("id=\"ids-plans-resize\""));
         assert!(!html.contains("data-plans-box="));
-        // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
+        // the columns, in this order (vzdv-work#70, #122): the headers, each row's cells, and the
         // template the page's script adds rows from
         let headers = |table: &str| -> Vec<String> {
             table[..at(table, "</thead>")]
@@ -4600,6 +4620,7 @@ pub(crate) mod tests {
         };
         let columns = [
             "Callsign",
+            "Type",
             "Departure",
             "Arrival",
             "Altitude",
@@ -4608,6 +4629,7 @@ pub(crate) mod tests {
         ];
         let fields = [
             "callsign_cell",
+            "aircraft",
             "departure",
             "arrival",
             "altitude",
@@ -5436,6 +5458,7 @@ pub(crate) mod tests {
         assert_eq!(
             keys,
             [
+                "checks",
                 "kden_gates",
                 "ntml",
                 "plans",
@@ -5570,7 +5593,8 @@ pub(crate) mod tests {
 
     /// The top-level fields of `/ids/data` before the weather warnings, and the
     /// new one.
-    const DATA_FIELDS: [&str; 7] = [
+    const DATA_FIELDS: [&str; 8] = [
+        "checks",
         "kden_gates",
         "ntml",
         "plans",
@@ -6041,11 +6065,12 @@ pub(crate) mod tests {
 
     /// The overview poll's fields without `airports`: those before vzdv-work#106, and
     /// `weather_warnings` (vzdv-work#107).
-    const POLL_FIELDS: [&str; 7] = [
+    const POLL_FIELDS: [&str; 8] = [
         "updated_at",
         "warning",
         "rows",
         "plans",
+        "checks",
         "ntml",
         "kden_gates",
         "weather_warnings",
