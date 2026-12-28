@@ -54,6 +54,8 @@ pub(super) struct RouteChecks {
     /// The flight plans of the IDS lists, the worst first, then by callsign.
     /// `None` while the feed can't be read.
     flights: Option<Vec<CheckedFlight>>,
+    /// The same verdicts for the IDS lists and their card, by the plan's key.
+    plan_checks: BTreeMap<String, PlanCheck>,
     /// The rules' documents, by the title the rules files give them.
     documents: HashMap<String, Document>,
 }
@@ -65,6 +67,9 @@ struct CheckedFlight {
     typed: bool,
     key: String,
     callsign: String,
+    /// As filed, empty where there is none: "B738" and "L".
+    aircraft_type: String,
+    equipment_suffix: String,
     departure: String,
     arrival: String,
     /// The IDS identifiers of its ends, `None` where that isn't an IDS airport.
@@ -87,13 +92,54 @@ struct CheckedFlight {
     sources: Vec<Source>,
 }
 
+/// What the IDS lists and their card show of a verdict (vzdv-work#100). A list
+/// marks a route that is Invalid or not the preferred one, and the names that is
+/// about; the card has the rest. What is empty is left out, so that a flight
+/// without a finding costs the lists' refresh little.
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct PlanCheck {
+    level: VerdictLevel,
+    /// How many rules judged it.
+    #[serde(skip_serializing_if = "is_zero")]
+    checked: usize,
+    /// The route in pieces, if a finding is about one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    route: Vec<RoutePart>,
+    /// What each broken rule wants, the worst first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<Broken>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggestion: Option<Suggestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    no_suggestion: Option<String>,
+    /// Why it could not be validated, or that two rules disagree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    /// Where the broken rules are, or those that disagree.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<Source>,
+    /// With a suggestion: the last day of the navigation data, once it is over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_cycle: Option<String>,
+}
+
+/// A broken rule.
+#[derive(Debug, PartialEq, Serialize)]
+struct Broken {
+    level: VerdictLevel,
+    /// What it wants, in the few words the page has too.
+    wants: String,
+}
+
 /// A piece of a filed route. All of them, in order, are the whole route.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct RoutePart {
     text: String,
     /// The level of the finding it is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
     mark: Option<VerdictLevel>,
     /// The finding is one of two rules that disagree.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     conflict: bool,
 }
 
@@ -102,6 +148,7 @@ struct RoutePart {
 struct Source {
     /// In short: `DEN ATCT 2-1-2.a.(1)`.
     cite: String,
+    page: Option<u32>,
     /// The document's name on the resources page, the whole section and the page.
     name: String,
     /// The document, at that page.
@@ -170,6 +217,8 @@ pub(super) async fn check_plans(state: &AppState, snapshot: &IdsSnapshot) -> Rou
     });
     let rules = state.route_checker.rules();
     let documents = documents(rules, &resources);
+    let ended_cycle = ended_cycle(&state.route_checker, Utc::now().date_naive());
+    let mut plan_checks = BTreeMap::new();
     let flights = snapshot.plans.as_ref().map(|listed| {
         let plans: Vec<Plan> = listed
             .iter()
@@ -179,22 +228,46 @@ pub(super) async fn check_plans(state: &AppState, snapshot: &IdsSnapshot) -> Rou
         let mut flights: Vec<CheckedFlight> = listed
             .iter()
             .zip(&verdicts)
-            .map(|(listed, verdict)| CheckedFlight {
-                typed: false,
-                key: listed.key.clone(),
-                callsign: listed.callsign.clone(),
-                departure: listed.departure.clone(),
-                arrival: listed.arrival.clone(),
-                dep_airport: listed.dep_airport.clone(),
-                arr_airport: listed.arr_airport.clone(),
-                altitude: listed.altitude.clone(),
-                ..checked(verdict, &listed.route, &documents)
+            .map(|(listed, verdict)| {
+                let flight = checked(verdict, &listed.route, &documents);
+                let check = PlanCheck::of(verdict, &flight, ended_cycle);
+                plan_checks.insert(listed.key.clone(), check);
+                CheckedFlight {
+                    typed: false,
+                    key: listed.key.clone(),
+                    callsign: listed.callsign.clone(),
+                    aircraft_type: listed.details.aircraft_type.clone(),
+                    equipment_suffix: listed.details.equipment_suffix.clone(),
+                    departure: listed.departure.clone(),
+                    arrival: listed.arrival.clone(),
+                    dep_airport: listed.dep_airport.clone(),
+                    arr_airport: listed.arr_airport.clone(),
+                    altitude: listed.altitude.clone(),
+                    ..flight
+                }
             })
             .collect();
         flights.sort_by(|a, b| (a.level, &a.callsign, &a.key).cmp(&(b.level, &b.callsign, &b.key)));
         flights
     });
-    RouteChecks { flights, documents }
+    RouteChecks {
+        flights,
+        plan_checks,
+        documents,
+    }
+}
+
+impl RouteChecks {
+    /// What the checks say about the plans of a list, by key.
+    pub(super) fn of<'a>(
+        &'a self,
+        keys: impl IntoIterator<Item = &'a String>,
+    ) -> BTreeMap<&'a str, &'a PlanCheck> {
+        keys.into_iter()
+            .filter_map(|key| self.plan_checks.get_key_value(key))
+            .map(|(key, check)| (key.as_str(), check))
+            .collect()
+    }
 }
 
 /// What the check looks at in a flight plan of the lists.
@@ -283,6 +356,7 @@ impl Source {
                 Some(section) => format!("{} {}", finding.document, in_short(section)),
                 None => finding.document.clone(),
             },
+            page: finding.page,
             name: name.into_iter().flatten().join(", "),
             link,
         }
@@ -298,10 +372,67 @@ fn in_short(section: &str) -> String {
     place.into_iter().chain(tables).join(", ")
 }
 
+/// The findings of the rules it breaks, the worst first.
+fn broken(verdict: &Verdict) -> Vec<&Finding> {
+    let is_broken = |finding: &&Finding| !finding.conflict && finding.level < VerdictLevel::Info;
+    verdict.findings.iter().filter(is_broken).collect()
+}
+
+/// What a broken rule wants, in a few words.
+fn wants(finding: &Finding) -> &String {
+    finding.short.as_ref().unwrap_or(&finding.reason)
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+impl PlanCheck {
+    /// Of a verdict, with what the page made of it.
+    fn of(verdict: &Verdict, flight: &CheckedFlight, ended_cycle: Option<NaiveDate>) -> Self {
+        let in_conflict = verdict.findings.iter().any(|finding| finding.conflict);
+        let broken = broken(verdict);
+        // what the flight will get is for the page: the card says what is wrong
+        let has_sources = in_conflict || !broken.is_empty();
+        let findings = broken.into_iter().unique_by(|finding| wants(finding));
+        let findings = findings.map(|finding| Broken {
+            level: finding.level,
+            wants: wants(finding).clone(),
+        });
+        let is_marked = flight.route.iter().any(|part| part.mark.is_some());
+        Self {
+            level: verdict.level,
+            checked: verdict.checked,
+            route: if is_marked {
+                flight.route.clone()
+            } else {
+                Vec::new()
+            },
+            findings: findings.collect(),
+            suggestion: verdict.suggestion.clone(),
+            no_suggestion: verdict.no_suggestion.clone(),
+            reason: if in_conflict {
+                Some(flight.note.clone())
+            } else {
+                verdict.reason.clone()
+            },
+            sources: if has_sources {
+                flight.sources.clone()
+            } else {
+                Vec::new()
+            },
+            ended_cycle: verdict
+                .suggestion
+                .as_ref()
+                .and(ended_cycle)
+                .map(|day| day.to_string()),
+        }
+    }
+}
+
 /// A verdict as the page shows it; the caller fills in the flight.
 fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>) -> CheckedFlight {
-    let is_broken = |finding: &&Finding| !finding.conflict && finding.level < VerdictLevel::Info;
-    let broken: Vec<&Finding> = verdict.findings.iter().filter(is_broken).collect();
+    let broken = broken(verdict);
     let in_conflict = verdict.findings.iter().any(|finding| finding.conflict);
     // what the flight will get has no room in the line of one that breaks a rule
     let expected = || {
@@ -322,13 +453,13 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
         (String::new(), broken.clone())
     };
     let sources = named.iter().map(|finding| Source::of(finding, documents));
-    let wants = broken
-        .iter()
-        .map(|finding| finding.short.as_ref().unwrap_or(&finding.reason));
+    let wants = broken.iter().map(|finding| wants(finding));
     CheckedFlight {
         typed: false,
         key: String::new(),
         callsign: String::new(),
+        aircraft_type: String::new(),
+        equipment_suffix: String::new(),
         departure: String::new(),
         arrival: String::new(),
         dep_airport: None,
@@ -518,6 +649,8 @@ impl Form {
         let documents = &snapshot.routes.documents;
         CheckedFlight {
             typed: true,
+            aircraft_type: plan.aircraft_type,
+            equipment_suffix: plan.equipment_suffix,
             departure: plan.departure,
             arrival: plan.arrival,
             dep_airport,
@@ -559,6 +692,9 @@ pub(super) async fn page_routes(
         .find(|(name, _)| name == "airport")
         .map(|(_, icao)| ids_ident(&icao.trim().to_uppercase()))
         .filter(|icao| AirportPage::of(&state, icao).is_some());
+    // the flight whose card the page was opened from
+    let flight = fields.iter().find(|(name, _)| name == "flight");
+    let flight = flight.map(|(_, key)| key.trim());
     let snapshot = get_snapshot(&state).await?;
     let form = Form::of(&fields);
     let problems = form.as_ref().map(Form::problems).unwrap_or_default();
@@ -580,7 +716,7 @@ pub(super) async fn page_routes(
     let template = state.templates.get_template("ids/routes.jinja")?;
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
-        user_info, flashed_messages, airport, form, problems, typed, presets, presets_json,
+        user_info, flashed_messages, airport, flight, form, problems, typed, presets, presets_json,
         towered_json => serde_json::to_string(&towered).unwrap_or_default(),
         rules => RulesLoaded::of(state.route_checker.rules()),
         list => list(&snapshot, &state.route_checker),
@@ -621,7 +757,11 @@ mod tests {
         shared::CacheEntry,
     };
     use serde_json::json;
-    use vzdv::routes::suggest::SuggestedPart;
+    use vzdv::routes::{
+        aircraft::AircraftTypes,
+        rules::{At, Condition, Effect, Level, Requirement, Rule},
+        suggest::SuggestedPart,
+    };
 
     /// `(callsign, from, to, route, altitude, rules, type and suffix)`
     type Filed = [&'static str; 7];
@@ -748,7 +888,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_json_of_the_ids_pages_is_as_it_was_without_verdicts() {
+    async fn the_verdicts_add_only_the_checks_to_the_json_of_the_ids_pages() {
         let with_rules = state().await;
         let without = state_where(|state| state.route_checker = Default::default()).await;
         let mut answers = Vec::new();
@@ -759,6 +899,11 @@ mod tests {
                 let mut data = response_json(request(state, &session, path).await).await;
                 assert!(data.to_string().contains("TST101"));
                 data["updated_at"].take();
+                let checks = data.as_object_mut().unwrap().remove("checks").unwrap();
+                assert_eq!(
+                    checks["TST101"]["level"] == "invalid",
+                    Arc::ptr_eq(state, &with_rules)
+                );
                 answers.push(data);
             }
         }
@@ -788,6 +933,7 @@ mod tests {
         for part in [
             " data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"\" data-level=\"invalid\">",
             "class=\"fw-semibold text-nowrap\">TST101</td>",
+            "data-field=\"aircraft\" class=\"text-nowrap\">B738/L</td>",
             "data-field=\"departure\" class=\"text-nowrap\">KDEN</td>",
             "data-field=\"arrival\" class=\"text-nowrap\">KLAS</td>",
             "data-field=\"altitude\" class=\"text-nowrap\">340</td>",
@@ -1091,19 +1237,298 @@ mod tests {
             assert!(body_text(response).await.contains("TST101"));
         }
         // reached from the end of the filter bar of /ids, and from an airport's flight plans
-        // with that airport
-        let button = "SOPs and LOAs</span></button> <a id=\"ids-routes-button\" class=\"btn btn-sm btn-outline-secondary\" href=\"/ids/routes\">Route validation</a> </div>";
+        // with that airport; the script sets the number of Invalid routes (vzdv-work#100)
+        let button = "SOPs and LOAs</span></button> <a id=\"ids-routes-button\" class=\"btn btn-sm btn-outline-secondary\" href=\"/ids/routes\">Route validation <span id=\"ids-routes-invalid\" class=\"badge text-bg-danger\" hidden></span></a> </div>";
         let (_, html) = page(&state, &session, "/ids").await;
         assert_eq!(html.matches(button).count(), 1, "{html}");
         assert_eq!(html.matches("href=\"/ids/routes").count(), 1);
         for airport in ["KDEN", "KGXY"] {
             let link = format!(
-                "<a class=\"ids-plans-routes small ms-auto mb-1\" href=\"/ids/routes?airport={airport}\">Route validation</a> <div class=\"ids-plans-legend"
+                "<a class=\"ids-plans-routes small ms-auto mb-1\" href=\"/ids/routes?airport={airport}\">Route validation <span id=\"ids-routes-invalid\" class=\"badge text-bg-danger\" hidden></span></a> <div class=\"ids-plans-legend"
             );
             let (_, html) = page(&state, &session, &format!("/ids/{airport}")).await;
             assert_eq!(html.matches(&link).count(), 1, "{airport}");
             assert_eq!(html.matches("href=\"/ids/routes").count(), 1);
         }
+    }
+
+    /// Off ZDV's preferred route, and nothing else.
+    const NOT_PREFERRED: Filed = [
+        "TST106",
+        "KDEN",
+        "KASE",
+        "CONNR8 DBL",
+        "24000",
+        "I",
+        "B738/L",
+    ];
+    const WARNED: Filed = [
+        "TST107",
+        "KDEN",
+        "KBOI",
+        "ZIMMR4 ZIMMR EKR",
+        "34000",
+        "I",
+        "B738/L",
+    ];
+
+    /// The shipped rules, and one made up from ZDV's preference for CONNR to
+    /// Las Vegas.
+    async fn state_with_rule(change: impl FnOnce(&mut Rule)) -> Arc<AppState> {
+        state_where(|state| {
+            let mut rules = state.route_checker.rules().clone();
+            let mut rule = rules
+                .rule("zdv-preferred-routes/kden-klas")
+                .unwrap()
+                .clone();
+            rule.id = "made-up/rule".to_string();
+            change(&mut rule);
+            rules.rules.push(rule);
+            let aircraft = include_str!("../../../aircraft_types.json");
+            let aircraft = AircraftTypes::from_json(aircraft).unwrap();
+            let procedures = state.route_checker.procedures().cloned();
+            state.route_checker =
+                Checker::new(rules, Some(aircraft), procedures, &state.ids_config);
+        })
+        .await
+    }
+
+    /// The route cell of each row of the page's flight-plan list, by its key.
+    fn listed_routes(html: &str) -> HashMap<&str, &str> {
+        let list = &html[html.find("<tbody id=\"ids-plans-rows\">").unwrap()..];
+        let list = list.split("</tbody>").next().unwrap();
+        let rows = list.split("<tr data-key=\"").skip(1).map(|row| {
+            let cell = &row[row.find("<td data-field=\"route\"").unwrap()..];
+            let cell = cell.split("</td>").next().unwrap();
+            (row.split('"').next().unwrap(), cell)
+        });
+        rows.collect()
+    }
+
+    /// The flight-plan lists of `/ids` and of an airport's page mark an Invalid
+    /// route and one that isn't the preferred one; a Warning, "Could not
+    /// validate" and VFR are for the card, whose data has them all
+    /// (vzdv-work#100).
+    #[tokio::test]
+    async fn the_flight_plan_lists_mark_an_invalid_and_a_not_preferred_route_only() {
+        let state = state_with_rule(|rule| {
+            rule.applies = vec![
+                Condition::Departure(vec!["KDEN".to_string()]),
+                Condition::Arrival(vec!["KBOI".to_string()]),
+            ];
+            rule.level = Level::Advised;
+            rule.short = Some("Should start with CONNR".to_string());
+            rule.suggest = None;
+        })
+        .await;
+        insert_facility_documents(&state).await;
+        let no_rule = [
+            "TST103",
+            "KSEA",
+            "KDEN",
+            "SUMMA J15 HEC",
+            "35000",
+            "I",
+            "B738/L",
+        ];
+        let plans = [
+            BREAKS_A_RULE,
+            NOT_PREFERRED,
+            WARNED,
+            MEETS_ITS_RULES,
+            no_rule,
+            VFR,
+        ];
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        for (path, data) in [("/ids", "/ids/data"), ("/ids/KDEN", "/ids/KDEN/data")] {
+            let (status, html) = page(&state, &session, path).await;
+            assert_eq!(status, StatusCode::OK);
+            let routes = listed_routes(&html);
+            assert_eq!(routes.len(), 6, "{path}");
+            let marked = |name: &str, level: &str| {
+                format!("<mark class=\"ids-rv-mark\" data-level=\"{level}\">{name}</mark>")
+            };
+            let flag = |level: &str, badge: &str, icon: &str, word: &str| {
+                format!(
+                    "<td data-field=\"route\" class=\"font-monospace\"><button type=\"button\" data-field=\"flag\" data-level=\"{level}\" class=\"ids-rv-flag badge {badge}\" title=\"Show flight plan\" aria-haspopup=\"dialog\"><i class=\"bi {icon}\" aria-hidden=\"true\"></i> {word}</button> "
+                )
+            };
+            let invalid = flag("invalid", "text-bg-danger", "bi-x-octagon-fill", "Invalid");
+            let names = ["DVC", "J60", "HEC"].map(|name| marked(name, "invalid"));
+            assert_eq!(routes["TST101"], invalid + &names.join(" "), "{path}");
+            let word = "Preferred route";
+            let other = flag(
+                "preferred_route",
+                "text-bg-info",
+                "bi-signpost-2-fill",
+                word,
+            );
+            assert!(routes["TST106"].starts_with(&other), "{}", routes["TST106"]);
+            assert!(routes["TST106"].contains(&marked("DBL", "preferred_route")));
+            for [key, _, _, route, ..] in &plans[2..] {
+                let plain = format!("<td data-field=\"route\" class=\"font-monospace\">{route}");
+                assert_eq!(routes[key], plain, "{path}");
+            }
+            assert_eq!(html.matches("data-field=\"flag\"").count(), 2, "{path}");
+
+            // the card's data, on the page and in each refresh
+            let checks = response_json(request(&state, &session, data).await).await;
+            let checks = &checks["checks"];
+            let own = "<script type=\"application/json\" id=\"ids-checks-data\">";
+            let own = html.split(own).nth(1).unwrap().split("</script>").next();
+            let own: serde_json::Value = serde_json::from_str(own.unwrap()).unwrap();
+            assert_eq!(own, *checks);
+            assert_eq!(checks.as_object().unwrap().len(), 6);
+
+            let broken = &checks["TST101"];
+            assert_eq!(broken["level"], "invalid");
+            let wants = broken["findings"].as_array().unwrap().iter();
+            let wants: Vec<_> = wants.map(|finding| &finding["wants"]).collect();
+            assert_eq!(
+                wants,
+                [
+                    "SID required",
+                    "West RNAV SID required",
+                    "TYEGR CHOWW or SQIRE RKSTR",
+                    "CONNR preferred"
+                ]
+            );
+            assert_eq!(broken["findings"][3]["level"], "preferred_route");
+            assert_eq!(
+                broken["suggestion"]["route"],
+                "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4"
+            );
+            let sources = broken["sources"].as_array().unwrap();
+            let cited = |cite: &str| sources.iter().find(|source| source["cite"] == cite);
+            let loa = cited("D01-ZDV 6.c.(1)").unwrap();
+            assert_eq!(loa["page"], 3);
+            assert!(loa["link"].as_str().unwrap().ends_with("#page=3"));
+
+            let other = &checks["TST106"];
+            assert_eq!(other["level"], "preferred_route");
+            assert_eq!(other["suggestion"]["route"], "CONNR8 CONNR MMARY MMARY1");
+            assert_eq!(other["sources"][0]["cite"], "ZDV preferred routes");
+            assert_eq!(other["sources"].as_array().unwrap().len(), 1);
+            assert_eq!(other["sources"][0]["page"], json!(null));
+
+            let warned = &checks["TST107"];
+            assert_eq!(warned["level"], "warning");
+            assert_eq!(warned["findings"][0]["wants"], "Should start with CONNR");
+            assert_eq!(checks["TST102"]["level"], "checked");
+            // what is empty is left out
+            assert_eq!(checks["TST102"].as_object().unwrap().len(), 2);
+            assert_eq!(
+                checks["TST103"],
+                json!({ "level": "could_not_validate", "reason": "No confirmed rule covers KSEA to KDEN." })
+            );
+            assert_eq!(checks["TST104"], json!({ "level": "vfr" }));
+        }
+        // an airport's data has only its own plans
+        let data = response_json(request(&state, &session, "/ids/KCOS/data").await).await;
+        let checks = data["checks"].as_object().unwrap();
+        assert_eq!(checks.keys().collect::<Vec<_>>(), ["TST104"]);
+    }
+
+    /// The route validation page, `/ids` and an airport's page show it, with
+    /// nothing in place of what wasn't filed (vzdv-work#122).
+    #[tokio::test]
+    async fn each_table_shows_the_aircraft_and_its_equipment_suffix_as_filed() {
+        let state = state().await;
+        let filed = [
+            ("TST201", "B738/L", "B738/L"),
+            ("TST202", "C172", "C172"),
+            ("TST203", "/G", "/G"),
+            ("TST204", "", "—"),
+        ];
+        let plans = filed.map(|(callsign, aircraft, _)| {
+            [callsign, "KDEN", "KLAS", "DVC", "34000", "I", aircraft]
+        });
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        for path in ["/ids/routes", "/ids", "/ids/KDEN"] {
+            let (_, html) = page(&state, &session, path).await;
+            let heading = "Callsign</th> <th scope=\"col\" title=\"Aircraft type and equipment suffix\">Type</th> <th";
+            assert_eq!(html.matches(heading).count(), 1, "{path}");
+            for (callsign, _, shown) in filed {
+                let row = html
+                    .split(&format!("data-key=\"{callsign}\""))
+                    .nth(1)
+                    .unwrap();
+                let cell = "<td data-field=\"aircraft\" class=\"text-nowrap\">";
+                let cell = row.split(cell).nth(1).unwrap();
+                assert_eq!(cell.split("</td>").next(), Some(shown), "{path} {callsign}");
+            }
+        }
+        // and a route someone typed
+        let path = "/ids/routes?departure=KDEN&arrival=KLAS&type=c172&equipment=g&route=DVC";
+        let (_, html) = page(&state, &session, path).await;
+        assert!(blocks(&html)[0].contains("class=\"text-nowrap\">C172/G</td>"));
+    }
+
+    /// The card links to its flight on the page, on an airport's page among that
+    /// airport's.
+    #[tokio::test]
+    async fn the_page_opens_at_the_flight_of_a_card() {
+        let state = state().await;
+        set_plans(&state, &[BREAKS_A_RULE]);
+        let session = roster_session(&state).await;
+        for (path, airport) in [("/ids", ""), ("/ids/KDEN", "KDEN"), ("/ids/KGXY", "KGXY")] {
+            let (_, html) = page(&state, &session, path).await;
+            let link = format!(
+                "<a data-field=\"check_link\" data-airport=\"{airport}\" class=\"small\">Open on the route validation page</a>"
+            );
+            assert_eq!(html.matches(&link).count(), 1, "{path}");
+        }
+        for (path, flight) in [
+            ("/ids/routes", ""),
+            ("/ids/routes?flight=TST101", "TST101"),
+            ("/ids/routes?airport=KDEN&flight=TST101+(2)", "TST101 (2)"),
+            ("/ids/routes?flight=%22%3E%3Cb%3E", "&quot;&gt;&lt;b&gt;"),
+        ] {
+            let (status, html) = page(&state, &session, path).await;
+            assert_eq!(status, StatusCode::OK);
+            let open =
+                format!("<div id=\"ids-rv-page\" data-rules=\"true\" data-flight=\"{flight}\">");
+            assert!(html.contains(&open), "{path}");
+        }
+    }
+
+    /// A rule whose list of names is empty can't come from a file, and the search
+    /// for a new start doesn't expect one: a stand-in for a fault in the check.
+    /// No rule offers a whole route to Durango, so that search is reached.
+    #[tokio::test]
+    async fn a_plan_whose_check_fails_is_still_listed_as_could_not_validate() {
+        let state = state_with_rule(|rule| {
+            rule.applies = vec![
+                Condition::Departure(vec!["KDEN".to_string()]),
+                Condition::Arrival(vec!["KDRO".to_string()]),
+            ];
+            rule.suggest = None;
+            rule.effect = Effect::Requires(Requirement::Route {
+                at: At::Start,
+                one_of: vec![vec![]],
+            });
+        })
+        .await;
+        let fails = ["TST101", "KDEN", "KDRO", "DVC", "34000", "I", "B738/L"];
+        set_plans(&state, &[fails, NOT_PREFERRED]);
+        let session = roster_session(&state).await;
+        let data = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(
+            data["checks"]["TST101"],
+            json!({ "level": "could_not_validate", "reason": "The check itself failed." })
+        );
+        // the other one is checked
+        assert_eq!(data["checks"]["TST106"]["level"], "preferred_route");
+        let (_, html) = page(&state, &session, "/ids").await;
+        let routes = listed_routes(&html);
+        assert!(routes["TST101"].ends_with(">DVC"));
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        assert!(html.contains(
+            "data-key=\"TST101\" data-dep=\"KDEN\" data-arr=\"KDRO\" data-level=\"could_not_validate\">"
+        ));
+        assert!(html.contains("The check itself failed."));
     }
 
     #[tokio::test]
@@ -1185,7 +1610,7 @@ mod tests {
         let (status, html) = page(&state, &session, "/ids/routes").await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("<div class=\"alert alert-warning\" role=\"alert\"><strong>No rules loaded.</strong> No route can be checked, so every IFR flight plan reads “Could not validate”. The site's log names the file and the error.</div>"), "{html}");
-        assert!(html.contains("<div id=\"ids-rv-page\" data-rules=\"false\">"));
+        assert!(html.contains("<div id=\"ids-rv-page\" data-rules=\"false\" data-flight=\"\">"));
         for block in &blocks(&html)[1..] {
             assert!(block.contains("Could not validate</span>"), "{block}");
             assert!(block.contains(">No rules loaded.</td>"), "{block}");
@@ -1389,11 +1814,13 @@ mod tests {
         );
         let den = Source {
             cite: "DEN ATCT 2-1-2.a.(1)".to_string(),
+            page: Some(23),
             name: "DEN ATCT - 7110.1G, 2-1-2.a.(1); Appendix 2, Tables 1 to 5, page 23".to_string(),
             link: Some("https://example.com/den".to_string()),
         };
         let d01 = Source {
             cite: "D01-ZDV 6.c.(9)".to_string(),
+            page: Some(4),
             name: "D01-ZDV, 6.c.(9), page 4".to_string(),
             link: None,
         };

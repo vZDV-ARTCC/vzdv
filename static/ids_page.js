@@ -207,10 +207,81 @@
     setOptionalText(field(row, "text_atis"), data.text_atis);
   }
 
-  // A flight plan: callsign, departure with its EOBT ("1530Z"), arrival, filed altitude and route, "—" where one is empty.
+  // ---- the route check of a flight plan (vzdv-work#100) ----
+  // Each level the server gives: its word, its badge's class and its icon, as ids/_routes.jinja writes them. The lists
+  // mark a route of LISTED_LEVELS and nothing else; the card shows them all.
+  const CHECK_LEVELS = {
+    invalid: ["Invalid", "text-bg-danger", "bi-x-octagon-fill"],
+    warning: ["Warning", "text-bg-warning", "bi-exclamation-triangle-fill"],
+    preferred_route: ["Preferred route", "text-bg-info", "bi-signpost-2-fill"],
+    could_not_validate: ["Could not validate", "ids-rv-outline", "bi-question-circle"],
+    vfr: ["VFR", "ids-rv-vfr", null],
+    checked: null,
+  };
+  const LISTED_LEVELS = ["invalid", "preferred_route"];
+
+  // An element with `attributes` around `nodes`; one that is a string becomes text.
+  function make(document, tag, attributes, ...nodes) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      if (name === "class") element.className = value;
+      else element.setAttribute(name, value);
+    }
+    element.replaceChildren(...nodes.map((node) => (typeof node === "string" ? document.createTextNode(node) : node)));
+    return element;
+  }
+
+  const icon = (document, name) => make(document, "i", { class: `bi ${name}`, "aria-hidden": "true" });
+
+  // The pieces of a filed route, each marked with its own level or, where two rules disagree about it, with that. In a
+  // list only the marks of LISTED_LEVELS are left.
+  function routePieces(data, listed) {
+    const parts = data.check?.route.length ? data.check.route : [{ text: data.route || "—" }];
+    return parts.map(({ text, mark, conflict }) => {
+      const level = mark && conflict ? "conflict" : mark;
+      return { text, level: listed && !LISTED_LEVELS.includes(level) ? undefined : level };
+    });
+  }
+
+  const routeNodes = (document, pieces) => pieces.map(({ text, level }) => (level
+    ? make(document, "mark", { class: "ids-rv-mark", "data-level": level }, text) : document.createTextNode(text)));
+
+  // A plan's route in a list: as filed, and where it is Invalid or not the preferred one, that word before it, a button
+  // that opens the plan's card, and the names it is about marked. What already stands there stays.
+  function updateRoute(cell, data) {
+    setClass(cell, data.route ? "font-monospace" : "font-monospace text-muted");
+    const level = data.check?.level;
+    if (!LISTED_LEVELS.includes(level)) {
+      setText(cell, data.route || "—");
+      return;
+    }
+    const [word, badge, sign] = CHECK_LEVELS[level];
+    const pieces = routePieces(data, true);
+    const marks = [[level, ` ${word}`], ...pieces.filter((piece) => piece.level).map((piece) => [piece.level, piece.text])];
+    const shown = Array.from(cell.querySelectorAll("[data-level]"), (mark) => [mark.getAttribute("data-level"), mark.textContent]);
+    const text = ` ${word} ${pieces.map((piece) => piece.text).join("")}`;
+    if (cell.textContent === text && JSON.stringify(shown) === JSON.stringify(marks)) return;
+    const document = cell.ownerDocument;
+    const flag = make(document, "button", {
+      type: "button", "data-field": "flag", "data-level": level, class: `ids-rv-flag badge ${badge}`,
+      title: "Show flight plan", "aria-haspopup": "dialog",
+    }, icon(document, sign), ` ${word}`);
+    cell.replaceChildren(flag, document.createTextNode(" "), ...routeNodes(document, pieces));
+  }
+
+  // An aircraft's type and FAA equipment suffix as filed, "B738/L", without what wasn't (vzdv-work#122): "B738", "/L"
+  // or a dash.
+  function aircraftText({ aircraft_type: type, equipment_suffix: suffix }) {
+    return `${type}${suffix && `/${suffix}`}` || "—";
+  }
+
+  // A flight plan: callsign, aircraft, departure with its EOBT ("1530Z"), arrival, filed altitude and route, "—" where
+  // one is empty. An airport's panel on the overview has no place for the aircraft.
   function updatePlanRow(row, data) {
-    for (const key of ["callsign", "departure", "eobt", "arrival", "altitude", "route"]) setText(field(row, key), data[key] || "—");
-    setClass(field(row, "route"), data.route ? "font-monospace" : "font-monospace text-muted");
+    const aircraft = field(row, "aircraft");
+    if (aircraft) setText(aircraft, aircraftText(data.details));
+    for (const key of ["callsign", "departure", "eobt", "arrival", "altitude"]) setText(field(row, key), data[key] || "—");
+    updateRoute(field(row, "route"), data);
   }
 
   // A plan's side, on both pages (vzdv-work#70, #85): the callsign takes its colour, the counts'
@@ -377,6 +448,31 @@
       Object.entries(shape.objects || {}).every(([key, inner]) => matchesShape(value[key], inner));
   }
 
+  // What the route check says of a flight plan, its lists there where the server left them out as empty; null without
+  // one, or for one that can't be read: that plan is shown as if it was not checked, and the others as they are.
+  const CHECK_LISTS = {
+    route: { strings: ["text"] }, findings: { strings: ["level", "wants"] }, sources: { strings: ["cite", "name"] },
+  };
+  const SUGGESTION = { strings: ["route"], booleans: ["revision_known"] };
+  const SUGGESTED_PART = { strings: ["text"], booleans: ["changed"] };
+  const isListOf = (value, shape) => Array.isArray(value) && value.every((item) => matchesShape(item, shape));
+  function readableCheck(value) {
+    if (!value || !Object.hasOwn(CHECK_LEVELS, value.level)) return null;
+    const check = { checked: 0, route: [], findings: [], sources: [], suggestion: null, ...value };
+    const { suggestion } = check;
+    const isReadable = Object.entries(CHECK_LISTS).every(([name, shape]) => isListOf(check[name], shape)) &&
+      check.findings.every(({ level }) => Object.hasOwn(CHECK_LEVELS, level) && CHECK_LEVELS[level]) &&
+      (suggestion === null || (matchesShape(suggestion, SUGGESTION) && isListOf(suggestion.parts, SUGGESTED_PART)));
+    return isReadable ? check : null;
+  }
+
+  // The flight plans of a page's data, each with its `check` from the data's `checks`, by the plan's key.
+  function withChecks(plans, checks) {
+    if (!Array.isArray(plans)) return plans;
+    const checkOf = (key) => (checks && Object.hasOwn(checks, key) ? readableCheck(checks[key]) : null);
+    return plans.map((plan) => ({ ...plan, check: checkOf(plan?.key) }));
+  }
+
   // A split airport's corridor and gate tables: the same sections on its page (from `detail`) and,
   // for KDEN, on the overview (from `kden_gates`; no rows while it's null).
   const gateSections = (gates) => [
@@ -388,7 +484,7 @@
 
   // The table of an airport's flight plans on its page, in the data's order (by EOBT).
   function airportPlans(key) {
-    return { name: "plans", rows: (data) => data[key].plans ?? [], key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
+    return { name: "plans", rows: (data) => withChecks(data[key].plans ?? [], data.checks), key: "key", shape: SHAPES.plan, update: updateAirportPlanRow, ordered: true };
   }
 
   // Keyed, reconciled lists on each page. Elements are found by id:
@@ -403,7 +499,7 @@
       { name: "ntml-notes", rows: (data) => data.ntml?.notes ?? [], key: "key", shape: SHAPES.ntmlNote, update: updateNtmlNote },
       ...gateSections((data) => data.kden_gates ?? NO_GATES),
       // every flight plan once, in the data's order (by EOBT); the table's filters choose which are shown
-      { name: "plans", rows: (data) => data.plans ?? [], key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
+      { name: "plans", rows: (data) => withChecks(data.plans ?? [], data.checks), key: "key", shape: SHAPES.listedPlan, update: updateListedPlanRow, ordered: true },
     ],
     airport: [
       ...gateSections((data) => data.detail),
@@ -586,7 +682,7 @@
       }
       if (!asked.includes(icao)) continue;
       const detail = Object.hasOwn(airports, icao) ? airports[icao] : null;
-      if (readableWidget(detail, icao)) updateWidget(widget, detail, data.plans);
+      if (readableWidget(detail, icao)) updateWidget(widget, detail, withChecks(data.plans, data.checks));
       else showWidgetState(widget, "nodata");
     }
     filterWidgetPlans(page);
@@ -773,7 +869,7 @@
     }
     const card = planCards.get(page);
     if (card) {
-      keepCardPlans(card, PLAN_LISTS[mode](data));
+      keepCardPlans(card, PLAN_LISTS[mode](data), data.checks);
       if (card.dialog.open) fillPlanCard(card);
     }
     const timestamp = page.querySelector("#ids-updated");
@@ -959,7 +1055,8 @@
   // an airport's page, its own. On both, only the sides the switches choose, and not the plans
   // hidden with their button unless "Show hidden flight plans" is on. On the overview, each takes
   // its side at the airports shown (vzdv-work#85): one between two of them departs, as one there
-  // and back does.
+  // and back does. The link to the route validation page says how many of those shown are Invalid
+  // (vzdv-work#100).
   function filterPlans(page) {
     filterWidgetPlans(page);
     const list = page.querySelector("#ids-plans");
@@ -983,6 +1080,7 @@
     const now = hiding?.now();
     let seen = false;
     let shown = 0;
+    let invalid = 0;
     let touching = 0;
     // listed by the switches, and of those, hidden
     let onSide = 0;
@@ -1006,6 +1104,7 @@
       if (side) onSide++;
       if (side && isHidden) hidden++;
       if (show) shown++;
+      if (show && field(row, "flag")?.getAttribute("data-level") === "invalid") invalid++;
     }
     // only on a change, so pages open side by side don't answer each other's writes forever
     if (hiding && known && (seen || marks.size > MAX_HIDDEN_PLANS ||
@@ -1032,6 +1131,8 @@
       setHidden(none, !known || shown > 0 || (!off && touching === 0));
     });
     set("unknown", (unknown) => setHidden(unknown, known));
+    const invalidCount = page.querySelector("#ids-routes-invalid");
+    if (invalidCount) setOptionalText(invalidCount, known && invalid ? `${invalid} Invalid` : "");
   }
 
   function savedSides(storage) {
@@ -1175,16 +1276,120 @@
   // in place while it is open. A plan that has left the feed keeps the data last shown, and the card
   // says so. Escape, a click outside it, or its close button closes it, and the callsign that opened it
   // has the focus again. The dialog is modal: while it is open, the rest of the page is inert.
+  // The word before a marked route opens it too (vzdv-work#100), and the focus then goes to that row's
+  // callsign, which stays when a poll takes the word away.
   // the filed altitude as the table writes it, in hundreds of feet ("350", "095")
-  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "altitude", "route"];
+  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "altitude"];
+  // how long the copy button says what it did, in milliseconds
+  const SAID_FOR = 1500;
   // a refresh's flight plans, null while the feed can't be read
   const PLAN_LISTS = {
     overview: (data) => data.plans, airport: (data) => data.detail.plans, estimate: (data) => data.estimate.plans,
   };
   const planCards = new WeakMap();
 
-  function keepCardPlans(card, plans) {
-    if (Array.isArray(plans)) card.plans = new Map(plans.map((plan) => [plan?.key, plan]));
+  function keepCardPlans(card, plans, checks) {
+    if (Array.isArray(plans)) card.plans = new Map(withChecks(plans, checks).map((plan) => [plan.key, plan]));
+  }
+
+  // The words of the route check, a line each (vzdv-work#100): what is wrong, the route to file instead, and the rules'
+  // documents, which open at the page. The words are the route validation page's (ids/_routes.jinja).
+  function checkLines(document, check) {
+    const line = (...nodes) => make(document, "p", {}, ...nodes);
+    const muted = (text) => make(document, "span", { class: "text-body-secondary" }, text);
+    const badge = (level) => {
+      const [word, className, sign] = CHECK_LEVELS[level];
+      return make(document, "span", { class: `badge ids-rv-level ${className}` }, ...(sign ? [icon(document, sign), ` ${word}`] : [word]));
+    };
+    const { level, checked, findings, suggestion, no_suggestion: noSuggestion, reason, sources, ended_cycle: endedCycle } = check;
+    const lines = findings.map((finding) => line(badge(finding.level), ` ${finding.wants}`));
+    if (level === "checked") {
+      const text = ` Checked against ${checked} rule${checked === 1 ? "" : "s"}`;
+      lines.push(line(make(document, "span", { class: "ids-rv-checked" }, icon(document, "bi-check2"), text)));
+    } else if (!findings.length) {
+      lines.push(line(badge(level), level === "vfr" ? " Not checked." : ` ${reason ?? ""}`));
+    } else if (reason) {
+      lines.push(line(reason));
+    }
+    if (suggestion) {
+      const copy = make(document, "button", {
+        type: "button", class: "ids-rv-copy btn btn-link btn-sm link-secondary p-0 me-1 align-baseline",
+        "data-copy": suggestion.route, title: "Copy the suggested route", "aria-label": "Copy the suggested route",
+      }, icon(document, "bi-copy"));
+      // neighbouring changed parts share one mark
+      const runs = [];
+      for (const { text, changed } of suggestion.parts) {
+        // a SID or STAR whose number isn't known is written CONNR# in the data
+        const name = suggestion.revision_known ? text : text.replace(/#$/, "");
+        const last = runs.at(-1);
+        if (last?.changed === changed) last.text += ` ${name}`;
+        else runs.push({ text: name, changed });
+      }
+      const route = runs.flatMap(({ text, changed }, index) => [
+        ...(index ? [" "] : []), changed ? make(document, "ins", { class: "ids-rv-fix" }, text) : text,
+      ]);
+      lines.push(line(muted("Suggested:"), " ", ...(suggestion.revision_known ? [copy] : []),
+        make(document, "span", { class: "font-monospace" }, ...route),
+        ...(suggestion.revision_known ? [] : [" ", muted("revision not known")])));
+      if (endedCycle) {
+        lines.push(make(document, "p", { class: "text-warning" },
+          `Navigation data is from the cycle that ended ${endedCycle}. Revision numbers may be old.`));
+      }
+    } else if (noSuggestion) {
+      lines.push(line(muted("No single route:"), ` ${noSuggestion}`));
+    }
+    if (sources.length) {
+      lines.push(line(...sources.flatMap(({ cite, page, name, link }, index) => [
+        ...(index ? [" ", muted("·"), " "] : []),
+        link ? make(document, "a", { href: link, title: name, target: "_blank", rel: "noopener" }, cite)
+          : make(document, "span", { title: name }, cite),
+        ...(page ? [`, page ${page}`] : []),
+      ])));
+    }
+    return lines;
+  }
+
+  // The card's route, marked, and its part "Route check", written anew only when the check or the route changed, so a
+  // poll takes no focus or selection there. A plan without a check has no such part.
+  function fillPlanCheck(card, plan) {
+    const { dialog } = card;
+    const drawn = JSON.stringify([plan?.key, plan?.route, plan?.check]);
+    if (card.drawn === drawn) return;
+    card.drawn = drawn;
+    const route = field(dialog, "route");
+    const { ownerDocument: document } = route;
+    const check = plan?.check;
+    if (check?.route.length) route.replaceChildren(...routeNodes(document, routePieces(plan, false)));
+    else setText(route, plan?.route || "—");
+    const part = field(dialog, "check");
+    if (!part) return;
+    setHidden(part, !check);
+    field(dialog, "check_result").replaceChildren(...(check ? checkLines(document, check) : []));
+    const link = field(dialog, "check_link");
+    const airport = link.getAttribute("data-airport");
+    const query = new URLSearchParams({ ...(airport && { airport }), flight: plan?.key ?? "" });
+    setAttribute(link, "href", `/ids/routes?${query}`);
+  }
+
+  // The button before the suggested route puts the route on the clipboard and says so, over the route and to a screen
+  // reader, as on the route validation page (static/ids_routes.js).
+  async function copySuggested(card, button, environment) {
+    const route = button.getAttribute("data-copy");
+    let done = "Copied";
+    try {
+      await environment.navigator.clipboard.writeText(route);
+    } catch {
+      // not allowed, or no clipboard: the route is there to be selected
+      done = "Not copied";
+    }
+    const said = field(card.dialog, "check_said");
+    button.setAttribute("data-said", done);
+    setText(said, `${done}: ${route}`);
+    environment.clearTimeout(card.said);
+    card.said = environment.setTimeout(() => {
+      button.removeAttribute("data-said");
+      setText(said, "");
+    }, SAID_FOR);
   }
 
   function fillPlanCard(card, opening = false) {
@@ -1194,37 +1399,41 @@
     const text = (value) => (isString(value) && value) || "—";
     for (const key of PLAN_CARD_FIELDS) setText(field(card.dialog, key), text(plan?.[key]));
     for (const key of PLAN_DETAIL_FIELDS) setText(field(card.dialog, key), text(plan?.details?.[key]));
+    fillPlanCheck(card, plan);
     // AID, CRC's name for the callsign, in the first box of its Flight Plan Editor's layout
     setText(field(card.dialog, "aid"), text(plan?.callsign));
     setText(field(card.dialog, "status"), !plan ? "" : plan.prefile ? "Prefile" : "Connected pilot");
   }
 
-  function setUpPlanCard(page) {
+  function setUpPlanCard(page, environment = globalThis) {
     const dialog = page.querySelector("#ids-plan-card");
     const body = page.querySelector("#ids-plans-rows");
     if (!dialog || !body) return;
-    const card = { dialog, plans: new Map(), key: null, opener: null };
+    const card = { dialog, plans: new Map(), key: null, opener: null, drawn: null, said: null };
     planCards.set(page, card);
+    const ownData = (id) => JSON.parse(page.querySelector(`#ids-${id}-data`)?.textContent ?? "null");
     try {
-      keepCardPlans(card, JSON.parse(page.querySelector("#ids-plans-data")?.textContent ?? "null"));
+      keepCardPlans(card, ownData("plans"), ownData("checks"));
     } catch {
       // unreadable: the card has the plans from the first refresh on
     }
     page.addEventListener("click", (event) => {
-      const callsign = event.target.closest?.('[data-field="callsign"]');
-      let row = callsign;
+      const button = event.target.closest?.('[data-field="callsign"]') ?? event.target.closest?.('[data-field="flag"]');
+      let row = button;
       while (row && row.parentNode !== body) row = row.parentNode;
       // or in an airport widget's list (vzdv-work#106)
-      row ??= callsign?.closest?.('[data-widget] [data-rows="plans"] > [data-key]') ?? null;
+      row ??= button?.closest?.('[data-widget] [data-rows="plans"] > [data-key]') ?? null;
       if (!row) return;
       card.key = row.dataset.key;
-      card.opener = callsign;
+      card.opener = field(row, "callsign");
       fillPlanCard(card, true);
       if (!dialog.open) dialog.showModal();
     });
     // a click on the backdrop is a click on the dialog itself, which its content fills
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog || event.target.closest?.("[data-card-close]")) dialog.close();
+      const copy = event.target.closest?.("[data-copy]");
+      if (copy) copySuggested(card, copy, environment);
     });
     dialog.addEventListener("close", () => {
       const opener = card.opener;

@@ -2,13 +2,14 @@
    route as filed, the worst that the rules in `ids_routes/` say about it, one route to file instead, and where the
    rules are. A flight without a finding broke none of them, which is all the page claims, so it never calls a route
    good. A flight is a `CheckedFlight` in endpoints/ids_routes.rs; static/ids_routes.js shows the flights of the chosen
-   tab and airports, counts them, and copies a suggested route. #}
+   tab and airports, counts them, and copies a suggested route. The flight-plan lists of the other pages and the card
+   a callsign opens there take their marks from here (ids/_flight_plans.jinja). #}
 {% import "ids/_macros.jinja" as ids %}
 
-{# Page styles; goes in the `extra_head` block after ids.styles(). #}
-{% macro styles() %}
+{# The styles of a marked route, a result, a suggested route and its copy button, for this page and for the
+   flight-plan lists and their card (ids/_flight_plans.jinja, vzdv-work#100). #}
+{% macro mark_styles() %}
 <style>
-  #ids-rv-page [hidden] { display: none !important; }
   /* a marked part of a filed route: a box and an underline, so it reads without colour */
   .ids-rv-mark { padding: 0 .2em; border-radius: var(--bs-border-radius-sm); color: var(--bs-emphasis-color); background-color: var(--bs-danger-border-subtle); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--bs-danger); }
   .ids-rv-mark[data-level="warning"] { background-color: var(--bs-warning-bg-subtle); text-decoration-color: var(--bs-warning); }
@@ -27,7 +28,16 @@
   .ids-rv-copy::before { content: ""; position: absolute; inset: -.35rem -.5rem; }
   /* "Copied", over the start of the route it is about, so that nothing moves */
   .ids-rv-copy[data-said]::after { content: attr(data-said); position: absolute; z-index: 2; top: 50%; left: calc(100% + .25rem); transform: translateY(-50%); padding: .1rem .4rem; border-radius: var(--bs-border-radius-sm); font: 600 .8125rem/1.3 var(--bs-font-sans-serif); white-space: nowrap; color: var(--bs-body-bg); background-color: var(--bs-emphasis-color); }
+  /* the word at the start of a list's route: no taller than the line it is in, so the row keeps its height */
+  .ids-rv-flag { font-family: var(--bs-font-sans-serif); font-size: .75em; line-height: 1; padding: .2em .45em; vertical-align: .1em; border: 0; }
+</style>
+{% endmacro %}
 
+{# Page styles; goes in the `extra_head` block after ids.styles(). #}
+{% macro styles() %}
+{{ mark_styles() }}
+<style>
+  #ids-rv-page [hidden] { display: none !important; }
   /* one tbody and one row per flight */
   .ids-rv-table { --bs-table-bg: transparent; }
   .ids-rv-table > tbody { border-top: var(--bs-border-width) solid var(--bs-border-color); }
@@ -38,6 +48,9 @@
   .ids-rv-table th.ids-rv-what { width: 27%; }
   .ids-rv-table th.ids-rv-doc { width: auto; }
   .ids-rv-table :is([data-field="route"], .ids-rv-suggested) { font-family: var(--bs-font-monospace); overflow-wrap: anywhere; }
+  /* the flight whose card the page was opened from */
+  .ids-rv-table > tbody[aria-current="true"] { background-color: var(--bs-tertiary-bg); }
+  .ids-rv-table > tbody[aria-current="true"] > tr > td:first-child { box-shadow: inset 3px 0 var(--bs-primary); }
   .ids-rv-table .ids-rv-info { color: var(--bs-secondary-color); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
   /* narrow: each flight is a block */
   @media (max-width: 991.98px) {
@@ -86,6 +99,17 @@
 {%- else -%}—{%- endfor -%}
 {%- endmacro %}
 
+{# A flight's route in a flight-plan list, for a route that is Invalid or not the preferred one (vzdv-work#100): that
+   word first, a button that opens the flight's card, then the route with the names it is about marked. A list marks
+   nothing else: not a Warning, and not two rules that disagree. static/ids_page.js writes the same. #}
+{% macro listed_route(check, route) -%}
+{%- set invalid = check.level == "invalid" -%}
+<button type="button" data-field="flag" data-level="{{ check.level }}" class="ids-rv-flag badge {{ 'text-bg-danger' if invalid else 'text-bg-info' }}" title="Show flight plan" aria-haspopup="dialog"><i class="bi {{ 'bi-x-octagon-fill' if invalid else 'bi-signpost-2-fill' }}" aria-hidden="true"></i> {{ "Invalid" if invalid else "Preferred route" }}</button>{{ " " }}
+{%- for part in check.route or [{"text": route or "—"}] -%}
+{%- if part.mark in ["invalid", "preferred_route"] and not part.conflict -%}<mark class="ids-rv-mark" data-level="{{ part.mark }}">{{ part.text }}</mark>{%- else -%}{{ part.text }}{%- endif -%}
+{%- endfor -%}
+{%- endmacro %}
+
 {# One route to file, its new parts marked, with a button that copies it; a SID or STAR without its number can't be
    filed, so it has none. Or what fits where the rules leave no single route. #}
 {% macro suggested(flight) -%}
@@ -113,6 +137,7 @@
 {% macro row(flight) %}
 <tr>
   <td data-field="callsign" class="fw-semibold text-nowrap">{% if flight.typed %}<span class="badge ids-rv-outline ids-rv-level">Typed route</span>{% else %}{{ flight.callsign }}{% endif %}</td>
+  <td data-field="aircraft" class="text-nowrap">{{ ids.aircraft(flight.aircraft_type, flight.equipment_suffix) }}</td>
   <td data-field="departure" class="text-nowrap">{{ flight.departure or "—" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ flight.arrival or "—" }}</td>
   <td data-field="altitude" class="text-nowrap">{{ flight.altitude or "—" }}</td>
@@ -149,7 +174,7 @@
 </p>
 {%- endmacro %}
 
-{# Which flights to list. Without the script every flight is listed, so the last tab is the chosen one here. #}
+{# Which flights to list. The page opens at all of them, with and without the script. #}
 {% macro tabs(list) %}
 <ul class="nav nav-tabs mb-2" role="tablist" aria-label="Which flight plans to list">
   {%- for key in ["findings", "could_not_validate", "all"] %}
@@ -171,6 +196,7 @@
   <thead>
     <tr>
       <th scope="col">Callsign</th>
+      {{ ids.aircraft_heading() }}
       <th scope="col">Dep</th>
       <th scope="col">Arr</th>
       <th scope="col">Alt</th>
