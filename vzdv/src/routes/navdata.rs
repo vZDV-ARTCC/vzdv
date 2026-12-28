@@ -430,7 +430,10 @@ mod tests {
             .collect();
         // DEN#: the DENVER departure, radar vectors only, isn't in the FAA's data.
         // FOD: the TACAN of Fort Dodge, Iowa is just outside the area.
-        assert_eq!(missing, ["DEN#", "FOD"].map(String::from).into());
+        // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside it too.
+        // COS, another: only a VOR test facility has that name in the FAA's data.
+        let expected = ["COS", "DEN#", "FOD", "OAL"];
+        assert_eq!(missing, expected.map(String::from).into());
     }
 
     /// 100 IFR routes of the VATSIM feed to, from or over the area. What isn't found
