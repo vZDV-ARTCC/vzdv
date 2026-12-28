@@ -22,6 +22,11 @@
 //! ENCEE ENCEE#`) still asks for it: `HANKI ENCEE2` doesn't meet it. A rule on the
 //! start or on the whole route compares every name.
 //!
+//! # A direct flight
+//!
+//! A route of `DCT` alone has no names. It meets the sequence `["DCT"]`, and no
+//! other. So does one that only has the arrival's own code: `DEN` to KDEN.
+//!
 //! # A route changed in flight
 //!
 //! When the first name is a fix with radial and distance (`BRL245009`), what is
@@ -76,11 +81,12 @@ use super::{
     aircraft::AircraftTypes,
     conflict::{conflict, contradict, is_there, sets_aside},
     equipment::rnav,
+    navdata::NavData,
     parse::{ParsedRoute, RouteName, own_fix, parse_route},
     procedures::Procedures,
     rules::{
-        At, Condition, DocumentKind, Effect, Engine, Expectation, Level, Name, Requirement,
-        RouteRules, Rule, RuleFile, Status,
+        At, Condition, DIRECT, DocumentKind, Effect, Engine, Expectation, Level, Name, Requirement,
+        RouteRules, Rule, RuleFile, Status, is_direct,
     },
     suggest::Suggestion,
 };
@@ -221,6 +227,7 @@ pub struct Checker {
     rules: RouteRules,
     aircraft: Option<AircraftTypes>,
     pub(super) procedures: Option<Procedures>,
+    pub(super) navdata: Option<Arc<NavData>>,
     version: String,
     /// The airports of `ids.json` with corridors, gates and their flows.
     pub(super) airports: HashMap<String, SplitProcedure>,
@@ -236,7 +243,7 @@ type Answer = Result<bool, String>;
 pub(super) struct Flight<'a> {
     pub plan: &'a Plan,
     pub departure: String,
-    arrival: String,
+    pub arrival: String,
     pub route: ParsedRoute,
     aircraft_type: String,
     engine: Result<Engine, String>,
@@ -278,11 +285,18 @@ impl Checker {
             rules,
             aircraft,
             procedures,
+            navdata: None,
             version,
             airports: airports.collect(),
             kept: Mutex::default(),
             evaluations: AtomicU64::new(0),
         }
+    }
+
+    /// With the places of fixes, which a suggestion needs to choose a departure gate.
+    /// Every level is the same without them.
+    pub fn with_navdata(self, navdata: Option<Arc<NavData>>) -> Self {
+        Self { navdata, ..self }
     }
 
     pub fn rules(&self) -> &RouteRules {
@@ -408,7 +422,7 @@ impl Checker {
             Some("This is not an IFR flight plan.")
         } else if flight.plan.route.trim().is_empty() {
             Some("The filed route is empty.")
-        } else if flight.route.names.is_empty() {
+        } else if flight.route.names.is_empty() && !flight.route.is_direct() {
             Some("The filed route could not be read.")
         } else {
             None
@@ -687,6 +701,9 @@ impl Checker {
             Condition::FiledAtOrAboveFt(feet) => {
                 flight.altitude_ft.clone().map(|filed| filed >= *feet)
             }
+            Condition::FiledAtOrBelowFt(feet) => {
+                flight.altitude_ft.clone().map(|filed| filed <= *feet)
+            }
             Condition::Rnav(wanted) => flight.rnav.clone().map(|rnav| rnav == *wanted),
             // its SID may have been flown
             Condition::Sid(_) if flight.route.starts_at_radial_and_distance() => {
@@ -794,6 +811,9 @@ impl Flight<'_> {
     /// also whether the names ahead are (`end`), or begin with (`anywhere`), the
     /// last names of one.
     fn has(&self, at: At, one_of: &[Vec<Name>]) -> bool {
+        if self.is_direct() && one_of.iter().any(|sequence| is_direct(sequence)) {
+            return true;
+        }
         let names: Vec<&RouteName> = self.route.names.iter().collect();
         let short = match at {
             At::End | At::Anywhere => without_own_fix(&self.route.names),
@@ -815,6 +835,16 @@ impl Flight<'_> {
         })
     }
 
+    /// Whether the route has no name, or only the arrival's own.
+    fn is_direct(&self) -> bool {
+        let faa = self.arrival.strip_prefix('K').unwrap_or(&self.arrival);
+        match &self.route.names[..] {
+            [] => true,
+            [name] => name.filed == faa,
+            _ => false,
+        }
+    }
+
     /// Whether the plan meets the requirement, and what it has there.
     fn meets(&self, requirement: &Requirement) -> (bool, String) {
         match requirement {
@@ -832,6 +862,7 @@ impl Flight<'_> {
                 let filed = |names: &[RouteName]| names.iter().map(|name| &name.filed).join(" ");
                 let count = count.min(self.route.names.len());
                 let filed = match at {
+                    _ if self.route.names.is_empty() => DIRECT.to_string(),
                     At::Start => format!("{} first", filed(&self.route.names[..count])),
                     At::End => format!(
                         "{} last",

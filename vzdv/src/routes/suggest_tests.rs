@@ -204,7 +204,182 @@ const TABLE: &[[&str; 4]] = &[
         "DVC BLAID2",
         "*ROCKI7* DVC *PGA* BLAID2",
     ],
+    // the direct flight, and a filed route that goes for it
+    ["KCOS KDEN", "C182/G 150 FL090", "ADANE V389 FQF", "*DCT*"],
+    // a SID of radar vectors, before the route as filed, or in place of its SID
+    ["KPUB KDRO", "B738/L", "V83 ALS", "*CANYN4* V83 ALS"],
+    [
+        "KPUB KDRO",
+        "B738/L",
+        "DCT ALS DCT ABQ/N0450F350",
+        "*CANYN4* ALS DCT ABQ/N0450F350",
+    ],
+    [
+        "KPUB KDRO",
+        "B738/L",
+        "PIKES3 PUB V83 ALS",
+        "*CANYN4* PUB V83 ALS",
+    ],
+    ["KPUB KDRO", "B738/L", "DCT", "*CANYN4*"],
+    ["KPUB KDEN", "B738/L", "LANDR2", "*CANYN4* LANDR2"],
+    // the departure gate on the shortest way, and what is filed behind it
+    ["KCOS KDFW", "B738/L", "DCT", "*BRESH*"],
+    ["KCOS KLAS", "B738/L", "DVC J60 HEC", "*PUB* DVC J60 HEC"],
+    [
+        "KCOS KICT",
+        "B738/L",
+        "HGO V108 GLD",
+        "*JEWLS* HGO V108 GLD",
+    ],
+    [
+        "KCOS KORD",
+        "B738/L",
+        "COS5 BRK V108 GLD OBH FYTTE8",
+        "*COS6* *JEWLS* GLD OBH FYTTE8",
+    ],
+    [
+        "KCOS KORD",
+        "B738/L",
+        "ZIMMR4 GLD OBH FYTTE8",
+        "*JEWLS* GLD OBH FYTTE8",
+    ],
+    ["KCOS KCYS", "B738/L", "BRK V81 CYS", "*FQF* CYS"],
+    // a propeller aircraft has one gate more, up to 17,000 ft
+    ["KCOS KSLC", "B350/G 250 FL170", "DBL", "*STAMY* DBL"],
+    ["KCOS KSLC", "B350/G 250 FL180", "STAMY DBL", "*FQF* DBL"],
+    // nothing behind the gate has a known place
+    ["KCOS KJFK", "B738/L", "DCT", "none: 8 routes fit"],
 ];
+
+/// The flights of vzdv-work#145: a jet, a turboprop and a piston to KDEN, to KAPA and
+/// beyond ZDV. Each flight, a route that is accepted, one that isn't, and what is
+/// suggested for that.
+const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
+    [
+        "KCOS KDEN",
+        "B738/L",
+        "ADANE V389 LUFSE JEFEL FQF",
+        "FQF",
+        "*ADANE* *V389* *LUFSE* *JEFEL* FQF",
+    ],
+    [
+        "KCOS KDEN",
+        "B350/G 250 FL130",
+        "COS6 ADANE V389 LUFSE DCT JEFEL DCT FQF",
+        "DCT",
+        "*ADANE* *V389* *LUFSE* *JEFEL* *FQF*",
+    ],
+    ["KCOS KDEN", "C182/G 150 FL090", "DCT", "V389 FQF", "*DCT*"],
+    [
+        "KCOS KAPA",
+        "B738/L",
+        "CAARS DUNNN6",
+        "ADANE V389 FQF",
+        "*ELLZA*",
+    ],
+    [
+        "KCOS KAPA",
+        "B350/G 250 FL120",
+        "ELLZA",
+        "CAARS DUNNN6",
+        "*ELLZA*",
+    ],
+    ["KCOS KAPA", "C182/G 150 FL090", "DCT", "ELLZA", "*DCT*"],
+    ["KCOS KDFW", "B738/L", "JEWLS LAA", "LAA", "*JEWLS* LAA"],
+    [
+        "KCOS KPHX",
+        "B350/G 250 FL230",
+        "V83 PUB ALS",
+        "STAMY DCT ALS",
+        "*PUB* ALS",
+    ],
+    [
+        "KCOS KSLC",
+        "C182/G 150 FL120",
+        "BRK V108 STAMY DCT DBL",
+        "BASEE DBL",
+        "*STAMY* BASEE DBL",
+    ],
+    [
+        "KPUB KDEN",
+        "B738/L",
+        "CANYN4 V389 FQF",
+        "V389 FQF",
+        "*CANYN4* V389 FQF",
+    ],
+    [
+        "KPUB KAPA",
+        "B350/G 250 FL120",
+        "CANYN4 DRAKE",
+        "DRAKE",
+        "*CANYN4* DRAKE",
+    ],
+    ["KPUB KDFW", "C182/G 150 FL090", "CANYN4", "DCT", "*CANYN4*"],
+    [
+        "KPUB KCOS",
+        "B738/L",
+        "CANYN4 V389 DRAKE",
+        "DRAKE",
+        "*CANYN4* *V389* DRAKE",
+    ],
+];
+
+/// The accepted route is Checked; the other one is Invalid with one route, which is
+/// Checked when the same flight files it. Under VFR nothing is said of either.
+#[test]
+fn the_flights_from_kcos_and_kpub_get_the_routes_of_their_documents() {
+    let checker = shipped();
+    for [legs, aircraft, accepted, broken, expected] in FROM_KCOS_AND_KPUB {
+        let of = |route: &str| {
+            let plan = plan_of(legs, aircraft, route);
+            let verdict = checker.check_once(&plan);
+            print(&plan, &verdict);
+            let vfr = checker.check_once(&Plan {
+                flight_rules: "VFR".to_string(),
+                ..plan
+            });
+            assert_eq!(vfr.level, VerdictLevel::Vfr);
+            assert_eq!((vfr.findings, vfr.suggestion), (vec![], None));
+            verdict
+        };
+        let row = format!("{legs} {aircraft}");
+        assert_eq!(of(accepted).level, VerdictLevel::Checked, "{row}");
+        let verdict = of(broken);
+        assert_eq!(verdict.level, VerdictLevel::Invalid, "{row}");
+        assert_eq!(suggested(&verdict), *expected, "{row}");
+        let suggestion = verdict.suggestion.unwrap();
+        assert!(suggestion.revision_known, "{row}");
+        assert_eq!(of(&suggestion.route).level, VerdictLevel::Checked, "{row}");
+    }
+}
+
+/// The places of fixes only choose a gate: without them such a flight has no route,
+/// and everything else is the same.
+#[test]
+fn without_navigation_data_no_departure_gate_is_suggested() {
+    let checker = shipped();
+    let without = Checker::new(checker.rules().clone(), aircraft(), procedures(), &ids());
+    let mut gates = 0;
+    for plan in plans() {
+        let (with, without) = (checker.check_once(&plan), without.check_once(&plan));
+        let is_gate = |verdict: &Verdict| {
+            let mut findings = verdict.findings.iter();
+            findings.any(|finding| finding.rule.starts_with("cos-zdv/4-c/"))
+        };
+        if is_gate(&with) {
+            assert_eq!(without.suggestion, None);
+            assert!(without.no_suggestion.is_some());
+            gates += usize::from(with.suggestion.is_some());
+        } else {
+            assert_eq!(with, without);
+        }
+        assert_eq!(
+            (with.level, with.findings),
+            (without.level, without.findings)
+        );
+    }
+    assert!(gates >= 5, "{gates}");
+}
 
 /// A line for each flight, with `--nocapture`.
 fn print(plan: &Plan, verdict: &Verdict) {
@@ -484,6 +659,10 @@ fn plans() -> Vec<Plan> {
     let table = TABLE
         .iter()
         .map(|[legs, aircraft, route, _]| plan_of(legs, aircraft, route));
+    let from_kcos_and_kpub = FROM_KCOS_AND_KPUB
+        .iter()
+        .map(|[legs, aircraft, _, route, _]| plan_of(legs, aircraft, route));
+    let table = table.chain(from_kcos_and_kpub);
     let rules = a_flight_for_each_rule().into_values();
     let rules = rules.map(|[legs, aircraft, route]| plan_of(legs, aircraft, route));
     table.chain(rules).chain(plans_of_a_feed()).collect()
@@ -575,9 +754,13 @@ fn a_new_sid_is_followed_by_its_end_or_a_transition() {
             let Some(name) = sid.filter(|name| Some(name) != sid_of(&plan.route).as_ref()) else {
                 continue;
             };
+            let sid = &departures[&name];
+            // one of radar vectors leads to the first fix, wherever that is
+            if sid.is_vectors() {
+                continue;
+            }
             new += 1;
             let row = format!("{plan:?}: {}", suggestion.route);
-            let sid = &departures[&name];
             let next = suggestion.route.split(' ').nth(1).expect(&row);
             let next = next.split('/').next().unwrap().to_string();
             assert!(

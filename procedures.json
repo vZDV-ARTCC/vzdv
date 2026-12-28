@@ -6,6 +6,7 @@
     "CAMET": {"revision": 3, "transitions": ["ROLLS", "SCUFF"]},
     "CARTR": {"revision": 2, "transitions": ["BOBRT", "CKW", "DBS", "DDY", "JAC", "OCS"]},
     "CHOWW": {"revision": 4, "transitions": ["GGAPP", "STEWW", "TYEGR"]},
+    "DUNNN": {"revision": 6, "transitions": ["CAARS", "FRAAY"]},
     "EAGUL": {"revision": 6, "transitions": ["GUP", "INW", "ZUN"]},
     "ENCEE": {"revision": 3, "transitions": ["FSD"]},
     "FYTTE": {
@@ -54,6 +55,7 @@
       "revision": 6,
       "transitions": {"HBU": ["BAYLR", "BOBBA", "HBU"], "TEHRU": ["BAYLR", "BOBBA", "TEHRU"]}
     },
+    "CANYN": {"airports": ["PUB"], "path": [], "revision": 4, "transitions": {}},
     "CHUWY": {"airports": ["DEN"], "path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
     "CONNR": {
       "airports": ["DEN"],
@@ -67,6 +69,7 @@
       "revision": 7,
       "transitions": {"VOAXA": ["COORZ", "VOAXA"]}
     },
+    "COS": {"airports": ["COS"], "path": [], "revision": 6, "transitions": {}},
     "DDRTH": {"airports": ["DEN"], "path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
     "ECHOO": {
       "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],

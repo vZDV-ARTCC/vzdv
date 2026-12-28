@@ -5,6 +5,7 @@ use super::{
     aircraft::{AircraftTypes, DEFAULT_AIRCRAFT_TYPES_FILE_NAME},
     check::{Checker, Finding, NotApplied, Plan, SetAside, Verdict, VerdictLevel},
     conflict::{Disagreement, DisagreementKind, contradict, disagreements},
+    navdata::{DEFAULT_NAVDATA_FILE_NAME, NavData},
     parse::parse_route,
     procedures::{DEFAULT_PROCEDURES_FILE_NAME, Procedures},
     rules::{
@@ -41,6 +42,15 @@ pub(super) fn procedures() -> Option<Procedures> {
     Procedures::load_from_disk(&path).unwrap()
 }
 
+pub(super) fn navdata() -> Option<Arc<NavData>> {
+    static NAVDATA: OnceLock<Option<Arc<NavData>>> = OnceLock::new();
+    let load = || {
+        let path = Path::new("..").join(DEFAULT_NAVDATA_FILE_NAME);
+        NavData::load_from_disk(&path).unwrap().map(Arc::new)
+    };
+    NAVDATA.get_or_init(load).clone()
+}
+
 /// The files' rules, whatever their documents are called.
 pub(super) fn rules_of(files: &[(String, String)]) -> RouteRules {
     let titles = files.iter().filter_map(|(_, text)| {
@@ -73,7 +83,7 @@ pub(super) fn shipped() -> Checker {
     let dir = Path::new("..").join(DEFAULT_IDS_ROUTES_DIR_NAME);
     let rules = RouteRules::load_from_dir(&dir, &ids(), &documents);
     assert_eq!(rules.problems, []);
-    Checker::new(rules, aircraft(), procedures(), &ids())
+    Checker::new(rules, aircraft(), procedures(), &ids()).with_navdata(navdata())
 }
 
 /// An IFR plan: "KDEN KLAS", "B738/L", and its route.
@@ -382,6 +392,8 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"tas_max": 449}), false),
         (json!({"filed_at_or_above_ft": 34000}), true),
         (json!({"filed_at_or_above_ft": 34001}), false),
+        (json!({"filed_at_or_below_ft": 34000}), true),
+        (json!({"filed_at_or_below_ft": 33999}), false),
         (json!({"rnav": true}), true),
         (json!({"rnav": false}), false),
         (json!({"sid": true}), true),
@@ -433,6 +445,7 @@ fn each_condition_holds_does_not_or_cannot_be_told() {
         (json!({"tas_max": 210}), "no filed true airspeed"),
         (json!({"rnav": false}), "no equipment filed"),
         (json!({"filed_at_or_above_ft": 1}), "no altitude filed"),
+        (json!({"filed_at_or_below_ft": 1}), "no altitude filed"),
         // the first unknown one
         (json!({"group": "or"}), "no filed true airspeed"),
         (
@@ -520,6 +533,34 @@ fn a_route_is_compared_name_by_name_at_each_place() {
         let found = is_met(at, one_of.clone(), route);
         assert_eq!(found.as_deref(), shown, "{at} {route}");
     }
+    // a direct flight, however it is filed, meets `DCT` and nothing else
+    let direct = json!([["DCT"], ["J60"]]);
+    for at in ["start", "end", "anywhere", "whole"] {
+        for route in [
+            "DCT",
+            "dct",
+            "KDEN DCT KLAS",
+            "N0450F350 DCT",
+            "KLAS",
+            // the navaid at the arrival
+            "LAS",
+            "DCT LAS",
+        ] {
+            assert_eq!(is_met(at, direct.clone(), route), None, "{at} {route}");
+            assert!(is_met(at, two.clone(), route).is_some(), "{at} {route}");
+        }
+        for route in ["DVC", "DCT DVC DCT", "CONNR8", "HEC LAS"] {
+            assert!(is_met(at, direct.clone(), route).is_some(), "{at} {route}");
+        }
+    }
+    assert_eq!(
+        is_met("end", two, "DCT").unwrap(),
+        "CONNR# DBL or J60 last / DCT"
+    );
+    assert_eq!(
+        is_met("whole", direct, "DVC HEC").unwrap(),
+        "DCT or J60 / DVC HEC"
+    );
 }
 
 #[test]
@@ -724,7 +765,11 @@ fn a_plan_no_confirmed_rule_covers_could_not_be_validated() {
     };
     assert_not_validated(&route(""), "The filed route is empty.");
     assert_not_validated(&route(" \t"), "The filed route is empty.");
-    assert_not_validated(&route("12345 A KDEN"), "The filed route could not be read.");
+    for unread in ["12345 A KDEN", "SID DCT STAR", "+"] {
+        assert_not_validated(&route(unread), "The filed route could not be read.");
+    }
+    // a direct flight can be read
+    assert_eq!(route("DCT").level, VerdictLevel::Invalid);
     let rules = |rules: &str| {
         let rules = rules.to_string();
         with(&|plan| plan.flight_rules = rules.clone())
@@ -1009,6 +1054,7 @@ fn requirements_contradict_when_no_plan_can_meet_both() {
         (route(At::Whole, &[fix]), route(At::Whole, &[no_fix]), true),
         (route(At::Whole, &[a]), route(At::Whole, &[ab]), true),
         (route(At::Whole, &[a, ab]), route(At::Whole, &[ab]), false),
+        (route(At::Whole, &[&["DCT"]]), route(At::Whole, &[a]), true),
         (route(At::Anywhere, &[a]), route(At::Anywhere, &[b]), false),
         // different places, and different kinds
         (route(At::Start, &[a]), route(At::End, &[b]), false),
@@ -1114,7 +1160,17 @@ fn disagreements_are_the_pairs_that_can_be_for_one_flight() {
             json!({"first_fixes_not_in": ["CONNR"]}),
             true,
         ),
-        // unsure: the last names, the filed altitude and the flow aren't compared
+        (
+            json!({"filed_at_or_below_ft": 17000}),
+            json!({"filed_at_or_above_ft": 17001}),
+            false,
+        ),
+        (
+            json!({"filed_at_or_below_ft": 17000}),
+            json!({"filed_at_or_above_ft": 17000}),
+            true,
+        ),
+        // unsure: the last names and the flow aren't compared
         (
             json!({"last_names_in": ["DVC"], "filed_at_or_above_ft": 24000}),
             json!({"last_names_in": ["HBU"], "flow": {"dep_runway": ["8"]}}),
@@ -2208,6 +2264,27 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ("ase-zdv/6-a/without-rnav", "KDEN KRIL", "B738/A", OTHER),
         ("cos-d01/2-a-a-1", "KDEN KCOS", "B738/L", OTHER),
         ("cos-d01/2-a-a-2", "KDEN KFLY", "C172/G 110", OTHER),
+        (
+            "cos-d01/2-a-c-1/kpub",
+            "KPUB KCOS",
+            "B738/L",
+            "CANYN4 DRAKE",
+        ),
+        ("cos-d01/2-a-c-1/1v6", "1V6 KCOS", "C172/G 110", "PUB DRAKE"),
+        ("cos-d01/2-b-a-1", "KCOS KDEN", "B738/L", "FQF"),
+        ("cos-d01/2-b-a-2", "KCOS KDEN", "C172/G 110", "V389 FQF"),
+        ("cos-d01/2-b-b-1", "KCOS KAPA", "B738/L", "ADANE V389 FQF"),
+        ("cos-d01/2-b-b-2", "KAFF KBJC", "B350/G 250", "CAARS DUNNN6"),
+        ("cos-d01/2-b-b-3", "KFLY KAPA", "C172/G 110", "ELLZA"),
+        ("cos-d01/2-b-d-1/kpub", "KCOS KPUB", "B738/L", "V83 PUB"),
+        ("cos-d01/2-b-d-1/1v6", "KFCS 1V6", "C172/G 110", "DCT"),
+        ("cos-zdv/4-c/without-academy", "KCOS KDFW", "B738/L", "LAA"),
+        (
+            "cos-zdv/4-c/with-academy",
+            "KCOS KSLC",
+            "C172/G 110 FL120",
+            "BASEE DBL",
+        ),
         // CONNR8 is a departure these two ask for
         ("d01-zdv/6-c-1/group-a", "KDEN KSEA", "B738/L", "DVC ZZZZZ"),
         (
@@ -2249,6 +2326,8 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ),
         ("den-atct/2-1-2-a-2/props", "KDEN KSEA", "C172/G 110", OTHER),
         ("den-atct/app-2-table-5/kpub", "KDEN KPUB", "B738/L", OTHER),
+        ("pub-atct/3-2-a-i", "KPUB KDEN", "B738/L", "V389 FQF"),
+        ("pub-d01/8-b-2-a", "KPUB KDEN", "B738/L", "V389 FQF"),
         ("zab-zdv/7/kphx", "KDEN KPHX", "B738/L FL270", OTHER),
         ("zab-zdv/7/phx-satellites", "KDEN KSDL", "B738/L", OTHER),
         (
@@ -2372,6 +2451,7 @@ fn every_shipped_requirement_is_met_by_each_of_its_routes_and_broken_by_another(
             });
             let names = names.collect::<Vec<_>>().join(" ");
             let route = match at {
+                _ if names == "DCT" => names,
                 At::Start | At::Whole => names,
                 At::End | At::Anywhere => format!("CONNR8 CONNR {names}"),
             };

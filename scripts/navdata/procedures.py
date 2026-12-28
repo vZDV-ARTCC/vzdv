@@ -8,7 +8,8 @@ subscription and the rules files. The file has
     the name a flight plan files (PLAIN for the PLAINS departure). `airports` is every
     airport it serves, by its FAA code. `revision` is its number. `path` is the
     points all of its runways' routes end with, in order; it is empty for a SID
-    that starts at DEN. `transitions` has each transition by its name, the fix it
+    that starts at DEN, and for one of radar vectors only, which has no
+    transitions either. `transitions` has each transition by its name, the fix it
     ends at, with its points in order;
   - `arrivals`: each STAR a rules file names: `revision`, and `transitions`, the
     fixes its transitions start at.
