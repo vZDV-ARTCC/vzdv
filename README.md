@@ -86,9 +86,22 @@ The flight plan lists of the IDS (under "Show all flight plans" and on an airpor
 
 `aircraft_types.json` at the project root gives the engine class (jet, turboprop or piston) of each aircraft type, for the rules that depend on it. Aircraft types: FAA Aircraft Characteristics Database, October 2024. It is made from the [FAA's spreadsheet](https://www.faa.gov/airports/engineering/aircraft_char_database) by `scripts/aircraft_types/make_aircraft_types.py`, whose docstring says how to refresh it; commit the JSON, not the spreadsheet. A rule about engines isn't applied to a type that isn't in the list, and the verdict says so.
 
-`procedures.json` at the project root gives the current revision and the transitions of KDEN's SIDs and of the STARs the rules name, for the routes the page suggests. It is made from two archives of the [FAA's NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/) by `scripts/procedures/make_procedures.py`, whose docstring says how; commit the JSON, not the archives. The data is for one cycle of 28 days: make the file again for each new one, and after a rule names a new STAR. When the cycle has ended, the page says that the numbers may be old. A SID or STAR without a number is suggested as `NAME#`, with no button to copy the route.
+`procedures.json` at the project root gives the current revision and the transitions of KDEN's SIDs and of the STARs the rules name, for the routes the page suggests. When its cycle of 28 days has ended, the page says that the numbers may be old. A SID or STAR without a number is suggested as `NAME#`, with no button to copy the route.
 
-A release (`just build-release`, the feature `bundled`) has `ids_routes/`, `aircraft_types.json` and `procedures.json` built in, so none of them is deployed, and a change to them needs a new build. Any other build reads them from the directory of `ids.json`. Without them the site logs a warning and still starts: without the rules no route can be validated.
+`navdata.json` at the project root says where fixes, navaids and airports are, and which points airways, SIDs and STARs pass, in ZDV and 200 nm around it (and wherever a procedure goes that a rule names), for drawing a route on a map. No verdict depends on it, and no address of the site serves the file; `vzdv/src/routes/navdata.rs` looks names up in it. `static/artcc_outlines.geojson` has the outlines of the five neighbouring centers.
+
+`scripts/navdata/make_navdata.py` makes these three files, from one cycle of the FAA's data, in one command (Python 3.10 or newer, standard library only):
+
+```sh
+python3 scripts/navdata/make_navdata.py
+```
+
+It downloads the archives of the cycle in force into `scripts/navdata/downloads/`, which git ignores. Its docstring says what the files have. Run it again for each new cycle, after a rules file names a new SID or STAR, and after changing `[airports] all` (after `make_runways.py`, whose `runways.json` it reads); read the diff, run `cargo t`, and commit the three files with the cycle's date below. When the cycle has ended, everything still works and the site logs that the data is out of date.
+
+- Navigation data: FAA National Airspace System Resources, [28-day subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), cycle 2026-12-24. Not for real-world navigation. It is a work of the United States government, not subject to copyright in the United States (17 U.S.C. 105).
+- Airport positions: [OurAirports](https://ourairports.com/data/), in the public domain.
+
+A release (`just build-release`, the feature `bundled`) has `ids_routes/`, `aircraft_types.json`, `procedures.json` and `navdata.json` built in, so none of them is deployed, and a change to them needs a new build. Any other build reads them from the directory of `ids.json`. Without them the site logs a warning and still starts: without the rules no route can be validated.
 
 The IDS lists an airport without an IDS procedure while a flight plan or prefile in the VATSIM data feed departs from or arrives at it (an alternate doesn't count), and for `[ids] traffic_linger_minutes` (30 when left out) after the last one.
 

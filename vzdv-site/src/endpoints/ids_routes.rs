@@ -480,8 +480,8 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
 
 /// The last day of the navigation data, once it is over.
 fn ended_cycle(checker: &Checker, today: NaiveDate) -> Option<NaiveDate> {
-    let last_day = checker.procedures()?.cycle.to;
-    (today > last_day).then_some(last_day)
+    let cycle = checker.procedures()?.cycle;
+    cycle.has_ended(today).then_some(cycle.to)
 }
 
 /// The route in pieces, those that a finding is about marked. A name that two

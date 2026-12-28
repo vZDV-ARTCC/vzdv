@@ -1,12 +1,14 @@
-//! The checker of filed routes, loaded at start-up.
+//! The checker of filed routes and the navigation data, loaded at start-up.
 //!
 //! A build with the feature `bundled` has the rules (`ids_routes/`), the aircraft
-//! list (`aircraft_types.json`) and the SIDs and STARs (`procedures.json`)
-//! inside, put there by `build.rs`. Any other build reads them from the directory
-//! of `ids.json`. Without them the site still runs: no route can be validated
-//! without the rules, no rule about engines is applied without the list, and no
-//! suggested route has the numbers of its SID and STAR without the last.
+//! list (`aircraft_types.json`), the SIDs and STARs (`procedures.json`) and the
+//! navigation data (`navdata.json`) inside, put there by `build.rs`. Any other
+//! build reads them from the directory of `ids.json`. Without them the site still
+//! runs: no route can be validated without the rules, no rule about engines is
+//! applied without the list, no suggested route has the numbers of its SID and STAR
+//! without the third, and no route can be drawn without the last.
 
+use chrono::NaiveDate;
 use itertools::Itertools;
 use log::{error, info, warn};
 use std::path::Path;
@@ -16,7 +18,8 @@ use vzdv::{
     routes::{
         aircraft::{AircraftTypes, DEFAULT_AIRCRAFT_TYPES_FILE_NAME},
         check::Checker,
-        procedures::{DEFAULT_PROCEDURES_FILE_NAME, Procedures},
+        navdata::{DEFAULT_NAVDATA_FILE_NAME, NavData},
+        procedures::{Cycle, DEFAULT_PROCEDURES_FILE_NAME, Procedures},
         rules::{DEFAULT_IDS_ROUTES_DIR_NAME, RouteRules, Status},
     },
 };
@@ -90,6 +93,41 @@ pub fn load(ids_config_path: &Path, ids: &ConfigIDS, documents: &IdsDocuments) -
     checker
 }
 
+/// Load the navigation data, and log one line about it. The checker doesn't use it.
+pub fn load_navdata(ids_config_path: &Path, today: NaiveDate) -> Option<NavData> {
+    let path = ids_config_path.with_file_name(DEFAULT_NAVDATA_FILE_NAME);
+
+    #[cfg(feature = "bundled")]
+    let navdata = NavData::from_json(bundled::NAVDATA).map(Some);
+    #[cfg(not(feature = "bundled"))]
+    let navdata = NavData::load_from_disk(&path);
+
+    match navdata {
+        Ok(Some(navdata)) => {
+            let Cycle { from, to } = navdata.cycle;
+            match navdata.out_of_date(today) {
+                None => info!("Navigation data: the cycle from {from} to {to}"),
+                Some(_) => {
+                    warn!(
+                        "The navigation data is out of date: its cycle, from {from}, ended on {to}"
+                    );
+                }
+            }
+            Some(navdata)
+        }
+        found => {
+            let fault = found
+                .err()
+                .map_or("there is no such file".into(), |e| e.to_string());
+            warn!(
+                "No navigation data from \"{}\", so no route can be drawn: {fault}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
 /// `3 files, 24 rules (2 of them drafts), version 0123456789ab`.
 fn summary(checker: &Checker) -> String {
     let rules = checker.rules();
@@ -155,6 +193,70 @@ pub(crate) mod tests {
         assert_eq!(verdict.reason.as_deref(), Some("No rules loaded."));
     }
 
+    /// Beside the shipped rules, aircraft list and procedures: the shipped navigation
+    /// data, none, and a broken file.
+    #[cfg(not(feature = "bundled"))]
+    #[test]
+    fn missing_or_broken_navigation_data_loads_as_none_and_changes_no_verdict() {
+        use std::fs;
+
+        let (root, name) = (Path::new(".."), DEFAULT_NAVDATA_FILE_NAME);
+        let dir = std::env::temp_dir().join(format!("vzdv-navdata-site-{}", std::process::id()));
+        let rules = dir.join(DEFAULT_IDS_ROUTES_DIR_NAME);
+        fs::create_dir_all(&rules).unwrap();
+        for file in fs::read_dir(root.join(DEFAULT_IDS_ROUTES_DIR_NAME)).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), rules.join(file.file_name())).unwrap();
+        }
+        for file in [
+            DEFAULT_AIRCRAFT_TYPES_FILE_NAME,
+            DEFAULT_PROCEDURES_FILE_NAME,
+        ] {
+            fs::copy(root.join(file), dir.join(file)).unwrap();
+        }
+        let plans = include_str!("../../vzdv/testdata/vatsim-plans-2026-12-27.json");
+        let plans: Vec<[String; 7]> = serde_json::from_str(plans).unwrap();
+        let plans: Vec<Plan> = plans
+            .into_iter()
+            .map(
+                |[_, arrival, aircraft, suffix, altitude, rules, route]| Plan {
+                    // so that every one has rules
+                    departure: "KDEN".to_string(),
+                    arrival,
+                    route,
+                    altitude,
+                    flight_rules: rules,
+                    aircraft_type: aircraft,
+                    equipment_suffix: suffix,
+                    ..Default::default()
+                },
+            )
+            .collect();
+        let shipped = fs::read_to_string(root.join(name)).unwrap();
+        let ids = dir.join("ids.json");
+        let loaded_with = |text: Option<&str>| {
+            let _ = fs::remove_file(dir.join(name));
+            if let Some(text) = text {
+                fs::write(dir.join(name), text).unwrap();
+            }
+            let navdata = load_navdata(&ids, NaiveDate::default());
+            let checker = loaded(ids.to_str().unwrap());
+            (navdata.is_some(), checker.check_all(&plans))
+        };
+        let (is_there, verdicts) = loaded_with(Some(&shipped));
+        assert!(is_there);
+        let found = verdicts
+            .iter()
+            .filter(|verdict| !verdict.findings.is_empty());
+        assert!(found.count() > 10);
+        for text in [None, Some("{\"fixes\":")] {
+            let (is_there, same) = loaded_with(text);
+            assert!(!is_there);
+            assert_eq!(same, verdicts);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Run with `--features vzdv-site/bundled`.
     #[cfg(feature = "bundled")]
     #[test]
@@ -172,9 +274,16 @@ pub(crate) mod tests {
         assert_eq!(bundled::AIRCRAFT_TYPES, list);
         let procedures = std::fs::read_to_string(root.join(DEFAULT_PROCEDURES_FILE_NAME)).unwrap();
         assert_eq!(bundled::PROCEDURES, procedures);
+        let navdata = std::fs::read_to_string(root.join(DEFAULT_NAVDATA_FILE_NAME)).unwrap();
+        assert_eq!(bundled::NAVDATA, navdata);
         // whatever is beside ids.json
         let verdict = verdict(&loaded("no-such-directory/ids.json"));
         assert_eq!(verdict.level, VerdictLevel::Invalid);
         assert!(verdict.suggestion.unwrap().revision_known);
+        let navdata = load_navdata(
+            Path::new("no-such-directory/ids.json"),
+            NaiveDate::default(),
+        );
+        assert!(navdata.is_some());
     }
 }

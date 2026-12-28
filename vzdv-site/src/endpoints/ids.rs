@@ -1724,6 +1724,7 @@ pub(crate) mod tests {
             vatis_keys: VatisKeys::from_jwks(TEST_JWKS),
             // the shipped rules
             route_checker: crate::route_checker::tests::loaded("../ids.json"),
+            navdata: None,
             // never read unless a test starts its task
             weather_warnings: Default::default(),
             db,
