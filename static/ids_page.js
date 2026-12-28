@@ -247,7 +247,8 @@
     ? make(document, "mark", { class: "ids-rv-mark", "data-level": level }, text) : document.createTextNode(text)));
 
   // A plan's route in a list: as filed, and where it is Invalid or not the preferred one, that word before it, a button
-  // that opens the plan's card, and the names it is about marked. What already stands there stays.
+  // that opens the plan's card, and the names it is about marked. What already stands there stays. The word and the
+  // marked names open the tooltip (setUpPlanTip), so the word has no title of its own.
   function updateRoute(cell, data) {
     setClass(cell, data.route ? "font-monospace" : "font-monospace text-muted");
     const level = data.check?.level;
@@ -264,7 +265,7 @@
     const document = cell.ownerDocument;
     const flag = make(document, "button", {
       type: "button", "data-field": "flag", "data-level": level, class: `ids-rv-flag badge ${badge}`,
-      title: "Show flight plan", "aria-haspopup": "dialog",
+      "aria-haspopup": "dialog",
     }, icon(document, sign), ` ${word}`);
     cell.replaceChildren(flag, document.createTextNode(" "), ...routeNodes(document, pieces));
   }
@@ -871,6 +872,7 @@
     if (card) {
       keepCardPlans(card, PLAN_LISTS[mode](data), data.checks);
       if (card.dialog.open) fillPlanCard(card);
+      card.tip?.refresh();
     }
     const timestamp = page.querySelector("#ids-updated");
     setText(timestamp, zulu(data.updated_at));
@@ -1294,23 +1296,31 @@
 
   // The words of the route check, a line each (vzdv-work#100): what is wrong, the route to file instead, and the rules'
   // documents, which open at the page. The words are the route validation page's (ids/_routes.jinja).
-  function checkLines(document, check) {
-    const line = (...nodes) => make(document, "p", {}, ...nodes);
-    const muted = (text) => make(document, "span", { class: "text-body-secondary" }, text);
+  const checkLines = (document, check) =>
+    [...resultLines(document, check), ...suggestionLines(document, check), ...sourceLines(document, check)];
+
+  const line = (document, ...nodes) => make(document, "p", {}, ...nodes);
+  const muted = (document, text) => make(document, "span", { class: "text-body-secondary" }, text);
+
+  function resultLines(document, { level, checked, findings, reason }) {
     const badge = (level) => {
       const [word, className, sign] = CHECK_LEVELS[level];
       return make(document, "span", { class: `badge ids-rv-level ${className}` }, ...(sign ? [icon(document, sign), ` ${word}`] : [word]));
     };
-    const { level, checked, findings, suggestion, no_suggestion: noSuggestion, reason, sources, ended_cycle: endedCycle } = check;
-    const lines = findings.map((finding) => line(badge(finding.level), ` ${finding.wants}`));
+    const lines = findings.map((finding) => line(document, badge(finding.level), ` ${finding.wants}`));
     if (level === "checked") {
       const text = ` Checked against ${checked} rule${checked === 1 ? "" : "s"}`;
-      lines.push(line(make(document, "span", { class: "ids-rv-checked" }, icon(document, "bi-check2"), text)));
+      lines.push(line(document, make(document, "span", { class: "ids-rv-checked" }, icon(document, "bi-check2"), text)));
     } else if (!findings.length) {
-      lines.push(line(badge(level), level === "vfr" ? " Not checked." : ` ${reason ?? ""}`));
+      lines.push(line(document, badge(level), level === "vfr" ? " Not checked." : ` ${reason ?? ""}`));
     } else if (reason) {
-      lines.push(line(reason));
+      lines.push(line(document, reason));
     }
+    return lines;
+  }
+
+  function suggestionLines(document, { suggestion, no_suggestion: noSuggestion, ended_cycle: endedCycle }) {
+    const lines = [];
     if (suggestion) {
       const copy = make(document, "button", {
         type: "button", class: "ids-rv-copy btn btn-link btn-sm link-secondary p-0 me-1 align-baseline",
@@ -1328,25 +1338,27 @@
       const route = runs.flatMap(({ text, changed }, index) => [
         ...(index ? [" "] : []), changed ? make(document, "ins", { class: "ids-rv-fix" }, text) : text,
       ]);
-      lines.push(line(muted("Suggested:"), " ", ...(suggestion.revision_known ? [copy] : []),
+      lines.push(line(document, muted(document, "Suggested:"), " ", ...(suggestion.revision_known ? [copy] : []),
         make(document, "span", { class: "font-monospace" }, ...route),
-        ...(suggestion.revision_known ? [] : [" ", muted("revision not known")])));
+        ...(suggestion.revision_known ? [] : [" ", muted(document, "revision not known")])));
       if (endedCycle) {
         lines.push(make(document, "p", { class: "text-warning" },
           `Navigation data is from the cycle that ended ${endedCycle}. Revision numbers may be old.`));
       }
     } else if (noSuggestion) {
-      lines.push(line(muted("No single route:"), ` ${noSuggestion}`));
-    }
-    if (sources.length) {
-      lines.push(line(...sources.flatMap(({ cite, page, name, link }, index) => [
-        ...(index ? [" ", muted("·"), " "] : []),
-        link ? make(document, "a", { href: link, title: name, target: "_blank", rel: "noopener" }, cite)
-          : make(document, "span", { title: name }, cite),
-        ...(page ? [`, page ${page}`] : []),
-      ])));
+      lines.push(line(document, muted(document, "No single route:"), ` ${noSuggestion}`));
     }
     return lines;
+  }
+
+  function sourceLines(document, { sources }) {
+    if (!sources.length) return [];
+    return [line(document, ...sources.flatMap(({ cite, page, name, link }, index) => [
+      ...(index ? [" ", muted(document, "·"), " "] : []),
+      link ? make(document, "a", { href: link, title: name, target: "_blank", rel: "noopener" }, cite)
+        : make(document, "span", { title: name }, cite),
+      ...(page ? [`, page ${page}`] : []),
+    ]))];
   }
 
   // The card's route, marked, and its part "Route check", written anew only when the check or the route changed, so a
@@ -1372,8 +1384,8 @@
   }
 
   // The button before the suggested route puts the route on the clipboard and says so, over the route and to a screen
-  // reader, as on the route validation page (static/ids_routes.js).
-  async function copySuggested(card, button, environment) {
+  // reader (in `said`), as on the route validation page (static/ids_routes.js).
+  async function copySuggested(card, button, said, environment) {
     const route = button.getAttribute("data-copy");
     let done = "Copied";
     try {
@@ -1382,7 +1394,6 @@
       // not allowed, or no clipboard: the route is there to be selected
       done = "Not copied";
     }
-    const said = field(card.dialog, "check_said");
     button.setAttribute("data-said", done);
     setText(said, `${done}: ${route}`);
     environment.clearTimeout(card.said);
@@ -1405,11 +1416,214 @@
     setText(field(card.dialog, "status"), !plan ? "" : plan.prefile ? "Prefile" : "Connected pilot");
   }
 
+  // The tooltip of a marked route in a list of flight plans (vzdv-work#140): the suggested route with its copy button and
+  // the document, or without a suggested route what is wrong and the document, all as the card writes them. It opens under
+  // the word before the route or a marked name when the pointer rests there, at the word when the keyboard's focus comes
+  // to it, and on a touch screen at a tap on either, which then doesn't open the card. It stays while the pointer is on
+  // it, and Tab goes on from the word into it and from it to the row's next control (`source`). Leaving both, Escape, a
+  // tap elsewhere, opening the card or scrolling the list away closes it, and so does a refresh that takes its mark away.
+  // One for the page.
+  // how long the pointer rests on a mark before it opens, and has left before it closes, in milliseconds
+  const TIP_OPENS_AFTER = 150;
+  const TIP_CLOSES_AFTER = 300;
+  // from its mark and from the window's edge, in pixels
+  const TIP_GAP = 4;
+  const TIP_EDGE = 8;
+
+  function setUpPlanTip(page, card, rowOf, environment) {
+    const box = page.querySelector("#ids-plan-tip");
+    if (!box) return null;
+    const lines = box.querySelector("#ids-plan-tip-lines");
+    const said = box.querySelector("#ids-plan-tip-said");
+    const { document } = environment;
+    // the mark it is open at, null while it is closed: `anchor` (the word or a name), its row and that row's word, and
+    // whether it has been in view since (`seen`)
+    let open = null;
+    // whether the keyboard's focus keeps it open
+    let held = false;
+    let drawn = null;
+    // what follows soon from the pointer's coming or leaving, and whether that is closing
+    let timer = null;
+    let closing = false;
+    // from a finger's touch to its click: the word whose tooltip was open then
+    let touch = null;
+    // while Escape gives the focus back to the word
+    let quiet = false;
+
+    const isInside = (node) => !!node?.closest?.("#ids-plan-tip");
+
+    function markAt(node) {
+      const anchor = node?.closest?.("[data-level]");
+      const row = anchor && rowOf(anchor);
+      const flag = row && field(row, "flag");
+      return flag ? { anchor, row, flag } : null;
+    }
+
+    const checkAt = ({ row }) => card.plans.get(row.dataset.key)?.check;
+
+    function draw(check) {
+      const written = JSON.stringify(check);
+      if (drawn === written) return;
+      drawn = written;
+      lines.replaceChildren(...(check.suggestion ? [] : resultLines(lines.ownerDocument, check)),
+        ...suggestionLines(lines.ownerDocument, check), ...sourceLines(lines.ownerDocument, check));
+    }
+
+    // Under its mark, or over it where there is no room below, and inside the window.
+    function place() {
+      const mark = open.anchor.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const left = Math.max(TIP_EDGE, Math.min(mark.left, clientWidth - box.offsetWidth - TIP_EDGE));
+      const below = mark.bottom + TIP_GAP;
+      const above = Math.max(TIP_EDGE, mark.top - TIP_GAP - box.offsetHeight);
+      box.style.left = `${left}px`;
+      box.style.top = `${below + box.offsetHeight + TIP_EDGE <= clientHeight ? below : above}px`;
+    }
+
+    function isInView() {
+      const mark = open.anchor.getBoundingClientRect();
+      const list = open.anchor.closest("#ids-plans-scroll")?.getBoundingClientRect() ?? mark;
+      return mark.bottom > Math.max(list.top, 0) && mark.top < Math.min(list.bottom, document.documentElement.clientHeight);
+    }
+
+    function stay() {
+      environment.clearTimeout(timer);
+      closing = false;
+    }
+
+    function close() {
+      stay();
+      if (!open) return;
+      open.flag.removeAttribute("aria-describedby");
+      open = null;
+      held = false;
+      drawn = null;
+      box.hidePopover();
+    }
+
+    function show(mark) {
+      stay();
+      if (open?.flag === mark.flag) return;
+      close();
+      const check = checkAt(mark);
+      // a refresh may have taken the mark away since the pointer came
+      if (!check || field(mark.row, "flag") !== mark.flag) return;
+      open = mark;
+      setText(said, "");
+      draw(check);
+      mark.flag.setAttribute("aria-describedby", "ids-plan-tip-lines");
+      box.showPopover({ source: mark.flag });
+      place();
+      open.seen = isInView();
+    }
+
+    function arrive(mark) {
+      stay();
+      timer = environment.setTimeout(() => show(mark), TIP_OPENS_AFTER);
+    }
+
+    // The pointer is on neither. Going on over the page doesn't put the closing off.
+    function leave() {
+      if (closing) return;
+      stay();
+      if (!open || held) return;
+      closing = true;
+      timer = environment.setTimeout(close, TIP_CLOSES_AFTER);
+    }
+
+    // After a refresh: what it says now, or closed when its mark, row or finding is gone.
+    function refresh() {
+      if (!open) return;
+      const { row, flag } = open;
+      const check = checkAt(open);
+      if (!check || !row.parentNode || row.hidden || field(row, "flag") !== flag) {
+        close();
+        return;
+      }
+      draw(check);
+      if (held) place();
+    }
+
+    // Whether a click is a finger's on a mark: it opens the tooltip there, or closes it, instead of the card.
+    function tapped(target) {
+      const mark = touch && markAt(target);
+      if (!mark) return false;
+      const wasOpen = touch.flag === mark.flag;
+      touch = null;
+      if (wasOpen) close();
+      else show(mark);
+      held = false;
+      return true;
+    }
+
+    document.addEventListener("pointerover", ({ target, relatedTarget, pointerType }) => {
+      if (pointerType === "touch") return;
+      const mark = markAt(target);
+      if (isInside(target) || (mark && mark.flag === open?.flag)) stay();
+      else if (!mark) leave();
+      // not again for what is inside the mark, so it stays closed after Escape
+      else if (mark.anchor !== markAt(relatedTarget)?.anchor) arrive(mark);
+    });
+    // out of the window
+    document.addEventListener("pointerout", ({ relatedTarget, pointerType }) => {
+      if (!relatedTarget && pointerType !== "touch") leave();
+    });
+    document.addEventListener("pointerdown", ({ target, pointerType }) => {
+      touch = pointerType === "touch" ? { flag: open?.flag } : null;
+      if (isInside(target)) held = false;
+      else if (open && markAt(target)?.flag !== open.flag) close();
+    });
+    document.addEventListener("focusin", ({ target }) => {
+      const mark = target.closest?.('[data-field="flag"]') ? markAt(target) : null;
+      if (!mark || quiet) return;
+      show(mark);
+      held = !!open;
+    });
+    document.addEventListener("focusout", ({ relatedTarget }) => {
+      if (held && relatedTarget !== open.flag && !isInside(relatedTarget)) close();
+    });
+    document.addEventListener("keydown", (event) => {
+      const { key, shiftKey } = event;
+      touch = null;
+      if (key === "Tab" && open) {
+        // the two steps that Chromium doesn't take by itself: from the word into it, and from its first control back
+        const [first] = [...box.querySelectorAll("[data-copy]"), ...box.querySelectorAll("[href]")];
+        const [from, to] = shiftKey ? [first, open.flag] : [open.flag, first];
+        if (!to || document.activeElement !== from) return;
+        event.preventDefault();
+        held = true;
+        to.focus();
+      }
+      if (key !== "Escape") return;
+      const flag = isInside(document.activeElement) ? open?.flag : null;
+      close();
+      quiet = true;
+      flag?.focus();
+      quiet = false;
+    });
+    // the list, a panel or the page scrolls, or the window changes: with the focus it follows its mark while that is in
+    // view, and waits for one that the browser is still scrolling into view
+    function moved({ target }) {
+      if (!open || target.contains?.(open.anchor) === false) return;
+      if (held && isInView()) {
+        open.seen = true;
+        place();
+      } else if (!held || open.seen) close();
+    }
+    document.addEventListener("scroll", moved, true);
+    environment.addEventListener("resize", moved);
+    box.addEventListener("click", ({ target }) => {
+      const copy = target.closest?.("[data-copy]");
+      if (copy) copySuggested(card, copy, said, environment);
+    });
+    return { close, refresh, tapped };
+  }
+
   function setUpPlanCard(page, environment = globalThis) {
     const dialog = page.querySelector("#ids-plan-card");
     const body = page.querySelector("#ids-plans-rows");
     if (!dialog || !body) return;
-    const card = { dialog, plans: new Map(), key: null, opener: null, drawn: null, said: null };
+    const card = { dialog, plans: new Map(), key: null, opener: null, drawn: null, said: null, tip: null };
     planCards.set(page, card);
     const ownData = (id) => JSON.parse(page.querySelector(`#ids-${id}-data`)?.textContent ?? "null");
     try {
@@ -1417,13 +1631,18 @@
     } catch {
       // unreadable: the card has the plans from the first refresh on
     }
-    page.addEventListener("click", (event) => {
-      const button = event.target.closest?.('[data-field="callsign"]') ?? event.target.closest?.('[data-field="flag"]');
-      let row = button;
+    // the flight plan's row that an element is in: in the list, or in an airport widget's (vzdv-work#106)
+    function rowOf(element) {
+      let row = element;
       while (row && row.parentNode !== body) row = row.parentNode;
-      // or in an airport widget's list (vzdv-work#106)
-      row ??= button?.closest?.('[data-widget] [data-rows="plans"] > [data-key]') ?? null;
+      return row ?? element?.closest?.('[data-widget] [data-rows="plans"] > [data-key]') ?? null;
+    }
+    card.tip = setUpPlanTip(page, card, rowOf, environment);
+    page.addEventListener("click", (event) => {
+      if (card.tip?.tapped(event.target)) return;
+      const row = rowOf(event.target.closest?.('[data-field="callsign"]') ?? event.target.closest?.('[data-field="flag"]'));
       if (!row) return;
+      card.tip?.close();
       card.key = row.dataset.key;
       card.opener = field(row, "callsign");
       fillPlanCard(card, true);
@@ -1433,7 +1652,7 @@
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog || event.target.closest?.("[data-card-close]")) dialog.close();
       const copy = event.target.closest?.("[data-copy]");
-      if (copy) copySuggested(card, copy, environment);
+      if (copy) copySuggested(card, copy, field(dialog, "check_said"), environment);
     });
     dialog.addEventListener("close", () => {
       const opener = card.opener;

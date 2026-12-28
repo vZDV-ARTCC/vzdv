@@ -78,6 +78,10 @@
   .ids-fpe-lines > div { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: .5rem; margin-bottom: .5rem; }
   .ids-fpe-lines dd { min-height: 3.5em; }
   .ids-plan-check p { margin-bottom: .25rem; overflow-wrap: anywhere; }
+  /* a marked route's tooltip (vzdv-work#140): over the page, so no list or panel cuts it and no row moves; the script
+     puts it under its mark. Nothing in it is cut, so "Copied" can stand over its edge */
+  .ids-plan-tip { inset: auto; margin: 0; width: max-content; max-width: min(34rem, 100vw - 1rem); padding: .375rem .625rem; overflow: visible; color: var(--bs-body-color); background-color: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-secondary-color); border-radius: var(--bs-border-radius); box-shadow: var(--bs-box-shadow); }
+  .ids-plan-tip p { margin: 0; overflow-wrap: anywhere; }
   .ids-plan-card-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
   .ids-plan-card-more dt { color: var(--bs-secondary-color); }
   /* the card is the screen's, not the list's: a window query */
@@ -232,6 +236,17 @@
     </div>
   </div>
 </dialog>
+{{ tip() }}
+{% endmacro %}
+
+{# The tooltip of a marked route in a list (vzdv-work#140), one for the page: the suggested route with a button that
+   copies it, and the document; without a suggested route what is wrong, and the document. static/ids_page.js fills it
+   with the card's own lines, and opens it at a mark that is hovered, focused or tapped. #}
+{% macro tip() %}
+<div id="ids-plan-tip" class="ids-plan-tip small" popover="manual" role="group" aria-label="Route check">
+  <div id="ids-plan-tip-lines"></div>
+  <p id="ids-plan-tip-said" class="visually-hidden" role="status"></p>
+</div>
 {% endmacro %}
 
 {% macro unknown(known) %}
