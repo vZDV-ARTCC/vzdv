@@ -38,7 +38,7 @@ use vzdv::{
     routes::{
         check::{Checker, Finding, Plan, Verdict, VerdictLevel},
         excerpt::{LEFT_OUT, excerpt},
-        rules::{RouteRules, RuleFile, Status},
+        rules::{DocumentKind, RouteRules, RuleFile, Status},
         suggest::Suggestion,
     },
     sql::Resource,
@@ -163,6 +163,7 @@ struct Source {
 struct Document {
     /// The resource's name; without a resource, its title and revision.
     name: String,
+    is_loa: bool,
     target: Option<Target>,
 }
 
@@ -322,10 +323,12 @@ fn documents(rules: &RouteRules, resources: &[Resource]) -> HashMap<String, Docu
 impl Document {
     fn of(file: &RuleFile, resources: &[Resource]) -> Self {
         let titled = resources_titled(&file.document, resources);
+        let is_loa = file.kind == DocumentKind::Loa;
         let Some(resource) = titled.first() else {
             let name = [Some(&file.document), file.revision.as_ref()];
             return Self {
                 name: name.into_iter().flatten().join(" - "),
+                is_loa,
                 target: None,
             };
         };
@@ -333,6 +336,7 @@ impl Document {
         let link = resource.link.clone().map(Target::Link);
         Self {
             name: resource.name.clone(),
+            is_loa,
             target: file
                 .map(|file| Target::File(format!("/assets/{file}")))
                 .or(link),
@@ -455,7 +459,16 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
     } else {
         (String::new(), broken.clone())
     };
-    let sources = named.iter().map(|finding| Source::of(finding, documents));
+    // an LOA is above an SOP, so where both want the same the LOA is the source
+    let is_of_loa = |finding: &Finding| {
+        let document = documents.get(&finding.document);
+        document.is_some_and(|document| document.is_loa)
+    };
+    let of_loas = named.iter().filter(|finding| is_of_loa(finding));
+    let of_loas: Vec<_> = of_loas.map(|finding| wants(finding)).collect();
+    let cited =
+        { named.iter() }.filter(|finding| is_of_loa(finding) || !of_loas.contains(&wants(finding)));
+    let sources = cited.map(|finding| Source::of(finding, documents));
     let wants = broken.iter().map(|finding| wants(finding));
     let whole_route = route_parts(route, &verdict.findings);
     CheckedFlight {
@@ -1997,6 +2010,19 @@ mod tests {
         let html = line(&state, &broken);
         assert!(html.contains("<td class=\"ids-rv-what\"><span class=\"text-body-secondary\">No single route:</span> 20 SIDs fit</td>"), "{html}");
         assert!(!html.contains("<button"), "{html}");
+
+        // an SOP that wants what an LOA does isn't cited beside it
+        let both = ["pub-atct/3-2-a-i", "pub-d01/8-b-2-a"];
+        let both = both.map(|rule| finding(rule, VerdictLevel::Invalid, &[(0, 3)], false));
+        for (findings, cite) in [
+            (both.to_vec(), "PUB-D01 8.b.(2)(a)"),
+            (both[..1].to_vec(), "PUB ATCT 3-2.a.i"),
+        ] {
+            let same = shown(VerdictLevel::Invalid, findings, None, None);
+            assert_eq!(same.wants, "CANYN# required");
+            let cites = same.sources.iter().map(|source| source.cite.as_str());
+            assert_eq!(cites.collect::<Vec<_>>(), [cite]);
+        }
 
         // a reason, and what the flight will get all the same
         let unknown = shown(
