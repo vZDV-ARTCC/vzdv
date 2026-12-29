@@ -3,7 +3,7 @@
   "kind": "LOA",
   "revision": "",
   "effective": "2025-08-20",
-  "read_on": "2026-12-22",
+  "read_on": "2026-12-28",
   "groups": {
     "RNAV jets": {"engine": ["jet"], "rnav": true},
     "All others": {
@@ -18,7 +18,7 @@
     {
       "id": "zkc-zdv/att-b/kmci",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"center": "ZDV"}],
         "arrival": ["KMCI"],
         "engine": ["jet", "turboprop"],
         "rnav": true
@@ -26,15 +26,21 @@
       "requires": {"route": {"at": "end", "one_of": [["DPEAK", "JSONN#"]]}},
       "level": "required",
       "short": "DPEAK JSONN required",
+      "fallback": [["DPEAK", "JSONN#"]],
       "reason": "An RNAV jet or turboprop to Kansas City files the JSONN arrival over DPEAK.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zkc-zdv/att-b/kstl-rnav-jets",
-      "applies": {"departure": ["KDEN"], "arrival": ["KSTL"], "group": "RNAV jets"},
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KSTL"],
+        "group": "RNAV jets"
+      },
       "requires": {
         "route": {
           "at": "end",
@@ -43,15 +49,21 @@
       },
       "level": "required",
       "short": "KAYLA over ANX or BUM",
+      "fallback": [["ANX", "KAYLA#"], ["BUM", "KAYLA#"]],
       "reason": "An RNAV jet to St. Louis files the KAYLA arrival over ANX or BUM.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zkc-zdv/att-b/kstl-others",
-      "applies": {"departure": ["KDEN"], "arrival": ["KSTL"], "group": "All others"},
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KSTL"],
+        "group": "All others"
+      },
       "requires": {
         "route": {
           "at": "end",
@@ -60,15 +72,20 @@
       },
       "level": "required",
       "short": "KOOOP over ANX or BUM",
+      "fallback": [["ANX", "KOOOP#"], ["BUM", "KOOOP#"]],
       "reason": "A propeller aircraft or a jet without RNAV to St. Louis files the KOOOP arrival over ANX or BUM.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zkc-zdv/att-b/kdfw-rnav-jets",
-      "applies": {"departure": ["KDEN"], "arrival": ["KDFW"], "group": "RNAV jets"},
+      "applies": {
+        "departure": [{"preset": "D01"}, "KCYS", "KGUR", "KCPR", "KRAP", "KRCA"],
+        "arrival": ["KDFW"],
+        "group": "RNAV jets"
+      },
       "requires": {
         "route": {
           "at": "anywhere",
@@ -85,15 +102,20 @@
       },
       "level": "required",
       "short": "LOA route to DFW required",
+      "fallback": [["GCK", "MMB", "MDANO", "VKTRY#"], ["IBAKE", "VKTRY#"], ["HOFFF", "JOVEM#"]],
       "reason": "An RNAV jet to Dallas/Fort Worth files the VKTRY or JOVEM arrival by one of the ways ZKC-ZDV gives or, through Albuquerque Center (ZAB-ZDV, section 7), goes over PNH, BGD or TXO.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zkc-zdv/att-b/kdfw-others",
-      "applies": {"departure": ["KDEN"], "arrival": ["KDFW"], "group": "All others"},
+      "applies": {
+        "departure": [{"preset": "D01"}, "KCYS", "KGUR", "KCPR", "KRAP", "KRCA"],
+        "arrival": ["KDFW"],
+        "group": "All others"
+      },
       "requires": {
         "route": {
           "at": "anywhere",
@@ -107,23 +129,30 @@
       },
       "level": "required",
       "short": "LOA route to DFW required",
+      "fallback": [["GCK", "SPS", "UKW#"]],
       "reason": "A propeller aircraft or a jet without RNAV to Dallas/Fort Worth goes over GCK and SPS to the BOWIE (UKW) arrival or, through Albuquerque Center (ZAB-ZDV, section 7), over PNH, BGD or TXO.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zkc-zdv/att-b/kokc",
-      "applies": {"departure": ["KDEN"], "arrival": ["KOKC"], "group": "RNAV jets"},
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KGJT", "KFMN"],
+        "arrival": ["KOKC"],
+        "group": "RNAV jets"
+      },
       "requires": {"route": {"at": "end", "one_of": [["ROLLS", "CAMET#"]]}},
       "level": "required",
       "short": "ROLLS CAMET required",
+      "fallback": [["ROLLS", "CAMET#"]],
       "reason": "An RNAV jet to Oklahoma City files the CAMET arrival over ROLLS.",
       "section": "Attachment B",
       "page": 3,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     }
   ]
 }

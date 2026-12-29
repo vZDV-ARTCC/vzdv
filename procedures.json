@@ -22,6 +22,7 @@
       "transitions": ["BELFR", "FAWNT", "HNKER", "HOFFF", "IBAKE", "KLAWW", "MDANO", "RBUKL", "TURKI", "TYPTN", "WLLTR"]
     },
     "JSONN": {"revision": 4, "transitions": ["ASIIX", "DPEAK"]},
+    "JVL": {"revision": 1, "transitions": ["MCW"]},
     "KAYLA": {"revision": 3, "transitions": ["ANX", "BUM", "KOOOP", "SGF"]},
     "KOOOP": {"revision": 1, "transitions": ["ANX", "BUM", "SGF"]},
     "LHO": {"revision": 5, "transitions": ["BPI", "DBS", "JAC", "OCS"]},

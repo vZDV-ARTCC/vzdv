@@ -86,12 +86,7 @@ const TABLE: &[[&str; 4]] = &[
         "DVC PGS ISHEE2",
         "*ROCKI7* DVC PGS ISHEE2",
     ],
-    [
-        "KDEN KLAS",
-        "B738/A",
-        "DVC",
-        "none: PGA BLAID2 or PGS ISHEE2 last",
-    ],
+    ["KDEN KLAS", "B738/A", "DVC", "*ROCKI7* DVC *PGA* *BLAID2*"],
     [
         "KDEN KASE",
         "CRJ7/L",
@@ -133,13 +128,13 @@ const TABLE: &[[&str; 4]] = &[
         "KDEN KMSP",
         "A359/L",
         "CHUWY1 CHUWY TECUD SSWAN TORGY4",
-        "none: J114 FSD SSWAN TORGY4 last",
+        "CHUWY1 CHUWY *ONL* *J114* *FSD* SSWAN TORGY4",
     ],
     [
         "KDEN KSLC",
         "B738/L",
         "ZIMMR4 ZIMMR EKR",
-        "none: 8 routes fit",
+        "ZIMMR4 ZIMMR EKR *PITTT3*",
     ],
     ["KDEN KDRO", "B738/L", "ZZZZZ", "none: 20 SIDs fit"],
     // more than one point of the SID that goes
@@ -223,8 +218,8 @@ const TABLE: &[[&str; 4]] = &[
     ["KPUB KDRO", "B738/L", "DCT", "*CANYN4*"],
     ["KPUB KDEN", "B738/L", "LANDR2", "*CANYN4* LANDR2"],
     // the departure gate on the shortest way, and what is filed behind it
-    ["KCOS KDFW", "B738/L", "DCT", "*BRESH*"],
-    ["KCOS KLAS", "B738/L", "DVC J60 HEC", "*PUB* DVC J60 HEC"],
+    ["KCOS KDAL", "B738/L", "DCT", "*BRESH*"],
+    ["KCOS KLSV", "B738/L", "DVC J60 HEC", "*PUB* DVC J60 HEC"],
     [
         "KCOS KICT",
         "B738/L",
@@ -232,27 +227,27 @@ const TABLE: &[[&str; 4]] = &[
         "*JEWLS* HGO V108 GLD",
     ],
     [
-        "KCOS KORD",
+        "KCOS KMDW",
         "B738/L",
         "COS5 BRK V108 GLD OBH FYTTE8",
         "*COS6* *JEWLS* GLD OBH FYTTE8",
     ],
     [
-        "KCOS KORD",
+        "KCOS KMDW",
         "B738/L",
         "ZIMMR4 GLD OBH FYTTE8",
         "*JEWLS* GLD OBH FYTTE8",
     ],
     ["KCOS KCYS", "B738/L", "BRK V81 CYS", "*FQF* CYS"],
     // a propeller aircraft has one gate more, up to 17,000 ft
-    ["KCOS KSLC", "B350/G 250 FL170", "DBL", "*STAMY* DBL"],
-    ["KCOS KSLC", "B350/G 250 FL180", "STAMY DBL", "*FQF* DBL"],
+    ["KCOS KOGD", "B350/G 250 FL170", "DBL", "*STAMY* DBL"],
+    ["KCOS KOGD", "B350/G 250 FL180", "STAMY DBL", "*FQF* DBL"],
     // nothing behind the gate has a known place
     ["KCOS KJFK", "B738/L", "DCT", "none: 8 routes fit"],
 ];
 
 /// The flights of vzdv-work#145: a jet, a turboprop and a piston to KDEN, to KAPA and
-/// beyond ZDV. Each flight, a route that is accepted, one that isn't, and what is
+/// beyond ZDV, where no center's agreement has a route. Each flight, a route that is accepted, one that isn't, and what is
 /// suggested for that.
 const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
     [
@@ -285,7 +280,7 @@ const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
         "*ELLZA*",
     ],
     ["KCOS KAPA", "C182/G 150 FL090", "DCT", "ELLZA", "*DCT*"],
-    ["KCOS KDFW", "B738/L", "JEWLS LAA", "LAA", "*JEWLS* LAA"],
+    ["KCOS KDAL", "B738/L", "JEWLS LAA", "LAA", "*JEWLS* LAA"],
     [
         "KCOS KPHX",
         "B350/G 250 FL230",
@@ -294,7 +289,7 @@ const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
         "*PUB* ALS",
     ],
     [
-        "KCOS KSLC",
+        "KCOS KOGD",
         "C182/G 150 FL120",
         "BRK V108 STAMY DCT DBL",
         "BASEE DBL",
@@ -314,7 +309,7 @@ const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
         "DRAKE",
         "*CANYN4* DRAKE",
     ],
-    ["KPUB KDFW", "C182/G 150 FL090", "CANYN4", "DCT", "*CANYN4*"],
+    ["KPUB KDAL", "C182/G 150 FL090", "CANYN4", "DCT", "*CANYN4*"],
     [
         "KPUB KCOS",
         "B738/L",
@@ -326,10 +321,9 @@ const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
 
 /// The accepted route is Checked; the other one is Invalid with one route, which is
 /// Checked when the same flight files it. Under VFR nothing is said of either.
-#[test]
-fn the_flights_from_kcos_and_kpub_get_the_routes_of_their_documents() {
+fn assert_routes(table: &[[&str; 5]]) {
     let checker = shipped();
-    for [legs, aircraft, accepted, broken, expected] in FROM_KCOS_AND_KPUB {
+    for [legs, aircraft, accepted, broken, expected] in table {
         let of = |route: &str| {
             let plan = plan_of(legs, aircraft, route);
             let verdict = checker.check_once(&plan);
@@ -353,51 +347,293 @@ fn the_flights_from_kcos_and_kpub_get_the_routes_of_their_documents() {
     }
 }
 
-/// A flight from another airport with rules of its own, its route, the verdict and
-/// what is suggested: a route that its documents accept, and one or two they don't.
+#[test]
+fn the_flights_from_kcos_and_kpub_get_the_routes_of_their_documents() {
+    assert_routes(FROM_KCOS_AND_KPUB);
+}
+
+/// Flights out of ZDV by the agreements with the five centers: from KDEN, from one of
+/// its satellites and from the airports around, each as above.
+const INTO_THE_CENTERS: &[[&str; 5]] = &[
+    // ZLA: both of its tables, and the ways for each kind of aircraft
+    [
+        "KDEN KLAX",
+        "B738/L",
+        "CONNR8 WERNR ZAKRY CHESZ EEEZY Q98 HAKMN ANJLL4",
+        "CONNR8 WERNR ZAKRY CHESZ Q88 HAKMN ANJLL4",
+        "CONNR8 WERNR ZAKRY CHESZ *EEEZY* *Q98* HAKMN ANJLL4",
+    ],
+    [
+        "KAPA KLAS",
+        "C56X/L",
+        "WNGSS1 HBU TYEGR CHOWW4",
+        "WNGSS1 HBU RKSTR4",
+        "WNGSS1 HBU *SQIRE* RKSTR4",
+    ],
+    [
+        "KGJT KLAS",
+        "C56X/L",
+        "GRAND2 JNC TYEGR CHOWW4",
+        "GRAND2 JNC HVE CHOWW4",
+        "GRAND2 JNC *TYEGR* CHOWW4",
+    ],
+    [
+        "KGJT KLAS",
+        "C56X/L",
+        "GRAND2 JNC SQIRE RKSTR4",
+        "GRAND2 JNC RKSTR4",
+        "GRAND2 *SQIRE* RKSTR4",
+    ],
+    [
+        "KGJT KLAS",
+        "C56X/A",
+        "GRAND2 JNC PGA BLAID2",
+        "GRAND2 JNC HVE",
+        "GRAND2 JNC HVE *PGA* *BLAID2*",
+    ],
+    [
+        "KGJT KLAS",
+        "C56X/A",
+        "GRAND2 JNC PGS ISHEE2",
+        "GRAND2 JNC ISHEE2",
+        "GRAND2 *PGS* ISHEE2",
+    ],
+    [
+        "KGJT KLAS",
+        "C172/G 110",
+        "GRAND2 JNC MMM",
+        "GRAND2 JNC HVE",
+        "GRAND2 JNC HVE *MMM*",
+    ],
+    [
+        "KCOS KSAN",
+        "B738/L",
+        "PUB PLNDL",
+        "PUB ALS HEC",
+        "PUB ALS *PLNDL* HEC",
+    ],
+    // ZLC
+    [
+        "KDEN KSLC",
+        "B738/L",
+        "ZIMMR4 ZIMMR EKR PITTT3",
+        "ZIMMR4 ZIMMR EKR MTU",
+        "ZIMMR4 ZIMMR EKR *PITTT3*",
+    ],
+    [
+        "KAPA KSLC",
+        "C172/G 110",
+        "ROCKI7 EKR SPANE8",
+        "ROCKI7 EKR MTU",
+        "ROCKI7 EKR *SPANE8*",
+    ],
+    [
+        "KGJT KPVU",
+        "C172/G 110",
+        "GRAND2 JNC SPANE TAYTR4",
+        "GRAND2 JNC",
+        "GRAND2 JNC *SPANE* *TAYTR4*",
+    ],
+    [
+        "KRAP KSLC",
+        "B738/L",
+        "RAP DDY CARTR2",
+        "RAP DDY BPI LHO5",
+        "DDY *CARTR2*",
+    ],
+    [
+        "KCPR KSFO",
+        "C56X/L",
+        "CPR4 OCS LEGGS",
+        "CPR4 OCS ILA",
+        "CPR4 OCS *LEGGS* ILA",
+    ],
+    // ZMP
+    [
+        "KDEN KMSP",
+        "B738/L",
+        "EEONS8 WYNDM SNY J114 FSD SSWAN TORGY4",
+        "EEONS8 WYNDM SNY OBH TORGY4",
+        "EEONS8 WYNDM *ONL* *J114* *FSD* *SSWAN* TORGY4",
+    ],
+    [
+        "KAPA KORD",
+        "C56X/L",
+        "ECHOO1 ECHOO ONL FOD MYRRS FYTTE7",
+        "ECHOO1 ECHOO ONL FYTTE7",
+        "ECHOO1 ECHOO *FOD* *MYRRS* FYTTE7",
+    ],
+    [
+        "KRAP KOMA",
+        "B738/L",
+        "RAP ONL HOWRY3",
+        "RAP ONL OVR",
+        "ONL *HOWRY3*",
+    ],
+    [
+        "KRAP KORD",
+        "B738/A",
+        "RAP MCW DBQ JVL JVL1",
+        "RAP FSD MCW JVL1",
+        "FSD MCW *DBQ* *JVL* JVL1",
+    ],
+    // ZKC
+    [
+        "KDEN KDFW",
+        "B738/L",
+        "SLEEK2 SLEEK HOFFF JOVEM6",
+        "SLEEK2 SLEEK GCK VKTRY2",
+        "SLEEK2 SLEEK GCK *HOFFF* *JOVEM6*",
+    ],
+    [
+        "KAPA KSTL",
+        "C56X/L",
+        "SKYEE1 SKYEE HYS ANX KAYLA3",
+        "SKYEE1 SKYEE HYS KAYLA3",
+        "SKYEE1 SKYEE *ANX* KAYLA3",
+    ],
+    [
+        "KCOS KMCI",
+        "B738/L",
+        "JEWLS DPEAK JSONN4",
+        "JEWLS GLD SLN",
+        "JEWLS GLD SLN *DPEAK* *JSONN4*",
+    ],
+    [
+        "KRAP KOKC",
+        "B738/L",
+        "RAP ROLLS CAMET3",
+        "RAP LBL",
+        "LBL *ROLLS* *CAMET3*",
+    ],
+    // ZAB
+    [
+        "KDEN KPHX",
+        "B738/L FL350",
+        "BAYLR6 TEHRU DVC GUP EAGUL6",
+        "BAYLR6 TEHRU DVC PXR",
+        "BAYLR6 TEHRU DVC *GUP* *EAGUL6*",
+    ],
+    [
+        "KAPA KSDL",
+        "C56X/L",
+        "WNGSS1 TEHRU DVC RSK FLG",
+        "WNGSS1 TEHRU DVC GUP",
+        "WNGSS1 TEHRU DVC GUP *FLG*",
+    ],
+    [
+        "KCOS KDFW",
+        "B738/L",
+        "BRESH TXO",
+        "BRESH LBL VKTRY2",
+        "BRESH LBL *PNH* *MDANO* VKTRY2",
+    ],
+    [
+        "KCOS KDFW",
+        "B350/G 250 FL230",
+        "JEWLS LAA PNH",
+        "JEWLS LAA AMA",
+        "JEWLS LAA *PNH* *UKW8*",
+    ],
+    [
+        "KGJT KSKX",
+        "C172/G 110",
+        "GRAND2 ALS TAS TELOY",
+        "GRAND2 ALS",
+        "GRAND2 ALS *ZOTOS*",
+    ],
+    [
+        "KGJT KSKX",
+        "C172/A 110",
+        "GRAND2 ALS TAS TELOY",
+        "GRAND2 ALS ZOTOS",
+        "GRAND2 ALS ZOTOS *TAS* *TELOY*",
+    ],
+];
+
+#[test]
+fn the_flights_into_the_centers_get_the_routes_of_the_agreements() {
+    assert_routes(INTO_THE_CENTERS);
+}
+
+/// A flight whose direct way crosses another center first gets no route of the one
+/// behind it, and Dallas's comes from the center the flight enters.
+#[test]
+fn a_flight_is_judged_by_the_center_it_enters() {
+    let checker = shipped();
+    let table = [
+        ("KFMN KLAS", Some("zla-zdv/att-1/klas-jets")),
+        ("KCYS KLAS", Some("zla-zdv/att-1/klas-jets")),
+        ("KCPR KLAS", None),
+        ("KRAP KLAX", None),
+        ("KRAP KSFO", Some("zlc-zdv/table-2/ksfo")),
+        ("KCYS KSFO", None),
+        ("KFMN KSLC", Some("zlc-zdv/table-2/kslc-jets")),
+        ("KFMN KMSP", Some("zmp-zdv/att-c/kmsp-rnav-jets")),
+        ("KGJT KSTL", Some("zkc-zdv/att-b/kstl-rnav-jets")),
+        ("KRAP KSTL", None),
+        ("KCOS KOKC", Some("zkc-zdv/att-b/kokc")),
+        ("KGJT KOKC", None),
+        ("KRAP KDFW", Some("zkc-zdv/att-b/kdfw-rnav-jets")),
+        ("KBJC KDFW", Some("zkc-zdv/att-b/kdfw-rnav-jets")),
+        ("KGJT KDFW", Some("zab-zdv/7/kdfw-rnav-jets")),
+        ("KRCA KPHX", Some("zab-zdv/7/kphx")),
+    ];
+    for (legs, expected) in table {
+        let verdict = checker.check_once(&plan_of(legs, "B738/L", "ZZZZZ"));
+        let rules = verdict.findings.iter().map(|finding| &*finding.rule);
+        let centers = ["zla-", "zlc-", "zmp-", "zkc-", "zab-"];
+        let rules = rules.filter(|rule| centers.iter().any(|center| rule.starts_with(center)));
+        assert_eq!(rules.collect_vec(), expected.as_slice(), "{legs}");
+    }
+}
+
+/// A flight from another airport with rules of its own to one no center's agreement
+/// has a route to, its route, the verdict and what is suggested: a route that its
+/// documents accept, and one or two they don't.
 const FROM_THE_OTHER_AIRPORTS: &[(&str, &str, &str, VerdictLevel, &str)] = {
     use VerdictLevel::{Checked, Invalid, PreferredRoute};
     &[
-        ("KGJT KDFW", "C56X/L", "GRAND2 HBU ALS", Checked, ""),
+        ("KGJT KDAL", "C56X/L", "GRAND2 HBU ALS", Checked, ""),
         (
-            "KGJT KDFW",
+            "KGJT KDAL",
             "C56X/L",
             "HBU ALS",
             Invalid,
             "*GRAND2* HBU ALS",
         ),
         (
-            "KGJT KDFW",
+            "KGJT KDAL",
             "C56X/L",
             "JNC1 JNC HBU ALS",
             Invalid,
             "*GRAND2* JNC HBU ALS",
         ),
-        ("KGJT KSLC", "C172/A 110", "DCT", Invalid, "*GRAND2*"),
-        ("KASE KDFW", "C56X/L", "LINDZ1 DBL ALS", Checked, ""),
+        ("KGJT KOGD", "C172/A 110", "DCT", Invalid, "*GRAND2*"),
+        ("KASE KDAL", "C56X/L", "LINDZ1 DBL ALS", Checked, ""),
         (
-            "KASE KDFW",
+            "KASE KDAL",
             "C56X/L",
             "DBL ALS",
             PreferredRoute,
             "*LINDZ1* DBL ALS",
         ),
         (
-            "KASE KPHX",
+            "KASE KABQ",
             "C56X/L",
             "DVC",
             PreferredRoute,
             "*LINDZ1* *LINDZ* DVC",
         ),
         (
-            "KASE KPHX",
+            "KASE KABQ",
             "C56X/L",
             "PITKN5 DVC",
             PreferredRoute,
             "*LINDZ1* *LINDZ* DVC",
         ),
         (
-            "KASE KSLC",
+            "KASE KOGD",
             "C56X/L",
             "DCT",
             PreferredRoute,
@@ -405,24 +641,24 @@ const FROM_THE_OTHER_AIRPORTS: &[(&str, &str, &str, VerdictLevel, &str)] = {
         ),
         // an airway needs its start
         (
-            "KASE KPHX",
+            "KASE KABQ",
             "C56X/L",
             "V108 DVC",
             PreferredRoute,
             "none: LINDZ1 first",
         ),
-        ("KEGE KDFW", "C56X/L", "GYPSM6 RLG ALS", Checked, ""),
-        ("KEGE KDFW", "C56X/L", "APRES1 ALS", Checked, ""),
-        ("KEGE KDFW", "C56X/L", "ALS", Checked, ""),
+        ("KEGE KDAL", "C56X/L", "GYPSM6 RLG ALS", Checked, ""),
+        ("KEGE KDAL", "C56X/L", "APRES1 ALS", Checked, ""),
+        ("KEGE KDAL", "C56X/L", "ALS", Checked, ""),
         (
-            "KEGE KDFW",
+            "KEGE KDAL",
             "C56X/L",
             "LINDZ1 DBL ALS",
             Invalid,
             "*BEVVR1* *APRES* ALS",
         ),
         (
-            "KEGE KORD",
+            "KEGE KMDW",
             "C56X/L",
             "LINDZ1 RLG ONL",
             Invalid,
@@ -430,21 +666,21 @@ const FROM_THE_OTHER_AIRPORTS: &[(&str, &str, &str, VerdictLevel, &str)] = {
         ),
         // the new start ends at a filed fix
         (
-            "KEGE KORD",
+            "KEGE KMDW",
             "C56X/L",
             "LINDZ1 ASE RLG ONL",
             Invalid,
             "*GYPSM6* RLG ONL",
         ),
         (
-            "KEGE KSLC",
+            "KEGE KOGD",
             "C56X/L",
             "LINDZ1 MTU",
             Invalid,
             "*BEVVR1* *APRES* MTU",
         ),
         (
-            "KEGE KSLC",
+            "KEGE KOGD",
             "C56X/A",
             "BEVVR1 SPRKT MTU",
             Invalid,
@@ -501,8 +737,8 @@ const FROM_THE_OTHER_AIRPORTS: &[(&str, &str, &str, VerdictLevel, &str)] = {
             Invalid,
             "*GRAND2* JNC *PRTTY* *LOYYD1*",
         ),
-        ("KCPR KSLC", "C56X/L", "CPR4 OCS", Checked, ""),
-        ("KCPR KSLC", "C56X/L", "OCS", PreferredRoute, "*CPR4* OCS"),
+        ("KCPR KOGD", "C56X/L", "CPR4 OCS", Checked, ""),
+        ("KCPR KOGD", "C56X/L", "OCS", PreferredRoute, "*CPR4* OCS"),
         (
             "KCPR KBIL",
             "C56X/L",
@@ -599,20 +835,20 @@ fn a_flight_from_an_airport_without_rules_is_not_judged() {
     }
 }
 
-/// The places of fixes only choose a gate and between the ways of a `fallback`:
+/// The places of fixes only choose a gate, or a `fallback` and where it goes:
 /// without them such a flight has no route, and everything else is the same.
 #[test]
 fn without_navigation_data_no_departure_gate_is_suggested() {
     let checker = shipped();
     let without = Checker::new(checker.rules().clone(), aircraft(), procedures(), &ids());
-    let several = { checker.rules().rules.iter() }.filter(|rule| rule.fallback.len() > 1);
-    let several: Vec<&str> = several.map(|rule| rule.id.as_str()).collect();
+    let choices = { checker.rules().rules.iter() }.filter(|rule| !rule.fallback.is_empty());
+    let choices: Vec<&str> = choices.map(|rule| rule.id.as_str()).collect();
     let (mut gates, mut fallbacks) = (0, 0);
     for plan in plans() {
         let (with, without) = (checker.check_once(&plan), without.check_once(&plan));
         let is_fallback = |verdict: &Verdict| {
             let mut findings = verdict.findings.iter();
-            findings.any(|finding| several.contains(&finding.rule.as_str()))
+            findings.any(|finding| choices.contains(&finding.rule.as_str()))
         };
         let is_gate = |verdict: &Verdict| {
             let mut findings = verdict.findings.iter();
@@ -1089,16 +1325,27 @@ fn a_mended_route_keeps_the_rest_as_filed() {
         ["KDEN KDRO", "BAYLR TEHRU DVC", "*BAYLR6* TEHRU DVC"],
         // two rules are broken, the start first
         ["KDEN KSLC", "ZZZZZ", "none: 20 SIDs fit"],
-        // no airway may lose its end
+        // no airway may lose its end: the filed one, or none
         [
             "KDEN KPHX",
             "BAYLR6 HBU J60 GUP PXR",
-            "none: GUP EAGUL6 last",
+            "BAYLR6 HBU J60 GUP *EAGUL6*",
         ],
         [
             "KDEN KPHX",
             "BAYLR6 HBU J60 GUP J61 PXR",
-            "none: GUP EAGUL6 last",
+            "BAYLR6 HBU J60 GUP *EAGUL6*",
+        ],
+        [
+            "KDEN KPHX",
+            "BAYLR6 HBU J60 PXR EAGUL6",
+            "BAYLR6 HBU *GUP* EAGUL6",
+        ],
+        // the SID keeps its end, also where that is nearer than the new part
+        [
+            "KDEN KMSP",
+            "CHUWY1 CHUWY SSWAN TORGY4",
+            "CHUWY1 CHUWY *ONL* *J114* *FSD* SSWAN TORGY4",
         ],
         // only the arrival is a new one
         [
