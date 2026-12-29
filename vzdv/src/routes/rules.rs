@@ -64,10 +64,11 @@
 //! - `suggest` (optional), beside `requires` only: a list of names, one whole
 //!   route to offer to a flight the rule is for. It meets the rule. `["DCT"]` is
 //!   the direct flight.
-//! - `fallback` (optional), beside a `requires` on the `start` or the `end` only:
-//!   lists of names, each a start or an end to offer when the filed route doesn't
-//!   say which of `one_of` fits: `[["EKR#", "EKR"], ["GYPSM#", "RLG"]]`. Each meets
-//!   the rule. The one that makes the shortest route is offered.
+//! - `fallback` (optional), beside a `requires` on the `start` or the `end`, or on a
+//!   sequence `anywhere` if the rule names an `arrival`: lists of names, each a start
+//!   or an end, or a way before the rest, to offer when the filed route doesn't say
+//!   which of `one_of` fits: `[["EKR#", "EKR"], ["GYPSM#", "RLG"]]`. Each meets the
+//!   rule. The one that makes the shortest route is offered.
 //! - `section`, `page`: where the document says it. An `OWNER` file has neither
 //!   (empty, 0 or left out).
 //! - `status`: `draft`, or `confirmed` with `confirmed`: `by`, `on` (a date) and
@@ -93,6 +94,8 @@
 //! - `{"procedures_of": "d01-zdv"}`: that file's `procedures`, with `#`.
 //! - `{"preset": "D01"}`, in an airport list: the airports of that filter preset
 //!   of the IDS ([`TRACON_PRESETS`]), as the IDS names them (`KAPA`, `1V6`).
+//! - `{"center": "ZDV"}`, in an airport list: ZDV's airports, which are those of
+//!   `ids_documents.json` and of the presets D01 and COS.
 //!
 //! # What the loader does with a fault
 //!
@@ -120,7 +123,7 @@ use super::conflict::is_met_by;
 use crate::{
     config::ConfigIDS,
     ids::{AirportProcedure, SplitProcedure, ids_ident},
-    ids_documents::IdsDocuments,
+    ids_documents::{EXTERNAL_KEY, IdsDocuments},
     ids_presets::TRACON_PRESETS,
 };
 use chrono::NaiveDate;
@@ -236,13 +239,20 @@ pub struct Rule {
     /// A whole route to offer, which meets the rule. Only with
     /// [`Effect::Requires`].
     pub suggest: Option<Vec<Name>>,
-    /// What to offer at the start or the end, whichever the rule is about, when the
-    /// filed route singles out none of the accepted sequences. Each meets the rule.
+    /// What to offer at the start, at the end or on the way, whichever the rule is
+    /// about, when the filed route singles out none of the accepted sequences. Each
+    /// meets the rule.
     pub fallback: Vec<Vec<Name>>,
     /// Always there for an SOP or LOA, like the page.
     pub section: Option<String>,
     pub page: Option<u32>,
     pub status: Status,
+}
+
+/// Whether a rule with these conditions is for flights to certain airports.
+pub(super) fn names_arrival(applies: &[Condition]) -> bool {
+    let is_arrival = |condition: &Condition| matches!(condition, Condition::Arrival(_));
+    applies.iter().any(is_arrival)
 }
 
 /// One condition on a flight. Its lists are never empty.
@@ -507,6 +517,7 @@ impl RouteRules {
 
         let lookup = Lookup {
             ids,
+            documents,
             procedures,
             file: &about.name,
         };
@@ -790,7 +801,7 @@ enum Entry<T, R> {
 /// One reference, or a list of entries.
 type ListOf<R> = Entry<Vec<Entry<String, R>>, R>;
 type NameList = ListOf<NameRef>;
-type AirportList = ListOf<PresetRef>;
+type AirportList = ListOf<AirportRef>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -812,8 +823,9 @@ enum Take {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PresetRef {
-    preset: String,
+struct AirportRef {
+    preset: Option<String>,
+    center: Option<String>,
 }
 
 impl<'de, T: Deserialize<'de>, R: Deserialize<'de>> Deserialize<'de> for Entry<T, R> {
@@ -975,10 +987,18 @@ fn filled<T>(field: &str, list: Vec<T>) -> Result<Vec<T>, String> {
     }
 }
 
+/// The airports of a filter preset of the IDS, as the IDS names them.
+fn preset_airports(preset: &str) -> Result<Vec<String>, String> {
+    let found = TRACON_PRESETS.iter().find(|known| known.name == preset);
+    let found = found.ok_or_else(|| format!("there is no preset `{preset}`"))?;
+    Ok(found.codes.iter().map(|code| ids_ident(code)).collect())
+}
+
 /// Where the names and references of one file's rules are looked up. Each
 /// fault is the text of a [`Problem`], without what came of it.
 struct Lookup<'a> {
     ids: &'a ConfigIDS,
+    documents: &'a IdsDocuments,
     /// Every file's `procedures`, by the file's name.
     procedures: &'a HashMap<String, Vec<String>>,
     /// The file's own name.
@@ -1056,7 +1076,7 @@ impl Lookup<'_> {
             .and_then(|names| usable(self.offered("suggest", names, &effect)));
         let fallback = raw.fallback.into_iter();
         let fallback = fallback
-            .filter_map(|names| usable(self.fallback(names, &effect)))
+            .filter_map(|names| usable(self.fallback(names, &effect, names_arrival(&applies))))
             .collect();
         let rule = Rule {
             id: raw.id,
@@ -1197,14 +1217,23 @@ impl Lookup<'_> {
         }
     }
 
-    fn fallback(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+    fn fallback(
+        &self,
+        names: Vec<String>,
+        effect: &Effect,
+        names_arrival: bool,
+    ) -> Result<Vec<Name>, String> {
         let names = self.offered("fallback", names, effect)?;
         match effect {
-            Effect::Requires(Requirement::Route {
-                at: At::Start | At::End,
-                ..
-            }) => Ok(names),
-            _ => Err("`fallback` goes with a route at the `start` or the `end` only".into()),
+            Effect::Requires(Requirement::Route { at, .. })
+                if matches!(at, At::Start | At::End) || *at == At::Anywhere && names_arrival =>
+            {
+                Ok(names)
+            }
+            _ => Err(
+                "`fallback` goes with a route at the `start` or the `end`, or `anywhere` with an `arrival`"
+                    .into(),
+            ),
         }
     }
 
@@ -1236,16 +1265,30 @@ impl Lookup<'_> {
         for entry in list_entries(list) {
             match entry {
                 Entry::Own(airport) => airports.push(airport),
-                Entry::Ref(PresetRef { preset }) => {
-                    let found = TRACON_PRESETS
-                        .iter()
-                        .find(|known| known.name == preset)
-                        .ok_or_else(|| format!("there is no preset `{preset}`"))?;
-                    airports.extend(found.codes.iter().map(|code| ids_ident(code)));
+                Entry::Ref(AirportRef {
+                    preset: Some(preset),
+                    center: None,
+                }) => airports.extend(preset_airports(&preset)?),
+                Entry::Ref(AirportRef {
+                    preset: None,
+                    center: Some(center),
+                }) if center == EXTERNAL_KEY => airports.extend(self.center_airports()?),
+                Entry::Ref(_) => {
+                    return Err(format!(
+                        "a reference in `{field}` needs a `preset`, or the `center` {EXTERNAL_KEY}"
+                    ));
                 }
             }
         }
         filled(field, airports)
+    }
+
+    /// ZDV's airports, each once.
+    fn center_airports(&self) -> Result<Vec<String>, String> {
+        let documented = self.documents.0.keys();
+        let documented = documented.filter(|key| *key != EXTERNAL_KEY).cloned();
+        let presets = [preset_airports("D01")?, preset_airports("COS")?].concat();
+        Ok(documented.chain(presets).unique().collect())
     }
 
     fn names(&self, field: &str, list: NameList) -> Result<Vec<Name>, String> {
@@ -1629,9 +1672,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 116);
+        assert_eq!(loaded.rules.len(), 123);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 116);
+        assert_eq!(ids.len(), 123);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1697,6 +1740,16 @@ mod tests {
             ]
         );
         assert_eq!(inside.effect, Effect::AllowsRoute(At::Start));
+        // `center`: the airports with documents, and those of two presets
+        let to_provo = shipped_rule("zlc-zdv/table-2/kpvu-rnav");
+        let Some(Condition::Departure(airports)) = to_provo.applies.first() else {
+            panic!("{:?}", to_provo.applies);
+        };
+        assert_eq!(
+            airports.iter().sorted().join(" "),
+            "KAFF KAPA KASE KBDU KBJC KBKF KCFO KCOS KCPR KCYS KDEN KEGE KEIK KFCS KFLY KFMN KFNL \
+             KGJT KGUR KGXY KLMO KPUB KRAP KRCA"
+        );
         // names written out, and a whole route
         let aspen = shipped_rule("zdv-preferred-routes/kden-kase");
         assert_eq!(
@@ -1816,9 +1869,24 @@ mod tests {
             &loaded,
             "bad",
             Some("bad/1"),
-            "at the `start` or the `end` only",
+            "or `anywhere` with an `arrival`",
         );
         assert_eq!(rule_ids(&loaded), ["bad/1"]);
+        // and the way out of an area is one of its gates
+        let anywhere = |applies: Value| {
+            let changes = json!({
+                "applies": applies,
+                "requires": {"route": {"at": "anywhere", "one_of": [["CYS"]]}},
+                "fallback": [["CYS"]],
+            });
+            load(&[file("bad", &[rule("bad/1", changes)], json!({}))])
+        };
+        let loaded = anywhere(json!({"departure": ["KDEN"]}));
+        let what = "or `anywhere` with an `arrival`";
+        assert_problem(&loaded, "bad", Some("bad/1"), what);
+        let loaded = anywhere(json!({"arrival": ["KLAX"]}));
+        assert_eq!(loaded.problems, []);
+        assert_eq!(loaded.rules[0].fallback, [exact(&["CYS"])]);
         let good = json!({"short": "é".repeat(SHORT_LENGTH), "suggest": ["CYS", "LAR", "BAYLR#"]});
         let loaded = load(&[file("bad", &[rule("bad/1", good)], json!({}))]);
         assert_eq!(loaded.problems, []);
@@ -1834,7 +1902,7 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 85);
+        assert_eq!(requirements.len(), 92);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
@@ -2286,6 +2354,14 @@ mod tests {
             (
                 json!({"applies": {"arrival": [{"preset": "D02"}]}}),
                 "no preset `D02`",
+            ),
+            (
+                json!({"applies": {"departure": [{"center": "ZLA"}]}}),
+                "the `center` ZDV",
+            ),
+            (
+                json!({"applies": {"departure": {"center": "ZDV", "preset": "D01"}}}),
+                "the `center` ZDV",
             ),
         ] {
             assert_rule_left_out(changes, what);

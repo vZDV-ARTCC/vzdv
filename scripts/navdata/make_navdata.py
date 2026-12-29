@@ -20,10 +20,11 @@ static/zdv.geojson, plus MARGIN_NM on each side.
     Two can have one name, so each name has a list: latitude, longitude, type.
   - `other_points`: the other points that an airway or a procedure below passes,
     by name, each name with a list: the points of a procedure outside the area,
-    and points the FAA publishes for another use (computer navigation fixes,
-    military points).
-  - `airports`: the airports of runways.json (they are the config's), and those in
-    the area with an ICAO code. By FAA code (DEN), else by ICAO code (MMML).
+    those a rules file names there, and points the FAA publishes for another use
+    (computer navigation fixes, military points).
+  - `airports`: the airports of runways.json (they are the config's), those in the
+    area with an ICAO code, and wherever they are, those a rule names as an arrival.
+    By FAA code (DEN), else by ICAO code (MMML).
   - `airways`: the points of each airway in the area, in order. An airway that
     leaves the area and comes back, or has a gap, is several lists.
   - `departures` and `arrivals`: the SIDs and STARs that serve a config airport or
@@ -34,6 +35,7 @@ static/zdv.geojson, plus MARGIN_NM on each side.
 
 It stops, and writes nothing, when an archive is of another cycle or lacks a file or
 a column, when an airway or a procedure passes a point that isn't in the FAA's data,
+when a rule names an arrival that isn't among the airports,
 when `procedures.py` stops, or when navdata.json isn't under MAX_BYTES.
 
 The output only depends on the input: keys are sorted, coordinates have four decimals
@@ -106,7 +108,9 @@ def main():
             "airports_csv_sha256": sha256_of(airports_csv),
         },
         "cycle": cycle,
-        **nasr.navdata(airports_csv, procedures.named_by_rules(ROOT / "ids_routes")),
+        **nasr.navdata(
+            airports_csv, procedures.named_by_rules(ROOT / "ids_routes"), *places_of_rules(ROOT / "ids_routes")
+        ),
     }
     outlines = {
         "type": "FeatureCollection",
@@ -208,13 +212,19 @@ class Nasr:
             sys.exit(f"nothing written: {len(found)} places for the {kind.strip()} {name} {region} {city or ''}")
         return found[0]
 
-    def navdata(self, airports_csv, named):
-        places = {}  # of every point an airway or a procedure below passes
+    def navdata(self, airports_csv, named, points, arrivals_named):
+        places = {}  # of every point an airway or a procedure below passes, or a rule names
         airways = self.airways(places)
-        airports = self.airports(airports_csv)
+        airports = self.airports(airports_csv, arrivals_named)
         config = set(runways())
         departures = self.charted("DP", "DP_COMPUTER_CODE", 0, config, named, places)
         arrivals = self.charted("STAR", "STAR_COMPUTER_CODE", -1, config, named, places)
+
+        for (name, _), (place, use) in self.fixes.items():
+            if name in points and use in FIX_USES:
+                places.setdefault(name, []).append(place)
+        for name in points & self.navaids.keys():
+            places.setdefault(name, []).extend(place for place, _, _ in self.navaids[name])
 
         fixes, others = {}, defaultdict(list)
         for (name, _), (place, use) in sorted(self.fixes.items()):
@@ -309,19 +319,24 @@ class Nasr:
                 places.setdefault(row["POINT"], []).append(place)
         return found
 
-    def airports(self, airports_csv):
+    def airports(self, airports_csv, named):
         with open(airports_csv, newline="", encoding="utf-8") as file:
             known = {row["ident"]: row for row in csv.DictReader(file)}
         found = {}
         for row in known.values():
-            code = row["icao_code"]
+            # some towered airports have no ICAO code there
+            code = row["icao_code"] or (row["ident"] if row["ident"] in named else "")
             place = [round(float(row[f"{axis}_deg"]), 4) for axis in ("latitude", "longitude")]
-            if code and row["type"] != "closed" and self.area.has(place):
+            if code and row["type"] != "closed" and (self.area.has(place) or code in named):
                 found[code[1:] if code[0] == "K" else code] = place
+                named = named - {code}
         for code, ident in runways().items():
             if ident not in known:
                 sys.exit(f"nothing written: no airport {ident} in {airports_csv}")
             found[code] = [round(float(known[ident][f"{axis}_deg"]), 4) for axis in ("latitude", "longitude")]
+        missing = sorted(code for code in named if code.removeprefix("K") not in found)
+        if missing:
+            sys.exit(f"nothing written: a rule names {', '.join(missing)}, not in {airports_csv}")
         return found
 
     def outlines(self):
@@ -344,6 +359,21 @@ class Nasr:
             geometry = {"type": "Polygon", "coordinates": [ring]}
             features.append({"type": "Feature", "properties": {"id": center}, "geometry": geometry})
         return features
+
+
+def places_of_rules(directory):
+    """The names in the routes of the rules files, airways and procedures among them,
+    and the airports their rules name as an arrival."""
+    points, airports = set(), set()
+    for path in sorted(directory.glob("*.json")):
+        for rule in json.loads(path.read_text(encoding="utf-8"))["rules"]:
+            route = rule.get("requires", {}).get("route", {})
+            lists = [*route.get("one_of", []), *rule.get("fallback", []), rule.get("suggest", [])]
+            # a reference, an object, has names of ids.json or of `procedures`
+            points.update(name for names in lists if isinstance(names, list) for name in names)
+            arrivals = rule["applies"].get("arrival", [])
+            airports.update(code for code in arrivals if isinstance(code, str))
+    return points, airports
 
 
 def runways():

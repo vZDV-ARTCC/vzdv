@@ -3,8 +3,8 @@
 //!
 //! `navdata.json` at the repository root is made by
 //! `scripts/navdata/make_navdata.py`, whose docstring says what is in it and where
-//! it comes from. It is for drawing a route, and for [`super::suggest`] to choose a
-//! departure gate. No level of a verdict depends on it.
+//! it comes from. It is for drawing a route, and for [`super::suggest`] to choose
+//! between the ways one can go. No level of a verdict depends on it.
 
 use super::procedures::Cycle;
 use anyhow::Result;
@@ -407,6 +407,7 @@ mod tests {
             _ => {}
         }
         names.extend(rule.suggest.iter().flatten());
+        names.extend(rule.fallback.iter().flatten());
         names
     }
 
@@ -435,12 +436,28 @@ mod tests {
             .collect();
         // DEN#: the DENVER departure, radar vectors only, isn't in the FAA's data.
         // BKF#: nor is Buckley's own departure. APRES#: nor is Eagle's unpublished one.
-        // FOD: the TACAN of Fort Dodge, Iowa is just outside the area.
-        // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside it too.
+        // OAL, a gate of ids.json: the VORTAC of Coaldale, Nevada is outside the area.
         // COS, another: only a VOR test facility has that name in the FAA's data.
         // DCT is a direct flight.
-        let expected = ["APRES#", "BKF#", "COS", "DCT", "DEN#", "FOD", "OAL"];
+        let expected = ["APRES#", "BKF#", "COS", "DCT", "DEN#", "OAL"];
         assert_eq!(missing, expected.map(String::from).into());
+    }
+
+    /// A `fallback` is chosen by the way to the arrival, which can be far from ZDV.
+    #[test]
+    fn the_arrivals_the_rules_name_are_in_the_data() {
+        let navdata = shipped();
+        let checker = shipped_checker();
+        let conditions = checker.rules().rules.iter().flat_map(|rule| &rule.applies);
+        let arrivals = conditions.filter_map(|condition| match condition {
+            Condition::Arrival(airports) => Some(airports),
+            _ => None,
+        });
+        let missing: BTreeSet<&String> = arrivals
+            .flatten()
+            .filter(|icao| navdata.airport(icao).is_none())
+            .collect();
+        assert_eq!(missing, BTreeSet::new());
     }
 
     /// 100 IFR routes of the VATSIM feed to, from or over the area. What isn't found

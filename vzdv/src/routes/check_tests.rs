@@ -2355,6 +2355,16 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ("pub-d01/8-b-2-a", "KPUB KDEN", "B738/L", "V389 FQF"),
         ("zab-zdv/7/kphx", "KDEN KPHX", "B738/L FL270", OTHER),
         ("zab-zdv/7/phx-satellites", "KDEN KSDL", "B738/L", OTHER),
+        ("zab-zdv/7/kdfw-rnav-jets", "KCOS KDFW", "B738/L", OTHER),
+        ("zab-zdv/7/kdfw-others", "KGJT KDFW", "B350/G 280", OTHER),
+        ("zab-zdv/7/kskx-rnav", "KDEN KSKX", "B738/L", OTHER),
+        ("zab-zdv/7/kskx-without-rnav", "KDEN KSKX", "B738/A", OTHER),
+        (
+            "zab-zdv/7/kaxx-without-rnav",
+            "KDEN KAXX",
+            "C172/A 110",
+            OTHER,
+        ),
         (
             "zdv-preferred-routes/kden-kase",
             "KDEN KASE",
@@ -2425,6 +2435,7 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
             "B738/A",
             OTHER,
         ),
+        ("zlc-zdv/table-2/ksfo", "KRAP KSFO", "B738/L", OTHER),
         ("zmp-zdv/att-c/kmsp-rnav-jets", "KDEN KMSP", "B738/L", OTHER),
         ("zmp-zdv/att-c/msp-satellites", "KDEN KSTP", "B738/L", OTHER),
         (
@@ -2434,6 +2445,12 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
             OTHER,
         ),
         ("zmp-zdv/att-c/kord", "KDEN KORD", "B738/L FL240", OTHER),
+        (
+            "zmp-zdv/att-c/kord-without-rnav",
+            "KDEN KORD",
+            "B738/A FL240",
+            OTHER,
+        ),
     ]
     .map(|(rule, legs, aircraft, broken)| (rule, [legs, aircraft, broken]))
     .into()

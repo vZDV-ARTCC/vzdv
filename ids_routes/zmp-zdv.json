@@ -3,13 +3,13 @@
   "kind": "LOA",
   "revision": "",
   "effective": "2022-12-01",
-  "read_on": "2026-12-22",
-  "procedures": ["TORGY", "ENCEE", "HOWRY", "TIMMO", "FYTTE", "BENKY", "SHAIN"],
+  "read_on": "2026-12-28",
+  "procedures": ["TORGY", "ENCEE", "HOWRY", "TIMMO", "FYTTE", "BENKY", "SHAIN", "JVL"],
   "rules": [
     {
       "id": "zmp-zdv/att-c/kmsp-rnav-jets",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"center": "ZDV"}],
         "arrival": ["KMSP"],
         "engine": ["jet"],
         "rnav": true
@@ -22,31 +22,36 @@
       },
       "level": "required",
       "short": "J114 FSD SSWAN TORGY",
+      "fallback": [
+        ["SNY", "J114", "FSD", "SSWAN", "TORGY#"],
+        ["ONL", "J114", "FSD", "SSWAN", "TORGY#"]
+      ],
       "reason": "An RNAV jet to Minneapolis goes on J114 to FSD and files the TORGY arrival over SSWAN.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zmp-zdv/att-c/msp-satellites",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"center": "ZDV"}],
         "arrival": ["KANE", "KFCM", "KLVN", "KMIC", "KSTP"]
       },
       "requires": {"route": {"at": "end", "one_of": [["HANKI", "ENCEE", "ENCEE#"]]}},
       "level": "required",
       "short": "HANKI ENCEE required",
+      "fallback": [["HANKI", "ENCEE", "ENCEE#"]],
       "reason": "A flight to one of the smaller Minneapolis airports goes over HANKI and ENCEE to the ENCEE arrival.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zmp-zdv/att-c/koma-koff",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"center": "ZDV"}],
         "arrival": ["KOMA", "KOFF"],
         "rnav": true,
         "filed_at_or_above_ft": 11000
@@ -64,16 +69,17 @@
       },
       "level": "required",
       "short": "HOWRY or TIMMO required",
+      "fallback": [["GRI", "HOWRY#"], ["ONL", "HOWRY#"], ["HTHWY", "TIMMO#"]],
       "reason": "An RNAV flight to Omaha or Offutt at 11,000 ft or above files the HOWRY arrival over GRI, OBH or ONL, or the TIMMO arrival over HTHWY.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     },
     {
       "id": "zmp-zdv/att-c/kord",
       "applies": {
-        "departure": ["KDEN"],
+        "departure": [{"center": "ZDV"}],
         "arrival": ["KORD"],
         "rnav": true,
         "filed_at_or_above_ft": 24000
@@ -91,11 +97,43 @@
       },
       "level": "required",
       "short": "FYTTE, BENKY or SHAIN",
+      "fallback": [
+        ["ZZIPR", "FYTTE#"],
+        ["FOD", "MYRRS", "FYTTE#"],
+        ["IRK", "BENKY#"],
+        ["IRK", "SHAIN#"]
+      ],
       "reason": "An RNAV flight to Chicago O'Hare at FL240 or above files the FYTTE arrival over ZZIPR, or over FOD and MYRRS, or the BENKY or SHAIN arrival over IRK.",
       "section": "Attachment C, from ZDV to ZMP",
       "page": 7,
       "status": "confirmed",
-      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zmp-zdv/att-c/kord-without-rnav",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "arrival": ["KORD"],
+        "rnav": false,
+        "filed_at_or_above_ft": 24000
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [
+            ["MCW", "DBQ", "JVL", "JVL#"],
+            ["FOD", "DBQ", "JVL", "JVL#"]
+          ]
+        }
+      },
+      "level": "required",
+      "short": "MCW or FOD, then DBQ JVL",
+      "fallback": [["MCW", "DBQ", "JVL", "JVL#"], ["FOD", "DBQ", "JVL", "JVL#"]],
+      "reason": "A flight without RNAV to Chicago O'Hare at FL240 or above goes over MCW or FOD and then DBQ to the JVL arrival.",
+      "section": "Attachment C, from ZDV to ZMP",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     }
   ]
 }

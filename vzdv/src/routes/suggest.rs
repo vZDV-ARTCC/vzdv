@@ -53,17 +53,25 @@
 //!
 //! # The end
 //!
-//! The sequence is the rule's only one, the one with the filed STAR, or else its
+//! The sequence is the one with the filed STAR, or the rule's only one, or else its
 //! `fallback`. The route is cut where the sequence's first name is, or before the
-//! STAR and the marked names right before that, and the sequence is added. No airway
-//! may be left without an end.
+//! STAR and the marked names right before that, and the sequence is added. The SID
+//! stays, with the point where it or its transition ends. No airway may be left
+//! without an end.
+//!
+//! A `fallback` goes where it leads on to the arrival: what is filed from the first
+//! fix that is nearer to the arrival than the sequence's own first one goes, with the
+//! airway to it. A fix far from ZDV, whose place isn't known, counts as nearer, but
+//! not when the next one with a place isn't. Where the sequence ends with a fix, not
+//! with a STAR, the filed route goes on behind it, with the first fix that is nearer
+//! still, or with the STAR. Of several, the one that makes the shortest route is
+//! taken. Without navigation data there is no route.
 //!
 //! # What it can't see
 //!
-//! But for a departure gate and a `fallback`, of which the one that makes the
-//! shortest route is taken, nothing here knows where a fix is. Each name of a
-//! suggestion is a filed one or one of the files', and the rules are met, but a
-//! detour in it goes unseen: a controller reads it before it is given to anyone.
+//! But for a departure gate and a `fallback`, nothing here knows where a fix is. Each
+//! name of a suggestion is a filed one or one of the files', and the rules are met,
+//! but a detour in it goes unseen: a controller reads it before it is given to anyone.
 
 use super::{
     check::{Checker, Flight, Judge, either, expected, filed_name},
@@ -72,7 +80,7 @@ use super::{
     navdata::Position,
     parse,
     procedures::Departure,
-    rules::{At, Condition, DIRECT, Level, Name, Requirement},
+    rules::{At, DIRECT, Level, Name, Requirement, names_arrival},
 };
 use itertools::Itertools;
 use serde::Serialize;
@@ -353,20 +361,85 @@ impl Checker {
         Some(parts)
     }
 
-    /// The rule's `fallback` for the end after these parts.
-    fn fallback_end<'a>(
+    /// The route with the rule's `fallback` that makes it the shortest: before what is
+    /// left of the filed route, or at its end.
+    fn over_a_fallback(
         &self,
         flight: &Flight,
-        judge: &Judge<'a>,
+        judge: &Judge,
+        star: Option<&Name>,
         parts: &[Part],
-    ) -> Option<&'a [Name]> {
-        self.shortest(judge, || {
-            let navdata = self.navdata.as_ref()?;
-            let to = navdata.airport(&flight.arrival)?;
-            let last = fixes(parts).rev();
-            let last = { last }.find_map(|fix| navdata.position(fix, Some(to)));
-            Some((last.or_else(|| navdata.airport(&flight.departure))?, to))
-        })
+    ) -> Option<Vec<Part>> {
+        let navdata = self.navdata.as_ref()?;
+        let from = navdata.airport(&flight.departure)?;
+        let to = navdata.airport(&flight.arrival)?;
+        let to_go = |name: &Name| {
+            let Name::Exact(fix) = name else {
+                return None;
+            };
+            Some(navdata.position(fix, Some(to))?.distance(to))
+        };
+        let marks = flight.marks(judge.requirement);
+        let is_star = |part: &Part| star.is_some() && part.name.as_ref() == star;
+        let way_out = self.way_out(parts);
+        // Where the filed route is nearer to the arrival than this. The data has every
+        // fix around ZDV, so one it doesn't have, after one it has, is beyond, unless
+        // the route comes back from it.
+        let nearer_than = |length: f64, parts: &[Part]| {
+            let is_nearer = |part: &Part| {
+                let left = part.name.as_ref().and_then(to_go);
+                let is_nearer = left.map(|left| left < length);
+                is_nearer.or(is_star(part).then_some(true))
+            };
+            let is_fix = |name: &Name| matches!(name, Name::Exact(_)) && !is_airway(name);
+            let is_beyond = |index: usize| {
+                let (before, rest) = parts.split_at(index);
+                let is_around_zdv = way_out > 0 || before.iter().any(|p| is_nearer(p).is_some());
+                let is_fix = rest[0].name.as_ref().is_some_and(is_fix);
+                is_fix && is_around_zdv && rest.iter().find_map(is_nearer).unwrap_or(true)
+            };
+            (0..parts.len())
+                .position(|index| is_nearer(&parts[index]).unwrap_or_else(|| is_beyond(index)))
+                .unwrap_or(parts.len())
+        };
+
+        let routes = judge.rule.fallback.iter().filter_map(|names| {
+            let (first, last) = (names.first()?, names.last()?);
+            let at = |name| { parts.iter() }.rposition(|part| part.name.as_ref() == Some(name));
+            let filed = at(first);
+            let (mut end, least) = match filed {
+                Some(index) => (index, 0),
+                None => (nearer_than(to_go(first)?, parts).max(way_out), way_out),
+            };
+            let is_marked = |part: &Part| part.place.as_ref().is_some_and(|p| marks.contains(p));
+            // an airway keeps its end where that is the filed fix
+            let is_in_the_way = |part: &Part| {
+                let is_lost = || part.name.as_ref().is_some_and(is_airway);
+                let is_before_star = || star.is_some() && is_marked(part);
+                part.is_direct() || (filed.is_none() && (is_lost() || is_before_star()))
+            };
+            while end > least && is_in_the_way(&parts[end - 1]) {
+                end -= 1;
+            }
+            let rest = match (last, at(last)) {
+                (Name::Procedure(_), _) => parts.len(),
+                (_, Some(index)) => index + 1,
+                (_, None) => nearer_than(to_go(last)?, parts),
+            };
+            let rest = &parts[rest.max(end)..];
+            let route = [&parts[..end], &self.parts(names), rest].concat();
+
+            let (mut length, mut previous) = (0.0, from);
+            for fix in fixes(&route) {
+                if let Some(place) = navdata.position(fix, Some(previous)) {
+                    length += previous.distance(place);
+                    previous = place;
+                }
+            }
+            Some((length + previous.distance(to), route))
+        });
+        let shortest = routes.min_by(|a, b| a.0.total_cmp(&b.0));
+        shortest.map(|(_, route)| route)
     }
 
     /// The rule's `fallback` that makes the way between two places the shortest. A
@@ -491,7 +564,24 @@ impl Checker {
         self.procedures.as_ref()?.departures.get(sid)
     }
 
-    fn new_end(&self, flight: &Flight, judge: &Judge, mut parts: Vec<Part>) -> Option<Vec<Part>> {
+    /// How many of the parts are the SID, with the point where it or its transition
+    /// ends.
+    fn way_out(&self, parts: &[Part]) -> usize {
+        let index = parts.iter().position(|part| part.name.is_some());
+        let sid = index.and_then(|index| match &parts[index].name {
+            Some(Name::Procedure(sid)) => Some((index + 1, self.departure(sid)?)),
+            _ => None,
+        });
+        let Some((index, sid)) = sid else {
+            return 0;
+        };
+        let rest = &parts[index..];
+        let end = first_fix(rest).filter(|(_, fix)| sid.path.last() == Some(fix));
+        let last = last_on_a_transition(rest, sid).or(end.map(|(index, _)| index));
+        index + last.map_or(0, |last| last + 1)
+    }
+
+    fn new_end(&self, flight: &Flight, judge: &Judge, parts: Vec<Part>) -> Option<Vec<Part>> {
         let Requirement::Route { at, one_of } = judge.requirement else {
             return None;
         };
@@ -501,27 +591,37 @@ impl Checker {
             .filter(|sequence| *at != At::Anywhere || ends_with_star(sequence))
             .collect::<Vec<_>>();
         let star = { flight.route.star() }.map(|star| Name::Procedure(star.to_string()));
-        if one_of.len() > 1 {
+        if one_of.len() > 1 || !judge.rule.fallback.is_empty() {
             one_of.retain(|sequence| star.is_some() && sequence.last() == star.as_ref());
         }
-        let sequence = match one_of[..] {
-            [sequence] => &sequence[..],
-            _ => self.fallback_end(flight, judge, &parts)?,
+        one_of.retain(|sequence| !sequence.first().is_none_or(is_airway));
+        let route = match one_of[..] {
+            [sequence] => self.with_end(flight, judge, sequence, star.as_ref(), parts.clone()),
+            _ => None,
         };
-        let is_airway = |name: &Name| matches!(name, Name::Exact(name) if parse::is_airway(name));
-        if sequence.first().is_none_or(is_airway) {
-            return None;
-        }
+        route.or_else(|| self.over_a_fallback(flight, judge, star.as_ref(), &parts))
+    }
 
+    /// The route with the sequence at its end, if no airway loses its own end.
+    fn with_end(
+        &self,
+        flight: &Flight,
+        judge: &Judge,
+        sequence: &[Name],
+        star: Option<&Name>,
+        mut parts: Vec<Part>,
+    ) -> Option<Vec<Part>> {
         let first = { parts.iter() }.rposition(|part| part.name.as_ref() == sequence.first());
         if let Some(first) = first {
             parts.truncate(first);
         } else if star.is_some() {
             let marks = flight.marks(judge.requirement);
             let is_marked = |part: &Part| part.place.as_ref().is_some_and(|p| marks.contains(p));
-            let star = parts.iter().rposition(|part| part.name == star)?;
+            let star = parts.iter().rposition(|part| part.name.as_ref() == star)?;
             parts.truncate(star);
-            while parts.last().is_some_and(|p| p.is_direct() || is_marked(p)) {
+            let way_out = self.way_out(&parts);
+            let is_in_the_way = |part: &Part| part.is_direct() || is_marked(part);
+            while parts.len() > way_out && parts.last().is_some_and(is_in_the_way) {
                 parts.pop();
             }
         }
@@ -597,8 +697,7 @@ fn whole_route<'a>(judge: &Judge<'a>) -> Option<&'a [Name]> {
 
 /// Whether the rule is about the way out of an area, wherever the flight goes.
 fn is_about_the_way_out(judge: &Judge) -> bool {
-    let names_arrival = |condition: &Condition| matches!(condition, Condition::Arrival(_));
-    at(judge.requirement) == Some(At::Anywhere) && !judge.rule.applies.iter().any(names_arrival)
+    at(judge.requirement) == Some(At::Anywhere) && !names_arrival(&judge.rule.applies)
 }
 
 fn at(requirement: &Requirement) -> Option<At> {
@@ -655,6 +754,10 @@ fn accepted_sids<'a>(judges: &[Judge<'a>]) -> BTreeSet<&'a str> {
         });
     }
     accepted.unwrap_or_default()
+}
+
+fn is_airway(name: &Name) -> bool {
+    matches!(name, Name::Exact(name) if parse::is_airway(name))
 }
 
 /// The fixes and airways among the parts.

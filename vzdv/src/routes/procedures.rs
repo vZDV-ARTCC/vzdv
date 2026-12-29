@@ -160,7 +160,7 @@ mod tests {
     fn the_shipped_procedures_load_with_their_cycle_and_numbers() {
         let procedures = shipped();
         let counts = (procedures.departures.len(), procedures.arrivals.len());
-        assert_eq!(counts, (32, 31));
+        assert_eq!(counts, (32, 32));
         // 28 days with the first and the last
         let Cycle { from, to } = procedures.cycle;
         assert_eq!((to - from).num_days(), 27);
