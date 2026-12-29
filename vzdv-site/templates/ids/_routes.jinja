@@ -139,7 +139,7 @@
 {% macro suggested_altitude(flight) -%}
 {%- if flight.wrong_altitude -%}
 <div><span class="text-body-secondary">Altitude:</span> <ins class="ids-rv-fix">{{ flight.wrong_altitude.instead | join(" or ") }}</ins>
-{%- if flight.route_reason %} <span class="text-body-secondary" title="{{ flight.route_reason }}">Route: could not validate</span>{% endif %}</div>
+{%- if flight.route_reason %} <span class="text-body-secondary text-nowrap" title="{{ flight.route_reason }}">Route: could not validate</span>{% endif %}</div>
 {%- endif -%}
 {%- endmacro %}
 

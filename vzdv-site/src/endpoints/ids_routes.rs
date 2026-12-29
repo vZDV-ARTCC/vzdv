@@ -2183,7 +2183,7 @@ mod tests {
         let unknown = of("TST203");
         assert!(unknown.contains(&mark("140")), "{unknown}");
         let what = format!(
-            "{} <span class=\"text-body-secondary\" title=\"No confirmed rule covers KLAS to KCOS.\">Route: could not validate</span></div></td>",
+            "{} <span class=\"text-body-secondary text-nowrap\" title=\"No confirmed rule covers KLAS to KCOS.\">Route: could not validate</span></div></td>",
             instead("13000 or 15000")
         );
         assert!(unknown.contains(&what), "{unknown}");
