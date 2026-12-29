@@ -126,6 +126,19 @@
       "page": 14,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kaxx-without-rnav",
+      "applies": {"departure": [{"center": "ZDV"}], "arrival": ["KAXX"], "rnav": false},
+      "requires": {"route": {"at": "anywhere", "one_of": [["TAS"], ["FENON"]]}},
+      "level": "required",
+      "short": "TAS or FENON required",
+      "fallback": [["TAS"], ["FENON"]],
+      "reason": "A flight without RNAV to Angel Fire goes over TAS, or over FENON if it comes from the east.",
+      "section": "Section 7",
+      "page": 15,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
     }
   ]
 }

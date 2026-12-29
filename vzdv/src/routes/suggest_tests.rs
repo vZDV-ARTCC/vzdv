@@ -549,6 +549,13 @@ const INTO_THE_CENTERS: &[[&str; 5]] = &[
         "GRAND2 ALS ZOTOS",
         "GRAND2 ALS ZOTOS *TAS* *TELOY*",
     ],
+    [
+        "KCOS KAXX",
+        "C172/A 110",
+        "PUB TAS",
+        "PUB ALS",
+        "PUB ALS *TAS*",
+    ],
 ];
 
 #[test]

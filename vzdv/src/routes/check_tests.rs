@@ -2360,6 +2360,12 @@ pub(super) fn a_flight_for_each_rule() -> BTreeMap<&'static str, [&'static str; 
         ("zab-zdv/7/kskx-rnav", "KDEN KSKX", "B738/L", OTHER),
         ("zab-zdv/7/kskx-without-rnav", "KDEN KSKX", "B738/A", OTHER),
         (
+            "zab-zdv/7/kaxx-without-rnav",
+            "KDEN KAXX",
+            "C172/A 110",
+            OTHER,
+        ),
+        (
             "zdv-preferred-routes/kden-kase",
             "KDEN KASE",
             "B738/L",

@@ -1672,9 +1672,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 122);
+        assert_eq!(loaded.rules.len(), 123);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 122);
+        assert_eq!(ids.len(), 123);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1902,7 +1902,7 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 91);
+        assert_eq!(requirements.len(), 92);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
