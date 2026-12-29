@@ -56,8 +56,13 @@
 //!     controller gives the flight).
 //!   - `allows`: `{"route": {"at": ..}}`: the document accepts what is filed at
 //!     this place. From an LOA it sets an SOP's route requirement there aside.
-//! - `level`: `required`, `advised` or `preferred` with `requires`; `info` with
-//!   `expect` and `allows`.
+//!   - `cruise`: `{"one_of_ft": [11000]}`, `{"min_ft": 15000}` or `{"max_ft":
+//!     12000}`: the cruise altitudes the document gives these flights. They take the
+//!     place of those for the direction of flight ([`super::altitude`]), and say
+//!     nothing of the route. An altitude in `requires` is a limit that a route is
+//!     judged with, whatever the direction.
+//! - `level`: `required`, `advised` or `preferred` with `requires`; `required` or
+//!   `advised` with `cruise`; `info` with `expect` and `allows`.
 //! - `reason`: one sentence for the controller.
 //! - `short`, beside `requires` only: what the rule wants, in at most
 //!   [`SHORT_LENGTH`] characters, for a list with one line per flight.
@@ -113,10 +118,10 @@
 //! 6. Without a `short`, or with one that is too long, a rule still works, and
 //!    its `reason` stands in for it. A `suggest`, or a list of `fallback`, that is
 //!    empty, doesn't meet its own rule or has a `NAME#` as in 4 is dropped, and so
-//!    is either beside `expect` or `allows`. The rule still works.
-//! 7. A rule that breaks the format in another way (two of `requires`, `expect`
-//!    and `allows`, a level that doesn't fit, an unknown group, no section or
-//!    page, an empty list) is left out. Without a fitting `source`, all of the
+//!    is either beside anything but `requires`. The rule still works.
+//! 7. A rule that breaks the format in another way (two of `requires`, `expect`,
+//!    `allows` and `cruise`, a level that doesn't fit, an unknown group, no section
+//!    or page, an empty list) is left out. Without a fitting `source`, all of the
 //!    file's rules are.
 
 use super::conflict::is_met_by;
@@ -327,6 +332,35 @@ pub enum Effect {
     /// The document accepts what is filed at this place. From an LOA it sets an
     /// SOP's route requirement there aside.
     AllowsRoute(At),
+    Cruise(Cruise),
+}
+
+/// The cruise altitudes a document gives a flight, in feet.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cruise {
+    /// Never empty.
+    OneOfFt(Vec<u32>),
+    MinFt(u32),
+    MaxFt(u32),
+}
+
+impl Cruise {
+    pub fn accepts(&self, filed_ft: u32) -> bool {
+        match self {
+            Self::OneOfFt(altitudes) => altitudes.contains(&filed_ft),
+            Self::MinFt(min) => filed_ft >= *min,
+            Self::MaxFt(max) => filed_ft <= *max,
+        }
+    }
+
+    /// Those the document names, which are right in any direction.
+    pub fn named_ft(&self) -> &[u32] {
+        match self {
+            Self::OneOfFt(altitudes) => altitudes,
+            Self::MinFt(limit) | Self::MaxFt(limit) => std::slice::from_ref(limit),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -365,7 +399,8 @@ pub enum At {
 }
 
 /// How much a rule asks: `Info` with [`Effect::Expects`] and
-/// [`Effect::AllowsRoute`], one of the others with [`Effect::Requires`].
+/// [`Effect::AllowsRoute`], one of the others with [`Effect::Requires`], and one of
+/// the first two with [`Effect::Cruise`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
@@ -669,6 +704,7 @@ struct RawRule {
     requires: Option<RawRequires>,
     expect: Option<RawExpect>,
     allows: Option<RawAllows>,
+    cruise: Option<Cruise>,
     level: Level,
     reason: String,
     short: Option<String>,
@@ -1025,16 +1061,28 @@ impl Lookup<'_> {
             }
         }
 
-        let effect = match (raw.requires, raw.expect, raw.allows) {
-            (Some(requires), None, None) => Effect::Requires(self.requirement(requires)?),
-            (None, Some(expect), None) => Effect::Expects(self.expectation(expect)?),
-            (None, None, Some(allows)) => Effect::AllowsRoute(allows.route.at),
-            _ => return Err("it needs exactly one of `requires`, `expect` and `allows`".into()),
+        let effect = match (raw.requires, raw.expect, raw.allows, raw.cruise) {
+            (Some(requires), None, None, None) => Effect::Requires(self.requirement(requires)?),
+            (None, Some(expect), None, None) => Effect::Expects(self.expectation(expect)?),
+            (None, None, Some(allows), None) => Effect::AllowsRoute(allows.route.at),
+            (None, None, None, Some(cruise)) if cruise.named_ft().is_empty() => {
+                return Err("`one_of_ft` is empty".into());
+            }
+            (None, None, None, Some(cruise)) => Effect::Cruise(cruise),
+            _ => {
+                return Err(
+                    "it needs exactly one of `requires`, `expect`, `allows` and `cruise`".into(),
+                );
+            }
         };
-        let is_info = raw.level == Level::Info;
-        if is_info == matches!(effect, Effect::Requires(_)) {
+        let fits = match &effect {
+            Effect::Requires(_) => raw.level != Level::Info,
+            Effect::Expects(_) | Effect::AllowsRoute(_) => raw.level == Level::Info,
+            Effect::Cruise(_) => matches!(raw.level, Level::Required | Level::Advised),
+        };
+        if !fits {
             return Err(
-                "the level does not fit: `info` goes with `expect` and `allows`, the others with `requires`"
+                "the level does not fit: `info` goes with `expect` and `allows`, the others with `requires`, `required` and `advised` with `cruise` too"
                     .into(),
             );
         }
@@ -1672,9 +1720,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 123);
+        assert_eq!(loaded.rules.len(), 134);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 123);
+        assert_eq!(ids.len(), 134);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1928,7 +1976,8 @@ mod tests {
         }
     }
 
-    /// The filed altitude tells which flights a rule is for, and is no more than that.
+    /// The filed altitude tells which flights a rule is for. What it should be is in
+    /// the `cruise` of a rule of its own, which leaves the route alone.
     #[test]
     fn no_shipped_rule_requires_an_altitude() {
         for rule in load(&shipped_files()).rules {
@@ -2479,14 +2528,27 @@ mod tests {
         let expect = json!({"altitude_ft": 9000});
         let allows = json!({"route": {"at": "start"}});
         let route = json!({"at": "start", "one_of": [["CYS"]]});
-        let one = "exactly one of `requires`, `expect` and `allows`";
+        let one = "exactly one of `requires`, `expect`, `allows` and `cruise`";
         let level = "the level does not fit";
         for (changes, what) in [
             (json!({"requires": null}), one),
             (json!({"expect": expect}), one),
             (json!({"allows": allows}), one),
+            (json!({"cruise": {"min_ft": 1}}), one),
             (json!({"level": "info"}), level),
             (json!({"requires": null, "expect": expect}), level),
+            (
+                json!({"requires": null, "cruise": {"min_ft": 1}, "level": "info"}),
+                level,
+            ),
+            (
+                json!({"requires": null, "cruise": {"min_ft": 1}, "level": "preferred"}),
+                level,
+            ),
+            (
+                json!({"requires": null, "cruise": {"one_of_ft": []}}),
+                "`one_of_ft` is empty",
+            ),
             (
                 json!({"requires": null, "allows": allows, "level": "advised"}),
                 level,
@@ -2553,6 +2615,47 @@ mod tests {
             (json!({"page": -1}), "there is no page -1"),
         ] {
             assert_rule_left_out(changes, what);
+        }
+    }
+
+    #[test]
+    fn a_cruise_is_one_of_its_three_kinds() {
+        let with = |cruise: Value| {
+            let changes = json!({"requires": null, "short": null, "cruise": cruise});
+            load(&[file("x", &[rule("x/1", changes)], json!({}))])
+        };
+        for (cruise, expected, accepted) in [
+            (
+                json!({"one_of_ft": [8000, 10000]}),
+                Cruise::OneOfFt(vec![8_000, 10_000]),
+                [true, false, true],
+            ),
+            (
+                json!({"min_ft": 9000}),
+                Cruise::MinFt(9_000),
+                [false, true, true],
+            ),
+            (
+                json!({"max_ft": 9000}),
+                Cruise::MaxFt(9_000),
+                [true, true, false],
+            ),
+        ] {
+            let loaded = with(cruise);
+            assert_eq!(loaded.problems, []);
+            let feet = [8_000, 9_000, 10_000];
+            assert_eq!(feet.map(|feet| expected.accepts(feet)), accepted);
+            assert_eq!(loaded.rules[0].effect, Effect::Cruise(expected));
+        }
+        for cruise in [
+            json!({}),
+            json!({"min_ft": 1, "max_ft": 2}),
+            json!({"at_ft": 1}),
+            json!({"min_ft": -1}),
+        ] {
+            let loaded = with(cruise.clone());
+            assert_eq!(rule_ids(&loaded), Vec::<&str>::new(), "{cruise}");
+            assert_eq!(loaded.problems.len(), 1, "{cruise}");
         }
     }
 

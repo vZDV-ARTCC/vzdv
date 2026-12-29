@@ -195,6 +195,72 @@
       "page": 6,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-a-a-1/altitude",
+      "applies": {"departure": ["KDEN"], "arrival": ["KCOS"], "group": "A or B"},
+      "cruise": {"one_of_ft": [11000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Denver to Colorado Springs at 11,000 ft.",
+      "section": "2.A.a.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-a-a-2/altitude",
+      "applies": {"departure": ["KDEN"], "arrival": ["KCOS"], "group": "C"},
+      "cruise": {"one_of_ft": [9000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Denver to Colorado Springs at 9,000 ft.",
+      "section": "2.A.a.2",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-a-1/altitude",
+      "applies": {"departure": ["KCOS"], "arrival": ["KDEN"], "group": "A or B"},
+      "cruise": {"one_of_ft": [13000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Colorado Springs to Denver at 13,000 ft.",
+      "section": "2.B.a.1",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-a-2/altitude",
+      "applies": {"departure": ["KCOS"], "arrival": ["KDEN"], "group": "C"},
+      "cruise": {"one_of_ft": [10000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Colorado Springs to Denver at 10,000 ft.",
+      "section": "2.B.a.2",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/altitude-fast",
+      "applies": {"departure": ["KCOS"], "arrival": ["KPUB"], "group": "A or B"},
+      "cruise": {"one_of_ft": [10000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Colorado Springs to Pueblo at 10,000 ft.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/altitude-slow",
+      "applies": {"departure": ["KCOS"], "arrival": ["KPUB"], "group": "C"},
+      "cruise": {"one_of_ft": [8000, 10000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Colorado Springs to Pueblo at 8,000 or 10,000 ft.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
     }
   ]
 }

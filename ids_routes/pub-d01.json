@@ -17,6 +17,50 @@
       "page": 4,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "pub-d01/8-b-3-a",
+      "applies": {"departure": ["KPUB"], "arrival": ["KCOS"]},
+      "cruise": {"one_of_ft": [9000]},
+      "level": "required",
+      "reason": "A flight from Pueblo to Colorado Springs is at 9,000 ft. COS-D01 says the same in 2.A.c.1.",
+      "section": "8.b.(3)(a)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "pub-d01/8-b-3-b",
+      "applies": {"departure": ["KPUB"], "arrival": ["KDEN"], "engine": ["turboprop", "piston"], "tas_max": 210},
+      "cruise": {"one_of_ft": [10000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Pueblo to Denver at 10,000 ft.",
+      "section": "8.b.(3)(b)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "pub-d01/8-b-3-c",
+      "applies": {"departure": ["KPUB"], "arrival": ["KDEN"], "engine": ["turboprop", "piston"], "tas_over": 210},
+      "cruise": {"one_of_ft": [11000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed faster than 210 knots flies from Pueblo to Denver at 11,000 ft.",
+      "section": "8.b.(3)(c)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "pub-d01/8-b-3-e",
+      "applies": {"departure": ["KPUB"], "arrival": ["KDEN"], "engine": ["jet"]},
+      "cruise": {"min_ft": 15000},
+      "level": "required",
+      "reason": "A jet from Pueblo to Denver flies at 15,000 ft or above.",
+      "section": "8.b.(3)(e)",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
     }
   ]
 }

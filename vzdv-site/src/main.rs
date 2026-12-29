@@ -384,7 +384,8 @@ async fn main() {
     let navdata = route_checker::load_navdata(&ids_config_path, Utc::now().date_naive());
     let navdata = navdata.map(Arc::new);
     let route_checker = route_checker::load(&ids_config_path, &ids_config, &ids_documents)
-        .with_navdata(navdata.clone());
+        .with_navdata(navdata.clone())
+        .with_airports(route_checker::load_airports(&ids_config_path));
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli

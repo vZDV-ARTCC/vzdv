@@ -4693,6 +4693,79 @@ test("a list marks a route that is Invalid or not the preferred one, and nothing
   assert.equal(textWrites(page), writes);
 });
 
+// ---- a wrong cruise altitude (vzdv-work#119) ----
+
+const FAA_ORDER = {
+  cite: "FAA JO 7110.65 4-5-2", page: null, name: "FAA JO 7110.65, 4-5-2; TBL 4-5-1", link: "https://example.com/faa.html#4-5-2",
+};
+const WRONG_ALTITUDE = {
+  level: "invalid", checked: 3, findings: [{ level: "invalid", wants: "Wrong altitude for direction" }],
+  wrong_altitude: { level: "invalid", instead: ["FL340", "FL360"] }, sources: [FAA_ORDER],
+};
+const altitudeOf = (page, key) => field(planRow(page, key), "altitude");
+
+test("a list and the card mark a wrong altitude, and the card has those to file instead (vzdv-work#119 AC5)", () => {
+  const checks = {
+    ...CHECKS, TST1: { ...CHECKS.TST1, findings: [...CHECKS.TST1.findings, ...WRONG_ALTITUDE.findings],
+      wrong_altitude: WRONG_ALTITUDE.wrong_altitude, sources: [DEN_ATCT, FAA_ORDER] },
+    TST4: WRONG_ALTITUDE, TST5: { ...WRONG_ALTITUDE, checked: 0, reason: CHECKS.TST5.reason },
+  };
+  const { page, dialog } = checkedOverview(CHECKED_PLANS, checks);
+  for (const key of ["TST1", "TST4", "TST5"]) {
+    assert.deepEqual(marksOf(altitudeOf(page, key)), [["invalid", "350"]], key);
+    assert.equal(altitudeOf(page, key).textContent, "350", key);
+  }
+  // its route is Invalid with no name marked
+  assert.deepEqual(marksOf(routeOf(page, "TST4")), [["invalid", " Invalid"]]);
+  assert.equal(routeOf(page, "TST4").textContent, " Invalid TOMSN6 TOMSN J10");
+  for (const key of ["TST2", "TST3", "TST6"]) assert.equal(altitudeOf(page, key).children.length, 0, key);
+
+  openCard(page, dialog, "TST4");
+  assert.deepEqual(marksOf(field(dialog, "altitude")), [["invalid", "350"]]);
+  assert.deepEqual(cardLines(dialog), ["Invalid Wrong altitude for direction", "Suggested altitude: FL340 or FL360", "FAA JO 7110.65 4-5-2"]);
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), ["Invalid No West RNAV SID", "Invalid Wrong altitude for direction",
+    "Suggested: BAYLR6 TEHRU DVC J60 HEC", "Suggested altitude: FL340 or FL360",
+    "DEN ATCT 2-1-2.a.(1), page 23 · FAA JO 7110.65 4-5-2"]);
+  openCard(page, dialog, "TST5");
+  assert.deepEqual(cardLines(dialog).slice(0, 3), ["Invalid Wrong altitude for direction", CHECKS.TST5.reason, "Suggested altitude: FL340 or FL360"]);
+  openCard(page, dialog, "TST2");
+  assert.equal(field(dialog, "altitude").textContent, "350");
+  assert.deepEqual(marksOf(field(dialog, "altitude")), []);
+
+  // the same data again writes nothing
+  openCard(page, dialog, "TST4");
+  let writes = textWrites(page);
+  applySnapshot(page, poll(CHECKED_PLANS, checks));
+  assert.equal(textWrites(page), writes);
+  // the plan is amended: the mark goes, in the list and the open card, and comes back
+  const amended = CHECKED_PLANS.map((plan) => (plan.key === "TST4" ? { ...plan, altitude: "340" } : plan));
+  applySnapshot(page, poll(amended, CHECKS));
+  for (const cell of [altitudeOf(page, "TST4"), field(dialog, "altitude")]) {
+    assert.equal(cell.textContent, "340");
+    assert.deepEqual(marksOf(cell), []);
+  }
+  applySnapshot(page, poll(CHECKED_PLANS, checks));
+  // only the check changes: the rules are another state's, the plan is the same
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(altitudeOf(page, "TST4").textContent, "350");
+  assert.deepEqual(marksOf(altitudeOf(page, "TST4")), []);
+  // the Warning of an advised rule is the card's alone
+  const warned = { ...WRONG_ALTITUDE, level: "warning", findings: [], wrong_altitude: { level: "warning", instead: ["11000"] } };
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST4: warned }));
+  assert.deepEqual(marksOf(altitudeOf(page, "TST4")), []);
+  assert.deepEqual(marksOf(field(dialog, "altitude")), [["warning", "350"]]);
+});
+
+test("a check with an altitude that can't be read is left out, and the plan stays (vzdv-work#119)", () => {
+  for (const wrong of ["FL340", { level: "invalid" }, { level: "checked", instead: ["FL340"] }, { level: "invalid", instead: [34000] }]) {
+    const { page } = checkedOverview(CHECKED_PLANS, { ...CHECKS, TST4: { ...WRONG_ALTITUDE, wrong_altitude: wrong } });
+    assert.equal(altitudeOf(page, "TST4").textContent, "350");
+    assert.deepEqual(marksOf(routeOf(page, "TST4")), []);
+    assert.deepEqual(marksOf(routeOf(page, "TST1"))[0], ["invalid", " Invalid"]);
+  }
+});
+
 test("in an Invalid row only the names an Invalid or a Preferred route is about are marked (vzdv-work#100 AC1)", () => {
   const route = [
     { text: "AAA", mark: "invalid" }, { text: " " }, { text: "BBB", mark: "preferred_route" }, { text: " " },

@@ -122,7 +122,7 @@ pub(super) fn sets_aside(loa: &Effect, sop: &Requirement) -> bool {
         Effect::AllowsRoute(allowed) => {
             matches!(sop, Requirement::Route { at, .. } if at == allowed)
         }
-        Effect::Expects(_) => false,
+        Effect::Expects(_) | Effect::Cruise(_) => false,
     }
 }
 

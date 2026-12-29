@@ -36,6 +36,7 @@ use vzdv::{
     ids::{FlowSide, ResolvedFlow, ids_ident},
     ids_documents::resources_titled,
     routes::{
+        altitude,
         check::{Checker, Finding, Plan, Verdict, VerdictLevel},
         excerpt::{LEFT_OUT, excerpt},
         rules::{DocumentKind, RouteRules, RuleFile, Status},
@@ -89,8 +90,11 @@ struct CheckedFlight {
     /// Where a rule is broken: the route to file, or else what fits.
     suggestion: Option<Suggestion>,
     no_suggestion: Option<String>,
-    /// Without either: why it could not be validated, and what the flight will get.
+    wrong_altitude: Option<WrongAltitude>,
+    /// Without any of them: why it could not be validated, and what the flight will get.
     note: String,
+    /// With a wrong altitude: why the route could not be validated.
+    route_reason: Option<String>,
     /// Where the broken rules are, or those the note is from.
     sources: Vec<Source>,
 }
@@ -115,6 +119,8 @@ pub(super) struct PlanCheck {
     suggestion: Option<Suggestion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     no_suggestion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wrong_altitude: Option<WrongAltitude>,
     /// Why it could not be validated, or that two rules disagree.
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -132,6 +138,30 @@ struct Broken {
     level: VerdictLevel,
     /// What it wants, in the few words the page has too.
     wants: String,
+}
+
+/// A filed cruise altitude that a finding is about (vzdv-work#119).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct WrongAltitude {
+    level: VerdictLevel,
+    /// Those to file instead, the lower one first, as a pilot files them: `FL340`, `13000`.
+    instead: Vec<String>,
+}
+
+impl WrongAltitude {
+    /// By the worst finding about it.
+    fn of(verdict: &Verdict) -> Option<Self> {
+        let mut findings = verdict.findings.iter();
+        let finding = findings.find(|finding| !finding.instead_ft.is_empty())?;
+        let to_file = |feet: &u32| match feet {
+            18_000.. => format!("FL{}", feet / 100),
+            _ => feet.to_string(),
+        };
+        Some(Self {
+            level: finding.level,
+            instead: finding.instead_ft.iter().map(to_file).collect(),
+        })
+    }
 }
 
 /// A piece of a filed route. All of them, in order, are the whole route.
@@ -312,11 +342,18 @@ fn active_flows(
     )
 }
 
-/// Each rules file's document as the resources page has it.
+/// Each rules file's document as the resources page has it, and the FAA's order on the
+/// cruise altitude.
 fn documents(rules: &RouteRules, resources: &[Resource]) -> HashMap<String, Document> {
+    let order = Document {
+        name: altitude::DOCUMENT.to_string(),
+        is_loa: false,
+        target: Some(Target::Link(altitude::URL.to_string())),
+    };
     let files = rules.files.iter();
     files
         .map(|file| (file.document.clone(), Document::of(file, resources)))
+        .chain([(altitude::DOCUMENT.to_string(), order)])
         .collect()
 }
 
@@ -418,6 +455,7 @@ impl PlanCheck {
             findings: findings.collect(),
             suggestion: verdict.suggestion.clone(),
             no_suggestion: verdict.no_suggestion.clone(),
+            wrong_altitude: flight.wrong_altitude.clone(),
             reason: if in_conflict {
                 Some(flight.note.clone())
             } else {
@@ -489,6 +527,12 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
         wants: wants.unique().join("; "),
         suggestion: verdict.suggestion.clone(),
         no_suggestion: verdict.no_suggestion.clone(),
+        wrong_altitude: WrongAltitude::of(verdict),
+        route_reason: if note.is_empty() {
+            verdict.reason.clone()
+        } else {
+            None
+        },
         note,
         sources: { sources }
             .unique_by(|source| source.name.clone())
@@ -1058,7 +1102,7 @@ mod tests {
 
         // a Warning is not named without one
         assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>:<span> <strong><span data-count=\"invalid\">1</span></strong> Invalid</span><span data-count-part=\"warning\" hidden>, <strong><span data-count=\"warning\">0</span></strong> Warning</span><span>, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route</span><span>, <strong><span data-count=\"checked\">1</span></strong> Checked</span><span>, <strong><span data-count=\"could_not_validate\">2</span></strong> Could not validate</span><span data-count-part=\"vfr\">, <strong><span data-count=\"vfr\">1</span></strong> VFR (not checked)</span>.</span>"), "{html}");
-        assert!(html.contains("Checked against 123 confirmed rules from 25 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(html.contains("Checked against 134 confirmed rules from 25 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign
         assert!(!html.contains("A PILOT"));
@@ -1795,7 +1839,7 @@ mod tests {
             loaded,
             RulesLoaded {
                 any: true,
-                confirmed: 123,
+                confirmed: 134,
                 documents: 25,
                 failed: 1
             }
@@ -1914,6 +1958,7 @@ mod tests {
                 expected: "CONNR# first".to_string(),
                 filed: Some("DVC first".to_string()),
                 marks: marks.iter().map(|&(from, to)| from..to).collect(),
+                instead_ft: Vec::new(),
                 rule: rule.id.clone(),
                 document: rules.file(&rule.file).unwrap().document.clone(),
                 revision: None,
@@ -2052,6 +2097,160 @@ mod tests {
         let html = line(&state, &unnumbered);
         assert!(html.contains("<td class=\"ids-rv-what\"><span class=\"ids-rv-suggested\"><ins class=\"ids-rv-fix\">BAYLR#</ins> DVC <ins class=\"ids-rv-fix\">GUP</ins></span> <span class=\"text-body-secondary\">revision not known</span></td>"), "{html}");
         assert!(!html.contains("<button"), "{html}");
+    }
+
+    /// The page's lines, the form, the lists and the card's data, each with the altitudes to
+    /// file instead of a wrong one (vzdv-work#119).
+    #[tokio::test]
+    async fn a_wrong_cruise_altitude_is_marked_with_those_to_file_instead() {
+        let state = state_where(|state| {
+            let airports = crate::route_checker::load_airports(std::path::Path::new("../ids.json"));
+            assert!(airports.is_some());
+            let checker = std::mem::take(&mut state.route_checker);
+            state.route_checker = checker.with_airports(airports);
+        })
+        .await;
+        insert_facility_documents(&state).await;
+        let with = |plan: Filed, callsign, altitude| {
+            let [_, departure, arrival, route, _, rules, aircraft] = plan;
+            [
+                callsign, departure, arrival, route, altitude, rules, aircraft,
+            ]
+        };
+        let to_kcos = [
+            "TST204",
+            "KDEN",
+            "KCOS",
+            "LUFSE V389 ADANE BRK",
+            "12000",
+            "I",
+            "B738/L",
+        ];
+        let plans = [
+            with(MEETS_ITS_RULES, "TST201", "35000"),
+            with(BREAKS_A_RULE, "TST202", "35000"),
+            with(NO_RULE, "TST203", "14000"),
+            to_kcos,
+            with(MEETS_ITS_RULES, "TST205", "34000"),
+            with(NO_RULE, "TST206", "15000"),
+            with(VFR, "TST207", "9000"),
+        ];
+        set_plans(&state, &plans);
+        let session = roster_session(&state).await;
+        let (_, html) = page(&state, &session, "/ids/routes").await;
+        let of = |callsign: &str| {
+            let key = format!("data-key=\"{callsign}\"");
+            let mut blocks = blocks(&html).into_iter();
+            blocks.find(|block| block.contains(&key)).unwrap()
+        };
+        let mark = |altitude: &str| {
+            format!("<mark class=\"ids-rv-mark\" data-level=\"invalid\">{altitude}</mark></td>")
+        };
+        let instead = |altitudes: &str| {
+            format!(
+                "<div><span class=\"text-body-secondary\">Altitude:</span> <ins class=\"ids-rv-fix\">{altitudes}</ins>"
+            )
+        };
+        let faa = format!(
+            "<a href=\"{}\" title=\"FAA JO 7110.65, 4-5-2; TBL 4-5-1\" target=\"_blank\" rel=\"noopener\">FAA JO 7110.65 4-5-2</a>",
+            altitude::URL.replace('/', "&#x2f;")
+        );
+        // the route met its rules: nothing is said of it
+        let only = of("TST201");
+        assert!(only.contains(&mark("350")), "{only}");
+        assert!(
+            only.contains("title=\"Wrong altitude for direction\""),
+            "{only}"
+        );
+        let what = format!(
+            "<td class=\"ids-rv-what\">{}</div></td>",
+            instead("FL340 or FL360")
+        );
+        assert!(only.contains(&what), "{only}");
+        assert!(only.contains(&faa), "{only}");
+        // beside a broken route rule: the route first
+        let both = of("TST202");
+        for part in [
+            "data-copy=\"CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4\"",
+            &instead("FL340 or FL360"),
+            "; Wrong altitude for direction;",
+            "DEN ATCT 2-1-2.a.(1)</a>",
+            &faa,
+        ] {
+            assert!(both.contains(part), "{part}\n{both}");
+        }
+        // no rule is about its route
+        let unknown = of("TST203");
+        assert!(unknown.contains(&mark("140")), "{unknown}");
+        let what = format!(
+            "{} <span class=\"text-body-secondary\" title=\"No confirmed rule covers KLAS to KCOS.\">Route: could not validate</span></div></td>",
+            instead("13000 or 15000")
+        );
+        assert!(unknown.contains(&what), "{unknown}");
+        // an LOA's altitude
+        let loa = of("TST204");
+        assert!(loa.contains(&instead("11000")), "{loa}");
+        assert!(
+            loa.contains("Wrong altitude for KDEN to KCOS\"") && loa.contains(">COS-D01 2.A.a.1</"),
+            "{loa}"
+        );
+        assert!(!loa.contains("FAA JO"), "{loa}");
+        for (callsign, level) in [
+            ("TST205", "Checked against"),
+            ("TST206", "Could not validate"),
+            ("TST207", ">VFR</span>"),
+        ] {
+            let right = of(callsign);
+            assert!(right.contains(level), "{right}");
+            assert!(!right.contains("ids-rv-mark") && !right.contains("Altitude:"));
+        }
+        assert!(!says_valid(&html));
+
+        // the form says the same of the same flight, however the altitude is typed
+        let [_, departure, arrival, route, ..] = plans[0];
+        for altitude in ["FL350", "35000", "350"] {
+            let typed = [departure, arrival, "B738", "L", altitude, route];
+            let (_, html) = page(&state, &session, &sent(typed)).await;
+            let typed = blocks(&html)[0];
+            assert!(typed.contains(&mark("350")), "{typed}");
+            assert_eq!(verdict_cells(typed), verdict_cells(only), "{altitude}");
+        }
+
+        // a list marks the altitude and names the flight Invalid; its route has no mark
+        for (path, data) in [("/ids", "/ids/data"), ("/ids/KDEN", "/ids/KDEN/data")] {
+            let (_, html) = page(&state, &session, path).await;
+            let row = html.split("<tr data-key=\"TST201\"").nth(1).unwrap();
+            let row = row.split("</tr>").next().unwrap();
+            let cell = format!(
+                "<td data-field=\"altitude\" class=\"text-nowrap\">{}",
+                mark("350")
+            );
+            assert!(row.contains(&cell), "{row}");
+            let flagged = format!("</i> Invalid</button> {route}</td>");
+            assert!(row.contains(&flagged), "{row}");
+            let right = html.split("<tr data-key=\"TST205\"").nth(1).unwrap();
+            assert!(right.contains("<td data-field=\"altitude\" class=\"text-nowrap\">340</td>"));
+
+            let checks = response_json(request(&state, &session, data).await).await;
+            let checks = &checks["checks"];
+            assert_eq!(
+                checks["TST201"],
+                json!({
+                    "level": "invalid", "checked": checks["TST205"]["checked"],
+                    "findings": [{"level": "invalid", "wants": "Wrong altitude for direction"}],
+                    "wrong_altitude": {"level": "invalid", "instead": ["FL340", "FL360"]},
+                    "sources": [{
+                        "cite": "FAA JO 7110.65 4-5-2", "page": null,
+                        "name": "FAA JO 7110.65, 4-5-2; TBL 4-5-1", "link": altitude::URL,
+                    }],
+                })
+            );
+            assert_eq!(
+                checks["TST204"]["wrong_altitude"]["instead"],
+                json!(["11000"])
+            );
+            assert!(checks["TST205"].get("wrong_altitude").is_none());
+        }
     }
 
     /// The numbers of a cycle that is over may be old, which the page says and its refresh too.

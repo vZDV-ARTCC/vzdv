@@ -72,6 +72,22 @@
 //! same way and came out as Checked, or what the rule accepts when there is no
 //! single one. The module `suggest` says how it is found.
 //!
+//! # The cruise altitude
+//!
+//! Beside the route, and with [`Checker::with_airports`] only, every IFR plan's cruise
+//! altitude is judged, also when no rule is about its route:
+//!
+//! - by the rules with `cruise` that are for the flight. An altitude that one names is
+//!   right, whatever the direction, and one it doesn't accept is wrong;
+//! - else by the direction of flight ([`super::altitude`]), which `not_applied` lists
+//!   as [`altitude::RULE`] when a rule with `cruise` judges in its place or may, or when
+//!   the direction can't be told.
+//!
+//! A wrong altitude is a finding with the altitudes to file instead, and the verdict is
+//! at most Invalid (or a Warning, for an `advised` rule). A right one is no finding, and
+//! a route that could not be validated stays so. The route's own part of the verdict,
+//! `checked`, `reason` and the route to offer, is the same with any altitude.
+//!
 //! A finding about the route marks the names it is about in the text as filed:
 //! the first one, or, for a rule on the end or on the whole route, those that
 //! are in the way of the closest expected one. One on the end never marks a
@@ -79,14 +95,15 @@
 
 use super::{
     aircraft::AircraftTypes,
+    altitude::{self, Airports},
     conflict::{conflict, contradict, is_there, sets_aside},
     equipment::rnav,
     navdata::NavData,
     parse::{ParsedRoute, RouteName, own_fix, parse_route},
     procedures::Procedures,
     rules::{
-        At, Condition, DIRECT, DocumentKind, Effect, Engine, Expectation, Level, Name, Requirement,
-        RouteRules, Rule, RuleFile, Status, is_direct,
+        At, Condition, Cruise, DIRECT, DocumentKind, Effect, Engine, Expectation, Level, Name,
+        Requirement, RouteRules, Rule, RuleFile, Status, is_direct,
     },
     suggest::Suggestion,
 };
@@ -150,7 +167,7 @@ pub struct Verdict {
     pub findings: Vec<Finding>,
     pub set_aside: Vec<SetAside>,
     pub not_applied: Vec<NotApplied>,
-    /// Why the route could not be validated.
+    /// Why the route could not be validated, also when its altitude is wrong.
     pub reason: Option<String>,
     /// Where a rule is broken and none is in a conflict: the route to offer.
     pub suggestion: Option<Suggestion>,
@@ -194,7 +211,10 @@ pub struct Finding {
     pub filed: Option<String>,
     /// The places in [`Plan::route`] that the finding is about, in bytes.
     pub marks: Vec<Range<usize>>,
-    /// The rule's id.
+    /// The altitudes to file instead, in feet and in order. Only and always there when
+    /// the finding is about the cruise altitude.
+    pub instead_ft: Vec<u32>,
+    /// The rule's id, or [`altitude::RULE`].
     pub rule: String,
     pub document: String,
     pub revision: Option<String>,
@@ -228,6 +248,8 @@ pub struct Checker {
     aircraft: Option<AircraftTypes>,
     pub(super) procedures: Option<Procedures>,
     pub(super) navdata: Option<Arc<NavData>>,
+    /// The cruise altitude is only checked with it.
+    places: Option<Airports>,
     version: String,
     /// The airports of `ids.json` with corridors, gates and their flows.
     pub(super) airports: HashMap<String, SplitProcedure>,
@@ -274,11 +296,7 @@ impl Checker {
             AirportProcedure::Combined(_) => None,
         });
         let version = match &procedures {
-            Some(procedures) => {
-                let hash = Sha256::new_with_prefix(&rules.version);
-                let hash = hash.chain_update(&procedures.text).finalize();
-                hash[..6].iter().map(|byte| format!("{byte:02x}")).collect()
-            }
+            Some(procedures) => short_hash(&[&rules.version, &procedures.text]),
             None => rules.version.clone(),
         };
         Self {
@@ -286,6 +304,7 @@ impl Checker {
             aircraft,
             procedures,
             navdata: None,
+            places: None,
             version,
             airports: airports.collect(),
             kept: Mutex::default(),
@@ -299,6 +318,20 @@ impl Checker {
         Self { navdata, ..self }
     }
 
+    /// With the places of airports, for the check of the cruise altitude. There is none
+    /// without them.
+    pub fn with_airports(self, places: Option<Airports>) -> Self {
+        let version = match &places {
+            Some(places) => short_hash(&[&self.version, &places.text]),
+            None => self.version.clone(),
+        };
+        Self {
+            places,
+            version,
+            ..self
+        }
+    }
+
     pub fn rules(&self) -> &RouteRules {
         &self.rules
     }
@@ -308,7 +341,8 @@ impl Checker {
     }
 
     /// Tells one state of the rules and procedures from another:
-    /// [`RouteRules::version`] with the text of `procedures.json` hashed in.
+    /// [`RouteRules::version`] with the texts of `procedures.json` and `airports.json`
+    /// hashed in.
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -379,10 +413,96 @@ impl Checker {
                 Err(accepted) => verdict.no_suggestion = Some(accepted),
             }
         }
+        self.judge_altitude(&flight, &mut verdict);
         verdict
     }
 
-    /// Whether the check of the same plan with this route comes out as Checked.
+    /// Add what the cruise altitude's part of the verdict is to the route's.
+    fn judge_altitude(&self, flight: &Flight, verdict: &mut Verdict) {
+        let Some(places) = &self.places else {
+            return;
+        };
+        // without the rules an altitude that a document gives would be a wrong one
+        if self.rules.rules.is_empty() || !flight.is_ifr() {
+            return;
+        }
+        let mut findings = Vec::new();
+        let mut given: Vec<&Cruise> = Vec::new();
+        // whether the direction of flight counts, or why not
+        let mut by_direction = Ok(());
+        for (rule, file, cruise) in self.cruise_rules() {
+            let filed = match self.all_hold(&rule.applies, flight) {
+                Ok(true) => flight.altitude_ft.clone(),
+                Ok(false) => continue,
+                Err(reason) => Err(reason),
+            };
+            match filed {
+                Ok(filed) => {
+                    if !cruise.accepts(filed) {
+                        findings.push(Finding {
+                            short: Some(format!(
+                                "Wrong altitude for {} to {}",
+                                flight.departure, flight.arrival
+                            )),
+                            filed: Some(altitude_text(filed)),
+                            instead_ft: cruise.named_ft().to_vec(),
+                            ..finding(rule, file, cruise_text(cruise))
+                        });
+                    }
+                    let is_named = cruise.named_ft().contains(&filed);
+                    if is_named || !cruise.accepts(filed) || matches!(cruise, Cruise::OneOfFt(_)) {
+                        let section = rule.section.as_deref().unwrap_or_default();
+                        by_direction =
+                            Err(format!("{} {section} gives the altitude", file.document));
+                    }
+                    given.push(cruise);
+                }
+                Err(reason) => {
+                    verdict.not_applied.push(NotApplied {
+                        rule: rule.id.clone(),
+                        reason: reason.clone(),
+                    });
+                    by_direction = by_direction.and(Err(reason));
+                }
+            }
+        }
+
+        let judged = by_direction.and_then(|()| {
+            let filed = flight.altitude_ft.clone()?;
+            let wrong = places.wrong_altitude(&flight.departure, &flight.arrival, filed)?;
+            Ok(wrong.map(|wrong| (filed, wrong)))
+        });
+        match judged {
+            Ok(None) => {}
+            Ok(Some((filed, mut wrong))) => {
+                wrong
+                    .instead_ft
+                    .retain(|feet| given.iter().all(|cruise| cruise.accepts(*feet)));
+                findings.push(direction_finding(filed, wrong));
+            }
+            Err(reason) => verdict.not_applied.push(NotApplied {
+                rule: altitude::RULE.to_string(),
+                reason,
+            }),
+        }
+        if let Some(worst) = findings.iter().map(|finding| finding.level).min() {
+            verdict.level = verdict.level.min(worst);
+        }
+        verdict.findings.extend(findings);
+        verdict.findings.sort_by_key(|finding| finding.level);
+    }
+
+    fn cruise_rules(&self) -> impl Iterator<Item = (&Rule, &RuleFile, &Cruise)> {
+        let rules = self.rules.rules.iter();
+        let confirmed = rules.filter(|rule| rule.status != Status::Draft);
+        confirmed.filter_map(|rule| match &rule.effect {
+            Effect::Cruise(cruise) => Some((rule, self.rules.file(&rule.file)?, cruise)),
+            _ => None,
+        })
+    }
+
+    /// Whether the check of the same plan with this route comes out as Checked,
+    /// whatever its altitude.
     pub(super) fn is_checked(&self, plan: &Plan, route: String) -> bool {
         let plan = Plan {
             route,
@@ -407,7 +527,7 @@ impl Checker {
         }
     }
 
-    /// The verdict without a suggestion, and the rules that judge the flight.
+    /// The route's verdict without a suggestion, and the rules that judge it.
     fn judge(&self, flight: &Flight, log_conflicts: bool) -> (Verdict, Vec<Judge<'_>>) {
         let mut verdict = self.no_verdict();
         let flight_rules = flight.plan.flight_rules.trim().to_uppercase();
@@ -415,10 +535,9 @@ impl Checker {
             verdict.level = VerdictLevel::Vfr;
             return (verdict, Vec::new());
         }
-        let is_ifr = ["IFR", "I"].contains(&flight_rules.as_str());
         let reason = if self.rules.rules.is_empty() {
             Some("No rules loaded.")
-        } else if !is_ifr {
+        } else if !flight.is_ifr() {
             Some("This is not an IFR flight plan.")
         } else if flight.plan.route.trim().is_empty() {
             Some("The filed route is empty.")
@@ -435,7 +554,8 @@ impl Checker {
         // the rules that are for the flight
         let mut applied: Vec<(&Rule, &RuleFile)> = Vec::new();
         for rule in &self.rules.rules {
-            if rule.status == Status::Draft {
+            // a cruise altitude is judged apart from the route
+            if rule.status == Status::Draft || matches!(rule.effect, Effect::Cruise(_)) {
                 continue;
             }
             match self.is_for(rule, flight) {
@@ -528,7 +648,7 @@ impl Checker {
                     verdict.findings.push(finding(rule, file, expected));
                 }
                 Effect::AllowsRoute(_) => verdict.checked += 1,
-                Effect::Requires(_) => {}
+                Effect::Requires(_) | Effect::Cruise(_) => {}
             }
         }
         verdict.findings.sort_by_key(|finding| finding.level);
@@ -641,7 +761,7 @@ impl Checker {
             Effect::Requires(Requirement::Route { at, .. }) | Effect::AllowsRoute(at) => {
                 flight.has_flown(*at)
             }
-            Effect::Expects(_) => false,
+            Effect::Expects(_) | Effect::Cruise(_) => false,
         };
         if is_flown {
             Err(NO_START.to_string())
@@ -796,6 +916,13 @@ fn is_in(filed: &RouteName, list: &[Name]) -> bool {
 }
 
 impl Flight<'_> {
+    fn is_ifr(&self) -> bool {
+        let rules = self.plan.flight_rules.trim();
+        ["IFR", "I"]
+            .iter()
+            .any(|ifr| rules.eq_ignore_ascii_case(ifr))
+    }
+
     /// Whether this place of the route is behind a flight whose route was changed
     /// in the air.
     fn has_flown(&self, at: At) -> bool {
@@ -875,7 +1002,7 @@ impl Flight<'_> {
             Requirement::Altitude { min_ft, max_ft } => match self.altitude_ft {
                 Ok(filed) => (
                     min_ft.is_none_or(|min| filed >= min) && max_ft.is_none_or(|max| filed <= max),
-                    altitude(filed),
+                    altitude_text(filed),
                 ),
                 // such a rule isn't applied
                 Err(_) => (true, String::new()),
@@ -999,6 +1126,16 @@ impl Verdict {
     }
 }
 
+/// The first 12 characters of the SHA-256 over the texts.
+fn short_hash(texts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for text in texts {
+        hash.update(text);
+    }
+    let hash = hash.finalize();
+    hash[..6].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// `CONNR#` as someone would file it. The checker takes any number.
 pub(super) fn filed_name(name: &str) -> String {
     name.replace('#', "1")
@@ -1026,12 +1163,48 @@ fn finding(rule: &Rule, file: &RuleFile, expected: String) -> Finding {
         expected,
         filed: None,
         marks: Vec::new(),
+        instead_ft: Vec::new(),
         rule: rule.id.clone(),
         document: file.document.clone(),
         revision: file.revision.clone(),
         section: rule.section.clone(),
         page: rule.page,
         conflict: false,
+    }
+}
+
+/// The finding on an altitude that is wrong for the direction of flight.
+fn direction_finding(filed_ft: u32, wrong: altitude::WrongAltitude) -> Finding {
+    let altitudes = altitude::Direction::of(wrong.course).altitudes_text();
+    let instead: Vec<String> = wrong.instead_ft.iter().map(|f| altitude_text(*f)).collect();
+    Finding {
+        level: VerdictLevel::Invalid,
+        reason: format!(
+            "On a magnetic course of {:.0} degrees an IFR flight cruises at {altitudes}.",
+            wrong.course
+        ),
+        short: Some("Wrong altitude for direction".to_string()),
+        expected: either(&instead),
+        filed: Some(altitude_text(filed_ft)),
+        marks: Vec::new(),
+        instead_ft: wrong.instead_ft,
+        rule: altitude::RULE.to_string(),
+        document: altitude::DOCUMENT.to_string(),
+        revision: None,
+        section: Some(altitude::SECTION.to_string()),
+        page: None,
+        conflict: false,
+    }
+}
+
+/// `11,000 ft`, `At or above 15,000 ft`.
+fn cruise_text(cruise: &Cruise) -> String {
+    let named = cruise.named_ft().iter().map(|feet| altitude_text(*feet));
+    let named = either(&named.collect::<Vec<_>>());
+    match cruise {
+        Cruise::OneOfFt(_) => named,
+        Cruise::MinFt(_) => format!("At or above {named}"),
+        Cruise::MaxFt(_) => format!("At or below {named}"),
     }
 }
 
@@ -1053,10 +1226,12 @@ pub(super) fn expected(requirement: &Requirement, write: &dyn Fn(&Name) -> Strin
             }
         }
         Requirement::Altitude { min_ft, max_ft } => match (min_ft, max_ft) {
-            (Some(min), Some(max)) if min == max => format!("At {}", altitude(*min)),
-            (Some(min), Some(max)) => format!("{} to {}", altitude(*min), altitude(*max)),
-            (Some(min), None) => format!("At or above {}", altitude(*min)),
-            (None, Some(max)) => format!("At or below {}", altitude(*max)),
+            (Some(min), Some(max)) if min == max => format!("At {}", altitude_text(*min)),
+            (Some(min), Some(max)) => {
+                format!("{} to {}", altitude_text(*min), altitude_text(*max))
+            }
+            (Some(min), None) => format!("At or above {}", altitude_text(*min)),
+            (None, Some(max)) => format!("At or below {}", altitude_text(*max)),
             (None, None) => String::new(),
         },
     }
@@ -1075,7 +1250,7 @@ pub(super) fn either(names: &[impl Display]) -> String {
 /// `10,000 ft instead of climb via SID`, `direct CYS`, `DEN# departure`.
 fn expectation_text(expectation: &Expectation) -> String {
     let parts = [
-        expectation.altitude_ft.map(altitude),
+        expectation.altitude_ft.map(altitude_text),
         expectation.speed.clone(),
         expectation.place.clone(),
         expectation
@@ -1096,7 +1271,7 @@ fn expectation_text(expectation: &Expectation) -> String {
 }
 
 /// `FL340`, and `12,000 ft` under 18,000.
-fn altitude(feet: u32) -> String {
+pub fn altitude_text(feet: u32) -> String {
     if feet >= 18_000 {
         format!("FL{:03}", feet / 100)
     } else if feet >= 1_000 {
