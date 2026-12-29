@@ -247,8 +247,8 @@ const TABLE: &[[&str; 4]] = &[
 ];
 
 /// The flights of vzdv-work#145: a jet, a turboprop and a piston to KDEN, to KAPA and
-/// beyond ZDV, where no center's agreement has a route. Each flight, a route that is accepted, one that isn't, and what is
-/// suggested for that.
+/// beyond ZDV, where no center's agreement has a route. Each flight, a route that is
+/// accepted, one that isn't, and what is suggested for that.
 const FROM_KCOS_AND_KPUB: &[[&str; 5]] = &[
     [
         "KCOS KDEN",
@@ -362,6 +362,22 @@ const INTO_THE_CENTERS: &[[&str; 5]] = &[
         "CONNR8 WERNR ZAKRY CHESZ EEEZY Q98 HAKMN ANJLL4",
         "CONNR8 WERNR ZAKRY CHESZ Q88 HAKMN ANJLL4",
         "CONNR8 WERNR ZAKRY CHESZ *EEEZY* *Q98* HAKMN ANJLL4",
+    ],
+    // SLC is no fix, and MLF behind it is farther from Los Angeles than EEEZY
+    [
+        "KCYS KLAX",
+        "B738/L",
+        "OCS EEEZY Q98 HAKMN ANJLL4",
+        "OCS SLC MLF HEC ANJLL4",
+        "OCS SLC MLF *EEEZY* *Q98* *HAKMN* HEC ANJLL4",
+    ],
+    // the airway to HEC goes with its start
+    [
+        "KCYS KSAN",
+        "B738/L",
+        "OCS EEEZY HEC",
+        "OCS HVE J100 BCE J100 HEC",
+        "OCS HVE J100 BCE *EEEZY* HEC",
     ],
     [
         "KAPA KLAS",

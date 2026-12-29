@@ -61,10 +61,11 @@
 //!
 //! A `fallback` goes where it leads on to the arrival: what is filed from the first
 //! fix that is nearer to the arrival than the sequence's own first one goes, with the
-//! airway to it. A fix far from ZDV, whose place isn't known, counts as nearer. Where the sequence ends with a fix, not with a STAR, the filed route
-//! goes on behind it, with the first fix that is nearer still, or with the STAR. Of
-//! several, the one that makes the shortest route is taken. Without navigation data
-//! there is no route.
+//! airway to it. A fix far from ZDV, whose place isn't known, counts as nearer, but
+//! not when the next one with a place isn't. Where the sequence ends with a fix, not
+//! with a STAR, the filed route goes on behind it, with the first fix that is nearer
+//! still, or with the STAR. Of several, the one that makes the shortest route is
+//! taken. Without navigation data there is no route.
 //!
 //! # What it can't see
 //!
@@ -382,20 +383,24 @@ impl Checker {
         let is_star = |part: &Part| star.is_some() && part.name.as_ref() == star;
         let way_out = self.way_out(parts);
         // Where the filed route is nearer to the arrival than this. The data has every
-        // fix around ZDV, so one it doesn't have, after one it has, is beyond.
+        // fix around ZDV, so one it doesn't have, after one it has, is beyond, unless
+        // the route comes back from it.
         let nearer_than = |length: f64, parts: &[Part]| {
-            let mut is_around_zdv = way_out > 0;
-            let is_nearer = |part: &Part| match &part.name {
-                Some(name @ Name::Exact(_)) if !is_airway(name) => match to_go(name) {
-                    Some(left) => {
-                        is_around_zdv = true;
-                        left < length
-                    }
-                    None => is_around_zdv,
-                },
-                _ => is_star(part),
+            let is_nearer = |part: &Part| {
+                let left = part.name.as_ref().and_then(to_go);
+                let is_nearer = left.map(|left| left < length);
+                is_nearer.or(is_star(part).then_some(true))
             };
-            parts.iter().position(is_nearer).unwrap_or(parts.len())
+            let is_fix = |name: &Name| matches!(name, Name::Exact(_)) && !is_airway(name);
+            let is_beyond = |index: usize| {
+                let (before, rest) = parts.split_at(index);
+                let is_around_zdv = way_out > 0 || before.iter().any(|p| is_nearer(p).is_some());
+                let is_fix = rest[0].name.as_ref().is_some_and(is_fix);
+                is_fix && is_around_zdv && rest.iter().find_map(is_nearer).unwrap_or(true)
+            };
+            (0..parts.len())
+                .position(|index| is_nearer(&parts[index]).unwrap_or_else(|| is_beyond(index)))
+                .unwrap_or(parts.len())
         };
 
         let routes = judge.rule.fallback.iter().filter_map(|names| {
