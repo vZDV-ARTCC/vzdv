@@ -1,0 +1,23 @@
+{
+  "document": "ASE ATCT/TRACAB",
+  "kind": "SOP",
+  "revision": "7110.10D",
+  "effective": "2022-11-05",
+  "read_on": "2026-12-28",
+  "procedures": ["LINDZ"],
+  "rules": [
+    {
+      "id": "ase-atct-tracab/4-1-1-a",
+      "applies": {"departure": ["KASE"]},
+      "requires": {"route": {"at": "start", "one_of": [["LINDZ#"]]}},
+      "level": "preferred",
+      "short": "LINDZ# preferred",
+      "fallback": [["LINDZ#", "LINDZ"]],
+      "reason": "Aspen prefers the LINDZ departure and may take another way out on request.",
+      "section": "4-1-1.a",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    }
+  ]
+}

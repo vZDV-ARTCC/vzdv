@@ -1,0 +1,26 @@
+{
+  "document": "D01 TRACON",
+  "kind": "SOP",
+  "revision": "7110.1E",
+  "effective": "2026-04-05",
+  "read_on": "2026-12-28",
+  "groups": {"on MRSHH": {"first_names_in": ["MRSHH#"]}},
+  "rules": [
+    {
+      "id": "d01-tracon/3-4-2-a-2",
+      "applies": {
+        "departure": [{"preset": "D01"}],
+        "departure_not": ["KDEN"],
+        "first_names_in": ["YAMMI", "DDRTH"],
+        "group": "on MRSHH"
+      },
+      "expect": {"direct": "TIMEH"},
+      "level": "info",
+      "reason": "The TRACON may send this RNAV departure direct TIMEH.",
+      "section": "3-4-2.a.(2)",
+      "page": 41,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "document": "APA ATCT",
+  "kind": "SOP",
+  "revision": "7110.10D",
+  "effective": "2021-03-09",
+  "read_on": "2026-12-28",
+  "rules": [
+    {
+      "id": "apa-atct/2-2-1-1/with-rnav",
+      "applies": {
+        "departure": ["KAPA"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"], {"procedures_of": "d01-zdv"}, ["DEN#"]]
+        }
+      },
+      "level": "required",
+      "short": "SID of this airport required",
+      "reason": "A flight from Centennial that files a SID files one that is published for the airport.",
+      "section": "2.2.1, item 1",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "apa-atct/2-2-1-1/without-rnav",
+      "applies": {
+        "departure": ["KAPA"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "rnav": false
+      },
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["DEN#"]]}},
+      "level": "required",
+      "short": "Non-RNAV SID required",
+      "reason": "An aircraft without RNAV that files a SID from Centennial files PIKES, PLAINS, ROCKIES, YELLOWSTONE or DENVER.",
+      "section": "2.2.1, item 1",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "apa-atct/2-2-1-2",
+      "applies": {"departure": ["KAPA"], "arrival": [{"preset": "D01"}], "sid": true},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight that stays inside the Denver TRACON needs none of the SIDs that lead out of it.",
+      "section": "2.2.1, item 2",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "apa-atct/2-2-1-2/den",
+      "applies": {"departure": ["KAPA"], "arrival": [{"preset": "D01"}], "sid": true},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that stays inside the Denver TRACON.",
+      "section": "2.2.1, item 2",
+      "page": 7,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    }
+  ]
+}

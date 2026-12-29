@@ -1,0 +1,22 @@
+{
+  "document": "PUB ATCT",
+  "kind": "SOP",
+  "revision": "7110.6A",
+  "effective": "2023-05-31",
+  "read_on": "2026-12-28",
+  "procedures": ["CANYN"],
+  "rules": [
+    {
+      "id": "pub-atct/3-2-a-i",
+      "applies": {"departure": ["KPUB"]},
+      "requires": {"route": {"at": "start", "one_of": [["CANYN#"]]}},
+      "level": "required",
+      "short": "CANYN# required",
+      "reason": "Clearance Delivery puts every IFR departure from Pueblo on the CANYN departure.",
+      "section": "3-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    }
+  ]
+}

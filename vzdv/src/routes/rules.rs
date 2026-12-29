@@ -17,8 +17,8 @@
 //! - `groups` (optional): sets of conditions by name, for a rule's `group`. A
 //!   group is one set, or `{"any": [sets]}`, of which one must hold. A set has
 //!   the conditions of `applies`, without `group`.
-//! - `procedures` (optional): the SIDs and STARs this file's rules use that
-//!   `ids.json` does not have, without `#`.
+//! - `procedures` (optional): SIDs and STARs that `ids.json` does not have,
+//!   without `#`, for the rules of every file.
 //! - `source`: for kind `OWNER`, always and only: `statement`, `by`, `on` (a
 //!   date) and `where`.
 //! - `rules`: the rules.
@@ -38,18 +38,22 @@
 //!   - `engine`: a list of `jet`, `turboprop`, `piston`.
 //!   - `type`, `type_not`: lists of ICAO type designators.
 //!   - `tas_over`, `tas_max`: knots.
-//!   - `filed_at_or_above_ft`: feet; the filed altitude is this or more.
+//!   - `filed_at_or_above_ft`, `filed_at_or_below_ft`: feet; the filed altitude is
+//!     this or more, or this or less.
 //!   - `group`: a name from the file's `groups`.
 //!   - `rnav`: `true` or `false`.
+//!   - `sid`: `true` or `false`: the route files a SID, any, or none.
 //!   - `flow`: `{"dep_runway": [runways]}`: the runway that the airport's active
 //!     departure flow gives the flight's SID is one of these; or `{"arr_runway":
 //!     [runways]}`: the same with the arrival flow and the STAR.
 //! - exactly one of:
 //!   - `requires`: `{"route": {"at": .., "one_of": [name sequences]}}`, or
 //!     `{"altitude": {"min_ft": .., "max_ft": ..}}` with at least one of the two.
-//!     `at` is `start`, `end`, `anywhere` or `whole`.
+//!     `at` is `start`, `end`, `anywhere` or `whole`. The sequence `["DCT"]` is a
+//!     flight direct to its arrival, a route without names, wherever `at` is.
 //!   - `expect`: at least one of `altitude_ft` (a number), `speed`, `where`,
-//!     `instead_of` (texts) and `direct` (a name).
+//!     `instead_of` (texts), `direct` (a name) and `sid` (a `NAME#`: the SID a
+//!     controller gives the flight).
 //!   - `allows`: `{"route": {"at": ..}}`: the document accepts what is filed at
 //!     this place. From an LOA it sets an SOP's route requirement there aside.
 //! - `level`: `required`, `advised` or `preferred` with `requires`; `info` with
@@ -58,7 +62,12 @@
 //! - `short`, beside `requires` only: what the rule wants, in at most
 //!   [`SHORT_LENGTH`] characters, for a list with one line per flight.
 //! - `suggest` (optional), beside `requires` only: a list of names, one whole
-//!   route to offer to a flight the rule is for. It meets the rule.
+//!   route to offer to a flight the rule is for. It meets the rule. `["DCT"]` is
+//!   the direct flight.
+//! - `fallback` (optional), beside a `requires` on the `start` or the `end` only:
+//!   lists of names, each a start or an end to offer when the filed route doesn't
+//!   say which of `one_of` fits: `[["EKR#", "EKR"], ["GYPSM#", "RLG"]]`. Each meets
+//!   the rule. The one that makes the shortest route is offered.
 //! - `section`, `page`: where the document says it. An `OWNER` file has neither
 //!   (empty, 0 or left out).
 //! - `status`: `draft`, or `confirmed` with `confirmed`: `by`, `on` (a date) and
@@ -95,13 +104,13 @@
 //! 2. A `document` that isn't in `ids_documents.json` is only reported.
 //! 3. A second rule with the same `id` is left out.
 //! 4. A rule is left out when a reference in it finds nothing, or when it writes
-//!    out a `NAME#` that is no SID or STAR of `ids.json` or the file's
-//!    `procedures`.
+//!    out a `NAME#` that is no SID or STAR of `ids.json` or of a file's
+//!    `procedures`, or a `DCT` that isn't a sequence of its own.
 //! 5. A `confirmed` rule without `by`, `on` and `story` counts as a draft.
 //! 6. Without a `short`, or with one that is too long, a rule still works, and
-//!    its `reason` stands in for it. A `suggest` that is empty, doesn't meet its
-//!    own rule or has a `NAME#` as in 4 is dropped, and so is either beside
-//!    `expect` or `allows`. The rule still works.
+//!    its `reason` stands in for it. A `suggest`, or a list of `fallback`, that is
+//!    empty, doesn't meet its own rule or has a `NAME#` as in 4 is dropped, and so
+//!    is either beside `expect` or `allows`. The rule still works.
 //! 7. A rule that breaks the format in another way (two of `requires`, `expect`
 //!    and `allows`, a level that doesn't fit, an unknown group, no section or
 //!    page, an empty list) is left out. Without a fitting `source`, all of the
@@ -136,6 +145,14 @@ use std::{
 
 /// Default place to look for the rules files, beside `ids.json`.
 pub const DEFAULT_IDS_ROUTES_DIR_NAME: &str = "ids_routes";
+
+/// How a direct flight is filed, and how the files write it.
+pub(super) const DIRECT: &str = "DCT";
+
+/// Whether the sequence is a direct flight.
+pub(super) fn is_direct(sequence: &[Name]) -> bool {
+    matches!(sequence, [Name::Exact(name)] if name == DIRECT)
+}
 
 /// The most characters a rule's `short` has.
 pub const SHORT_LENGTH: usize = 30;
@@ -175,7 +192,8 @@ pub struct RuleFile {
     pub revision: Option<String>,
     pub effective: NaiveDate,
     pub read_on: NaiveDate,
-    /// SIDs and STARs that `ids.json` doesn't have, without `#`.
+    /// SIDs and STARs that `ids.json` doesn't have, without `#`. The rules of
+    /// every file can name them.
     pub procedures: Vec<String>,
     /// For [`DocumentKind::Owner`] only.
     pub source: Option<Source>,
@@ -218,6 +236,9 @@ pub struct Rule {
     /// A whole route to offer, which meets the rule. Only with
     /// [`Effect::Requires`].
     pub suggest: Option<Vec<Name>>,
+    /// What to offer at the start or the end, whichever the rule is about, when the
+    /// filed route singles out none of the accepted sequences. Each meets the rule.
+    pub fallback: Vec<Vec<Name>>,
     /// Always there for an SOP or LOA, like the page.
     pub section: Option<String>,
     pub page: Option<u32>,
@@ -249,7 +270,11 @@ pub enum Condition {
     TasMax(u32),
     /// The filed altitude, in feet, is this or more.
     FiledAtOrAboveFt(u32),
+    /// It is this or less.
+    FiledAtOrBelowFt(u32),
     Rnav(bool),
+    /// Whether the route files a SID, be it one of the airport's or not.
+    Sid(bool),
     /// The runway that the airport's active departure flow gives the flight's
     /// SID is one of these.
     DepRunway(Vec<String>),
@@ -296,7 +321,8 @@ pub enum Effect {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Requirement {
-    /// One of these sequences of names is at this place in the route.
+    /// One of these sequences of names is at this place in the route. The one of
+    /// `DCT` alone is a route without names.
     Route { at: At, one_of: Vec<Vec<Name>> },
     /// At least one of the two is there.
     Altitude {
@@ -314,6 +340,8 @@ pub struct Expectation {
     pub place: Option<String>,
     pub instead_of: Option<String>,
     pub direct: Option<Name>,
+    /// The SID a controller gives the flight; a [`Name::Procedure`].
+    pub sid: Option<Name>,
 }
 
 /// A place in the route.
@@ -634,6 +662,8 @@ struct RawRule {
     reason: String,
     short: Option<String>,
     suggest: Option<Vec<String>>,
+    #[serde(default)]
+    fallback: Vec<Vec<String>>,
     section: Option<String>,
     page: Option<i64>,
     status: RawStatus,
@@ -664,9 +694,11 @@ struct RawConditions {
     tas_over: Option<u32>,
     tas_max: Option<u32>,
     filed_at_or_above_ft: Option<u32>,
+    filed_at_or_below_ft: Option<u32>,
     /// Only a rule's conditions can name a group.
     group: Option<String>,
     rnav: Option<bool>,
+    sid: Option<bool>,
     flow: Option<RawFlow>,
 }
 
@@ -719,6 +751,7 @@ struct RawExpect {
     place: Option<String>,
     instead_of: Option<String>,
     direct: Option<String>,
+    sid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -954,7 +987,7 @@ struct Lookup<'a> {
 
 impl Lookup<'_> {
     /// The rule, and its faults that don't keep it from working: a confirmation
-    /// that isn't one, a `short` or `suggest` that can't be used.
+    /// that isn't one, a `short`, `suggest` or `fallback` that can't be used.
     fn rule(
         &self,
         raw: RawRule,
@@ -1013,12 +1046,18 @@ impl Lookup<'_> {
             faults.push(fault);
             None
         });
-        let suggest = raw.suggest.and_then(|names| {
-            let route = self.suggested(names, &effect);
-            route
+        let mut usable = |names: Result<Vec<Name>, String>| {
+            names
                 .map_err(|fault| faults.push(format!("{fault}; it is dropped")))
                 .ok()
-        });
+        };
+        let suggest = raw
+            .suggest
+            .and_then(|names| usable(self.offered("suggest", names, &effect)));
+        let fallback = raw.fallback.into_iter();
+        let fallback = fallback
+            .filter_map(|names| usable(self.fallback(names, &effect)))
+            .collect();
         let rule = Rule {
             id: raw.id,
             file: self.file.to_string(),
@@ -1028,6 +1067,7 @@ impl Lookup<'_> {
             reason: raw.reason,
             short,
             suggest,
+            fallback,
             section,
             page,
             status,
@@ -1063,8 +1103,10 @@ impl Lookup<'_> {
             tas_over,
             tas_max,
             filed_at_or_above_ft,
+            filed_at_or_below_ft,
             group: _,
             rnav,
+            sid,
             flow,
         } = raw;
         [
@@ -1091,7 +1133,9 @@ impl Lookup<'_> {
             tas_over.map(|knots| Ok(Condition::TasOver(knots))),
             tas_max.map(|knots| Ok(Condition::TasMax(knots))),
             filed_at_or_above_ft.map(|feet| Ok(Condition::FiledAtOrAboveFt(feet))),
+            filed_at_or_below_ft.map(|feet| Ok(Condition::FiledAtOrBelowFt(feet))),
             rnav.map(|rnav| Ok(Condition::Rnav(rnav))),
+            sid.map(|sid| Ok(Condition::Sid(sid))),
             flow.map(|flow| match (flow.dep_runway, flow.arr_runway) {
                 (Some(list), None) => Ok(Condition::DepRunway(filled("dep_runway", list)?)),
                 (None, Some(list)) => Ok(Condition::ArrRunway(filled("arr_runway", list)?)),
@@ -1109,12 +1153,7 @@ impl Lookup<'_> {
                 let mut one_of = Vec::new();
                 for entry in filled("one_of", route.one_of)? {
                     match entry {
-                        Entry::Own(sequence) => one_of.push(
-                            filled("one_of", sequence)?
-                                .into_iter()
-                                .map(|name| self.name(name))
-                                .collect::<Result<_, _>>()?,
-                        ),
+                        Entry::Own(names) => one_of.push(self.sequence("one_of", names)?),
                         Entry::Ref(reference) => one_of.extend(
                             self.reference(reference)?
                                 .into_iter()
@@ -1138,20 +1177,34 @@ impl Lookup<'_> {
         }
     }
 
-    /// The route of a `suggest`, which must meet the rule it is in.
-    fn suggested(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+    /// The names of a `suggest` or a `fallback`, which must meet the rule they are in.
+    fn offered(
+        &self,
+        field: &str,
+        names: Vec<String>,
+        effect: &Effect,
+    ) -> Result<Vec<Name>, String> {
         let Effect::Requires(requirement) = effect else {
-            return Err("`suggest` goes with `requires` only".into());
+            return Err(format!("`{field}` goes with `requires` only"));
         };
-        let names = filled("suggest", names)?.into_iter();
-        let route = names
-            .map(|name| self.name(name))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|fault| format!("`suggest`: {fault}"))?;
-        if is_met_by(requirement, &route) {
-            Ok(route)
+        let names = self
+            .sequence(field, names)
+            .map_err(|fault| format!("`{field}`: {fault}"))?;
+        if is_met_by(requirement, &names) {
+            Ok(names)
         } else {
-            Err("`suggest` does not meet the rule".into())
+            Err(format!("`{field}` does not meet the rule"))
+        }
+    }
+
+    fn fallback(&self, names: Vec<String>, effect: &Effect) -> Result<Vec<Name>, String> {
+        let names = self.offered("fallback", names, effect)?;
+        match effect {
+            Effect::Requires(Requirement::Route {
+                at: At::Start | At::End,
+                ..
+            }) => Ok(names),
+            _ => Err("`fallback` goes with a route at the `start` or the `end` only".into()),
         }
     }
 
@@ -1162,6 +1215,7 @@ impl Lookup<'_> {
             place: raw.place.and_then(filled_text),
             instead_of: raw.instead_of.and_then(filled_text),
             direct: raw.direct.map(|name| self.name(name)).transpose()?,
+            sid: raw.sid.map(|name| self.procedure(name)).transpose()?,
         };
         let nothing = Expectation {
             altitude_ft: None,
@@ -1169,6 +1223,7 @@ impl Lookup<'_> {
             place: None,
             instead_of: None,
             direct: None,
+            sid: None,
         };
         if expectation == nothing {
             return Err("`expect` says nothing".into());
@@ -1213,8 +1268,28 @@ impl Lookup<'_> {
         }
     }
 
+    /// A name of an `expect`'s `sid`.
+    fn procedure(&self, name: String) -> Result<Name, String> {
+        match self.name(name)? {
+            Name::Exact(fix) => Err(format!("`sid` has `{fix}`; it is for a `NAME#` only")),
+            procedure => Ok(procedure),
+        }
+    }
+
+    /// The names of a sequence a rule writes out.
+    fn sequence(&self, field: &str, names: Vec<String>) -> Result<Vec<Name>, String> {
+        let names = filled(field, names)?;
+        if names == [DIRECT] {
+            return Ok(vec![Name::Exact(DIRECT.to_string())]);
+        }
+        names.into_iter().map(|name| self.name(name)).collect()
+    }
+
     /// A name a rule writes out. A `NAME#` must be a known SID or STAR.
     fn name(&self, name: String) -> Result<Name, String> {
+        if name == DIRECT {
+            return Err("`DCT` is no name; alone in a sequence it is a direct flight".into());
+        }
         let Some(procedure) = name.strip_suffix('#') else {
             return Ok(Name::Exact(name));
         };
@@ -1230,15 +1305,12 @@ impl Lookup<'_> {
                         .values()
                         .any(|gate| gate.stars.iter().any(|star| star == procedure))
             });
-        let in_file = self
-            .procedures
-            .get(self.file)
-            .is_some_and(|own| own.iter().any(|own| own == procedure));
-        if in_ids || in_file {
+        let mut listed = self.procedures.values().flatten();
+        if in_ids || listed.any(|listed| listed == procedure) {
             Ok(Name::Procedure(procedure.to_string()))
         } else {
             Err(format!(
-                "`{name}` is no SID or STAR of ids.json or the file's `procedures`"
+                "`{name}` is no SID or STAR of ids.json or of a file's `procedures`"
             ))
         }
     }
@@ -1530,11 +1602,25 @@ mod tests {
         assert_eq!(
             file_names(&loaded),
             [
+                "apa-atct",
+                "ase-atct-tracab",
                 "ase-zdv",
+                "bjc-atct",
+                "cfo-atct",
                 "cos-d01",
+                "cos-zdv",
+                "cpr-atct-tracon",
                 "cys-d01",
+                "d01-tracon",
                 "d01-zdv",
                 "den-atct",
+                "ege-fct",
+                "fnl-atct",
+                "gjt-d01",
+                "gjt-fct",
+                "pub-atct",
+                "pub-d01",
+                "satellite-d01",
                 "zab-zdv",
                 "zdv-preferred-routes",
                 "zkc-zdv",
@@ -1543,9 +1629,9 @@ mod tests {
                 "zmp-zdv",
             ]
         );
-        assert_eq!(loaded.rules.len(), 57);
+        assert_eq!(loaded.rules.len(), 116);
         let ids: BTreeSet<&str> = rule_ids(&loaded).into_iter().collect();
-        assert_eq!(ids.len(), 57);
+        assert_eq!(ids.len(), 116);
         let documents = documents();
         for file in &loaded.files {
             assert_eq!(
@@ -1648,6 +1734,18 @@ mod tests {
             [
                 ("cos-d01/2-a-a-1", "LUFSE V389 ADANE BRK"),
                 ("cos-d01/2-a-a-2", "ADANE"),
+                ("cos-d01/2-a-c-1/kpub", "CANYN# V389 DRAKE"),
+                ("cos-d01/2-a-c-1/1v6", "V389 DRAKE"),
+                ("cos-d01/2-b-a-1", "ADANE V389 LUFSE JEFEL FQF"),
+                ("cos-d01/2-b-a-2", "DCT"),
+                ("cos-d01/2-b-b-1", "ELLZA"),
+                ("cos-d01/2-b-b-2", "ELLZA"),
+                ("cos-d01/2-b-b-3", "DCT"),
+                ("cos-d01/2-b-d-1/kpub", "PUB"),
+                ("cos-d01/2-b-d-1/1v6", "PUB"),
+                ("cys-d01/5-b-2", "DEN"),
+                ("cys-d01/5-b-3", "DCT"),
+                ("cys-d01/5-b-3-a", "CYS V81 BJC"),
                 ("den-atct/app-2-table-5/kpub", "LUFSE V389 PUB"),
                 (
                     "zdv-preferred-routes/kden-klas",
@@ -1676,7 +1774,18 @@ mod tests {
             ),
             (json!({"suggest": []}), "`suggest` is empty"),
             (json!({"suggest": ["CYS", "YELOW#"]}), "`YELOW#` is no SID"),
+            (json!({"suggest": ["CYS", "DCT"]}), "`DCT` is no name"),
+            (json!({"suggest": ["DCT"]}), "does not meet the rule"),
             (json!({"suggest": ["LAR", "CYS"]}), "does not meet the rule"),
+            (json!({"fallback": [[]]}), "`fallback` is empty"),
+            (
+                json!({"fallback": [["YELOW#", "CYS"]]}),
+                "`YELOW#` is no SID",
+            ),
+            (
+                json!({"fallback": [["LAR", "CYS"]]}),
+                "`fallback` does not meet the rule",
+            ),
             (
                 json!({"requires": altitude, "suggest": ["CYS"]}),
                 "does not meet the rule",
@@ -1690,14 +1799,33 @@ mod tests {
             let is_kept = requires && !what.contains("`short`");
             assert_eq!(rule.short.is_some(), is_kept, "{what}");
             assert_eq!(rule.suggest, None, "{what}");
+            assert_eq!(rule.fallback, Vec::<Vec<Name>>::new(), "{what}");
         }
+        // one list with a fault leaves the others
+        let some = json!({"fallback": [["LAR"], ["CYS"], ["CYS", "LAR"]]});
+        let loaded = load(&[file("bad", &[rule("bad/1", some)], json!({}))]);
+        assert_eq!(loaded.problems.len(), 1);
+        assert_eq!(loaded.rules[0].fallback.len(), 2);
+        // a whole route has `suggest`
+        let whole = json!({
+            "requires": {"route": {"at": "whole", "one_of": [["CYS"]]}},
+            "fallback": [["CYS"]],
+        });
+        let loaded = load(&[file("bad", &[rule("bad/1", whole)], json!({}))]);
+        assert_problem(
+            &loaded,
+            "bad",
+            Some("bad/1"),
+            "at the `start` or the `end` only",
+        );
+        assert_eq!(rule_ids(&loaded), ["bad/1"]);
         let good = json!({"short": "é".repeat(SHORT_LENGTH), "suggest": ["CYS", "LAR", "BAYLR#"]});
         let loaded = load(&[file("bad", &[rule("bad/1", good)], json!({}))]);
         assert_eq!(loaded.problems, []);
         assert_eq!(loaded.rules[0].suggest.as_ref().unwrap().len(), 3);
     }
 
-    /// Denver's own rules and those of the centers leave these arrivals out.
+    /// Denver's own rules and those of the centers leave these arrivals from KDEN out.
     #[test]
     fn the_shipped_requirements_for_kpub_and_the_cos_airports_are_their_own() {
         let loaded = load(&shipped_files());
@@ -1706,10 +1834,11 @@ mod tests {
             .iter()
             .filter(|rule| matches!(rule.effect, Effect::Requires(_)))
             .collect();
-        assert_eq!(requirements.len(), 45);
+        assert_eq!(requirements.len(), 85);
         let for_arrival = |icao: &String| -> Vec<&str> {
             let is_for = |rule: &&&Rule| {
                 rule.applies.iter().all(|condition| match condition {
+                    Condition::Departure(airports) => airports.contains(&"KDEN".to_string()),
                     Condition::Arrival(airports) => airports.contains(icao),
                     Condition::ArrivalNot(airports) => !airports.contains(icao),
                     _ => true,
@@ -1778,8 +1907,10 @@ mod tests {
                 "tas_over": 200,
                 "tas_max": 300,
                 "filed_at_or_above_ft": 24000,
+                "filed_at_or_below_ft": 38000,
                 "group": "either",
                 "rnav": true,
+                "sid": false,
                 "flow": {"dep_runway": ["8", "25"]},
             },
             "requires": {"altitude": {"min_ft": 17000, "max_ft": 23000}},
@@ -1792,7 +1923,7 @@ mod tests {
             "requires": null,
             "expect": {
                 "altitude_ft": 9000, "speed": "210 kt", "where": "at CYS",
-                "instead_of": "climb via SID", "direct": "DEN#",
+                "instead_of": "climb via SID", "direct": "CYS", "sid": "DEN#",
             },
             "level": "info",
             "section": null,
@@ -1855,6 +1986,7 @@ mod tests {
             reason: "A test rule.".to_string(),
             short: None,
             suggest: None,
+            fallback: Vec::new(),
             section: None,
             page: None,
             status: Status::Draft,
@@ -1883,7 +2015,9 @@ mod tests {
                         Condition::TasOver(200),
                         Condition::TasMax(300),
                         Condition::FiledAtOrAboveFt(24000),
+                        Condition::FiledAtOrBelowFt(38000),
                         Condition::Rnav(true),
+                        Condition::Sid(false),
                         Condition::DepRunway(texts(&["8", "25"])),
                         Condition::Group(either),
                     ],
@@ -1909,7 +2043,8 @@ mod tests {
                         speed: Some("210 kt".to_string()),
                         place: Some("at CYS".to_string()),
                         instead_of: Some("climb via SID".to_string()),
-                        direct: Some(Name::Procedure("DEN".to_string())),
+                        direct: Some(Name::Exact("CYS".to_string())),
+                        sid: Some(Name::Procedure("DEN".to_string())),
                     }),
                     ..blank.clone()
                 },
@@ -2164,10 +2299,11 @@ mod tests {
             json!({"requires": {"route": {"at": "start", "one_of": [["CYS"], ["CYS", "YELOW#"]]}}}),
             json!({"applies": {"first_names_in": ["CYS", "YELOW#"]}}),
             json!({"requires": null, "expect": {"direct": "YELOW#"}, "level": "info"}),
+            json!({"requires": null, "expect": {"sid": "YELOW#"}, "level": "info"}),
         ] {
             assert_rule_left_out(changes, what);
         }
-        // known in its own file only
+        // known from its own file or another one
         let first_name = |name: &str| json!({"applies": {"first_names_in": [name]}});
         let own = file(
             "own",
@@ -2178,10 +2314,20 @@ mod tests {
             ],
             json!({"procedures": ["YELOW"]}),
         );
-        let bad = file("bad", &[rule("bad/1", first_name("YELOW#"))], json!({}));
-        let loaded = load(&[own, bad]);
-        assert_problem(&loaded, "bad", Some("bad/1"), what);
-        assert_eq!(rule_ids(&loaded), ["own/file", "own/sid", "own/star"]);
+        let other = file(
+            "other",
+            &[
+                rule("other/file", first_name("YELOW#")),
+                rule("other/none", first_name("YELLW#")),
+            ],
+            json!({}),
+        );
+        let loaded = load(&[own, other]);
+        assert_problem(&loaded, "other", Some("other/none"), "`YELLW#` is no SID");
+        assert_eq!(
+            rule_ids(&loaded),
+            ["own/file", "own/sid", "own/star", "other/file"]
+        );
     }
 
     #[test]
@@ -2199,7 +2345,7 @@ mod tests {
         assert_eq!(
             problems,
             [
-                "bad: group `A`: `YELOW#` is no SID or STAR of ids.json or the file's \
+                "bad: group `A`: `YELOW#` is no SID or STAR of ids.json or of a file's \
                  `procedures`; the rules that use it are left out",
                 "bad, rule bad/1: its group `A` has a fault; the rule is left out",
             ]
@@ -2235,6 +2381,21 @@ mod tests {
         assert_eq!(loaded.rules[0].status, Status::Draft);
     }
 
+    #[test]
+    fn a_direct_flight_is_a_sequence_of_its_own() {
+        let route = json!({"route": {"at": "whole", "one_of": [["DCT"], ["CYS"]]}});
+        let direct = rule("x/1", json!({"requires": route, "suggest": ["DCT"]}));
+        let loaded = load(&[file("x", &[direct], json!({}))]);
+        assert_eq!(loaded.problems, []);
+        let rule = &loaded.rules[0];
+        assert!(is_direct(rule.suggest.as_ref().unwrap()));
+        let Effect::Requires(Requirement::Route { one_of, .. }) = &rule.effect else {
+            panic!("{rule:?}");
+        };
+        let direct: Vec<bool> = one_of.iter().map(|sequence| is_direct(sequence)).collect();
+        assert_eq!(direct, [true, false]);
+    }
+
     // Check 6: the shape.
 
     #[test]
@@ -2259,6 +2420,10 @@ mod tests {
                 "`expect` says nothing",
             ),
             (
+                json!({"requires": null, "expect": {"sid": "CYS"}, "level": "info"}),
+                "`sid` has `CYS`; it is for a `NAME#` only",
+            ),
+            (
                 json!({"requires": {}}),
                 "exactly one of `route` and `altitude`",
             ),
@@ -2281,6 +2446,14 @@ mod tests {
             (
                 json!({"requires": {"route": {"at": "start", "one_of": [[]]}}}),
                 "`one_of` is empty",
+            ),
+            (
+                json!({"requires": {"route": {"at": "start", "one_of": [["CYS", "DCT"]]}}}),
+                "`DCT` is no name",
+            ),
+            (
+                json!({"applies": {"first_names_in": ["DCT"]}}),
+                "`DCT` is no name",
             ),
             (json!({"applies": {"arrival": []}}), "`arrival` is empty"),
             (json!({"applies": {"engine": []}}), "`engine` is empty"),

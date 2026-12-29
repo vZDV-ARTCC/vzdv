@@ -1,0 +1,68 @@
+{
+  "document": "COS-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2019-10-20",
+  "read_on": "2026-12-28",
+  "groups": {
+    "Academy gate": {"engine": ["turboprop", "piston"], "filed_at_or_below_ft": 17000},
+    "No Academy gate": {
+      "any": [
+        {"engine": ["jet"]},
+        {"engine": ["turboprop", "piston"], "filed_at_or_above_ft": 17001}
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "cos-zdv/4-c/without-academy",
+      "applies": {
+        "departure": [{"preset": "COS"}],
+        "arrival_not": [{"preset": "COS"}, {"preset": "PUB"}, {"preset": "D01"}],
+        "group": "No Academy gate"
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [
+            ["JEWLS"], ["BRESH"], ["PUB"], ["V83"], ["V81", "TBE"], ["V389", "CIM"],
+            ["V611", "CIM"], ["FQF"]
+          ]
+        }
+      },
+      "level": "required",
+      "short": "JEWLS, BRESH, PUB, V83 or FQF",
+      "reason": "A jet, or a propeller aircraft filed above 17,000 ft, leaves the Colorado Springs area over JEWLS, BRESH or PUB, on V83, or through Denver's TRACON over FQF (COS-D01, 2.B.c).",
+      "section": "4.C.1), 4.C.3)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-zdv/4-c/with-academy",
+      "applies": {
+        "departure": [{"preset": "COS"}],
+        "arrival_not": [{"preset": "COS"}, {"preset": "PUB"}, {"preset": "D01"}],
+        "group": "Academy gate"
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [
+            ["JEWLS"], ["BRESH"], ["PUB"], ["V83"], ["V81", "TBE"], ["V389", "CIM"],
+            ["V611", "CIM"], ["FQF"], ["STAMY"], ["V108", "STAMY"], ["V108", "MURFE"],
+            ["V108", "BASEE"], ["V108", "JNETT"], ["V108", "DBL"], ["V108", "AJAXX"],
+            ["V108", "LILXO"], ["V108", "TRUEL"], ["V108", "EKR"]
+          ]
+        }
+      },
+      "level": "required",
+      "short": "A departure gate is required",
+      "reason": "A propeller aircraft filed at 17,000 ft or lower leaves the Colorado Springs area over JEWLS, BRESH or PUB, on V83, west on V108 over STAMY, or through Denver's TRACON over FQF (COS-D01, 2.B.c).",
+      "section": "4.C.1), 4.C.3)",
+      "page": 3,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    }
+  ]
+}

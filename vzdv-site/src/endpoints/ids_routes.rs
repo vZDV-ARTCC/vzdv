@@ -38,7 +38,7 @@ use vzdv::{
     routes::{
         check::{Checker, Finding, Plan, Verdict, VerdictLevel},
         excerpt::{LEFT_OUT, excerpt},
-        rules::{RouteRules, RuleFile, Status},
+        rules::{DocumentKind, RouteRules, RuleFile, Status},
         suggest::Suggestion,
     },
     sql::Resource,
@@ -163,6 +163,7 @@ struct Source {
 struct Document {
     /// The resource's name; without a resource, its title and revision.
     name: String,
+    is_loa: bool,
     target: Option<Target>,
 }
 
@@ -322,10 +323,12 @@ fn documents(rules: &RouteRules, resources: &[Resource]) -> HashMap<String, Docu
 impl Document {
     fn of(file: &RuleFile, resources: &[Resource]) -> Self {
         let titled = resources_titled(&file.document, resources);
+        let is_loa = file.kind == DocumentKind::Loa;
         let Some(resource) = titled.first() else {
             let name = [Some(&file.document), file.revision.as_ref()];
             return Self {
                 name: name.into_iter().flatten().join(" - "),
+                is_loa,
                 target: None,
             };
         };
@@ -333,6 +336,7 @@ impl Document {
         let link = resource.link.clone().map(Target::Link);
         Self {
             name: resource.name.clone(),
+            is_loa,
             target: file
                 .map(|file| Target::File(format!("/assets/{file}")))
                 .or(link),
@@ -455,7 +459,16 @@ fn checked(verdict: &Verdict, route: &str, documents: &HashMap<String, Document>
     } else {
         (String::new(), broken.clone())
     };
-    let sources = named.iter().map(|finding| Source::of(finding, documents));
+    // an LOA is above an SOP, so where both want the same the LOA is the source
+    let is_of_loa = |finding: &Finding| {
+        let document = documents.get(&finding.document);
+        document.is_some_and(|document| document.is_loa)
+    };
+    let of_loas = named.iter().filter(|finding| is_of_loa(finding));
+    let of_loas: Vec<_> = of_loas.map(|finding| wants(finding)).collect();
+    let cited =
+        { named.iter() }.filter(|finding| is_of_loa(finding) || !of_loas.contains(&wants(finding)));
+    let sources = cited.map(|finding| Source::of(finding, documents));
     let wants = broken.iter().map(|finding| wants(finding));
     let whole_route = route_parts(route, &verdict.findings);
     CheckedFlight {
@@ -835,8 +848,8 @@ mod tests {
     ];
     const NO_RULE: Filed = [
         "TST103",
-        "KCOS",
         "KLAS",
+        "KCOS",
         "ALS J60 HEC",
         "14000",
         "I",
@@ -1029,7 +1042,7 @@ mod tests {
         assert!(checked.contains(nothing), "{checked}");
         let unknown = "</i> Could not validate</span>";
         for (callsign, badge, reason) in [
-            ("TST103", unknown, "No confirmed rule covers KCOS to KLAS."),
+            ("TST103", unknown, "No confirmed rule covers KLAS to KCOS."),
             ("TST105", unknown, "The filed route is empty."),
             ("TST104", "ids-rv-vfr\">VFR</span>", "Not checked."),
         ] {
@@ -1045,7 +1058,7 @@ mod tests {
 
         // a Warning is not named without one
         assert!(html.contains("<span data-count=\"all\">5</span> <span data-count-noun>flight plans</span> <span data-count-where>on the IDS lists</span>:<span> <strong><span data-count=\"invalid\">1</span></strong> Invalid</span><span data-count-part=\"warning\" hidden>, <strong><span data-count=\"warning\">0</span></strong> Warning</span><span>, <strong><span data-count=\"preferred_route\">0</span></strong> Preferred route</span><span>, <strong><span data-count=\"checked\">1</span></strong> Checked</span><span>, <strong><span data-count=\"could_not_validate\">2</span></strong> Could not validate</span><span data-count-part=\"vfr\">, <strong><span data-count=\"vfr\">1</span></strong> VFR (not checked)</span>.</span>"), "{html}");
-        assert!(html.contains("Checked against 57 confirmed rules from 11 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
+        assert!(html.contains("Checked against 116 confirmed rules from 25 documents. A flight plan without a finding has broken none of these rules; other rules may still apply to it."), "{html}");
         assert!(!says_valid(&html), "{html}");
         // nothing about the pilot beyond the callsign
         assert!(!html.contains("A PILOT"));
@@ -1782,8 +1795,8 @@ mod tests {
             loaded,
             RulesLoaded {
                 any: true,
-                confirmed: 57,
-                documents: 11,
+                confirmed: 116,
+                documents: 25,
                 failed: 1
             }
         );
@@ -1997,6 +2010,19 @@ mod tests {
         let html = line(&state, &broken);
         assert!(html.contains("<td class=\"ids-rv-what\"><span class=\"text-body-secondary\">No single route:</span> 20 SIDs fit</td>"), "{html}");
         assert!(!html.contains("<button"), "{html}");
+
+        // an SOP that wants what an LOA does isn't cited beside it
+        let both = ["pub-atct/3-2-a-i", "pub-d01/8-b-2-a"];
+        let both = both.map(|rule| finding(rule, VerdictLevel::Invalid, &[(0, 3)], false));
+        for (findings, cite) in [
+            (both.to_vec(), "PUB-D01 8.b.(2)(a)"),
+            (both[..1].to_vec(), "PUB ATCT 3-2.a.i"),
+        ] {
+            let same = shown(VerdictLevel::Invalid, findings, None, None);
+            assert_eq!(same.wants, "CANYN# required");
+            let cites = same.sources.iter().map(|source| source.cite.as_str());
+            assert_eq!(cites.collect::<Vec<_>>(), [cite]);
+        }
 
         // a reason, and what the flight will get all the same
         let unknown = shown(

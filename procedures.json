@@ -6,6 +6,7 @@
     "CAMET": {"revision": 3, "transitions": ["ROLLS", "SCUFF"]},
     "CARTR": {"revision": 2, "transitions": ["BOBRT", "CKW", "DBS", "DDY", "JAC", "OCS"]},
     "CHOWW": {"revision": 4, "transitions": ["GGAPP", "STEWW", "TYEGR"]},
+    "DUNNN": {"revision": 6, "transitions": ["CAARS", "FRAAY"]},
     "EAGUL": {"revision": 6, "transitions": ["GUP", "INW", "ZUN"]},
     "ENCEE": {"revision": 3, "transitions": ["FSD"]},
     "FYTTE": {
@@ -49,36 +50,93 @@
   "cycle": {"from": "2026-12-24", "to": "2027-01-20"},
   "departures": {
     "BAYLR": {
+      "airports": ["DEN"],
       "path": ["WAKIR", "TUULO", "HLTON", "MTSUI", "BAYLR"],
       "revision": 6,
       "transitions": {"HBU": ["BAYLR", "BOBBA", "HBU"], "TEHRU": ["BAYLR", "BOBBA", "TEHRU"]}
     },
-    "CHUWY": {"path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
+    "BEVVR": {
+      "airports": ["EGE"],
+      "path": ["COPER", "HNDES", "BEVVR", "APRES"],
+      "revision": 1,
+      "transitions": {
+        "BELGN": ["APRES", "ZAMRU", "GGIRO", "BELGN"],
+        "RUBAY": ["APRES", "ZILOP", "PARIZ", "RUBAY"],
+        "SPRKT": ["APRES", "GORMN", "SPRKT"]
+      }
+    },
+    "CANYN": {"airports": ["PUB"], "path": [], "revision": 4, "transitions": {}},
+    "CHUWY": {"airports": ["DEN"], "path": ["YOKES", "LNGWD", "CHUWY"], "revision": 1, "transitions": {}},
     "CONNR": {
+      "airports": ["DEN"],
       "path": ["TAVRN", "VONNN", "TEEBO", "CONNR"],
       "revision": 8,
       "transitions": {"WERNR": ["CONNR", "WERNR"]}
     },
     "COORZ": {
+      "airports": ["DEN"],
       "path": ["IPALE", "MOLSN", "BULLT", "COORZ"],
       "revision": 7,
       "transitions": {"VOAXA": ["COORZ", "VOAXA"]}
     },
-    "DDRTH": {"path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
-    "EEONS": {"path": ["EEONS", "WYNDM"], "revision": 8, "transitions": {}},
-    "EMMYS": {"path": ["EMMYS", "ZIRKL"], "revision": 8, "transitions": {}},
+    "COS": {"airports": ["COS"], "path": [], "revision": 6, "transitions": {}},
+    "CPR": {"airports": ["CPR"], "path": [], "revision": 4, "transitions": {}},
+    "DDRTH": {"airports": ["DEN"], "path": ["YAMMI", "DDRTH"], "revision": 1, "transitions": {}},
+    "ECHOO": {
+      "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],
+      "path": ["BAPME", "ECHOO"],
+      "revision": 1,
+      "transitions": {
+        "DUUZE": ["ECHOO", "EPKEE", "POIZN", "COTNN", "DUUZE"],
+        "SHAYK": ["ECHOO", "EXTAN", "SHAYK"],
+        "WYNDM": ["ECHOO", "EEONS", "WYNDM"],
+        "ZIRKL": ["ECHOO", "EMMYS", "ZIRKL"]
+      }
+    },
+    "EEONS": {"airports": ["DEN"], "path": ["EEONS", "WYNDM"], "revision": 8, "transitions": {}},
+    "EKR": {"airports": ["EGE"], "path": ["MELVL", "EKR"], "revision": 4, "transitions": {}},
+    "EMMYS": {"airports": ["DEN"], "path": ["EMMYS", "ZIRKL"], "revision": 8, "transitions": {}},
     "EPKEE": {
+      "airports": ["DEN"],
       "path": ["EPKEE", "POIZN"],
       "revision": 7,
       "transitions": {"DUUZE": ["POIZN", "COTNN", "DUUZE"], "GAETR": ["POIZN", "GAETR"]}
     },
-    "EXTAN": {"path": ["EXTAN", "CABET", "SHAYK"], "revision": 7, "transitions": {}},
+    "EXTAN": {"airports": ["DEN"], "path": ["EXTAN", "CABET", "SHAYK"], "revision": 7, "transitions": {}},
+    "GRAND": {"airports": ["GJT"], "path": [], "revision": 2, "transitions": {}},
+    "GYPSM": {"airports": ["EGE"], "path": ["RLG"], "revision": 6, "transitions": {}},
     "HHOTH": {
+      "airports": ["DEN"],
       "path": ["BRYCC", "HHOTH"],
       "revision": 2,
       "transitions": {"JOBBA": ["HHOTH", "JOBBA"], "SAABR": ["HHOTH", "SAABR"]}
     },
+    "LINDZ": {
+      "airports": ["ASE"],
+      "path": ["LINDZ"],
+      "revision": 1,
+      "transitions": {
+        "DBL": ["LINDZ", "DBL"],
+        "EKR": ["LINDZ", "SLOLM", "RIL", "EKR"],
+        "JNC": ["LINDZ", "SLOLM", "PACES", "JNC"],
+        "RIL": ["LINDZ", "SLOLM", "RIL"],
+        "RLG": ["LINDZ", "SXW", "JESIE", "RLG"]
+      }
+    },
+    "MRSHH": {
+      "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],
+      "path": ["KRTMN", "MRSHH"],
+      "revision": 2,
+      "transitions": {
+        "CHUWY": ["MRSHH", "YOKES", "LNGWD", "CHUWY"],
+        "DDRTH": ["MRSHH", "TIMEH", "YAMMI", "DDRTH"],
+        "JOBBA": ["MRSHH", "BRYCC", "HHOTH", "JOBBA"],
+        "SAABR": ["MRSHH", "BRYCC", "HHOTH", "SAABR"],
+        "XXWNG": ["MRSHH", "RIKKK", "XXWNG"]
+      }
+    },
     "PIKES": {
+      "airports": ["APA", "BJC", "BKF", "CFO", "DEN", "FNL", "GXY"],
       "path": [],
       "revision": 3,
       "transitions": {
@@ -88,6 +146,7 @@
       }
     },
     "PLAIN": {
+      "airports": ["APA", "BJC", "BKF", "CFO", "DEN", "FNL", "GXY"],
       "path": [],
       "revision": 2,
       "transitions": {
@@ -104,6 +163,7 @@
       }
     },
     "ROCKI": {
+      "airports": ["APA", "BJC", "BKF", "CFO", "DEN", "FNL", "GXY"],
       "path": [],
       "revision": 7,
       "transitions": {
@@ -116,19 +176,46 @@
       }
     },
     "SABTH": {
+      "airports": ["DEN"],
       "path": ["SHOJO", "SABTH"],
       "revision": 2,
       "transitions": {"JOPLN": ["SABTH", "JOPLN"], "VRONI": ["SABTH", "VRONI"]}
     },
-    "SLEEK": {"path": ["STAKR", "AZARO", "SLEEK"], "revision": 2, "transitions": {}},
+    "SKYEE": {
+      "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],
+      "path": ["SATLE", "SKYEE"],
+      "revision": 1,
+      "transitions": {
+        "DAAYE": ["SKYEE", "SOLAR", "SMMUR", "DAAYE"],
+        "JOPLN": ["SKYEE", "SHOJO", "SABTH", "JOPLN"],
+        "SLEEK": ["SKYEE", "STAKR", "AZARO", "SLEEK"],
+        "SUDDZ": ["SKYEE", "SCAGS", "FRNKE", "SUDDZ"],
+        "VRONI": ["SKYEE", "SHOJO", "SABTH", "VRONI"]
+      }
+    },
+    "SLEEK": {"airports": ["DEN"], "path": ["STAKR", "AZARO", "SLEEK"], "revision": 2, "transitions": {}},
     "SMMUR": {
+      "airports": ["DEN"],
       "path": ["SOLAR", "SMMUR"],
       "revision": 2,
       "transitions": {"DAAYE": ["SMMUR", "DAAYE"], "RAITT": ["SMMUR", "RAITT"]}
     },
-    "SUDDZ": {"path": ["SCAGS", "FRNKE", "SUDDZ"], "revision": 1, "transitions": {}},
-    "XXWNG": {"path": ["RIKKK", "XXWNG"], "revision": 1, "transitions": {}},
+    "SUDDZ": {"airports": ["DEN"], "path": ["SCAGS", "FRNKE", "SUDDZ"], "revision": 1, "transitions": {}},
+    "WNGSS": {
+      "airports": ["APA", "BJC", "CFO", "FNL", "GXY", "LMO"],
+      "path": ["BUMPZ", "WNGSS"],
+      "revision": 1,
+      "transitions": {
+        "CHNGY": ["WNGSS", "ZENLO", "ZIMMR", "CHNGY"],
+        "HBU": ["WNGSS", "BUBLS", "BRANF", "BAYLR", "BOBBA", "HBU"],
+        "TEHRU": ["WNGSS", "BUBLS", "BRANF", "BAYLR", "BOBBA", "TEHRU"],
+        "VOAXA": ["WNGSS", "KINLE", "COORZ", "VOAXA"],
+        "WERNR": ["WNGSS", "COUSN", "CONNR", "WERNR"]
+      }
+    },
+    "XXWNG": {"airports": ["DEN"], "path": ["RIKKK", "XXWNG"], "revision": 1, "transitions": {}},
     "YELLO": {
+      "airports": ["APA", "BJC", "BKF", "CFO", "DEN", "FNL", "GXY"],
       "path": [],
       "revision": 5,
       "transitions": {
@@ -142,6 +229,7 @@
       }
     },
     "ZIMMR": {
+      "airports": ["DEN"],
       "path": ["RALFI", "RAPDS", "PCKNS", "ZIMMR"],
       "revision": 4,
       "transitions": {"CHNGY": ["ZIMMR", "CHNGY"]}

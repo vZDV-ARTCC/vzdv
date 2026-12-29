@@ -6,7 +6,8 @@
 //! build reads them from the directory of `ids.json`. Without them the site still
 //! runs: no route can be validated without the rules, no rule about engines is
 //! applied without the list, no suggested route has the numbers of its SID and STAR
-//! without the third, and no route can be drawn without the last.
+//! without the third, and without the last no route can be drawn and no suggested
+//! one goes over a departure gate.
 
 use chrono::NaiveDate;
 use itertools::Itertools;
@@ -93,7 +94,8 @@ pub fn load(ids_config_path: &Path, ids: &ConfigIDS, documents: &IdsDocuments) -
     checker
 }
 
-/// Load the navigation data, and log one line about it. The checker doesn't use it.
+/// Load the navigation data, and log one line about it. The checker gets it with
+/// [`Checker::with_navdata`].
 pub fn load_navdata(ids_config_path: &Path, today: NaiveDate) -> Option<NavData> {
     let path = ids_config_path.with_file_name(DEFAULT_NAVDATA_FILE_NAME);
 
@@ -120,7 +122,7 @@ pub fn load_navdata(ids_config_path: &Path, today: NaiveDate) -> Option<NavData>
                 .err()
                 .map_or("there is no such file".into(), |e| e.to_string());
             warn!(
-                "No navigation data from \"{}\", so no route can be drawn: {fault}",
+                "No navigation data from \"{}\", so no route can be drawn or led over a departure gate: {fault}",
                 path.display()
             );
             None
@@ -175,7 +177,7 @@ pub(crate) mod tests {
         let checker = loaded("../ids.json");
         assert_eq!(checker.rules().problems, []);
         let summary = summary(&checker);
-        assert!(summary.starts_with("11 files, "), "{summary}");
+        assert!(summary.starts_with("25 files, "), "{summary}");
         assert!(summary.ends_with(checker.version()), "{summary}");
         let verdict = verdict(&checker);
         assert_eq!(verdict.level, VerdictLevel::Invalid);
