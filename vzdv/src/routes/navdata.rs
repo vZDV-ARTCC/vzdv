@@ -92,6 +92,15 @@ impl Position {
     pub(super) fn distance(self, to: Self) -> f64 {
         haversine(self.lat, self.lon, to.lat, to.lon)
     }
+
+    /// The true course of the great circle to another place, where it starts.
+    pub(super) fn course_to(self, to: Self) -> f64 {
+        let (lat, to_lat) = (self.lat.to_radians(), to.lat.to_radians());
+        let east = (to.lon - self.lon).to_radians();
+        let y = east.sin() * to_lat.cos();
+        let x = lat.cos() * to_lat.sin() - lat.sin() * to_lat.cos() * east.cos();
+        y.atan2(x).to_degrees()
+    }
 }
 
 impl NavData {

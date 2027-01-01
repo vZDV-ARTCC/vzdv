@@ -180,6 +180,7 @@ fn a_broken_required_rule_is_invalid_with_every_field_of_its_finding() {
             expected: "BAYLR#, CONNR#, COORZ# or ZIMMR# first".to_string(),
             filed: Some("ROCKI7 first".to_string()),
             marks: std::iter::once(0..6).collect(),
+            instead_ft: Vec::new(),
             rule: WEST.to_string(),
             document: "DEN ATCT (test fixture)".to_string(),
             revision: Some("7110.1G".to_string()),

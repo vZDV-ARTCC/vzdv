@@ -270,6 +270,22 @@
     cell.replaceChildren(flag, document.createTextNode(" "), ...routeNodes(document, pieces));
   }
 
+  // A plan's filed altitude, marked where the route check says it is wrong (vzdv-work#119): in the lists and the card. In
+  // a list the mark opens the tooltip, as the names marked in the route do. What already stands there stays.
+  function updateAltitude(cell, data, listed) {
+    const altitude = data?.altitude || "—";
+    const level = data?.check?.wrong_altitude?.level;
+    const [mark] = cell.querySelectorAll("[data-level]");
+    if (level && (!listed || LISTED_LEVELS.includes(level))) {
+      if (mark?.getAttribute("data-level") === level && mark.textContent === altitude) return;
+      cell.replaceChildren(...routeNodes(cell.ownerDocument, [{ text: altitude, level }]));
+    } else if (mark) {
+      cell.replaceChildren(cell.ownerDocument.createTextNode(altitude));
+    } else {
+      setText(cell, altitude);
+    }
+  }
+
   // An aircraft's type and FAA equipment suffix as filed, "B738/L", without what wasn't (vzdv-work#122): "B738", "/L"
   // or a dash.
   function aircraftText({ aircraft_type: type, equipment_suffix: suffix }) {
@@ -281,7 +297,8 @@
   function updatePlanRow(row, data) {
     const aircraft = field(row, "aircraft");
     if (aircraft) setText(aircraft, aircraftText(data.details));
-    for (const key of ["callsign", "departure", "eobt", "arrival", "altitude"]) setText(field(row, key), data[key] || "—");
+    for (const key of ["callsign", "departure", "eobt", "arrival"]) setText(field(row, key), data[key] || "—");
+    updateAltitude(field(row, "altitude"), data, true);
     updateRoute(field(row, "route"), data);
   }
 
@@ -459,10 +476,12 @@
   const isListOf = (value, shape) => Array.isArray(value) && value.every((item) => matchesShape(item, shape));
   function readableCheck(value) {
     if (!value || !Object.hasOwn(CHECK_LEVELS, value.level)) return null;
-    const check = { checked: 0, route: [], findings: [], sources: [], suggestion: null, ...value };
-    const { suggestion } = check;
+    const check = { checked: 0, route: [], findings: [], sources: [], suggestion: null, wrong_altitude: null, ...value };
+    const { suggestion, wrong_altitude: wrong } = check;
+    const isBroken = ({ level }) => Object.hasOwn(CHECK_LEVELS, level) && CHECK_LEVELS[level];
     const isReadable = Object.entries(CHECK_LISTS).every(([name, shape]) => isListOf(check[name], shape)) &&
-      check.findings.every(({ level }) => Object.hasOwn(CHECK_LEVELS, level) && CHECK_LEVELS[level]) &&
+      check.findings.every(isBroken) &&
+      (wrong === null || (matchesShape(wrong, { strings: ["level"], arrays: ["instead"] }) && isBroken(wrong))) &&
       (suggestion === null || (matchesShape(suggestion, SUGGESTION) && isListOf(suggestion.parts, SUGGESTED_PART)));
     return isReadable ? check : null;
   }
@@ -1281,7 +1300,7 @@
   // The word before a marked route opens it too (vzdv-work#100), and the focus then goes to that row's
   // callsign, which stays when a poll takes the word away.
   // the filed altitude as the table writes it, in hundreds of feet ("350", "095")
-  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival", "altitude"];
+  const PLAN_CARD_FIELDS = ["callsign", "departure", "arrival"];
   // how long the copy button says what it did, in milliseconds
   const SAID_FOR = 1500;
   // a refresh's flight plans, null while the feed can't be read
@@ -1294,7 +1313,7 @@
     if (Array.isArray(plans)) card.plans = new Map(withChecks(plans, checks).map((plan) => [plan.key, plan]));
   }
 
-  // The words of the route check, a line each (vzdv-work#100): what is wrong, the route to file instead, and the rules'
+  // The words of the route check, a line each (vzdv-work#100): what is wrong, what to file instead, and the rules'
   // documents, which open at the page. The words are the route validation page's (ids/_routes.jinja).
   const checkLines = (document, check) =>
     [...resultLines(document, check), ...suggestionLines(document, check), ...sourceLines(document, check)];
@@ -1319,7 +1338,8 @@
     return lines;
   }
 
-  function suggestionLines(document, { suggestion, no_suggestion: noSuggestion, ended_cycle: endedCycle }) {
+  // The route to file instead, and the altitude (vzdv-work#119).
+  function suggestionLines(document, { suggestion, no_suggestion: noSuggestion, ended_cycle: endedCycle, wrong_altitude: wrong }) {
     const lines = [];
     if (suggestion) {
       const copy = make(document, "button", {
@@ -1348,6 +1368,10 @@
     } else if (noSuggestion) {
       lines.push(line(document, muted(document, "No single route:"), ` ${noSuggestion}`));
     }
+    if (wrong) {
+      lines.push(line(document, muted(document, "Suggested altitude:"), " ",
+        make(document, "ins", { class: "ids-rv-fix" }, wrong.instead.join(" or "))));
+    }
     return lines;
   }
 
@@ -1361,10 +1385,11 @@
     ]))];
   }
 
-  // The card's route, marked, and its part "Route check", written anew only when the check or the route changed, so a
-  // poll takes no focus or selection there. A plan without a check has no such part.
+  // The card's altitude and route, marked, and its part "Route check", the last two written anew only when the check or
+  // the route changed, so a poll takes no focus or selection there. A plan without a check has no such part.
   function fillPlanCheck(card, plan) {
     const { dialog } = card;
+    updateAltitude(field(dialog, "altitude"), plan, false);
     const drawn = JSON.stringify([plan?.key, plan?.route, plan?.check]);
     if (card.drawn === drawn) return;
     card.drawn = drawn;

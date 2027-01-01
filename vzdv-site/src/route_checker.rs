@@ -1,13 +1,14 @@
 //! The checker of filed routes and the navigation data, loaded at start-up.
 //!
 //! A build with the feature `bundled` has the rules (`ids_routes/`), the aircraft
-//! list (`aircraft_types.json`), the SIDs and STARs (`procedures.json`) and the
-//! navigation data (`navdata.json`) inside, put there by `build.rs`. Any other
-//! build reads them from the directory of `ids.json`. Without them the site still
-//! runs: no route can be validated without the rules, no rule about engines is
-//! applied without the list, no suggested route has the numbers of its SID and STAR
-//! without the third, and without the last no route can be drawn and no suggested
-//! one goes over a departure gate.
+//! list (`aircraft_types.json`), the SIDs and STARs (`procedures.json`), the
+//! navigation data (`navdata.json`) and the places of airports (`airports.json`)
+//! inside, put there by `build.rs`. Any other build reads them from the directory of
+//! `ids.json`. Without them the site still runs: no route can be validated without the
+//! rules, no rule about engines is applied without the list, no suggested route has the
+//! numbers of its SID and STAR without the third, without the fourth no route can be
+//! drawn and no suggested one goes over a departure gate, and without the last no cruise
+//! altitude is checked.
 
 use chrono::NaiveDate;
 use itertools::Itertools;
@@ -18,6 +19,7 @@ use vzdv::{
     ids_documents::IdsDocuments,
     routes::{
         aircraft::{AircraftTypes, DEFAULT_AIRCRAFT_TYPES_FILE_NAME},
+        altitude::{Airports, DEFAULT_AIRPORTS_FILE_NAME},
         check::Checker,
         navdata::{DEFAULT_NAVDATA_FILE_NAME, NavData},
         procedures::{Cycle, DEFAULT_PROCEDURES_FILE_NAME, Procedures},
@@ -123,6 +125,34 @@ pub fn load_navdata(ids_config_path: &Path, today: NaiveDate) -> Option<NavData>
                 .map_or("there is no such file".into(), |e| e.to_string());
             warn!(
                 "No navigation data from \"{}\", so no route can be drawn or led over a departure gate: {fault}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Load the places of airports, and log one line about them. The checker gets them with
+/// [`Checker::with_airports`].
+pub fn load_airports(ids_config_path: &Path) -> Option<Airports> {
+    let path = ids_config_path.with_file_name(DEFAULT_AIRPORTS_FILE_NAME);
+
+    #[cfg(feature = "bundled")]
+    let airports = Airports::from_json(bundled::AIRPORTS).map(Some);
+    #[cfg(not(feature = "bundled"))]
+    let airports = Airports::load_from_disk(&path);
+
+    match airports {
+        Ok(Some(airports)) => {
+            info!("Places of {} airports", airports.len());
+            Some(airports)
+        }
+        found => {
+            let fault = found
+                .err()
+                .map_or("there is no such file".into(), |e| e.to_string());
+            warn!(
+                "No places of airports from \"{}\", so no cruise altitude is checked: {fault}",
                 path.display()
             );
             None
@@ -278,6 +308,8 @@ pub(crate) mod tests {
         assert_eq!(bundled::PROCEDURES, procedures);
         let navdata = std::fs::read_to_string(root.join(DEFAULT_NAVDATA_FILE_NAME)).unwrap();
         assert_eq!(bundled::NAVDATA, navdata);
+        let airports = std::fs::read_to_string(root.join(DEFAULT_AIRPORTS_FILE_NAME)).unwrap();
+        assert_eq!(bundled::AIRPORTS, airports);
         // whatever is beside ids.json
         let verdict = verdict(&loaded("no-such-directory/ids.json"));
         assert_eq!(verdict.level, VerdictLevel::Invalid);
@@ -287,5 +319,6 @@ pub(crate) mod tests {
             NaiveDate::default(),
         );
         assert!(navdata.is_some());
+        assert!(load_airports(Path::new("no-such-directory/ids.json")).is_some());
     }
 }

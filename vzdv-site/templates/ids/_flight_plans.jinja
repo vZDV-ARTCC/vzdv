@@ -2,7 +2,8 @@
    under the overview's table. Public VATSIM flight-plan data only, never the pilot's name or CID: callsign,
    aircraft type and equipment suffix, departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
    static/ids_page.js renders the same rows and keeps them current. `checks` is what the route check says of the plans,
-   by their key (vzdv-work#100): the lists mark a route that is Invalid or not the preferred one, the card has the rest. #}
+   by their key (vzdv-work#100): the lists mark a route that is Invalid or not the preferred one, and an altitude that is
+   Invalid (vzdv-work#119); the card has the rest. #}
 {% import "ids/_macros.jinja" as ids %}
 {% import "ids/_routes.jinja" as rv %}
 
@@ -110,7 +111,7 @@
   <td data-field="aircraft" class="text-nowrap">{% if plan.key %}{{ ids.aircraft(plan.details.aircraft_type, plan.details.equipment_suffix) }}{% endif %}</td>
   <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
-  <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
+  <td data-field="altitude" class="text-nowrap">{% if plan.key %}{{ rv.altitude(plan.altitude, check.wrong_altitude if flagged and check.wrong_altitude and check.wrong_altitude.level == "invalid") }}{% endif %}</td>
   <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{% if flagged %}{{ rv.listed_route(check, plan.route) }}{% else %}{{ plan.route or "—" if plan.key else "" }}{% endif %}</td>
   <td class="ids-plans-hide text-end text-nowrap"><button type="button" data-field="hide" class="btn btn-link btn-sm link-secondary p-0 lh-1" title="Hide flight plan" aria-label="Hide flight plan"><i data-field="hide_icon" class="bi bi-eye-slash" aria-hidden="true"></i> <span data-field="hide_text" hidden>Unhide</span></button></td>
 </tr>

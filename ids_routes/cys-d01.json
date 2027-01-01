@@ -59,6 +59,17 @@
       "page": 2,
       "status": "confirmed",
       "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "cys-d01/5-b-1",
+      "applies": {"departure": ["KCYS"], "arrival": ["KDEN"]},
+      "cruise": {"max_ft": 12000},
+      "level": "required",
+      "reason": "A flight from Cheyenne to Denver enters the Denver TRACON at 12,000 ft, or lower if it filed that.",
+      "section": "5.b.(1)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
     }
   ]
 }

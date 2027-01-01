@@ -100,7 +100,12 @@
 {%- else -%}—{%- endfor -%}
 {%- endmacro %}
 
-{# A flight's route in a flight-plan list, for a route that is Invalid or not the preferred one (vzdv-work#100): that
+{# The filed cruise altitude, marked where a finding is about it (vzdv-work#119). #}
+{% macro altitude(altitude, wrong=none) -%}
+{%- if wrong %}<mark class="ids-rv-mark" data-level="{{ wrong.level }}">{{ altitude }}</mark>{% else %}{{ altitude or "—" }}{% endif -%}
+{%- endmacro %}
+
+{# A flight's route in a flight-plan list, for one that is Invalid or not the preferred one (vzdv-work#100): that
    word first, a button that opens the flight's card, then the route with the names it is about marked. The word and
    the marked names open the tooltip (`tip` in ids/_flight_plans.jinja). A list marks nothing else: not a Warning, and
    not two rules that disagree. static/ids_page.js writes the same. #}
@@ -130,6 +135,14 @@
 {%- endif %}
 {%- endmacro %}
 
+{# The altitudes to file instead of a wrong one (vzdv-work#119), and in grey that nothing is known of the route. #}
+{% macro suggested_altitude(flight) -%}
+{%- if flight.wrong_altitude -%}
+<div><span class="text-body-secondary">Altitude:</span> <ins class="ids-rv-fix">{{ flight.wrong_altitude.instead | join(" or ") }}</ins>
+{%- if flight.route_reason %} <span class="text-body-secondary text-nowrap" title="{{ flight.route_reason }}">Route: could not validate</span>{% endif %}</div>
+{%- endif -%}
+{%- endmacro %}
+
 {# Where the rules are, each in one piece, as a link to the page of the document. #}
 {% macro sources(flight) -%}
 {%- for source in flight.sources %}{{ " " if not loop.first }}<span class="text-nowrap">{% if source.link %}<a href="{{ source.link }}" title="{{ source.name }}" target="_blank" rel="noopener">{{ source.cite }}</a>{% else %}<span title="{{ source.name }}">{{ source.cite }}</span>{% endif %}{% if not loop.last %} <span class="text-body-secondary">&middot;</span>{% endif %}</span>{% endfor %}
@@ -143,13 +156,13 @@
   <td data-field="aircraft" class="text-nowrap">{{ ids.aircraft(flight.aircraft_type, flight.equipment_suffix) }}</td>
   <td data-field="departure" class="text-nowrap">{{ flight.departure or "—" }}</td>
   <td data-field="arrival" class="text-nowrap">{{ flight.arrival or "—" }}</td>
-  <td data-field="altitude" class="text-nowrap">{{ flight.altitude or "—" }}</td>
+  <td data-field="altitude" class="text-nowrap">{{ altitude(flight.altitude, flight.wrong_altitude) }}</td>
   <td data-field="route"{% if not flight.route %} class="text-muted"{% elif flight.shown_route != flight.route %} title="{{ flight.route | map(attribute='text') | join }}"{% endif %}>{{ route(flight.shown_route) }}</td>
   <td class="ids-rv-result"{% if flight.wants %} title="{{ flight.wants }}"{% endif %}>{{ level(flight.level, flight.checked) }}</td>
   {%- if flight.note and not flight.sources %}
   <td class="ids-rv-what text-body-secondary" colspan="2">{{ flight.note }}</td>
   {%- else %}
-  <td class="ids-rv-what">{% if flight.note %}<span class="ids-rv-info" title="{{ flight.note }}">{{ flight.note }}</span>{% else %}{{ suggested(flight) }}{% endif %}</td>
+  <td class="ids-rv-what">{% if flight.note %}<span class="ids-rv-info" title="{{ flight.note }}">{{ flight.note }}</span>{% else %}{{ suggested(flight) }}{% endif %}{{ suggested_altitude(flight) }}</td>
   <td class="ids-rv-doc">{{ sources(flight) }}</td>
   {%- endif %}
 </tr>
