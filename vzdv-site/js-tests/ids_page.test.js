@@ -5,6 +5,7 @@ const {
   setUpSort, sortAirports, setUpColumns, COLUMNS_STORAGE_KEY, setUpSidebar, SIDEBAR_STORAGE_KEY, setUpPlanSides,
   SIDES_STORAGE_KEY, setUpHiddenPlans, HIDDEN_PLANS_STORAGE_KEY, HIDDEN_PLAN_TTL, MAX_HIDDEN_PLANS, setUpPlanCard,
   setUpPlansResize, clampPlansHeight, PLANS_HEIGHT_STORAGE_KEY, MIN_PLANS_HEIGHT, PLANS_HEIGHT_STEP,
+  setUpWarnings, newWarnings, WARNINGS_STORAGE_KEY, NEW_WARNING_MS, WARNING_KEPT_MS,
 } = require("../../static/ids_page.js");
 
 // What new elements and text nodes are created by.
@@ -49,6 +50,10 @@ class Element {
     this.attributes[name] = value;
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
   replaceChildren(...nodes) {
     this.textWrites++;
     this._text = "";
@@ -59,6 +64,14 @@ class Element {
   appendChild(child) {
     child.remove();
     this.children.push(child);
+    child.parentNode = this;
+    this.appends++;
+    return child;
+  }
+
+  insertBefore(child, next) {
+    child.remove();
+    this.children.splice(this.children.indexOf(next), 0, child);
     child.parentNode = this;
     this.appends++;
     return child;
@@ -3916,4 +3929,1452 @@ test("on an airport's page, a callsign in its table opens the same card (vzdv-wo
   // and a refresh of the page updates it
   applySnapshot(page, detailSnapshot({ ...counts(1, 0), plans: [{ ...at, details: { ...FILED.details, fuel_time: "0330" } }] }));
   assert.equal(card(dialog).fuel_time, "0330");
+});
+
+// ---- vzdv-work#76: the overview's five panels ----------------------------------------------------------------
+
+const PANEL_NAMES = ["kden", "airports", "plans", "charts", "weather"];
+
+// The overview as vzdv-work#76 groups it: KDEN's tables (the panel is #ids-kden itself), the airport table with its
+// filters, the flight plans, and the Charts and Weather lookups, each in a panel named by `data-panel`; the status and
+// the stale-data warning in none. The script finds each node by its id, wherever its panel is.
+function panelsPage() {
+  const page = addPlans(gatesFixture(filterPage()));
+  const into = (panel, ids) => {
+    for (const id of ids) panel.appendChild(page.querySelector(`#${id}`));
+    page.appendChild(panel);
+    return panel;
+  };
+  const panel = (name) => new Element({ "data-panel": name });
+  const kden = page.querySelector("#ids-kden");
+  kden.setAttribute("data-panel", "kden");
+  const tables = (side) => ["rows", "template", "table", "empty"].map((part) => `ids-${side}-${part}`);
+  into(kden, [...GATE_IDS.slice(1), ...tables("dep"), ...tables("arr")]);
+  into(panel("airports"), ["ids-filters", "ids-filter-traffic", "ids-filter-set", ...tables("airports"), "ids-filter-empty"]);
+  into(panel("plans"), ["ids-plans", "ids-plans-count", "ids-plans-unknown", ...tables("plans")]);
+  // the lookups, which htmx fills, not the poll: each with an earlier lookup's result
+  for (const [name, result] of [["charts", "KDEN: DEN SIX"], ["weather", "KDEN 211953Z 18005KT 10SM CLR"]]) {
+    page.appendChild(new Element({ id: `ids-${name}-form` }));
+    page.appendChild(new Element({ id: `ids-${name}-result` }));
+    page.querySelector(`#ids-${name}-result`).textContent = result;
+    into(panel(name), [`ids-${name}-form`, `ids-${name}-result`]);
+  }
+  setUpFilters(page, storage({ [FILTER_STORAGE_KEY]: JSON.stringify({ traffic: false, set: "all" }) }));
+  return page;
+}
+
+const panelOf = (page, name) => page.querySelectorAll(`[data-panel="${name}"]`)[0];
+// every node under an element, in document order
+const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
+
+// the server's first data, then a poll's: the same airports, corridors, gates and plans, with other values
+const FIRST = () => snapshot(list(), { kden_gates: gates(), plans: PLANS });
+const POLLED = () => snapshot(list({ KDEN: { wind: "350@12", dep_rwys: "34L", arr_rwys: "35R" } }), {
+  updated_at: "2026-09-05T12:00:30Z",
+  kden_gates: gates({
+    dep_name: "NORTH CALM", arr_name: "NORTH CALM",
+    dep_rows: gates().dep_rows.map((row) => ({ ...row, rwy: "34L" })),
+    arr_rows: gates().arr_rows.map((row) => ({ ...row, rwy: "35R" })),
+  }),
+  plans: PLANS.map((plan) => ({ ...plan, altitude: "390" })),
+});
+
+// One poll of the page with `data`, through the script's own polling.
+async function pollOnce(page, data) {
+  const env = environment(async () => response(data));
+  const polling = startPolling(page, env);
+  await env.tick(POLL_INTERVAL);
+  polling.stop();
+}
+
+// a panel's place, its nodes and their text, to compare across a poll
+function panelState(page, name) {
+  const panel = panelOf(page, name);
+  return { panel, at: page.children.indexOf(panel), nodes: descendants(panel), text: panel.textContent, writes: textWrites(panel) };
+}
+
+test("the overview's five panels are named once each; the script finds their nodes in them (vzdv-work#76 AC2)", () => {
+  const page = panelsPage();
+  for (const name of PANEL_NAMES) assert.equal(page.querySelectorAll(`[data-panel="${name}"]`).length, 1, name);
+  assert.equal(page.querySelectorAll("[data-panel]").length, PANEL_NAMES.length);
+  // the status, the clock's time and the stale-data warning are in no panel
+  for (const id of ["ids-status", "ids-updated", "ids-warning"]) {
+    assert.equal(page.querySelector(`#${id}`).closest("[data-panel]"), null, id);
+  }
+  applySnapshot(page, FIRST());
+  assert.equal(page.querySelector("#ids-kden-dep-name").closest("[data-panel]"), panelOf(page, "kden"));
+  assert.equal(page.querySelector("#ids-airports-rows").closest("[data-panel]"), panelOf(page, "airports"));
+  assert.equal(page.querySelector("#ids-plans-rows").closest("[data-panel]"), panelOf(page, "plans"));
+});
+
+test("a poll updates the KDEN panel in place: the same nodes, its flows and runways changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "kden");
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "SOUTH CALM");
+  assert.deepEqual(tableText(page, "dep").map((row) => row[2]), ["8", "17L", "17L", "25"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "kden");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.equal(page.querySelector("#ids-kden-dep-name").textContent, "NORTH CALM");
+  assert.equal(page.querySelector("#ids-kden-arr-name").textContent, "NORTH CALM");
+  assert.deepEqual(tableText(page, "dep").map((row) => row[2]), ["34L", "34L", "34L", "34L"]);
+  assert.deepEqual(tableText(page, "arr").map((row) => row[2]), ["35R", "35R", "35R"]);
+  assert.notEqual(after.text, before.text);
+});
+
+test("a poll updates the airports panel in place: the same rows and filters, their values changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "airports");
+  const kden = rowOf(page, "KDEN");
+  assert.deepEqual([field(kden, "wind").textContent, field(kden, "dep_rwys").textContent], ["270@10", "25"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "airports");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.equal(rowOf(page, "KDEN"), kden);
+  assert.deepEqual([field(kden, "wind").textContent, field(kden, "dep_rwys").textContent, field(kden, "arr_rwys").textContent],
+    ["350@12", "34L", "35R"]);
+  assert.deepEqual(shown(page), EVERY_AIRPORT);
+  assert.equal(page.querySelector("#ids-updated").textContent, "12:00:30Z");
+});
+
+test("a poll updates the flight plans panel in place: the same plans, their values changed (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = panelState(page, "plans");
+  const rows = [...page.querySelector("#ids-plans-rows").children];
+  assert.deepEqual(rows.map((row) => field(row, "altitude").textContent), ["350", "350", "350"]);
+  await pollOnce(page, POLLED());
+  const after = panelState(page, "plans");
+  assert.equal(after.panel, before.panel);
+  assert.equal(after.at, before.at);
+  assert.equal(after.nodes.length, before.nodes.length);
+  after.nodes.forEach((node, i) => assert.equal(node, before.nodes[i], `node ${i}`));
+  assert.deepEqual(page.querySelector("#ids-plans-rows").children, rows);
+  assert.deepEqual(rows.map((row) => field(row, "altitude").textContent), ["390", "390", "390"]);
+  assert.equal(page.querySelector("#ids-plans-count").textContent, "3");
+});
+
+test("a poll leaves the Charts and Weather panels, which it does not feed, as they were (vzdv-work#76 AC5)", async () => {
+  const page = panelsPage();
+  applySnapshot(page, FIRST());
+  const before = Object.fromEntries(["charts", "weather"].map((name) => [name, panelState(page, name)]));
+  await pollOnce(page, POLLED());
+  for (const name of ["charts", "weather"]) {
+    const after = panelState(page, name);
+    assert.equal(after.panel, before[name].panel, name);
+    assert.equal(after.at, before[name].at, name);
+    assert.deepEqual(after.nodes, before[name].nodes, name);
+    after.nodes.forEach((node, i) => assert.equal(node, before[name].nodes[i], `${name} node ${i}`));
+    assert.equal(after.text, before[name].text, name);
+    assert.equal(after.writes, before[name].writes, name);
+  }
+  assert.equal(page.querySelector("#ids-charts-result").textContent, "KDEN: DEN SIX");
+  assert.equal(page.querySelector("#ids-weather-result").textContent, "KDEN 211953Z 18005KT 10SM CLR");
+  // the panels keep their order in the page
+  assert.deepEqual(page.children.filter((child) => child.attributes["data-panel"]).map((child) => child.attributes["data-panel"]),
+    PANEL_NAMES);
+});
+
+// ---- airport widgets on the overview (vzdv-work#106; the decision record's Decision 4, option A) ----
+
+// A widget's own parts (the page's #ids-widget-template, made by static/ids_layout.js): `data-field`s, its lists
+// `data-rows`, their rows' templates `data-row`.
+const WIDGET_FIELDS = ["link", "plain", "conditions", "wind", "altimeter", "departures", "arrivals", "charts", "state", "body",
+  "dep_rwys", "dep_source", "dep_name", "arr_rwys", "arr_source", "arr_name", "issue", "suggestion", "suggested_flow",
+  "metar", "gates", "dep_table", "arr_part", "arr_variant", "arr_table", "atis_empty", "plans_empty"];
+const WIDGET_ROWS = { dep: SECTION_FIELDS.dep, arr: SECTION_FIELDS.arr, atis: SECTION_FIELDS.atis, plans: AIRPORT_PLAN_FIELDS };
+
+function addWidgetPanel(page, icao, { gone = false } = {}) {
+  const widget = new Element({ "data-widget": icao, "data-panel": `airport:${icao}` });
+  widget.dataset = { widget: icao, panel: `airport:${icao}`, state: gone ? "gone" : "loading", ...(gone ? { gone: "true" } : {}) };
+  for (const name of WIDGET_FIELDS) widget.appendChild(new Element({ "data-field": name }));
+  field(widget, "body").hidden = true;
+  for (const [section, fields] of Object.entries(WIDGET_ROWS)) {
+    widget.appendChild(new Element({ "data-rows": section }));
+    const template = new Element({ "data-row": section });
+    const prototype = new Element();
+    for (const name of fields) prototype.appendChild(new Element({ "data-field": name }));
+    template.content = templateContent(prototype);
+    widget.appendChild(template);
+  }
+  page.appendChild(widget);
+  return widget;
+}
+
+// an airport's details as `/ids/data?airports=` gives them: its page's detail without its flight plans
+function widgetDetail(icao, changes = {}) {
+  return {
+    ...airport(icao, { is_split: false }), suggestion: "D NORTH / A NORTH", suggestion_differs: false,
+    dep_rows: [], arr_rows: [], atis: [], ...changes,
+  };
+}
+
+const widgetRows = (widget, section) => widget.querySelectorAll(`[data-rows="${section}"]`)[0].children;
+const widgetPlans = (widget) => widgetRows(widget, "plans").filter((row) => !row.hidden).map((row) => row.dataset.key);
+
+// KASE and KEGE have flight plans; AAL1 flies between them
+const WIDGET_PLANS = [
+  listed("AAL1", "KASE", "KEGE", ["KASE", "KEGE"]),
+  listed("SKW2", "KDEN", "KASE", ["KDEN", "KASE"]),
+  listed("UAL3", "KEGE", "KORD", ["KEGE"]),
+  listed("SWA4", "KDEN", "KCOS", ["KDEN", "KCOS"]),
+];
+
+function widgetSnapshot(airports, changes = {}) {
+  return snapshot(list(), { plans: WIDGET_PLANS, airports, ...changes });
+}
+
+test("two widgets update in place from one answer, each with its own airport's data (vzdv-work#106 AC2)", () => {
+  const page = plansPage();
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  const first = {
+    KASE: widgetDetail("KASE", { dep_rwys: "15", arr_rwys: "15", wind: "140@08", atis: [atis("combined", { label: "ATIS", letter: "C" })] }),
+    KEGE: widgetDetail("KEGE", { dep_rwys: "25", arr_rwys: "25", wind: "260@12", is_split: false }),
+  };
+  applySnapshot(page, widgetSnapshot(first), { asked: ["KASE", "KEGE"] });
+  for (const [widget, rwys, wind] of [[kase, "15", "140@08"], [kege, "25", "260@12"]]) {
+    assert.equal(widget.dataset.state, "shown");
+    assert.equal(field(widget, "state").hidden, true);
+    assert.equal(field(widget, "body").hidden, false);
+    assert.equal(field(widget, "dep_rwys").textContent, rwys);
+    assert.equal(field(widget, "wind").textContent, wind);
+  }
+  assert.deepEqual(widgetRows(kase, "atis").map((row) => field(row, "letter").textContent), ["C"]);
+  assert.equal(field(kase, "atis_empty").hidden, true);
+  assert.equal(field(kege, "atis_empty").hidden, false);
+  // each its own flight plans, from the poll's list: those that depart or arrive there, in their side's colour
+  assert.deepEqual(widgetPlans(kase), ["AAL1", "SKW2"]);
+  assert.deepEqual(widgetPlans(kege), ["AAL1", "UAL3"]);
+  const aal1 = widgetRows(kase, "plans")[0];
+  assert.match(field(aal1, "callsign_cell").className, /ids-fp-local/);
+  assert.match(field(widgetRows(kege, "plans")[1], "callsign_cell").className, /ids-fp-dep/);
+  // the next answer changes both: the same elements, new text
+  const atisRow = widgetRows(kase, "atis")[0];
+  const body = field(kase, "body");
+  const second = {
+    KASE: widgetDetail("KASE", { dep_rwys: "33", arr_rwys: "33", wind: "320@15", atis: [atis("combined", { label: "ATIS", letter: "D" })] }),
+    KEGE: widgetDetail("KEGE", { dep_rwys: "07", arr_rwys: "07", wind: "080@05" }),
+  };
+  applySnapshot(page, widgetSnapshot(second, { plans: WIDGET_PLANS.slice(1) }), { asked: ["KASE", "KEGE"] });
+  assert.equal(field(kase, "body"), body);
+  assert.equal(widgetRows(kase, "atis")[0], atisRow);
+  assert.equal(field(atisRow, "letter").textContent, "D");
+  assert.equal(field(kase, "dep_rwys").textContent, "33");
+  assert.equal(field(kege, "dep_rwys").textContent, "07");
+  assert.deepEqual(widgetPlans(kase), ["SKW2"]);
+  assert.deepEqual(widgetPlans(kege), ["UAL3"]);
+  // an answer like the last writes nothing
+  const writes = textWrites(page);
+  applySnapshot(page, widgetSnapshot(second, { plans: WIDGET_PLANS.slice(1) }), { asked: ["KASE", "KEGE"] });
+  assert.equal(textWrites(page), writes);
+});
+
+test("a widget whose data cannot be read says so; the page and the other widgets go on (vzdv-work#106 AC7)", () => {
+  const page = plansPage();
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  const kgur = addWidgetPanel(page, "KGUR", { gone: true });
+  const kapa = addWidgetPanel(page, "KAPA");
+  const nodata = (icao) => `No data for ${icao} right now. It is asked for again with the next update.`;
+  // KEGE missing from the answer, KAPA not asked (added after the question): it waits
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }), { asked: ["KASE", "KEGE"] });
+  assert.equal(kase.dataset.state, "shown");
+  assert.equal(kege.dataset.state, "nodata");
+  assert.equal(field(kege, "state").textContent, nodata("KEGE"));
+  assert.equal(field(kege, "state").hidden, false);
+  assert.equal(field(kege, "body").hidden, true);
+  assert.equal(kapa.dataset.state, "loading");
+  // its airport no longer on the IDS list
+  assert.equal(kgur.dataset.state, "gone");
+  assert.equal(field(kgur, "state").textContent, "KGUR is no longer on the IDS list. Remove this panel in Arrange.");
+  // unreadable: another airport's detail, a row without its key, no object
+  for (const bad of [widgetDetail("KASE"), widgetDetail("KEGE", { atis: [{ letter: "A" }] }), "KEGE", null]) {
+    applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: bad }), { asked: ["KASE", "KEGE"] });
+    assert.equal(kege.dataset.state, "nodata", JSON.stringify(bad));
+    assert.equal(kase.dataset.state, "shown");
+  }
+  // back: shown again
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: widgetDetail("KEGE") }), { asked: ["KASE", "KEGE"] });
+  assert.equal(kege.dataset.state, "shown");
+  assert.equal(field(kege, "state").hidden, true);
+  // no widget: the answer without `airports` leaves the page as before
+  const plain = plansPage();
+  applySnapshot(plain, snapshot(list(), { plans: WIDGET_PLANS }));
+  assert.equal(plain.querySelectorAll("[data-widget]").length, 0);
+});
+
+test("a widget's flight plans leave out those hidden in the list, and an empty list says why (vzdv-work#106)", () => {
+  const browser = storage();
+  const page = hidingOverview(browser);
+  const kase = addWidgetPanel(page, "KASE");
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }), { asked: ["KASE"] });
+  assert.deepEqual(widgetPlans(kase), ["AAL1", "SKW2"]);
+  assert.equal(field(kase, "plans_empty").hidden, true);
+  hidePlan(page, "AAL1");
+  assert.deepEqual(widgetPlans(kase), ["SKW2"]);
+  hidePlan(page, "SKW2");
+  assert.deepEqual(widgetPlans(kase), []);
+  assert.equal(field(kase, "plans_empty").textContent, "The flight plans for KASE are hidden in the list.");
+  assert.equal(field(kase, "plans_empty").hidden, false);
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }, { plans: [] }), { asked: ["KASE"] });
+  assert.equal(field(kase, "plans_empty").textContent, "No flight plans for KASE.");
+  applySnapshot(page, widgetSnapshot({ KASE: widgetDetail("KASE") }, { plans: null }), { asked: ["KASE"] });
+  assert.equal(field(kase, "plans_empty").textContent, "Unknown: the VATSIM data feed can't be read right now.");
+});
+
+test("the poll asks the address the layout sets, and a widget added is asked for at once (vzdv-work#106 AC6)", async () => {
+  const page = plansPage();
+  const asked = [];
+  let answer = null;
+  const env = environment(async (url) => {
+    asked.push(url);
+    await answer;
+    return response(widgetSnapshot({ KASE: widgetDetail("KASE") }));
+  });
+  const polling = startPolling(page, env);
+  // no widget: the address of the page before this story
+  await env.tick(POLL_INTERVAL);
+  assert.deepEqual(asked, ["/ids/data"]);
+  // a widget added: static/ids_layout.js sets the address and asks for a refresh, which runs at once
+  const kase = addWidgetPanel(page, "KASE");
+  page.dataset.url = "/ids/data?airports=KASE";
+  for (const listener of page.listeners["ids:refresh"]) listener();
+  await settle();
+  assert.deepEqual(asked, ["/ids/data", "/ids/data?airports=KASE"]);
+  assert.equal(kase.dataset.state, "shown");
+  // one timer, as before
+  assert.equal(env.timers.size, 1);
+  // a refresh asked for while one runs follows it, with the address as it is then
+  let release;
+  answer = new Promise((resolve) => { release = resolve; });
+  const running = env.tick(POLL_INTERVAL);
+  await settle();
+  page.dataset.url = "/ids/data?airports=KASE,KEGE";
+  addWidgetPanel(page, "KEGE");
+  for (const listener of page.listeners["ids:refresh"]) listener();
+  assert.equal(asked.length, 3);
+  release();
+  await running;
+  await settle();
+  assert.deepEqual(asked.slice(3), ["/ids/data?airports=KASE,KEGE"]);
+  assert.equal(env.timers.size, 1);
+  polling.stop();
+});
+
+test("a failed poll leaves a widget still loading with no data; one already shown keeps its data (vzdv-work#106)", async () => {
+  const page = plansPage();
+  page.dataset.url = "/ids/data?airports=KASE,KEGE";
+  const kase = addWidgetPanel(page, "KASE");
+  const kege = addWidgetPanel(page, "KEGE");
+  let fail = false;
+  const env = environment(async () => {
+    if (fail) throw new Error("offline");
+    return response(widgetSnapshot({ KASE: widgetDetail("KASE"), KEGE: widgetDetail("KEGE") }));
+  });
+  const polling = startPolling(page, env);
+  fail = true;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "nodata");
+  fail = false;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "shown");
+  fail = true;
+  await env.tick(POLL_INTERVAL);
+  assert.equal(kase.dataset.state, "shown");
+  assert.equal(kege.dataset.state, "shown");
+  polling.stop();
+});
+
+// ---- the weather warnings (vzdv-work#108) ----
+
+const WARNING_USER = "999999919";
+const WARNING_KEY = `${WARNINGS_STORAGE_KEY}.${WARNING_USER}`;
+const A_MINUTE = 60 * 1000;
+const WARNINGS_T0 = Date.parse("2026-12-21T02:00:00Z");
+
+function warningRow() {
+  const row = new Element();
+  const details = row.appendChild(new Element({ "data-part": "details" }));
+  const summary = details.appendChild(new Element({ "data-part": "summary" }));
+  for (const name of ["new", "title", "altitude", "until", "near"]) summary.appendChild(new Element({ "data-field": name }));
+  field(row, "new").textContent = "new";
+  field(row, "new").hidden = true;
+  field(row, "near").textContent = "near ZDV";
+  details.appendChild(new Element({ "data-field": "raw_text" }));
+  return row;
+}
+
+function weatherWarning(key, changes = {}) {
+  return {
+    key, title: "SIGMET · turbulence", altitude: "FL280 to FL370", until: "until 0545Z", zdv: "touches",
+    raw_text: `${key}\nOCNL SEV TURB BTN FL280 AND FL370.`, kind: "sigmet", hazard: "TURB", ...changes,
+  };
+}
+
+function weatherWarnings(keys, changes = {}) {
+  const warnings = keys.map((key) => (typeof key === "string" ? weatherWarning(key) : key));
+  const message = warnings.length ? null : "No SIGMETs or CWAs for ZDV · checked 0200Z";
+  return { state: "ok", read_at: "2026-12-21T02:00:00Z", message, warnings, ...changes };
+}
+
+// /ids as the server renders it with `list`: KDEN's panel, the plans and the NTML panel beside the warnings
+function warningsPage(list = weatherWarnings([])) {
+  const page = plansPage();
+  for (const id of ["ids-ntml", "ids-ntml-last", "ids-ntml-read-as-notes"]) page.appendChild(new Element({ id }));
+  for (const [name, fields] of Object.entries(NTML_FIELDS)) addSection(page, name, fields);
+  const panel = page.appendChild(new Element({ id: "ids-warnings", "data-user": WARNING_USER }));
+  panel.dataset.state = list.state;
+  const message = panel.appendChild(new Element({ id: "ids-warnings-message" }));
+  message.textContent = list.message ?? "";
+  message.hidden = !list.message;
+  const rows = panel.appendChild(new Element({ id: "ids-warnings-rows" }));
+  panel.appendChild(new Element({ id: "ids-warnings-template" })).content = templateContent(warningRow());
+  for (const warning of list.warnings) {
+    const row = rows.appendChild(warningRow());
+    row.dataset.key = warning.key;
+    for (const name of ["title", "altitude", "until", "raw_text"]) field(row, name).textContent = warning[name];
+    field(row, "near").hidden = warning.zdv !== "near";
+  }
+  return page;
+}
+
+const warningRows = (page) => page.querySelector("#ids-warnings-rows").children;
+const warningKeys = (page) => warningRows(page).map((row) => row.dataset.key);
+const newKeys = (page) => warningRows(page).filter((row) => !field(row, "new").hidden).map((row) => row.dataset.key);
+const warningsLine = (page) => {
+  const line = page.querySelector("#ids-warnings-message");
+  return line.hidden ? null : line.textContent;
+};
+const withWarnings = (weather_warnings, changes = {}) => snapshot([airport()], { weather_warnings, ntml: ntml(), ...changes });
+
+// The page open in a browser whose clock is `clock.now`, with its timers in `clock.timers`.
+function openWarnings(list, storage, clock) {
+  const page = warningsPage(list);
+  clock.timers = new Map();
+  let id = 0;
+  setUpWarnings(page, storage, {
+    now: () => clock.now,
+    environment: {
+      setTimeout: (callback, delay) => (clock.timers.set(++id, { callback, at: clock.now + delay }), id),
+      clearTimeout: (timer) => clock.timers.delete(timer),
+    },
+  });
+  return page;
+}
+
+// Time passes: the timers due run.
+function pass(clock, ms) {
+  clock.now += ms;
+  for (const [id, { callback, at }] of [...clock.timers]) {
+    if (at > clock.now) continue;
+    clock.timers.delete(id);
+    callback();
+  }
+}
+
+test("a weather warning this browser has not shown is added without a reload with a new mark, gone 10 minutes later (#108 AC4)", () => {
+  const clock = { now: WARNINGS_T0 };
+  const browser = storage();
+  const page = openWarnings(weatherWarnings(["S1", "C1"]), browser, clock);
+  // a first visit marks nothing
+  assert.deepEqual(newKeys(page), []);
+  assert.equal(clock.timers.size, 0);
+  pass(clock, A_MINUTE);
+  const kept = [...warningRows(page)];
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(warningKeys(page), ["S2", "S1", "C1"]);
+  assert.deepEqual(newKeys(page), ["S2"]);
+  assert.equal(field(warningRows(page)[0], "title").textContent, "SIGMET · turbulence");
+  // the rows that were there are the same ones
+  assert.equal(warningRows(page)[1], kept[0]);
+  assert.equal(warningRows(page)[2], kept[1]);
+  // still new just before 10 minutes, a poll or not; gone at 10 minutes, without a poll
+  pass(clock, 10 * A_MINUTE - 1);
+  assert.deepEqual(newKeys(page), ["S2"]);
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(newKeys(page), ["S2"]);
+  pass(clock, 1);
+  assert.deepEqual(newKeys(page), []);
+  assert.equal(clock.timers.size, 0);
+  // and it stays gone
+  applySnapshot(page, withWarnings(weatherWarnings(["S2", "S1", "C1"])));
+  assert.deepEqual(newKeys(page), []);
+  // kept: identifiers and times, no text
+  assert.deepEqual(JSON.parse(browser.getItem(WARNING_KEY)), { S1: WARNINGS_T0 - NEW_WARNING_MS, C1: WARNINGS_T0 - NEW_WARNING_MS, S2: WARNINGS_T0 + A_MINUTE });
+});
+
+test("the new mark through a reload, another controller, and a first visit's empty, stale or unavailable list (#108 AC4)", () => {
+  const clock = { now: WARNINGS_T0 };
+  const browser = storage();
+  // an empty list first: remembered, so the next warning is new
+  const page = openWarnings(weatherWarnings([]), browser, clock);
+  assert.equal(browser.getItem(WARNING_KEY), "{}");
+  pass(clock, 5 * A_MINUTE);
+  applySnapshot(page, withWarnings(weatherWarnings(["S1"])));
+  assert.deepEqual(newKeys(page), ["S1"]);
+  // a reload keeps the mark for the rest of its 10 minutes
+  pass(clock, 4 * A_MINUTE);
+  const reloaded = openWarnings(weatherWarnings(["S1"]), browser, clock);
+  assert.deepEqual(newKeys(reloaded), ["S1"]);
+  pass(clock, 6 * A_MINUTE);
+  assert.deepEqual(newKeys(reloaded), []);
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S1"]), browser, clock)), []);
+  // new since the last visit: marked on the page as it loads
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S2", "S1"]), browser, clock)), ["S2"]);
+  // nothing kept again: a first visit
+  browser.removeItem(WARNING_KEY);
+  // a stale list counts as a first visit's
+  assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S1"], { state: "stale" }), browser, clock)), []);
+  assert.deepEqual(Object.keys(JSON.parse(browser.getItem(WARNING_KEY))), ["S1"]);
+  // an unavailable one does not: the first list read after it marks nothing
+  browser.removeItem(WARNING_KEY);
+  const later = openWarnings(weatherWarnings([], { state: "unavailable" }), browser, clock);
+  assert.equal(browser.getItem(WARNING_KEY), null);
+  applySnapshot(later, withWarnings(weatherWarnings(["S1", "S2"])));
+  assert.deepEqual(newKeys(later), []);
+  assert.deepEqual(Object.keys(JSON.parse(browser.getItem(WARNING_KEY))), ["S1", "S2"]);
+  // text there that is not what the page keeps is a first visit
+  for (const text of ["{", "[]", "5", "null"]) {
+    browser.setItem(WARNING_KEY, text);
+    assert.deepEqual(newKeys(openWarnings(weatherWarnings(["S3"]), browser, clock)), [], text);
+  }
+});
+
+test("a gap in the source marks nothing new twice; a key is forgotten a day after it was first shown, once it is gone (#108 AC4)", () => {
+  const { marks, fresh } = newWarnings({ gone: WARNINGS_T0 - WARNING_KEPT_MS - 1, day: WARNINGS_T0 - WARNING_KEPT_MS, listed: WARNINGS_T0 - 2 * WARNING_KEPT_MS }, ["listed", "S"], WARNINGS_T0);
+  assert.deepEqual(fresh, ["S"]);
+  assert.deepEqual(marks, { day: WARNINGS_T0 - WARNING_KEPT_MS, listed: WARNINGS_T0 - 2 * WARNING_KEPT_MS, S: WARNINGS_T0 });
+  // exactly 10 minutes is no longer new; a time ahead of the clock (it was set back) is not either
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 }, ["S"], WARNINGS_T0 + NEW_WARNING_MS).fresh, []);
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 }, ["S"], WARNINGS_T0 + NEW_WARNING_MS - 1).fresh, ["S"]);
+  assert.deepEqual(newWarnings({ S: WARNINGS_T0 + 1 }, ["S"], WARNINGS_T0).fresh, []);
+  // on the page: gone for three hours, then back
+  const clock = { now: WARNINGS_T0 };
+  const page = openWarnings(weatherWarnings(["S1"]), storage(), clock);
+  applySnapshot(page, withWarnings(weatherWarnings([])));
+  pass(clock, 180 * A_MINUTE);
+  applySnapshot(page, withWarnings(weatherWarnings(["S1"])));
+  assert.deepEqual(newKeys(page), []);
+});
+
+test("with storage blocked the new mark works for the life of the page (#108 AC4)", () => {
+  const refuse = () => { throw new Error("SecurityError"); };
+  for (const blocked of [null, { getItem: refuse, setItem: refuse, removeItem: refuse }, { getItem: () => null, setItem: refuse, removeItem: refuse }]) {
+    const clock = { now: WARNINGS_T0 };
+    const page = openWarnings(weatherWarnings(["S1"]), blocked, clock);
+    assert.deepEqual(newKeys(page), []);
+    applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"])));
+    assert.deepEqual(newKeys(page), ["S2"]);
+    pass(clock, NEW_WARNING_MS);
+    assert.deepEqual(newKeys(page), []);
+  }
+});
+
+test("a warning no longer in the data is gone without a reload; with none left the line says so (#108 AC3, AC5)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "S2"]), storage(), { now: WARNINGS_T0 });
+  assert.equal(warningsLine(page), null);
+  applySnapshot(page, withWarnings(weatherWarnings(["S2"])));
+  assert.deepEqual(warningKeys(page), ["S2"]);
+  applySnapshot(page, withWarnings(weatherWarnings([])));
+  assert.deepEqual(warningKeys(page), []);
+  assert.equal(warningsLine(page), "No SIGMETs or CWAs for ZDV · checked 0200Z");
+});
+
+test("stale: the rows stay and the line says when they were read (#108 AC6)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "S2"]), storage(), { now: WARNINGS_T0 });
+  const rows = [...warningRows(page)];
+  const message = "Last updated 2241Z · the source is not answering";
+  applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"], { state: "stale", message })));
+  assert.deepEqual([...warningRows(page)], rows);
+  assert.equal(warningsLine(page), message);
+  assert.equal(page.querySelector("#ids-warnings").dataset.state, "stale");
+  // good again: no line
+  applySnapshot(page, withWarnings(weatherWarnings(["S1", "S2"])));
+  assert.equal(warningsLine(page), null);
+});
+
+// What a page shows, panel by panel, without the weather warnings'.
+const shownBeside = (page) => page.children.filter((child) => child.attributes.id !== "ids-warnings").map(function shown(node) {
+  return [node.attributes, { ...node.dataset }, node.className, node.hidden, node._text, node.children.map(shown)];
+});
+
+test("unavailable, missing or damaged: the panel says so and has no row, everything else is updated as with ok (#108 AC7)", () => {
+  const rows = [airport("KDEN", { wind: "090@22" }), airport("KAPA")];
+  const poll = (value) => snapshot(rows, { ntml: ntml({ last_message: "Last message 0050Z (just now)" }), weather_warnings: value });
+  const ok = openWarnings(weatherWarnings(["S1"]), storage(), { now: WARNINGS_T0 });
+  applySnapshot(ok, poll(weatherWarnings(["S1", "S2"])));
+  const good = weatherWarnings(["S1"]);
+  for (const [what, value] of Object.entries({
+    unavailable: { state: "unavailable", read_at: null, message: "Weather warnings unavailable", warnings: [] },
+    missing: undefined,
+    null: null,
+    "a list": [weatherWarning("S1")],
+    text: "ok",
+    "no state": { ...good, state: undefined },
+    "an unknown state": { ...good, state: "fine" },
+    "no rows": { ...good, warnings: null },
+    "a row that is null": { ...good, warnings: [null] },
+    "a row without its text": { ...good, warnings: [weatherWarning("S1", { raw_text: undefined })] },
+    "a row whose altitude is a number": { ...good, warnings: [weatherWarning("S1", { altitude: 14000 })] },
+    "a row without a key": { ...good, warnings: [weatherWarning("")] },
+    "a key twice": { ...good, warnings: [weatherWarning("S1"), weatherWarning("S1")] },
+    "a message that is no text": { ...good, message: 5 },
+  })) {
+    const page = openWarnings(weatherWarnings(["S1"]), storage(), { now: WARNINGS_T0 });
+    applySnapshot(page, poll(value));
+    assert.equal(warningsLine(page), "Weather warnings unavailable", what);
+    assert.equal(warningRows(page).length, 0, what);
+    assert.equal(page.querySelector("#ids-warnings").dataset.state, "unavailable", what);
+    assert.deepEqual(shownBeside(page), shownBeside(ok), what);
+    assert.equal(field(page.querySelector("#ids-airports-rows").children[0], "wind").textContent, "090@22");
+    assert.equal(page.querySelector("#ids-ntml-last").textContent, "Last message 0050Z (just now)");
+  }
+  // a page without the panel takes no notice of the field
+  applySnapshot(plansPage(), withWarnings("damaged"));
+});
+
+test("an open weather warning stays open through a poll, in its place, and keeps the keyboard; only the new row is put in (#108 AC2)", () => {
+  const page = openWarnings(weatherWarnings(["S1", "C1"]), storage(), { now: WARNINGS_T0 });
+  const body = page.querySelector("#ids-warnings-rows");
+  const row = warningRows(page)[0];
+  row.children[0].open = true;
+  const summary = row.children[0].children[0];
+  summary.focus();
+  const moved = [];
+  for (const element of warningRows(page)) {
+    const remove = element.remove;
+    element.remove = function () { moved.push(this.dataset.key); remove.call(this); };
+  }
+  const appends = body.appends;
+  applySnapshot(page, withWarnings(weatherWarnings([weatherWarning("W1", { title: "Convective SIGMET · thunderstorms" }), weatherWarning("S1", { until: "until 0600Z" }), "C1"])));
+  assert.deepEqual(warningKeys(page), ["W1", "S1", "C1"]);
+  assert.equal(warningRows(page)[1], row);
+  assert.equal(row.children[0].open, true);
+  assert.equal(field(row, "until").textContent, "until 0600Z");
+  // a row taken out and put back would lose the focus: none was
+  assert.deepEqual(moved, []);
+  assert.equal(body.appends, appends + 2);
+  // the same data again writes nothing
+  const writes = textWrites(body);
+  applySnapshot(page, withWarnings(weatherWarnings([weatherWarning("W1", { title: "Convective SIGMET · thunderstorms" }), weatherWarning("S1", { until: "until 0600Z" }), "C1"])));
+  assert.equal(textWrites(body), writes);
+});
+
+test("a weather warning's text is set as text, exactly as written; near ZDV is marked (#108 AC1, AC2)", () => {
+  const page = openWarnings(weatherWarnings([]), storage(), { now: WARNINGS_T0 });
+  const raw_text = "WSUS05 KKCI 210240\n  <b>TEST</b> & <script>alert(1)</script>\n....";
+  const lists = weatherWarnings([weatherWarning("S1", { raw_text, zdv: "near" }), "S2"]);
+  applySnapshot(page, withWarnings(lists));
+  const [row, other] = warningRows(page);
+  const text = field(row, "raw_text");
+  assert.equal(text.textContent, raw_text);
+  assert.equal(text.children.length, 0);
+  assert.equal(text.innerHTML, undefined);
+  assert.equal(field(row, "near").hidden, false);
+  assert.equal(field(other, "near").hidden, true);
+  // nothing of the script writes HTML
+  const source = require("node:fs").readFileSync(require.resolve("../../static/ids_page.js"), "utf8");
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
+});
+
+// ---- the route check in the flight plan lists and in the card (vzdv-work#100) ----
+
+// What the server says of five flights at KDEN, as `checks` has it: what is empty is left out.
+const DEN_ATCT = {
+  cite: "DEN ATCT 2-1-2.a.(1)", page: 23, name: "DEN ATCT - 7110.1G, 2-1-2.a.(1), page 23", link: "https://example.com/den.pdf#page=23",
+};
+const PREFERRED = { cite: "ZDV preferred routes", page: null, name: "ZDV preferred routes", link: null };
+const suggestion = (route, changed, revision_known = true) => ({
+  route, revision_known, parts: route.split(" ").map((text) => ({ text, changed: changed.includes(text) })),
+});
+const CHECKS = {
+  TST1: {
+    level: "invalid", checked: 3, route: [{ text: "DCT " }, { text: "DVC", mark: "invalid" }, { text: " J60 HEC" }],
+    findings: [{ level: "invalid", wants: "No West RNAV SID" }],
+    suggestion: suggestion("BAYLR6 TEHRU DVC J60 HEC", ["BAYLR6", "TEHRU"]), sources: [DEN_ATCT],
+  },
+  TST2: {
+    level: "preferred_route", checked: 2, route: [{ text: "DBL", mark: "preferred_route" }],
+    findings: [{ level: "preferred_route", wants: "Not ZDV's preferred route" }],
+    suggestion: suggestion("CONNR8 CONNR MMARY MMARY1", ["CONNR8", "CONNR", "MMARY", "MMARY1"]), sources: [PREFERRED],
+  },
+  TST3: {
+    level: "warning", checked: 1, route: [{ text: "PLAINS", mark: "warning" }, { text: " OBH" }],
+    findings: [{ level: "warning", wants: "Should go by YELLO" }], no_suggestion: "Any route by YELLO.",
+    sources: [{ cite: "TEST 1", page: 2, name: "TEST, 1, page 2", link: null }],
+  },
+  TST4: { level: "checked", checked: 1 },
+  TST5: { level: "could_not_validate", reason: "No confirmed rule covers KDEN to KPUB." },
+  TST6: { level: "vfr" },
+};
+// TST1 flies between two airports of the list and is local
+const CHECKED_PLANS = [
+  listed("TST1", "KDEN", "KCOS", ["KDEN", "KCOS"], "DCT DVC J60 HEC"),
+  listed("TST2", "KDEN", "KASE", ["KDEN"], "DBL"),
+  listed("TST3", "KDEN", "KOMA", ["KDEN"], "PLAINS OBH"),
+  listed("TST4", "KDEN", "KSFO", ["KDEN"], "TOMSN6 TOMSN J10"),
+  listed("TST5", "KDEN", "KPUB", ["KDEN"], "DCT"),
+  listed("TST6", "KDEN", "KGJT", ["KDEN"], ""),
+];
+const routeOf = (page, key) => field(planRow(page, key), "route");
+// a cell's marks: the word's level first, then each marked name's
+const marksOf = (cell) => cell.querySelectorAll("[data-level]").map((mark) => [mark.getAttribute("data-level"), mark.textContent]);
+const invalidCount = (page) => {
+  const count = page.querySelector("#ids-routes-invalid");
+  return count.hidden ? null : count.textContent;
+};
+
+function addCheckedCard(page, plans, checks, { airport = "", environment, tip } = {}) {
+  if (tip) page.appendChild(tip);
+  const data = new Element({ id: "ids-plans-data" });
+  data.textContent = JSON.stringify(plans);
+  const checkData = new Element({ id: "ids-checks-data" });
+  checkData.textContent = JSON.stringify(checks);
+  const dialog = new Dialog({ id: "ids-plan-card" });
+  for (const name of [...CARD_FIELDS, "gone"]) dialog.appendChild(new Element({ "data-field": name }));
+  const part = new Element({ "data-field": "check" });
+  part.appendChild(new Element({ "data-field": "check_link", "data-airport": airport }));
+  for (const name of ["check_result", "check_said"]) part.appendChild(new Element({ "data-field": name }));
+  dialog.appendChild(part);
+  for (const node of [data, checkData, dialog]) page.appendChild(node);
+  setUpPlanCard(page, environment);
+  return dialog;
+}
+
+const poll = (plans, checks) => snapshot(list(), { plans, checks });
+
+// The overview with both sides on, its count of Invalid routes, and the card.
+function checkedOverview(plans = CHECKED_PLANS, checks = CHECKS, options = {}) {
+  const page = hidingOverview(storage());
+  page.appendChild(new Element({ id: "ids-routes-invalid" }));
+  page.querySelector("#ids-routes-invalid").hidden = true;
+  applySnapshot(page, poll(plans, checks));
+  return { page, dialog: addCheckedCard(page, plans, checks, options) };
+}
+
+const cardLines = (dialog) => field(dialog, "check_result").children.map((line) => line.textContent.replace(/\s+/g, " ").trim());
+const openCard = (page, dialog, key) => {
+  dialog.close();
+  clickCallsign(page, key);
+  assert.equal(dialog.open, true);
+  return dialog;
+};
+
+test("a list marks a route that is Invalid or not the preferred one, and nothing else (vzdv-work#100 AC1)", () => {
+  const { page } = checkedOverview();
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid DCT DVC J60 HEC");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+  assert.equal(routeOf(page, "TST2").textContent, " Preferred route DBL");
+  assert.deepEqual(marksOf(routeOf(page, "TST2")), [["preferred_route", " Preferred route"], ["preferred_route", "DBL"]]);
+  // read without colour: an icon and the word, on a button that opens the card
+  const [flag] = routeOf(page, "TST1").children;
+  assert.equal(flag.children[0].className, "bi bi-x-octagon-fill");
+  assert.equal(flag.getAttribute("type"), "button");
+  assert.equal(flag.getAttribute("aria-haspopup"), "dialog");
+  // the Warning, the one without a finding, the one no rule covers and the VFR one: the route as filed, no element in it
+  for (const [key, route] of [["TST3", "PLAINS OBH"], ["TST4", "TOMSN6 TOMSN J10"], ["TST5", "DCT"], ["TST6", "—"]]) {
+    assert.equal(routeOf(page, key).textContent, route, key);
+    assert.equal(routeOf(page, key).children.length, 0, key);
+  }
+  // the callsign keeps its side's colour: TST1 is local and Invalid (AC3)
+  assert.match(field(planRow(page, "TST1"), "callsign_cell").className, /ids-fp-local/);
+  // the next poll with the same data writes nothing
+  const writes = textWrites(page);
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(textWrites(page), writes);
+});
+
+// ---- a wrong cruise altitude (vzdv-work#119) ----
+
+const FAA_ORDER = {
+  cite: "FAA JO 7110.65 4-5-2", page: null, name: "FAA JO 7110.65, 4-5-2; TBL 4-5-1", link: "https://example.com/faa.html#4-5-2",
+};
+const WRONG_ALTITUDE = {
+  level: "invalid", checked: 3, findings: [{ level: "invalid", wants: "Wrong altitude for direction" }],
+  wrong_altitude: { level: "invalid", instead: ["FL340", "FL360"] }, sources: [FAA_ORDER],
+};
+const altitudeOf = (page, key) => field(planRow(page, key), "altitude");
+
+test("a list and the card mark a wrong altitude, and the card has those to file instead (vzdv-work#119 AC5)", () => {
+  const checks = {
+    ...CHECKS, TST1: { ...CHECKS.TST1, findings: [...CHECKS.TST1.findings, ...WRONG_ALTITUDE.findings],
+      wrong_altitude: WRONG_ALTITUDE.wrong_altitude, sources: [DEN_ATCT, FAA_ORDER] },
+    TST4: WRONG_ALTITUDE, TST5: { ...WRONG_ALTITUDE, checked: 0, reason: CHECKS.TST5.reason },
+  };
+  const { page, dialog } = checkedOverview(CHECKED_PLANS, checks);
+  for (const key of ["TST1", "TST4", "TST5"]) {
+    assert.deepEqual(marksOf(altitudeOf(page, key)), [["invalid", "350"]], key);
+    assert.equal(altitudeOf(page, key).textContent, "350", key);
+  }
+  // its route is Invalid with no name marked
+  assert.deepEqual(marksOf(routeOf(page, "TST4")), [["invalid", " Invalid"]]);
+  assert.equal(routeOf(page, "TST4").textContent, " Invalid TOMSN6 TOMSN J10");
+  for (const key of ["TST2", "TST3", "TST6"]) assert.equal(altitudeOf(page, key).children.length, 0, key);
+
+  openCard(page, dialog, "TST4");
+  assert.deepEqual(marksOf(field(dialog, "altitude")), [["invalid", "350"]]);
+  assert.deepEqual(cardLines(dialog), ["Invalid Wrong altitude for direction", "Suggested altitude: FL340 or FL360", "FAA JO 7110.65 4-5-2"]);
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), ["Invalid No West RNAV SID", "Invalid Wrong altitude for direction",
+    "Suggested: BAYLR6 TEHRU DVC J60 HEC", "Suggested altitude: FL340 or FL360",
+    "DEN ATCT 2-1-2.a.(1), page 23 · FAA JO 7110.65 4-5-2"]);
+  openCard(page, dialog, "TST5");
+  assert.deepEqual(cardLines(dialog).slice(0, 3), ["Invalid Wrong altitude for direction", CHECKS.TST5.reason, "Suggested altitude: FL340 or FL360"]);
+  openCard(page, dialog, "TST2");
+  assert.equal(field(dialog, "altitude").textContent, "350");
+  assert.deepEqual(marksOf(field(dialog, "altitude")), []);
+
+  // the same data again writes nothing
+  openCard(page, dialog, "TST4");
+  let writes = textWrites(page);
+  applySnapshot(page, poll(CHECKED_PLANS, checks));
+  assert.equal(textWrites(page), writes);
+  // the plan is amended: the mark goes, in the list and the open card, and comes back
+  const amended = CHECKED_PLANS.map((plan) => (plan.key === "TST4" ? { ...plan, altitude: "340" } : plan));
+  applySnapshot(page, poll(amended, CHECKS));
+  for (const cell of [altitudeOf(page, "TST4"), field(dialog, "altitude")]) {
+    assert.equal(cell.textContent, "340");
+    assert.deepEqual(marksOf(cell), []);
+  }
+  applySnapshot(page, poll(CHECKED_PLANS, checks));
+  // only the check changes: the rules are another state's, the plan is the same
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(altitudeOf(page, "TST4").textContent, "350");
+  assert.deepEqual(marksOf(altitudeOf(page, "TST4")), []);
+  // the Warning of an advised rule is the card's alone
+  const warned = { ...WRONG_ALTITUDE, level: "warning", findings: [], wrong_altitude: { level: "warning", instead: ["11000"] } };
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST4: warned }));
+  assert.deepEqual(marksOf(altitudeOf(page, "TST4")), []);
+  assert.deepEqual(marksOf(field(dialog, "altitude")), [["warning", "350"]]);
+});
+
+test("a check with an altitude that can't be read is left out, and the plan stays (vzdv-work#119)", () => {
+  for (const wrong of ["FL340", { level: "invalid" }, { level: "checked", instead: ["FL340"] }, { level: "invalid", instead: [34000] }]) {
+    const { page } = checkedOverview(CHECKED_PLANS, { ...CHECKS, TST4: { ...WRONG_ALTITUDE, wrong_altitude: wrong } });
+    assert.equal(altitudeOf(page, "TST4").textContent, "350");
+    assert.deepEqual(marksOf(routeOf(page, "TST4")), []);
+    assert.deepEqual(marksOf(routeOf(page, "TST1"))[0], ["invalid", " Invalid"]);
+  }
+});
+
+test("in an Invalid row only the names an Invalid or a Preferred route is about are marked (vzdv-work#100 AC1)", () => {
+  const route = [
+    { text: "AAA", mark: "invalid" }, { text: " " }, { text: "BBB", mark: "preferred_route" }, { text: " " },
+    { text: "CCC", mark: "warning" }, { text: " " }, { text: "DDD", mark: "invalid", conflict: true },
+  ];
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], "AAA BBB CCC DDD");
+  const { page, dialog } = checkedOverview([plan], { TST1: { ...CHECKS.TST1, route } });
+  assert.deepEqual(marksOf(routeOf(page, "TST1")).slice(1), [["invalid", "AAA"], ["preferred_route", "BBB"]]);
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid AAA BBB CCC DDD");
+  // the card has them all
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(marksOf(field(dialog, "route")), [["invalid", "AAA"], ["preferred_route", "BBB"], ["warning", "CCC"], ["conflict", "DDD"]]);
+  assert.equal(field(dialog, "route").textContent, "AAA BBB CCC DDD");
+  // a finding about no name in particular: the word, then the route
+  const unplaced = { ...CHECKS.TST1 };
+  delete unplaced.route;
+  applySnapshot(page, poll([plan], { TST1: unplaced }));
+  assert.equal(routeOf(page, "TST1").textContent, " Invalid AAA BBB CCC DDD");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"]]);
+});
+
+test("a route that now meets the rule loses its highlight at the next poll, without a reload (vzdv-work#100 AC5)", async () => {
+  const { page, dialog } = checkedOverview();
+  const row = planRow(page, "TST1");
+  // opened from the word, not from the callsign
+  bubble(field(row, "flag"), "click");
+  assert.equal(dialog.open, true);
+  assert.equal(card(dialog).callsign, "TST1");
+  assert.equal(invalidCount(page), "1 Invalid");
+  const amended = CHECKED_PLANS.map((plan) => (plan.key === "TST1" ? { ...plan, route: "BAYLR6 TEHRU DVC J60 HEC" } : plan));
+  await pollOnce(page, poll(amended, { ...CHECKS, TST1: { level: "checked", checked: 3 } }));
+  assert.equal(planRow(page, "TST1"), row);
+  assert.equal(routeOf(page, "TST1").textContent, "BAYLR6 TEHRU DVC J60 HEC");
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), []);
+  assert.equal(invalidCount(page), null);
+  // the other rows are as they were, and the open card follows
+  assert.deepEqual(marksOf(routeOf(page, "TST2")).length, 2);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(cardLines(dialog), ["Checked against 3 rules"]);
+  assert.deepEqual(marksOf(field(dialog, "route")), []);
+  // the word it was opened from is gone: the focus is on the row's callsign
+  DOCUMENT.activeElement = null;
+  dialog.close();
+  assert.equal(DOCUMENT.activeElement, field(row, "callsign"));
+  // and back again
+  await pollOnce(page, poll(CHECKED_PLANS, CHECKS));
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+});
+
+test("the card says what is wrong, then the route to file, then the document (vzdv-work#100 AC4, AC9, AC10)", () => {
+  const { page, dialog } = checkedOverview();
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "check").hidden, false);
+  assert.deepEqual(cardLines(dialog), [
+    "Invalid No West RNAV SID", "Suggested: BAYLR6 TEHRU DVC J60 HEC", "DEN ATCT 2-1-2.a.(1), page 23",
+  ]);
+  const result = field(dialog, "check_result");
+  const byClass = (name) => descendants(result).filter((node) => node.className.split(" ").includes(name));
+  // what differs is green, in one piece
+  assert.deepEqual(byClass("ids-rv-fix").map((node) => node.textContent), ["BAYLR6 TEHRU"]);
+  const [link] = result.querySelectorAll("[href]");
+  assert.equal(link.textContent, DEN_ATCT.cite);
+  assert.equal(link.getAttribute("href"), DEN_ATCT.link);
+  assert.equal(link.getAttribute("title"), DEN_ATCT.name);
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?flight=TST1");
+
+  // off the preferred route: the whole route can be copied, and only the statement is cited
+  openCard(page, dialog, "TST2");
+  assert.deepEqual(cardLines(dialog), [
+    "Preferred route Not ZDV's preferred route", "Suggested: CONNR8 CONNR MMARY MMARY1", "ZDV preferred routes",
+  ]);
+  assert.equal(result.querySelectorAll("[data-copy]")[0].getAttribute("data-copy"), "CONNR8 CONNR MMARY MMARY1");
+  assert.equal(result.querySelectorAll("[href]").length, 0);
+
+  // a Warning, no list marks it (AC4)
+  openCard(page, dialog, "TST3");
+  assert.deepEqual(cardLines(dialog), ["Warning Should go by YELLO", "No single route: Any route by YELLO.", "TEST 1, page 2"]);
+  assert.deepEqual(marksOf(field(dialog, "route")), [["warning", "PLAINS"]]);
+
+  openCard(page, dialog, "TST4");
+  assert.deepEqual(cardLines(dialog), ["Checked against 1 rule"]);
+  openCard(page, dialog, "TST5");
+  assert.deepEqual(cardLines(dialog), ["Could not validate No confirmed rule covers KDEN to KPUB."]);
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?flight=TST5");
+  openCard(page, dialog, "TST6");
+  assert.deepEqual(cardLines(dialog), ["VFR Not checked."]);
+  // no word that calls a route good, nor one that reads as an altitude
+  for (const key of Object.keys(CHECKS)) {
+    openCard(page, dialog, key);
+    assert.doesNotMatch(dialog.textContent, /\b(level|valid|ok|passed)\b/i, key);
+  }
+});
+
+test("two findings, two rules that disagree, and navigation data that is over, in the card (vzdv-work#100 AC9, AC10)", () => {
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], "DBL");
+  const both = {
+    ...CHECKS.TST2, level: "invalid", findings: [...CHECKS.TST1.findings, ...CHECKS.TST2.findings], sources: [DEN_ATCT, PREFERRED],
+    ended_cycle: "2026-12-23",
+  };
+  const { page, dialog } = checkedOverview([plan], { TST1: both });
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), [
+    "Invalid No West RNAV SID", "Preferred route Not ZDV's preferred route", "Suggested: CONNR8 CONNR MMARY MMARY1",
+    "Navigation data is from the cycle that ended 2026-12-23. Revision numbers may be old.",
+    "DEN ATCT 2-1-2.a.(1), page 23 · ZDV preferred routes",
+  ]);
+  // two rules disagree and no other is broken: it could not be validated, and both documents are named
+  const disagree = { level: "could_not_validate", reason: "Two rules disagree.", sources: [DEN_ATCT, { ...DEN_ATCT, cite: "D01-ZDV 6.c.(9)", page: 4 }] };
+  applySnapshot(page, poll([plan], { TST1: disagree }));
+  assert.deepEqual(cardLines(dialog), [
+    "Could not validate Two rules disagree.", "DEN ATCT 2-1-2.a.(1), page 23 · D01-ZDV 6.c.(9), page 4",
+  ]);
+  // a procedure whose number isn't known: no route to copy, and no sign in its place
+  const unknown = { ...CHECKS.TST2, suggestion: suggestion("CONNR# CONNR MMARY MMARY#", ["CONNR#", "MMARY#"], false) };
+  applySnapshot(page, poll([plan], { TST1: unknown }));
+  assert.equal(cardLines(dialog)[1], "Suggested: CONNR CONNR MMARY MMARY revision not known");
+  assert.equal(field(dialog, "check_result").querySelectorAll("[data-copy]").length, 0);
+});
+
+test("the card's button copies exactly the suggested route and says so for a moment (vzdv-work#100 AC9)", async () => {
+  const copied = [];
+  let later = null;
+  const environment = {
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+    setTimeout: (then) => { later = then; return 1; },
+    clearTimeout: () => {},
+  };
+  const { page, dialog } = checkedOverview(CHECKED_PLANS, CHECKS, { environment });
+  openCard(page, dialog, "TST1");
+  const [button] = field(dialog, "check_result").querySelectorAll("[data-copy]");
+  const said = field(dialog, "check_said");
+  // a click on its icon
+  bubble(button.children[0], "click");
+  await settle();
+  assert.deepEqual(copied, ["BAYLR6 TEHRU DVC J60 HEC"]);
+  assert.equal(button.getAttribute("data-said"), "Copied");
+  assert.equal(said.textContent, "Copied: BAYLR6 TEHRU DVC J60 HEC");
+  assert.equal(dialog.open, true);
+  // a poll with the same data keeps the button, and so the focus on it
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(field(dialog, "check_result").querySelectorAll("[data-copy]")[0], button);
+  later();
+  assert.equal(button.getAttribute("data-said"), null);
+  assert.equal(said.textContent, "");
+  // refused by the browser
+  environment.navigator.clipboard.writeText = async () => { throw new Error("not allowed"); };
+  bubble(button, "click");
+  await settle();
+  assert.equal(button.getAttribute("data-said"), "Not copied");
+});
+
+test("a long suggested route is shown in part and copied whole, and RTE has the whole filed route (vzdv-work#141)", async () => {
+  const copied = [];
+  const environment = {
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } }, setTimeout: () => 1, clearTimeout: () => {},
+  };
+  const rest = " DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC DCT DDDDD DCT EEEEE";
+  const parts = [
+    ...["BAYLR6", "TEHRU"].map((text) => ({ text, changed: true })),
+    ...["DVC", "J60", "HEC", "J9", "AAAAA", "…"].map((text) => ({ text, changed: false })),
+  ];
+  const check = {
+    ...CHECKS.TST1, route: [{ text: "ROCKI7", mark: "invalid" }, { text: rest }],
+    suggestion: { route: `BAYLR6 TEHRU${rest}`, revision_known: true, parts },
+  };
+  const { page, dialog } = checkedOverview(
+    [listed("TST1", "KDEN", "RJTT", ["KDEN"], `ROCKI7${rest}`)], { TST1: check }, { environment },
+  );
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "route").textContent, `ROCKI7${rest}`);
+  assert.equal(cardLines(dialog)[1], "Suggested: BAYLR6 TEHRU DVC J60 HEC J9 AAAAA …");
+  const result = field(dialog, "check_result");
+  const marks = descendants(result).filter((node) => node.className === "ids-rv-fix");
+  assert.deepEqual(marks.map((mark) => mark.textContent), ["BAYLR6 TEHRU"]);
+  bubble(result.querySelectorAll("[data-copy]")[0], "click");
+  await settle();
+  assert.deepEqual(copied, [`BAYLR6 TEHRU${rest}`]);
+});
+
+test("on an airport's page the rows are marked too, and the card links to the flight among that airport's (vzdv-work#100 AC1, AC8)", () => {
+  const page = fixture("airport");
+  addSection(page, "plans", [...AIRPORT_PLAN_FIELDS, ...HIDE_FIELDS]);
+  page.appendChild(new Element({ id: "ids-plans-unknown" }));
+  page.appendChild(new Element({ id: "ids-routes-invalid" }));
+  addHiding(page);
+  setUpPlanSides(page, storage({ [SIDES_STORAGE_KEY]: JSON.stringify({ dep: true, arr: true }) }));
+  setUpHiddenPlans(page, storage(), () => T0);
+  const plans = [
+    planAt("TST1", "KDEN", "KCOS", true, false, "DCT DVC J60 HEC", "350", "1500Z", true),
+    planAt("TST5", "KDEN", "KPUB", true, false),
+  ];
+  applySnapshot(page, detailSnapshot({ ...counts(2, 0), plans }, { checks: CHECKS }));
+  const dialog = addCheckedCard(page, plans, CHECKS, { airport: "KDEN" });
+  assert.deepEqual(marksOf(routeOf(page, "TST1")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+  assert.match(field(planRow(page, "TST1"), "callsign_cell").className, /ids-fp-local/);
+  assert.deepEqual(marksOf(routeOf(page, "TST5")), []);
+  assert.equal(invalidCount(page), "1 Invalid");
+  openCard(page, dialog, "TST1");
+  assert.equal(field(dialog, "check_link").getAttribute("href"), "/ids/routes?airport=KDEN&flight=TST1");
+  assert.equal(cardLines(dialog)[0], "Invalid No West RNAV SID");
+});
+
+test("the link's number is of the Invalid routes among the plans the list shows (vzdv-work#100 AC8)", () => {
+  const invalid = (key, dep, arr) => listed(key, dep, arr, ["KDEN", "KCOS", "KGXY"], "DCT DVC");
+  const plans = [invalid("TST1", "KDEN", "KSFO"), invalid("TST2", "KLAX", "KDEN"), invalid("TST3", "KCOS", "KORD"), CHECKED_PLANS[3]];
+  const checks = { ...CHECKS, TST2: CHECKS.TST1, TST3: CHECKS.TST1 };
+  const { page } = checkedOverview(plans, checks);
+  assert.equal(invalidCount(page), "3 Invalid");
+  sides(page).arr.change({ checked: false });
+  assert.equal(invalidCount(page), "2 Invalid");
+  // a hidden plan counts only while it is listed
+  hidePlan(page, "TST1");
+  assert.equal(invalidCount(page), "1 Invalid");
+  page.querySelector("#ids-plans-hidden").change({ checked: true });
+  assert.equal(invalidCount(page), "2 Invalid");
+  page.querySelector("#ids-plans-hidden").change({ checked: false });
+  // the airports of the table's filter: without KCOS, TST3 is not listed
+  const row = airportRow(page, "KCOS");
+  row.remove();
+  sides(page).dep.change({ checked: true });
+  assert.equal(invalidCount(page), null);
+  // the feed can't be read: no number
+  sides(page).arr.change({ checked: true });
+  assert.equal(invalidCount(page), "1 Invalid");
+  applySnapshot(page, snapshot(list(), { plans: null, checks: {} }));
+  assert.equal(invalidCount(page), null);
+});
+
+test("a plan without a check, or with one that can't be read, is listed as filed (vzdv-work#100 AC6)", () => {
+  for (const check of [
+    undefined, null, 7, "invalid", {}, { level: "good" }, { level: "invalid", route: "DCT" }, { level: "invalid", findings: [{}] },
+    { level: "invalid", findings: [{ level: "toString", wants: "" }] }, { ...CHECKS.TST1, suggestion: { route: "DVC" } },
+  ]) {
+    const { page, dialog } = checkedOverview(CHECKED_PLANS, { ...CHECKS, TST1: check });
+    const label = JSON.stringify(check);
+    assert.equal(routeOf(page, "TST1").textContent, "DCT DVC J60 HEC", label);
+    openCard(page, dialog, "TST1");
+    assert.equal(field(dialog, "check").hidden, true, label);
+    assert.equal(field(dialog, "route").textContent, "DCT DVC J60 HEC", label);
+    // the others are marked
+    assert.equal(marksOf(routeOf(page, "TST2")).length, 2, label);
+  }
+  // a server from before the check
+  const { page } = checkedOverview(CHECKED_PLANS, null);
+  assert.equal(shownPlans(page).length, 6);
+  assert.deepEqual(marksOf(page.querySelector("#ids-plans-rows")), []);
+});
+
+test("the feed's and the rules' text is set as text in the marks and the card (vzdv-work#100)", () => {
+  const evil = "<img src=x onerror=alert(1)>";
+  const plan = listed("TST1", "KDEN", "KASE", ["KDEN"], evil);
+  const check = {
+    level: "invalid", checked: 1, route: [{ text: evil, mark: "invalid" }], findings: [{ level: "invalid", wants: evil }],
+    suggestion: { route: evil, revision_known: true, parts: [{ text: evil, changed: true }] },
+    sources: [{ cite: evil, page: 1, name: evil, link: null }],
+  };
+  const { page, dialog } = checkedOverview([plan], { TST1: check });
+  assert.deepEqual(marksOf(routeOf(page, "TST1"))[1], ["invalid", evil]);
+  openCard(page, dialog, "TST1");
+  assert.deepEqual(cardLines(dialog), [`Invalid ${evil}`, `Suggested: ${evil}`, `${evil}, page 1`]);
+});
+
+test("an airport's panel on the overview marks its plans, and the word opens the card (vzdv-work#100)", () => {
+  const { page, dialog } = checkedOverview();
+  const kden = addWidgetPanel(page, "KDEN");
+  applySnapshot(page, { ...poll(CHECKED_PLANS, CHECKS), airports: { KDEN: widgetDetail("KDEN") } }, { asked: ["KDEN"] });
+  const [first] = widgetRows(kden, "plans");
+  assert.deepEqual(marksOf(field(first, "route")), [["invalid", " Invalid"], ["invalid", "DVC"]]);
+});
+
+// ---- the tooltip of a marked route (vzdv-work#140) ----
+
+// The overview with the tooltip, in a window of 1000 by 600; every mark is 60 by 20 at 100, 200 and the tooltip 300 by 50.
+function tipOverview(plans = CHECKED_PLANS, checks = CHECKS) {
+  const listeners = {};
+  const listen = (name, callback) => (listeners[name] ??= []).push(callback);
+  const copied = [];
+  const browser = {
+    ...environment(),
+    document: {
+      addEventListener: listen, documentElement: { clientWidth: 1000, clientHeight: 600 },
+      get activeElement() { return DOCUMENT.activeElement; },
+    },
+    addEventListener: listen,
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+  };
+  DOCUMENT.activeElement = null;
+  const tip = new Element({ id: "ids-plan-tip" });
+  Object.assign(tip, { offsetWidth: 300, offsetHeight: 50, open: false });
+  tip.showPopover = ({ source }) => {
+    assert.equal(tip.open, false);
+    Object.assign(tip, { open: true, source });
+  };
+  tip.hidePopover = () => { tip.open = false; };
+  for (const id of ["ids-plan-tip-lines", "ids-plan-tip-said"]) tip.appendChild(new Element({ id }));
+  const { page, dialog } = checkedOverview(plans, checks, { environment: browser, tip });
+  const fire = (name, event = {}) => {
+    for (const callback of listeners[name] ?? []) callback({ target: page, pointerType: "mouse", ...event });
+  };
+  let under = page;
+  const point = (target) => {
+    fire("pointerover", { target, relatedTarget: under });
+    under = target;
+  };
+  // a mark of a row: its word, or its first marked name
+  const mark = (key, name = false) => {
+    const found = name ? routeOf(page, key).querySelectorAll("[data-level]")[1] : field(planRow(page, key), "flag");
+    found.getBoundingClientRect = () => ({ left: 100, top: 200, right: 160, bottom: 220 });
+    return found;
+  };
+  // what a browser does with the focus: the events, then where it is
+  const focusOn = (target) => {
+    const from = DOCUMENT.activeElement;
+    if (from) fire("focusout", { target: from, relatedTarget: target });
+    DOCUMENT.activeElement = target;
+    if (target) fire("focusin", { target, relatedTarget: from });
+  };
+  const tap = (target) => {
+    fire("pointerover", { target, pointerType: "touch" });
+    fire("pointerdown", { target, pointerType: "touch" });
+    fire("pointerout", { target, pointerType: "touch", relatedTarget: null });
+    if (target.getAttribute("data-field") === "flag") focusOn(target);
+    bubble(target, "click");
+  };
+  const said = () => tip.children[0].children.map((line) => line.textContent.replace(/\s+/g, " ").trim());
+  return { page, dialog, tip, browser, copied, fire, point, mark, focusOn, tap, said };
+}
+
+const TIP_LINES = ["Suggested: BAYLR6 TEHRU DVC J60 HEC", "DEN ATCT 2-1-2.a.(1), page 23"];
+
+test("hovering the word or a marked name shows the suggested route, its change green, and the document (vzdv-work#140 AC1)", async () => {
+  const { page, dialog, tip, browser, point, mark, said } = tipOverview();
+  for (const name of [false, true]) {
+    point(mark("TST1", name));
+    // not for a pointer that only passes
+    assert.equal(tip.open, false);
+    await browser.tick(150);
+    assert.equal(tip.open, true);
+    assert.deepEqual(said(), TIP_LINES);
+    const green = descendants(tip).filter((node) => node.className === "ids-rv-fix");
+    assert.deepEqual(green.map((node) => node.textContent), ["BAYLR6 TEHRU"]);
+    assert.equal(tip.querySelectorAll("[href]")[0].getAttribute("href"), DEN_ATCT.link);
+    // under its mark, and the word is described by it
+    assert.deepEqual([tip.style.left, tip.style.top], ["100px", "224px"]);
+    assert.equal(tip.source, mark("TST1"));
+    assert.equal(mark("TST1").getAttribute("aria-describedby"), "ids-plan-tip-lines");
+    point(page);
+    await browser.tick(300);
+    assert.equal(tip.open, false);
+    assert.equal(mark("TST1").getAttribute("aria-describedby"), null);
+  }
+  point(mark("TST2"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Suggested: CONNR8 CONNR MMARY MMARY1", "ZDV preferred routes"]);
+  // a click with the mouse opens the card, as before, and the tooltip makes way
+  bubble(mark("TST2"), "click");
+  assert.equal(tip.open, false);
+  assert.equal(dialog.open, true);
+  // the word has no second tooltip
+  assert.equal(mark("TST1").getAttribute("title"), null);
+});
+
+test("the tooltip stays in the window: over a mark at the bottom, and left of the right edge (vzdv-work#140)", async () => {
+  const { tip, browser, point, mark } = tipOverview();
+  const word = mark("TST1");
+  word.getBoundingClientRect = () => ({ left: 900, top: 570, right: 960, bottom: 590 });
+  point(word);
+  await browser.tick(150);
+  assert.deepEqual([tip.style.left, tip.style.top], ["692px", "516px"]);
+});
+
+test("the keyboard's focus opens the tooltip and goes on into it, and Escape closes it (vzdv-work#140 AC1, AC4)", () => {
+  const { page, dialog, tip, fire, focusOn, point, mark, said } = tipOverview();
+  const word = mark("TST1");
+  focusOn(word);
+  assert.equal(tip.open, true);
+  assert.deepEqual(said(), TIP_LINES);
+  // the pointer, elsewhere, doesn't close it
+  point(page);
+  assert.equal(tip.open, true);
+  const [copy] = tip.querySelectorAll("[data-copy]");
+  focusOn(copy);
+  assert.equal(tip.open, true);
+  fire("keydown", { key: "Tab" });
+  assert.equal(tip.open, true);
+  // the focus is back at the word, which doesn't open it again
+  word.focus = () => focusOn(word);
+  fire("keydown", { key: "Escape" });
+  assert.equal(tip.open, false);
+  assert.equal(DOCUMENT.activeElement, word);
+  // another row's word, then out of the list
+  focusOn(mark("TST2"));
+  assert.deepEqual(said()[1], "ZDV preferred routes");
+  focusOn(field(planRow(page, "TST2"), "hide"));
+  assert.equal(tip.open, false);
+  assert.equal(dialog.open, false);
+});
+
+test("Tab goes from the word into the tooltip, and Shift+Tab from its first control back (vzdv-work#140 AC1)", () => {
+  const { tip, fire, focusOn, mark } = tipOverview();
+  const word = mark("TST1");
+  focusOn(word);
+  const [copy] = tip.querySelectorAll("[data-copy]");
+  const [link] = tip.querySelectorAll("[href]");
+  for (const node of [word, copy, link]) node.focus = () => focusOn(node);
+  // true when the script moved the focus instead of the browser
+  const tab = (shiftKey = false) => {
+    let moved = false;
+    fire("keydown", { key: "Tab", shiftKey, preventDefault: () => { moved = true; } });
+    return moved;
+  };
+  assert.equal(tab(), true);
+  assert.equal(DOCUMENT.activeElement, copy);
+  assert.equal(tip.open, true);
+  // the browser goes on from there, and back to there
+  assert.equal(tab(), false);
+  focusOn(link);
+  assert.equal(tab(), false);
+  assert.equal(tab(true), false);
+  focusOn(copy);
+  assert.equal(tab(true), true);
+  assert.equal(DOCUMENT.activeElement, word);
+  assert.equal(tip.open, true);
+  assert.equal(tab(true), false);
+  // closed, the word is as any other
+  fire("keydown", { key: "Escape" });
+  assert.equal(tab(), false);
+});
+
+test("a tap on a mark opens the tooltip and not the card, and a tap elsewhere closes it (vzdv-work#140 AC1)", () => {
+  const { page, dialog, tip, fire, tap, mark, said } = tipOverview();
+  for (const name of [false, true]) {
+    tap(mark("TST1", name));
+    assert.equal(tip.open, true);
+    assert.deepEqual(said(), TIP_LINES);
+    // a second tap closes it, or one elsewhere
+    if (name) tap(page);
+    else tap(mark("TST1"));
+    assert.equal(tip.open, false);
+  }
+  assert.equal(dialog.open, false);
+  // the keyboard still opens the card from the word, also after a tap that became a scroll
+  fire("pointerdown", { target: mark("TST1"), pointerType: "touch" });
+  fire("keydown", { key: "Enter" });
+  bubble(mark("TST1"), "click");
+  assert.equal(dialog.open, true);
+  dialog.close();
+  // and a tap on the callsign
+  tap(field(planRow(page, "TST1"), "callsign"));
+  assert.equal(dialog.open, true);
+});
+
+test("the tooltip stays open while the pointer moves onto it (vzdv-work#140 AC2)", async () => {
+  const { page, tip, browser, point, mark, fire } = tipOverview();
+  point(mark("TST1"));
+  await browser.tick(150);
+  // over the gap between them, onto the tooltip and its button
+  point(page);
+  assert.equal(browser.timers.size, 1);
+  point(tip);
+  assert.equal(browser.timers.size, 0);
+  point(tip.querySelectorAll("[data-copy]")[0]);
+  assert.equal(browser.timers.size, 0);
+  assert.equal(tip.open, true);
+  // off it: going on over the page doesn't put the closing off
+  point(page);
+  const [closing] = browser.timers.keys();
+  point(field(planRow(page, "TST3"), "callsign"));
+  assert.deepEqual([...browser.timers.keys()], [closing]);
+  await browser.tick(300);
+  assert.equal(tip.open, false);
+  // out of the window
+  point(mark("TST1"));
+  await browser.tick(150);
+  fire("pointerout", { relatedTarget: null });
+  await browser.tick(300);
+  assert.equal(tip.open, false);
+});
+
+test("Escape closes a tooltip under the pointer, which stays closed until the pointer comes back (vzdv-work#140 AC4)", async () => {
+  const { page, tip, browser, point, mark, fire } = tipOverview();
+  const word = mark("TST1");
+  point(word);
+  await browser.tick(150);
+  fire("keydown", { key: "Escape" });
+  assert.equal(tip.open, false);
+  // onto the word's icon
+  point(word.children[0]);
+  assert.equal(browser.timers.size, 0);
+  point(page);
+  point(word);
+  await browser.tick(150);
+  assert.equal(tip.open, true);
+});
+
+test("the tooltip's button copies exactly the suggested route, also one shown in part (vzdv-work#140 AC3)", async () => {
+  const whole = "BAYLR6 TEHRU DVC J60 HEC J9 AAAAA DCT BBBBB DCT CCCCC";
+  const long = {
+    ...CHECKS.TST2,
+    suggestion: {
+      route: whole, revision_known: true,
+      parts: [["BAYLR6", true], ["TEHRU", true], ["DVC", false], ["J60", false], ["…", false]].map(([text, changed]) => ({ text, changed })),
+    },
+  };
+  const { tip, browser, copied, point, mark, said } = tipOverview(CHECKED_PLANS, { ...CHECKS, TST2: long });
+  const status = tip.children[1];
+  for (const [key, route] of [["TST1", "BAYLR6 TEHRU DVC J60 HEC"], ["TST2", whole]]) {
+    point(mark(key));
+    await browser.tick(150);
+    const [button] = tip.querySelectorAll("[data-copy]");
+    // a click on its icon
+    bubble(button.children[0], "click");
+    await settle();
+    assert.equal(copied.at(-1), route);
+    assert.equal(button.getAttribute("data-said"), "Copied");
+    assert.equal(status.textContent, `Copied: ${route}`);
+    assert.equal(tip.open, true);
+    await browser.tick(1500);
+    assert.equal(button.getAttribute("data-said"), null);
+  }
+  assert.equal(copied.length, 2);
+  assert.equal(said()[0], "Suggested: BAYLR6 TEHRU DVC J60 …");
+});
+
+test("without a suggested route the tooltip says what is wrong and names the document (vzdv-work#140 AC5)", async () => {
+  const none = { ...CHECKS.TST1, suggestion: null };
+  const several = { ...none, no_suggestion: "20 SIDs fit" };
+  const { tip, browser, point, mark, said } = tipOverview(CHECKED_PLANS, { ...CHECKS, TST1: none, TST2: several });
+  point(mark("TST1"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Invalid No West RNAV SID", "DEN ATCT 2-1-2.a.(1), page 23"]);
+  assert.equal(tip.querySelectorAll("[data-copy]").length, 0);
+  point(mark("TST2"));
+  await browser.tick(150);
+  assert.deepEqual(said(), ["Invalid No West RNAV SID", "No single route: 20 SIDs fit", "DEN ATCT 2-1-2.a.(1), page 23"]);
+});
+
+test("a refresh keeps the tooltip and its button, brings it up to date, and closes it with its mark (vzdv-work#140)", async () => {
+  const { page, tip, browser, point, mark, said } = tipOverview();
+  point(mark("TST1"));
+  await browser.tick(150);
+  const [button] = tip.querySelectorAll("[data-copy]");
+  applySnapshot(page, poll(CHECKED_PLANS, CHECKS));
+  assert.equal(tip.open, true);
+  assert.equal(tip.querySelectorAll("[data-copy]")[0], button);
+  const other = { ...CHECKS.TST1, suggestion: suggestion("ROCKI7 DVC J60 HEC", ["ROCKI7"]) };
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST1: other }));
+  assert.equal(said()[0], "Suggested: ROCKI7 DVC J60 HEC");
+  applySnapshot(page, poll(CHECKED_PLANS, { ...CHECKS, TST1: { level: "checked", checked: 3 } }));
+  assert.equal(tip.open, false);
+  // the flight leaves the feed while the pointer is on its way
+  point(page);
+  point(mark("TST2"));
+  applySnapshot(page, poll(CHECKED_PLANS.filter(({ key }) => key !== "TST2"), CHECKS));
+  await browser.tick(150);
+  assert.equal(tip.open, false);
+});
+
+test("scrolling closes a hovered tooltip, and one with the focus follows its mark while that is seen (vzdv-work#140)", async () => {
+  const { page, tip, browser, point, mark, focusOn, fire } = tipOverview();
+  const word = mark("TST1");
+  point(word);
+  await browser.tick(150);
+  // a box that doesn't hold the list
+  fire("scroll", { target: { contains: () => false } });
+  assert.equal(tip.open, true);
+  fire("scroll");
+  assert.equal(tip.open, false);
+  focusOn(word);
+  word.getBoundingClientRect = () => ({ left: 100, top: 40, right: 160, bottom: 60 });
+  fire("scroll");
+  assert.equal(tip.style.top, "64px");
+  word.getBoundingClientRect = () => ({ left: 100, top: -30, right: 160, bottom: -10 });
+  fire("scroll", { target: page });
+  assert.equal(tip.open, false);
+});
+
+test("the keyboard's focus on a word out of view: the tooltip waits while the browser scrolls there (vzdv-work#140)", () => {
+  const { page, tip, mark, focusOn, fire } = tipOverview();
+  const word = mark("TST1");
+  const at = (top) => { word.getBoundingClientRect = () => ({ left: 100, top, right: 160, bottom: top + 20 }); };
+  at(900);
+  focusOn(word);
+  for (const top of [900, 750, 590, 300]) {
+    at(top);
+    fire("scroll", { target: page });
+    assert.equal(tip.open, true, `${top}`);
+  }
+  assert.equal(tip.style.top, "324px");
+  // once it was in view, it closes when it leaves
+  at(-30);
+  fire("scroll", { target: page });
+  assert.equal(tip.open, false);
+});
+
+// ---- the aircraft in the flight plan lists (vzdv-work#122) ----
+
+test("a list shows each plan's aircraft type and equipment suffix as filed, and follows an amended one (vzdv-work#122 AC1, AC2)", () => {
+  const page = hidingOverview(storage());
+  const prototype = page.querySelector("#ids-plans-template").content.firstElementChild;
+  prototype.appendChild(new Element({ "data-field": "aircraft" }));
+  const plan = (key, aircraft_type, equipment_suffix) => ({
+    ...listed(key, "KDEN", "KSFO", ["KDEN"]), details: { ...NO_DETAILS, aircraft_type, equipment_suffix },
+  });
+  const plans = [plan("TST1", "B738", "L"), plan("TST2", "C172", ""), plan("TST3", "", "G"), plan("TST4", "", "")];
+  const aircraft = () => plans.map(({ key }) => field(planRow(page, key), "aircraft").textContent);
+  applySnapshot(page, snapshot(list(), { plans }));
+  assert.deepEqual(aircraft(), ["B738/L", "C172", "/G", "—"]);
+  plans[1] = plan("TST2", "C172", "U");
+  applySnapshot(page, snapshot(list(), { plans }));
+  assert.deepEqual(aircraft(), ["B738/L", "C172/U", "/G", "—"]);
 });

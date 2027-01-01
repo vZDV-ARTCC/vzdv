@@ -2,8 +2,10 @@
 
 use crate::{
     endpoints::{
+        ids_layout,
         ids_ntml::{self, NtmlView},
         ids_presets::TRACON_PRESETS,
+        ids_routes::{self, PlanCheck, RouteChecks},
         ids_traffic::{
             AirportMatcher, AirportPlan, Feed, FeedRead, FlightPlanCounts, ListedPlan, TrafficState,
         },
@@ -14,7 +16,7 @@ use crate::{
 };
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Json as JsonE, Path, State},
+    extract::{DefaultBodyLimit, Json as JsonE, Path, Query, State, rejection::QueryRejection},
     http::HeaderMap,
     response::{Html, IntoResponse, Json as JsonR, Redirect, Response},
     routing::{get, post},
@@ -41,7 +43,7 @@ use vzdv::{
     config::{Airport, ConfigIDS, VatisJwtMode},
     ids::{
         AirportProcedure, ArrGate, AtisType, DepCorridor, FlowSide, FlowSource, NO_RULE,
-        ResolvedFlow, arrival_landings,
+        ResolvedFlow, arrival_landings, ids_ident,
     },
     ids_documents::EXTERNAL_KEY,
     runways::{AirportRunways, ChoiceReason, HeadingSource, RunwayInUse, Wind},
@@ -53,7 +55,7 @@ use vzdv::{
 const MAX_ATIS_TEXT: usize = 8 * 1024;
 /// How long a fresh vATIS update counts as online before the VATSIM feed lists the station.
 const ATIS_GRACE: TimeDelta = TimeDelta::minutes(5);
-const FEED_CACHE_KEY: &str = "VATSIM_FEED_IDS";
+pub(super) const FEED_CACHE_KEY: &str = "VATSIM_FEED_IDS";
 
 /// An IDS update POSTed by vATIS. Its client-side timestamp is ignored.
 #[derive(Debug, Deserialize)]
@@ -443,6 +445,97 @@ struct AirportDetail {
     atis: Vec<AtisDetail>,
 }
 
+/// An airport's details for a widget on the overview (vzdv-work#106): its [`AirportDetail`]
+/// without its flight plans, which the page takes from the overview's own list (`plans`).
+/// Nothing in it is worked out again.
+#[derive(Debug, Serialize)]
+struct WidgetDetail<'a> {
+    icao: &'a str,
+    is_split: bool,
+    #[serde(flatten)]
+    flow: &'a FlowSummary,
+    #[serde(flatten)]
+    weather: &'a WeatherSummary,
+    suggestion: &'a Option<String>,
+    suggestion_differs: bool,
+    issue: &'a Option<String>,
+    #[serde(flatten)]
+    flight_plans: FlightPlanCounts,
+    dep_rows: &'a [DepRow],
+    arr_rows: &'a [ArrRow],
+    atis: &'a [AtisDetail],
+}
+
+impl<'a> WidgetDetail<'a> {
+    fn of(detail: &'a AirportDetail) -> Self {
+        Self {
+            icao: &detail.icao,
+            is_split: detail.is_split,
+            flow: &detail.flow,
+            weather: &detail.weather,
+            suggestion: &detail.suggestion,
+            suggestion_differs: detail.suggestion_differs,
+            issue: &detail.issue,
+            flight_plans: detail.flight_plans,
+            dep_rows: &detail.dep_rows,
+            arr_rows: &detail.arr_rows,
+            atis: &detail.atis,
+        }
+    }
+}
+
+/// The most airport widgets a controller's page has (vzdv-work#106; the decision record's
+/// Decision 4): the poll carries at most this many airports' details, and a layout holds at
+/// most this many widgets.
+pub(crate) const MAX_WIDGETS: usize = 4;
+
+/// The airports a widget may show: those with a procedure in `ids.json`, the airports with the
+/// full airport page (the design's Q2).
+pub(crate) fn widget_airport(ids_config: &ConfigIDS, icao: &str) -> bool {
+    ids_config.0.contains_key(icao)
+}
+
+/// The overview poll's question: `?airports=KASE,KEGE` asks for those airports' widget details too.
+#[derive(Debug, Deserialize)]
+struct DataQuery {
+    airports: Option<String>,
+}
+
+/// The airports a poll asks details for, in its order: each one a widget may show, each once,
+/// at most [`MAX_WIDGETS`]; none for an empty or missing list. Else why not.
+fn asked_airports<'q>(
+    ids_config: &ConfigIDS,
+    list: Option<&'q str>,
+) -> Result<Vec<&'q str>, String> {
+    let Some(list) = list.filter(|list| !list.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let asked: Vec<&str> = list.split(',').collect();
+    if asked.len() > MAX_WIDGETS {
+        return Err(format!(
+            "{} airports is more than {MAX_WIDGETS}.",
+            asked.len()
+        ));
+    }
+    for (i, icao) in asked.iter().enumerate() {
+        if !widget_airport(ids_config, icao) {
+            // only a short plain form of what was sent goes back
+            let shown: String = icao
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(8)
+                .collect();
+            return Err(format!(
+                "{shown} is not an airport with details in the IDS."
+            ));
+        }
+        if asked[..i].contains(icao) {
+            return Err(format!("{icao} is asked for twice."));
+        }
+    }
+    Ok(asked)
+}
+
 /// The one airport whose departure corridor and arrival gate tables the overview
 /// shows, as its own page does (vzdv-work#46).
 const GATE_PANEL_AIRPORT: &str = "KDEN";
@@ -549,17 +642,6 @@ fn build_arr_rows(side: &FlowSide, arr_gates: &HashMap<String, ArrGate>) -> Vec<
             stars: landing.stars,
         })
         .collect()
-}
-
-/// The identifier the IDS shows, links and looks up an airport by: "K" and
-/// the config code for a three-letter code, like "KGXY"; otherwise the code,
-/// like "1V6". For airports with a procedure, it's their `ids.json` key.
-pub(crate) fn ids_ident(code: &str) -> String {
-    if code.len() == 3 && code.chars().all(|c| c.is_ascii_alphabetic()) {
-        format!("K{code}")
-    } else {
-        code.to_string()
-    }
 }
 
 /// What the IDS knows about the facility's airports, fixed at start-up.
@@ -921,9 +1003,9 @@ struct CachedSnapshot {
 }
 
 #[derive(Clone)]
-struct IdsSnapshot {
-    updated_at: DateTime<Utc>,
-    warning: Option<String>,
+pub(super) struct IdsSnapshot {
+    pub(super) updated_at: DateTime<Utc>,
+    pub(super) warning: Option<String>,
     /// Airports with a procedure and the listed ones without, in the table's
     /// default order: most flight plans first, then by identifier.
     rows: Vec<IdsRow>,
@@ -933,7 +1015,11 @@ struct IdsSnapshot {
     estimates: HashMap<String, EstimateDetail>,
     /// The flight plans the table's counts count, by callsign, for the list
     /// under it; `None` while the feed can't be read.
-    plans: Option<Vec<ListedPlan>>,
+    pub(super) plans: Option<Vec<ListedPlan>>,
+    /// The current flows of the airports with a procedure.
+    pub(super) flows: HashMap<String, ResolvedFlow>,
+    /// What the route rules say about `plans`, for the route validation page.
+    pub(super) routes: Arc<RouteChecks>,
     /// The NTML panel and log; `None` when the feed is off.
     ntml: Option<Arc<NtmlView>>,
 }
@@ -943,6 +1029,21 @@ impl IdsSnapshot {
     /// if it has no procedure.
     fn gate_panel(&self) -> Option<GatePanel> {
         self.airports.get(GATE_PANEL_AIRPORT).map(GatePanel::of)
+    }
+
+    /// What the route rules say about each of `plans`, by key, for the
+    /// overview's list and its card (vzdv-work#100).
+    fn plan_checks(&self) -> BTreeMap<&str, &PlanCheck> {
+        let plans = self.plans.iter().flatten();
+        self.routes.of(plans.map(|plan| &plan.key))
+    }
+
+    /// The same for the flight plans on an airport's page.
+    fn airport_plan_checks(&self, icao: &str) -> BTreeMap<&str, &PlanCheck> {
+        let detail = self.airports.get(icao).map(|detail| &detail.plans);
+        let plans = detail.or_else(|| self.estimates.get(icao).map(|detail| &detail.plans));
+        let plans = plans.into_iter().flatten().flatten();
+        self.routes.of(plans.map(|plan| &plan.key))
     }
 }
 
@@ -1034,6 +1135,8 @@ fn build_snapshot(
         plans: traffic
             .flight_plans()
             .map(|plans| plans.iter().map(ListedPlan::of).collect()),
+        flows,
+        routes: Arc::default(),
         ntml: None,
     }
 }
@@ -1063,7 +1166,7 @@ async fn ntml_view(state: &AppState, now: DateTime<Utc>) -> Option<Arc<NtmlView>
     }
 }
 
-async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
+pub(super) async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
     let cache = &state.ids_cache;
     if let Some(snapshot) = cache.fresh().await {
         return Ok(snapshot);
@@ -1151,6 +1254,7 @@ async fn get_snapshot(state: &AppState) -> Result<Arc<IdsSnapshot>, AppError> {
         now,
     );
     snapshot.ntml = ntml_view(state, now).await;
+    snapshot.routes = Arc::new(ids_routes::check_plans(state, &snapshot).await);
     let snapshot = Arc::new(snapshot);
     *cache.current.write().await = Some(CachedSnapshot {
         inserted: Instant::now(),
@@ -1181,7 +1285,7 @@ pub(crate) fn roster_access(user_info: &Option<UserInfo>) -> Result<(), StatusCo
     }
 }
 
-fn access_denied(status: StatusCode) -> Response {
+pub(crate) fn access_denied(status: StatusCode) -> Response {
     (
         status,
         JsonR(json!({"error": "IDS access requires an active roster membership."})),
@@ -1189,24 +1293,58 @@ fn access_denied(status: StatusCode) -> Response {
         .into_response()
 }
 
+/// The overview's poll. With `?airports=KASE,KEGE` (vzdv-work#106; the decision record's
+/// Decision 4, option A) it also carries those airports' widget details, `airports`, from the
+/// same snapshot: no other request, database read or feed read for any number of widgets.
+/// Without it, the answer is the one before #106.
 async fn data_home(
     State(state): State<Arc<AppState>>,
     session: Session,
+    query: Result<Query<DataQuery>, QueryRejection>,
 ) -> Result<Response, AppError> {
     let user_info: Option<UserInfo> = session.get(SESSION_USER_INFO_KEY).await?;
     if let Err(status) = roster_access(&user_info) {
         return Ok(access_denied(status));
     }
+    let asked = query
+        .map_err(|_| "Not a question this page asks.".to_string())
+        .and_then(|Query(query)| {
+            asked_airports(&state.ids_config, query.airports.as_deref())
+                .map(|asked| asked.into_iter().map(String::from).collect::<Vec<_>>())
+        });
+    let asked = match asked {
+        Ok(asked) => asked,
+        Err(problem) => {
+            return Ok(
+                (StatusCode::BAD_REQUEST, JsonR(json!({ "error": problem }))).into_response(),
+            );
+        }
+    };
     let snapshot = get_snapshot(&state).await?;
-    Ok(JsonR(json!({
+    let mut data = json!({
         "updated_at": snapshot.updated_at,
         "warning": snapshot.warning,
         "rows": snapshot.rows,
         "plans": snapshot.plans,
+        "checks": snapshot.plan_checks(),
         "ntml": snapshot.ntml.as_ref().map(|view| &view.panel),
         "kden_gates": snapshot.gate_panel(),
-    }))
-    .into_response())
+        // from what the background task read: no request to the source here
+        "weather_warnings": state.weather_warnings.list(Utc::now()),
+    });
+    if !asked.is_empty() {
+        let details: BTreeMap<&str, Option<WidgetDetail>> = asked
+            .iter()
+            .map(|icao| {
+                (
+                    icao.as_str(),
+                    snapshot.airports.get(icao).map(WidgetDetail::of),
+                )
+            })
+            .collect();
+        data["airports"] = json!(details);
+    }
+    Ok(JsonR(data).into_response())
 }
 
 async fn data_airport(
@@ -1235,11 +1373,12 @@ async fn data_airport(
         AirportPage::Procedure => data["detail"] = json!(snapshot.airports.get(&icao)),
         AirportPage::Estimate => data["estimate"] = json!(snapshot.estimates.get(&icao)),
     }
+    data["checks"] = json!(snapshot.airport_plan_checks(&icao));
     Ok(JsonR(data).into_response())
 }
 
 /// Which page an airport has.
-enum AirportPage {
+pub(super) enum AirportPage {
     /// An airport in `ids.json`.
     Procedure,
     /// Any other config airport: weather, a runway estimate and charts.
@@ -1247,7 +1386,7 @@ enum AirportPage {
 }
 
 impl AirportPage {
-    fn of(state: &AppState, icao: &str) -> Option<Self> {
+    pub(super) fn of(state: &AppState, icao: &str) -> Option<Self> {
         let facility = Facility::of(state);
         if facility.procedures.0.contains_key(icao) {
             Some(Self::Procedure)
@@ -1297,6 +1436,7 @@ async fn page_airport(
     let flashed_messages = flashed_messages::drain_flashed_messages(session).await?;
     let rendered = template.render(context! {
         user_info, flashed_messages, detail, documents, external,
+        checks => snapshot.airport_plan_checks(&icao),
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
@@ -1305,7 +1445,7 @@ async fn page_airport(
 }
 
 /// The facility's documents, from the resources page's table.
-async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
+pub(super) async fn resources(state: &AppState) -> Result<Vec<Resource>, AppError> {
     Ok(sqlx::query_as(sql::GET_ALL_RESOURCES)
         .fetch_all(&state.db)
         .await?)
@@ -1357,9 +1497,9 @@ pub fn warn_documents_gaps(state: &AppState) {
     }
 }
 
-/// The list's filter choices for the overview page: the TRACON presets by
-/// name, with the IDS identifiers of their airports.
-fn filter_presets() -> (Vec<&'static str>, String) {
+/// The list's filter choices for the overview and the route validation page: the
+/// TRACON presets by name, with the IDS identifiers of their airports.
+pub(super) fn filter_presets() -> (Vec<&'static str>, String) {
     let names = TRACON_PRESETS.iter().map(|preset| preset.name).collect();
     let idents: BTreeMap<&str, Vec<String>> = TRACON_PRESETS
         .iter()
@@ -1389,12 +1529,31 @@ async fn page_home(
     let resources = resources(&state).await?;
     let documents = all_airport_documents(&state, &resources);
     let external = airport_documents(&state, EXTERNAL_KEY, &resources);
+    // the controller's panel layout from their account, read once per page load (never in the poll)
+    let account = match &user_info {
+        Some(user) => Some(ids_layout::account_layout(&state.db, user.cid).await),
+        None => None,
+    };
+    // the airports a widget may show (vzdv-work#106), for the Layout menu's "Airport details", and
+    // whether one of them has corridor and gate tables (a split airport, KDEN): the widget's template
+    // holds them only then
+    let widget_airports: Vec<&String> = state.ids_config.0.keys().sorted().collect();
+    let widget_gates = state
+        .ids_config
+        .0
+        .values()
+        .any(|procedure| matches!(procedure, AirportProcedure::Split(_)));
     let rendered = template.render(context! {
-        user_info, flashed_messages, presets, presets_json, documents, external,
+        user_info, flashed_messages, presets, presets_json, documents, external, account,
+        widget_airports, widget_gates, max_widgets => MAX_WIDGETS,
+        layout_presets => ids_layout::PRESETS,
         rows => snapshot.rows,
         plans => snapshot.plans,
+        checks => snapshot.plan_checks(),
         ntml => snapshot.ntml.as_ref().map(|view| &view.panel),
         kden_gates => snapshot.gate_panel(),
+        // as `/ids/data` has it: from what the background task read
+        weather_warnings => state.weather_warnings.list(Utc::now()),
         updated_at => snapshot.updated_at.to_rfc3339(),
         updated_z => snapshot.updated_at.format("%H:%M:%SZ").to_string(),
         warning => snapshot.warning,
@@ -1432,6 +1591,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/ids", get(page_home))
         .route("/ids/data", get(data_home))
         .route("/ids/ntml", get(page_ntml))
+        .route("/ids/routes", get(ids_routes::page_routes))
+        .route("/ids/routes/flights", get(ids_routes::page_routes_flights))
         .route("/ids/{icao}", get(page_airport))
         .route("/ids/{icao}/data", get(data_airport))
         .route(
@@ -1440,6 +1601,7 @@ pub fn router() -> Router<Arc<AppState>> {
         )
         .route("/ids/vatis/current", get(show_atis_data))
         .merge(super::ids_lookup::router())
+        .merge(super::ids_layout::router())
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response.headers_mut().insert(
@@ -1454,6 +1616,7 @@ pub fn router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::endpoints::ids_warnings;
     use crate::vatis_jwt::{
         VatisKeys,
         tests::{TEST_JWKS, token},
@@ -1465,6 +1628,35 @@ pub(crate) mod tests {
     };
     use tower::ServiceExt;
     use tower_sessions::MemoryStore;
+
+    /// The main content's panels (`data-panel`, vzdv-work#76), as static/ids_layout.js names them,
+    /// the weather warnings first (vzdv-work#108); the seventh, `ntml` (vzdv-work#105), is the NTML
+    /// sidebar after it.
+    const PANELS: [&str; 6] = ["warnings", "kden", "airports", "plans", "charts", "weather"];
+
+    /// Where the `div` that `html` starts with closes: the index of its `</div>`.
+    fn closing_div(html: &str) -> usize {
+        assert!(html.starts_with("<div"));
+        let mut depth = 0;
+        let mut at = 0;
+        loop {
+            let open = html[at..].find("<div").map(|i| at + i);
+            let close = at + html[at..].find("</div>").expect("the div closes");
+            match open {
+                Some(open) if open < close => {
+                    depth += 1;
+                    at = open + 4;
+                }
+                _ => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return close;
+                    }
+                    at = close + 6;
+                }
+            }
+        }
+    }
 
     pub(crate) fn user(on_roster: bool, is_home: bool) -> UserInfo {
         UserInfo {
@@ -1530,6 +1722,11 @@ pub(crate) mod tests {
             ids_cache: IdsCache::default(),
             ids_lookups: crate::endpoints::ids_lookup::LookupCache::default(),
             vatis_keys: VatisKeys::from_jwks(TEST_JWKS),
+            // the shipped rules
+            route_checker: crate::route_checker::tests::loaded("../ids.json"),
+            navdata: None,
+            // never read unless a test starts its task
+            weather_warnings: Default::default(),
             db,
             templates,
             cache: mini_moka::sync::Cache::new(30),
@@ -1573,7 +1770,7 @@ pub(crate) mod tests {
     }
 
     /// Stub the latest read of the VATSIM feed.
-    fn set_feed(state: &AppState, read: &FeedRead) {
+    pub(crate) fn set_feed(state: &AppState, read: &FeedRead) {
         state.cache.insert(
             FEED_CACHE_KEY.into(),
             CacheEntry::new(serde_json::to_string(read).unwrap()),
@@ -1581,7 +1778,11 @@ pub(crate) mod tests {
     }
 
     /// Read a feed sample the way the site reads the VATSIM feed.
-    fn feed_read(state: &AppState, feed: serde_json::Value, read_at: DateTime<Utc>) -> FeedRead {
+    pub(crate) fn feed_read(
+        state: &AppState,
+        feed: serde_json::Value,
+        read_at: DateTime<Utc>,
+    ) -> FeedRead {
         let feed: Feed = serde_json::from_value(feed).unwrap();
         let matcher = AirportMatcher::new(&state.config.airports.all, &state.runways);
         FeedRead::new(&feed, &matcher, read_at)
@@ -1678,13 +1879,13 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    async fn response_json(response: Response) -> serde_json::Value {
+    pub(crate) async fn response_json(response: Response) -> serde_json::Value {
         assert_eq!(response.headers()["content-type"], "application/json");
         assert_eq!(response.headers()["cache-control"], "private, no-store");
         serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap()).unwrap()
     }
 
-    async fn expire(state: &AppState) {
+    pub(crate) async fn expire(state: &AppState) {
         state
             .ids_cache
             .current
@@ -1788,6 +1989,24 @@ pub(crate) mod tests {
                 assert!(html.contains("/static/ids_page.js"));
                 assert!(html.contains("/static/ids_tools.js"));
                 assert!(html.contains(&format!("id=\"{template}\"")), "{path}");
+                // the panel layout's module (vzdv-work#76): on the overview only
+                assert_eq!(
+                    html.contains("/static/ids_layout.js"),
+                    path == "/ids",
+                    "{path}"
+                );
+                // its library (vzdv-work#77): this site's own copy, named by the module, which asks for it
+                // only when a grid is wanted; no tag loads it, and nothing of it comes from another site
+                for file in ["gridstack-all.js", "gridstack.min.css"] {
+                    assert_eq!(
+                        html.contains(&format!("=\"/static/vendor/{file}?v=")),
+                        path == "/ids",
+                        "{path} {file}"
+                    );
+                }
+                assert!(!html.contains("src=\"/static/vendor/"), "{path}");
+                assert!(!html.contains("href=\"/static/vendor/"), "{path}");
+                assert!(!html.contains("gridstack@"), "{path}");
             }
             sqlx::query(sql::SET_CONTROLLER_ON_ROSTER)
                 .bind(123)
@@ -2465,6 +2684,88 @@ pub(crate) mod tests {
                 "ids-columns-show-all",
             ],
         );
+        // arranging the panels (vzdv-work#77): every element static/ids_layout.js uses. The bar waits for the
+        // script, and the Columns menu is placed against the window, so a panel's edge never cuts it off
+        has(
+            &overview,
+            "id",
+            &[
+                "ids-main",
+                "ids-title",
+                "ids-layout-bar",
+                "ids-layout-arrange",
+                "ids-layout-menu",
+                "ids-layout-menu-button",
+                "ids-layout-done",
+                "ids-layout-reset",
+                "ids-layout-reset-ask",
+                "ids-layout-reset-confirm",
+                "ids-layout-reset-keep",
+                "ids-layout-keys",
+                "ids-layout-live",
+                "ids-layout-error",
+                // a save the account has not got yet (vzdv-work#79)
+                "ids-layout-local",
+                // the panel picker (vzdv-work#82): the four panels that can be removed, the airport table always shown
+                "ids-layout-panels",
+                "ids-layout-panels-title",
+                "ids-layout-show-airports",
+                "ids-layout-always",
+                "ids-layout-show-kden",
+                "ids-layout-show-plans",
+                "ids-layout-show-charts",
+                "ids-layout-show-weather",
+                // NTML, a panel since vzdv-work#105, with a switch like the others
+                "ids-layout-show-ntml",
+                "ids-layout-keys-fixed",
+                // the facility's layouts (vzdv-work#80) and the question before one replaces the controller's
+                "ids-layout-facility",
+                "ids-layout-facility-title",
+                "ids-layout-facility-list",
+                "ids-layout-choose-ask",
+                "ids-layout-choose-text",
+                "ids-layout-choose-confirm",
+                "ids-layout-choose-keep",
+                // the controller's own layouts (vzdv-work#81): the list, "Save this arrangement as a layout",
+                // the limit's line, the name field and the question before a delete
+                "ids-layout-own",
+                "ids-layout-own-title",
+                "ids-layout-own-list",
+                "ids-layout-save-as",
+                "ids-layout-limit",
+                "ids-layout-name",
+                "ids-layout-name-input",
+                "ids-layout-name-save",
+                "ids-layout-name-cancel",
+                "ids-layout-name-error",
+                "ids-layout-delete-ask",
+                "ids-layout-delete-text",
+                "ids-layout-delete-confirm",
+                "ids-layout-delete-keep",
+                "ids-layout-reset-own",
+            ],
+        );
+        // the limit's line says it as the design does
+        assert!(overview.contains(">You have 10 layouts. Delete one to save another.<"));
+        // the menu's parts in the design's order: Facility layouts, My layouts, Panels, Reset to default
+        let at = |id: &str| overview.find(&format!("id=\"{id}\"")).unwrap();
+        assert!(at("ids-layout-facility") < at("ids-layout-own"));
+        assert!(at("ids-layout-own") < at("ids-layout-panels"));
+        assert!(at("ids-layout-panels") < at("ids-layout-reset"));
+        // NTML is a panel (vzdv-work#105): listed last in the Panels list, under the weather lookup
+        assert!(at("ids-layout-show-weather") < at("ids-layout-show-ntml"));
+        assert!(at("ids-layout-show-ntml") < at("ids-layout-reset"));
+        assert!(overview.contains(
+            r#"id="ids-layout-show-airports" checked aria-disabled="true" aria-describedby="ids-layout-always""#
+        ));
+        assert!(overview.contains("<span id=\"ids-layout-bar\" class=\"ids-layout-bar\" hidden>"));
+        assert!(
+            overview
+                .contains("aria-labelledby=\"ids-title\"><span id=\"ids-title\">vZDV IDS</span>")
+        );
+        assert!(overview.contains(
+            "data-bs-toggle=\"dropdown\" data-bs-auto-close=\"outside\" data-bs-popper-config='{\"strategy\":\"fixed\"}'"
+        ));
         let columns = [
             "departures",
             "arrivals",
@@ -2587,6 +2888,7 @@ pub(crate) mod tests {
                 context! {
                     rows => snapshot.rows.clone(), updated_at => "", ntml,
                     kden_gates => snapshot.gate_panel(),
+                    weather_warnings => state.weather_warnings.list(Utc::now()),
                 },
             );
             has(&with_gates, "id", &common);
@@ -2600,7 +2902,8 @@ pub(crate) mod tests {
             // the filters and the airport table; one copy of /ids/KDEN's tables. The NTML sidebar
             // is not in the head (vzdv-work#83): it follows the whole main content
             let at = |id: &str| with_gates.find(&format!("id=\"{id}\"")).unwrap();
-            assert!(at("ids-clock") < at("ids-kden"));
+            assert!(at("ids-clock") < at("ids-warnings"));
+            assert!(at("ids-warnings") < at("ids-kden"));
             assert!(at("ids-kden") < at("ids-filters"));
             assert!(at("ids-filters") < at("ids-airports-table"));
             if feed {
@@ -2608,7 +2911,43 @@ pub(crate) mod tests {
             }
             assert_eq!(with_gates.matches("id=\"ids-dep-table\"").count(), 1);
             assert_eq!(with_gates.matches("id=\"ids-arr-table\"").count(), 1);
+            // vzdv-work#76: the main content's six parts are panels, each named once, all inside
+            // the main content; the NTML sidebar follows the main content's end, and is the panel
+            // `ntml` since vzdv-work#105 (named on the sidebar itself, once)
+            let page = &with_gates[at("ids-page")..];
+            let main_start = page.find("<div id=\"ids-main\"").unwrap();
+            let main_end = main_start + closing_div(&page[main_start..]);
+            for name in PANELS {
+                let attribute = format!(" data-panel=\"{name}\"");
+                assert_eq!(page.matches(&attribute).count(), 1, "{name}");
+                let at_panel = page.find(&attribute).unwrap();
+                assert!(main_start < at_panel && at_panel < main_end, "{name}");
+            }
+            assert_eq!(
+                page.matches(" data-panel=").count(),
+                PANELS.len() + usize::from(feed)
+            );
+            if feed {
+                let at_sidebar = page.find("<aside id=\"ids-ntml\"").unwrap();
+                let sidebar = &page[at_sidebar..];
+                let sidebar = &sidebar[..sidebar.find('>').unwrap()];
+                assert!(sidebar.contains(" data-panel=\"ntml\""));
+                assert!(main_end < at_sidebar);
+            } else {
+                assert!(!page.contains(" data-panel=\"ntml\""));
+            }
+            // the stale-data warning is in none: between the KDEN panel and the airports panel
+            let at_attribute = |name: &str| page.find(&format!(" data-panel=\"{name}\"")).unwrap();
+            assert!(at_attribute("kden") < page.find("id=\"ids-warning\"").unwrap());
+            assert!(page.find("id=\"ids-warning\"").unwrap() < at_attribute("airports"));
+            assert!(at_attribute("airports") < page.find("id=\"ids-filters\"").unwrap());
+            assert!(page.find("id=\"ids-airports-table\"").unwrap() < at_attribute("plans"));
         }
+        // the panels of the page without KDEN's tables and the weather warnings: the other four
+        let page = &overview[overview.find("id=\"ids-page\"").unwrap()..];
+        assert_eq!(page.matches(" data-panel=").count(), PANELS.len() - 2);
+        assert!(!page.contains(" data-panel=\"kden\""));
+        assert!(!page.contains(" data-panel=\"warnings\""));
         // KDEN (a split airport) and KAPA
         for detail in [
             snapshot.airports["KDEN"].clone(),
@@ -2621,6 +2960,9 @@ pub(crate) mod tests {
             has(&html, "id", &common);
             has(&html, "id", &airport_ids);
             has(&html, "id", &flight_plan_ids);
+            // the overview's panels are its own (vzdv-work#76), and arranging them (vzdv-work#77)
+            assert!(!html.contains(" data-panel="));
+            assert!(!html.contains("ids-layout"));
             if detail.is_split {
                 has(&html, "id", &dep_ids);
                 has(&html, "id", &arr_ids);
@@ -2658,6 +3000,7 @@ pub(crate) mod tests {
             let html = render("ids/estimate.jinja", context! { detail, updated_at => "" });
             has(&html, "id", &common);
             has(&html, "id", &estimate_ids);
+            assert!(!html.contains(" data-panel="));
             has(&html, "id", &flight_plan_ids);
             assert!(html.contains("data-action=\"charts\""));
         }
@@ -3047,12 +3390,31 @@ pub(crate) mod tests {
 
     struct Capture;
 
+    /// The SQL statements sqlx ran on a connection whose worker thread's name starts with
+    /// [`COUNTED_THREADS`], as sqlx logs them (target `sqlx::query`, from that thread).
+    static STATEMENTS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    /// The worker threads of a pool whose statements a test counts ([`counted_pool`]).
+    const COUNTED_THREADS: &str = "counted-sqlite-";
+
     impl log::Log for Capture {
         fn enabled(&self, _: &log::Metadata) -> bool {
             true
         }
 
         fn log(&self, record: &log::Record) {
+            if record.target() == "sqlx::query" {
+                let thread = std::thread::current();
+                if let Some(name) = thread
+                    .name()
+                    .filter(|name| name.starts_with(COUNTED_THREADS))
+                {
+                    STATEMENTS
+                        .lock()
+                        .unwrap()
+                        .push((name.to_owned(), record.args().to_string()));
+                }
+                return;
+            }
             LINES.lock().unwrap().push(format!(
                 "[{} {}] {}",
                 record.level(),
@@ -3065,6 +3427,43 @@ pub(crate) mod tests {
     }
 
     static CAPTURE: Capture = Capture;
+
+    /// A database like the tests' (in memory, its tables made), whose statements are counted
+    /// in [`STATEMENTS`] (see [`capture_logs`]): its connection's worker thread is named so, with
+    /// the pool's own number. Gives the pool and that number, for [`statements`].
+    pub(crate) async fn counted_pool() -> (sqlx::SqlitePool, String) {
+        static POOLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        capture_logs();
+        let tag = format!(
+            "{COUNTED_THREADS}{}-",
+            POOLS.fetch_add(1, Ordering::Relaxed)
+        );
+        let name = tag.clone();
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .in_memory(true)
+            .thread_name(move |id| format!("{name}{id}"));
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::raw_sql(sql::CREATE_TABLES)
+            .execute(&db)
+            .await
+            .unwrap();
+        (db, tag)
+    }
+
+    /// The statements run so far on the [`counted_pool`] `tag`, in order.
+    pub(crate) fn statements(tag: &str) -> Vec<String> {
+        STATEMENTS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(thread, _)| thread.starts_with(tag))
+            .map(|(_, statement)| statement.clone())
+            .collect()
+    }
 
     /// Send log lines, debug and up, to [`LINES`]; safe to call from every test.
     pub(crate) fn capture_logs() {
@@ -3296,7 +3695,7 @@ pub(crate) mod tests {
         snapshot.rows.iter().map(|row| row.icao.as_str()).collect()
     }
 
-    async fn roster_session(state: &AppState) -> Session {
+    pub(crate) async fn roster_session(state: &AppState) -> Session {
         register_user(state, true, "ZDV").await;
         let session = session();
         session
@@ -3308,7 +3707,7 @@ pub(crate) mod tests {
 
     /// Put the facility's SOPs and LOAs (the resources page's, December 2026)
     /// in the resource table.
-    async fn insert_facility_documents(state: &AppState) {
+    pub(crate) async fn insert_facility_documents(state: &AppState) {
         for line in include_str!("../../../vzdv/tests/data/facility_documents.tsv").lines() {
             let [category, name, file_name, updated] =
                 line.split('\t').collect::<Vec<_>>().try_into().unwrap();
@@ -3330,7 +3729,7 @@ pub(crate) mod tests {
     }
 
     /// The page's HTML with each run of whitespace as one space.
-    fn squeezed(html: &str) -> String {
+    pub(crate) fn squeezed(html: &str) -> String {
         html.split_whitespace().join(" ")
     }
 
@@ -4193,10 +4592,10 @@ pub(crate) mod tests {
             rows.matches("<tr data-key=").count()
         );
         assert!(rows.matches("data-field=\"hide\"").count() > 1);
-        // the box's drag handle under the list, for this controller (vzdv-work#72)
-        assert!(at(rows, "id=\"ids-plans-scroll\"") < at(rows, "id=\"ids-plans-resize\""));
-        assert!(rows.contains("data-plans-box=\"overview\" data-user=\"123\""));
-        // the columns, in this order (vzdv-work#70): the headers, each row's cells, and the
+        // no drag handle under the list here (vzdv-work#72): the panel's height replaces it (vzdv-work#78)
+        assert!(!html.contains("id=\"ids-plans-resize\""));
+        assert!(!html.contains("data-plans-box="));
+        // the columns, in this order (vzdv-work#70, #122): the headers, each row's cells, and the
         // template the page's script adds rows from
         let headers = |table: &str| -> Vec<String> {
             table[..at(table, "</thead>")]
@@ -4221,6 +4620,7 @@ pub(crate) mod tests {
         };
         let columns = [
             "Callsign",
+            "Type",
             "Departure",
             "Arrival",
             "Altitude",
@@ -4229,6 +4629,7 @@ pub(crate) mod tests {
         ];
         let fields = [
             "callsign_cell",
+            "aircraft",
             "departure",
             "arrival",
             "altitude",
@@ -5057,12 +5458,14 @@ pub(crate) mod tests {
         assert_eq!(
             keys,
             [
+                "checks",
                 "kden_gates",
                 "ntml",
                 "plans",
                 "rows",
                 "updated_at",
-                "warning"
+                "warning",
+                "weather_warnings"
             ]
         );
         assert_eq!(data["kden_gates"]["icao"], GATE_PANEL_AIRPORT);
@@ -5126,7 +5529,7 @@ pub(crate) mod tests {
             response_json(request(&state, &session, "/ids/data").await).await["kden_gates"].clone();
         assert_eq!(gates["dep_name"], "SOUTH CALM");
         assert!(gates["arr_name"].is_null());
-        assert_eq!(gates["dep_rows"].as_array().unwrap().len(), 16);
+        assert_eq!(gates["dep_rows"].as_array().unwrap().len(), 17);
         assert_eq!(gates["arr_rows"], json!([]));
         let html = body_text(request(&state, &session, "/ids").await).await;
         assert!(tag(&html, "ids-kden-none").contains("hidden"));
@@ -5184,5 +5587,734 @@ pub(crate) mod tests {
         }
         assert!(!html.contains("Departure Corridors"));
         assert!(html.contains("id=\"ids-airports-table\""));
+    }
+
+    // ---- weather warnings (vzdv-work#107) -------------------------------------------------------
+
+    /// The top-level fields of `/ids/data` before the weather warnings, and the
+    /// new one.
+    const DATA_FIELDS: [&str; 8] = [
+        "checks",
+        "kden_gates",
+        "ntml",
+        "plans",
+        "rows",
+        "updated_at",
+        "warning",
+        "weather_warnings",
+    ];
+
+    fn fields_of(data: &serde_json::Value) -> Vec<&str> {
+        data.as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .sorted()
+            .collect()
+    }
+
+    /// A state reading its weather warnings from `stub`, with the config's
+    /// margin (its default, 20 nm).
+    async fn state_reading(stub: &ids_warnings::tests::Stub) -> Arc<AppState> {
+        let source = stub.base.clone();
+        state_where(move |state| {
+            state.weather_warnings = ids_warnings::WeatherWarnings::new(
+                source,
+                ids_warnings::WarningLimits::default(),
+                state.config.ids.weather_warnings_within_nm,
+            );
+        })
+        .await
+    }
+
+    /// Start the reader's task, with its default 5-minute interval, and wait
+    /// until `stub` has seen `requests` requests to each endpoint and a second
+    /// more, then stop it.
+    async fn run_reader_until(
+        state: &Arc<AppState>,
+        stub: &ids_warnings::tests::Stub,
+        requests: usize,
+    ) {
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") < requests || stub.count("cwa") < requests {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // time for a retry, if there were one
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        task.abort();
+    }
+
+    /// The warnings logged about the reads of `stub` that name a 429.
+    fn warned_429(stub: &ids_warnings::tests::Stub) -> Vec<String> {
+        logged(&stub.base)
+            .into_iter()
+            .filter(|line| line.starts_with("[WARN ") && line.contains("429"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_429_is_not_retried_before_the_next_read() {
+        use ids_warnings::tests::{Reply, Stub};
+        capture_logs();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        run_reader_until(&state, &stub, 1).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            assert_eq!(
+                data["weather_warnings"],
+                json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
+            );
+        }
+        // one request per endpoint: no retry, and none from the reads
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (1, 1));
+        let lines = warned_429(&stub);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for endpoint in ["airsigmet", "cwa"] {
+            let about = lines
+                .iter()
+                .filter(|line| {
+                    line.contains(&format!("Could not read the AWC {endpoint} endpoint"))
+                })
+                .count();
+            assert_eq!(about, 1, "{endpoint}: {lines:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains("429 Too Many Requests")),
+            "{lines:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_429_after_a_good_read_keeps_it_stale() {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        capture_logs();
+        let now = Utc::now();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        state.weather_warnings.refresh().await;
+        stub.reply("airsigmet", Reply::Status(429));
+        stub.reply("cwa", Reply::Status(429));
+        run_reader_until(&state, &stub, 2).await;
+        for _ in 0..5 {
+            let data = response_json(request(&state, &session, "/ids/data").await).await;
+            let field = &data["weather_warnings"];
+            assert_eq!(field["state"], "stale");
+            let ids: Vec<&str> = field["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, ["WHISKEY 22", "ZLC CWA 103"]);
+        }
+        // the good read and one 429 per endpoint: no retry
+        assert_eq!((stub.count("airsigmet"), stub.count("cwa")), (2, 2));
+        assert_eq!(warned_429(&stub).len(), 2, "{:?}", warned_429(&stub));
+    }
+
+    #[tokio::test]
+    async fn weather_warnings_are_read_in_the_background_never_by_a_page() {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        let now = Utc::now();
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+
+        // before the task's first read: nothing, and no request
+        let before = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(
+            before["weather_warnings"],
+            json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
+        );
+        assert!(stub.seen().is_empty());
+
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") + stub.count("cwa") < 2
+            || state.weather_warnings.list(Utc::now()).state != ids_warnings::ListState::Ok
+        {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut last = serde_json::Value::Null;
+        for _ in 0..20 {
+            let response = request(&state, &session, "/ids/data").await;
+            assert_eq!(response.status(), StatusCode::OK);
+            last = response_json(response).await;
+            assert_eq!(last["weather_warnings"]["state"], "ok");
+        }
+        task.abort();
+        // one request per endpoint, the task's first: none from the 20 reads
+        let mut seen = stub.seen();
+        seen.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        for (seen, endpoint) in seen.iter().zip(["airsigmet", "cwa"]) {
+            assert_eq!(seen.endpoint, endpoint);
+            assert_eq!(seen.query.as_deref(), Some("format=json"));
+            assert_eq!(
+                seen.user_agent.as_deref(),
+                Some("github.com/zdv-artcc/vzdv")
+            );
+        }
+        assert_eq!(ids_warnings::READ_INTERVAL, Duration::from_secs(300));
+        assert_eq!(ids_warnings::REQUEST_TIMEOUT, Duration::from_secs(10));
+
+        // the one new field: the list, each warning without its area
+        assert_eq!(fields_of(&last), DATA_FIELDS);
+        let field = &last["weather_warnings"];
+        assert_eq!(
+            fields_of(field),
+            ["message", "read_at", "state", "warnings"]
+        );
+        let read_at: DateTime<Utc> = serde_json::from_value(field["read_at"].clone()).unwrap();
+        assert!(read_at >= now);
+        let warnings = field["warnings"].as_array().unwrap();
+        let ids: Vec<&str> = warnings.iter().map(|w| w["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["WHISKEY 22", "ZLC CWA 103"]);
+        for warning in warnings {
+            assert_eq!(
+                fields_of(warning),
+                [
+                    "altitude",
+                    "center",
+                    "ends",
+                    "hazard",
+                    "high_ft",
+                    "id",
+                    "issued",
+                    "key",
+                    "kind",
+                    "low_ft",
+                    "qualifier",
+                    "raw_text",
+                    "starts",
+                    "title",
+                    "until",
+                    "zdv"
+                ]
+            );
+        }
+        let whiskey = &warnings[0];
+        assert_eq!(whiskey["kind"], "sigmet");
+        assert_eq!(whiskey["hazard"], "TURB");
+        assert_eq!(whiskey["issued"], "2026-12-21T02:40:00Z");
+        assert_eq!(
+            (&whiskey["low_ft"], &whiskey["high_ft"]),
+            (&json!(null), &json!(14000))
+        );
+        assert_eq!(
+            (&whiskey["center"], &whiskey["qualifier"]),
+            (&json!(null), &json!(null))
+        );
+        assert_eq!(whiskey["zdv"], "touches");
+        assert!(
+            whiskey["raw_text"]
+                .as_str()
+                .unwrap()
+                .starts_with("WSUS05 KKCI 210240\n")
+        );
+        let cwa = &warnings[1];
+        assert_eq!(cwa["kind"], "cwa");
+        assert_eq!(
+            (&cwa["center"], &cwa["qualifier"]),
+            (&json!("ZLC"), &json!("MOD/SEV MTN WAVE"))
+        );
+        assert_eq!(
+            (&cwa["low_ft"], &cwa["high_ft"]),
+            (&json!(35000), &json!(45000))
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_from_the_source_the_warnings_are_unavailable_and_nothing_else_changes()
+     {
+        use ids_warnings::tests::{AIRSIGMET_1221, CWA_1220, Reply, Stub, in_effect};
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(500));
+        stub.reply("cwa", Reply::Status(502));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        let task = tokio::spawn(ids_warnings::refresh_weather_warnings(state.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stub.count("airsigmet") + stub.count("cwa") < 2 {
+            assert!(Instant::now() < deadline, "the task did not read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        let response = request(&state, &session, "/ids/data").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let unavailable = response_json(response).await;
+        assert_eq!(fields_of(&unavailable), DATA_FIELDS);
+        assert_eq!(
+            unavailable["weather_warnings"],
+            json!({"state": "unavailable", "read_at": null, "message": "Weather warnings unavailable", "warnings": []})
+        );
+        assert_eq!(unavailable["rows"].as_array().unwrap().len(), 15);
+
+        // with warnings, every other field of the same snapshot is the same
+        let now = Utc::now();
+        stub.reply("airsigmet", Reply::Json(in_effect(AIRSIGMET_1221, now)));
+        stub.reply("cwa", Reply::Json(in_effect(CWA_1220, now)));
+        state.weather_warnings.refresh().await;
+        let ok = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(ok["weather_warnings"]["state"], "ok");
+        assert_eq!(
+            ok["weather_warnings"]["warnings"].as_array().unwrap().len(),
+            2
+        );
+        for field in DATA_FIELDS.iter().filter(|f| **f != "weather_warnings") {
+            assert_eq!(ok[field], unavailable[field], "{field}");
+        }
+        // the airport data has no such field
+        let airport = response_json(request(&state, &session, "/ids/kden/data").await).await;
+        assert!(airport.get("weather_warnings").is_none());
+    }
+
+    /// Text as minijinja escapes it in the page.
+    fn escaped(text: &str) -> String {
+        minijinja::HtmlEscape(text).to_string()
+    }
+
+    /// What `html` shows of a panel: the weather warnings' section, from its tag to its end.
+    fn warnings_section(html: &str) -> &str {
+        let start = html.find("<section id=\"ids-warnings\"").unwrap();
+        &html[start..start + html[start..].find("</section>").unwrap()]
+    }
+
+    /// The page's panel and the poll have the same words, in the same order (vzdv-work#108).
+    #[tokio::test]
+    async fn the_page_lists_the_weather_warnings_first_with_the_polls_words() {
+        use ids_warnings::tests::{Reply, Stub, four_warnings};
+        let (airsigmet, cwa) = four_warnings(Utc::now());
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Json(airsigmet));
+        stub.reply("cwa", Reply::Json(cwa));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        state.weather_warnings.refresh().await;
+        let field =
+            response_json(request(&state, &session, "/ids/data").await).await["weather_warnings"]
+                .clone();
+        let html = body_text(request(&state, &session, "/ids").await).await;
+
+        assert_eq!(
+            (&field["state"], &field["message"]),
+            (&json!("ok"), &json!(null))
+        );
+        let warnings = field["warnings"].as_array().unwrap();
+        let words: Vec<[&str; 3]> = warnings
+            .iter()
+            .map(|w| ["title", "altitude", "zdv"].map(|key| w[key].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                [
+                    "Convective SIGMET · thunderstorms",
+                    "below FL310",
+                    "touches"
+                ],
+                ["SIGMET · turbulence", "FL280 to FL370", "touches"],
+                ["SIGMET · turbulence", "below 14,000 ft", "near"],
+                ["CWA ZLC · mountain wave", "FL350 to FL450", "touches"],
+            ]
+        );
+
+        // the first panel of the page, before KDEN's, for every controller on the roster
+        let first = html.find(" data-panel=").unwrap();
+        assert!(html[first..].starts_with(" data-panel=\"warnings\""));
+        let section = warnings_section(&html);
+        assert!(section.contains(
+            "aria-labelledby=\"ids-warnings-title\" data-user=\"123\" data-state=\"ok\""
+        ));
+        assert!(section.contains("<span id=\"ids-warnings-title\">Weather warnings</span>"));
+        // the heading's note, once for the pointer and once for a screen reader
+        let note = "SIGMETs, convective SIGMETs and center weather advisories in and near ZDV, from the Aviation Weather Center.";
+        assert_eq!(section.matches(note).count(), 2);
+        assert!(section.contains(&format!("<div title=\"{note}\" role=\"presentation\">")));
+        assert!(section.contains(&format!("<span class=\"visually-hidden\">{note}</span>")));
+        // the warnings are the sim's own to a controller: nothing sets them apart from it
+        let said = section.to_lowercase().replace('-', " ");
+        assert!(!said.contains("real world") && !said.contains("vatsim"));
+        assert!(
+            section.contains("<p id=\"ids-warnings-message\" class=\"text-muted\" hidden></p>")
+        );
+
+        let (list, template) = section.split_once("<template").unwrap();
+        let rows: Vec<&str> = list.split("<li ").skip(1).collect();
+        assert_eq!(rows.len(), warnings.len());
+        for (row, warning) in rows.iter().zip(warnings) {
+            let text = |key: &str| escaped(warning[key].as_str().unwrap());
+            assert!(
+                row.starts_with(&format!("data-key=\"{}\">", text("key"))),
+                "{row}"
+            );
+            for key in ["title", "altitude", "until"] {
+                let start = row.find(&format!("data-field=\"{key}\"")).unwrap();
+                let shown = &row[start..];
+                let shown = &shown[shown.find('>').unwrap() + 1..shown.find("</span>").unwrap()];
+                assert_eq!(shown, text(key), "{key}");
+            }
+            assert!(text("until").starts_with("until ") && text("until").ends_with('Z'));
+            // the mark for one that is only near ZDV
+            let near = &row[row.find("data-field=\"near\"").unwrap()..];
+            let near = &near[..near.find("</span>").unwrap()];
+            assert!(near.ends_with(">near ZDV"));
+            assert_eq!(near.contains(" hidden"), warning["zdv"] != "near", "{near}");
+            // its text as issued, escaped, under it: a browser drops the line break after <pre>
+            assert!(row.contains(&format!(
+                "<pre data-field=\"raw_text\">\n{}</pre>",
+                text("raw_text")
+            )));
+            // the "new" mark is the browser's
+            assert!(row.contains(
+                "data-field=\"new\" class=\"badge text-info-emphasis bg-info-subtle\" hidden>new<"
+            ));
+        }
+        assert!(rows[1].contains("&lt;b&gt;SEV&lt;&#x2f;b&gt;"));
+        assert!(!section.contains("<b>"));
+        // the row the script adds from has the same parts, empty
+        assert!(template.contains("<li data-key=\"\">"));
+        assert!(template.contains("<pre data-field=\"raw_text\">\n</pre>"));
+
+        // not on an airport's page, an estimate's or the NTML log
+        for path in ["/ids/KDEN", "/ids/KAPA", "/ids/KGXY", "/ids/ntml"] {
+            let html = body_text(request(&state, &session, path).await).await;
+            assert!(html.contains("<h2"), "{path}");
+            assert!(
+                !html.contains("ids-warnings") && !html.contains("ids-head-panels"),
+                "{path}"
+            );
+        }
+    }
+
+    /// The panel of a quiet day, of a source that stopped answering and of one that never did
+    /// (vzdv-work#108).
+    #[tokio::test]
+    async fn the_pages_weather_warnings_line_is_the_polls() {
+        use ids_warnings::tests::{Reply, Stub, four_warnings};
+        let stub = Stub::start().await;
+        stub.reply("airsigmet", Reply::Status(500));
+        stub.reply("cwa", Reply::Status(500));
+        let state = state_reading(&stub).await;
+        let session = roster_session(&state).await;
+        let shown = async |css: &str| {
+            let field = response_json(request(&state, &session, "/ids/data").await).await["weather_warnings"].clone();
+            let html = body_text(request(&state, &session, "/ids").await).await;
+            let section = warnings_section(&html);
+            let message = field["message"].as_str().unwrap().to_string();
+            assert!(
+                section.contains(&format!(
+                    "<p id=\"ids-warnings-message\" class=\"{css}\">{message}</p>"
+                )),
+                "{section}"
+            );
+            assert!(section.contains(&format!(
+                "data-state=\"{}\"",
+                field["state"].as_str().unwrap()
+            )));
+            let list = section.split_once("<template").unwrap().0;
+            assert_eq!(
+                list.matches("<li ").count(),
+                field["warnings"].as_array().unwrap().len()
+            );
+            (message, list.matches("<li ").count())
+        };
+        state.weather_warnings.refresh().await;
+        assert_eq!(
+            shown("text-warning").await,
+            ("Weather warnings unavailable".to_string(), 0)
+        );
+        // nothing in effect
+        stub.reply("airsigmet", Reply::NoContent);
+        stub.reply("cwa", Reply::NoContent);
+        state.weather_warnings.refresh().await;
+        let (message, rows) = shown("text-muted").await;
+        assert!(
+            message.starts_with("No SIGMETs or CWAs for ZDV · checked ") && message.ends_with('Z')
+        );
+        assert_eq!(rows, 0);
+        // four, then no answer: they stay
+        let (airsigmet, cwa) = four_warnings(Utc::now());
+        stub.reply("airsigmet", Reply::Json(airsigmet));
+        stub.reply("cwa", Reply::Json(cwa));
+        state.weather_warnings.refresh().await;
+        stub.reply("airsigmet", Reply::Status(500));
+        stub.reply("cwa", Reply::Status(500));
+        state.weather_warnings.refresh().await;
+        let (message, rows) = shown("text-warning").await;
+        assert!(
+            message.starts_with("Last updated ")
+                && message.ends_with("Z · the source is not answering")
+        );
+        assert_eq!(rows, 4);
+    }
+
+    /// The overview poll's fields without `airports`: those before vzdv-work#106, and
+    /// `weather_warnings` (vzdv-work#107).
+    const POLL_FIELDS: [&str; 8] = [
+        "updated_at",
+        "warning",
+        "rows",
+        "plans",
+        "checks",
+        "ntml",
+        "kden_gates",
+        "weather_warnings",
+    ];
+
+    /// A state with weather, an ATIS at KAPA and the sample feed's flight plans, and a session
+    /// on the roster.
+    async fn widget_state() -> (Arc<AppState>, Session) {
+        let state = state().await;
+        set_weather(
+            &state,
+            &[
+                "KDEN 121853Z 18005KT 10SM CLR 05/M05 A3003",
+                "KAPA 121853Z 17008KT 10SM CLR 05/M05 A2993",
+                "KASE 121853Z 19005KT 10SM CLR 05/M05 A3015",
+                "KEGE 121853Z 10008KT 10SM CLR 05/M05 A3015",
+                "KCOS 121853Z 14004KT 10SM CLR 05/M05 A2997",
+            ],
+        );
+        insert_atis(&state, "SOUTH VMC", Utc::now()).await;
+        let read = feed_read(
+            &state,
+            super::super::ids_traffic::tests::sample_feed(),
+            Utc::now(),
+        );
+        set_feed(&state, &read);
+        let session = roster_session(&state).await;
+        (state, session)
+    }
+
+    fn keys(data: &serde_json::Value) -> Vec<&str> {
+        data.as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .sorted()
+            .collect()
+    }
+
+    /// vzdv-work#106 AC6 and AC10 (the decision record's Decision 4, option A): without
+    /// `airports` the poll answers as before #106, field for field; with one, two or four
+    /// airports it adds `airports`, each that airport page's detail without its flight plans,
+    /// from the same snapshot, and changes nothing else.
+    #[tokio::test]
+    async fn the_poll_adds_the_asked_airports_details_and_changes_nothing_else() {
+        let (state, session) = widget_state().await;
+        let before = response_json(request(&state, &session, "/ids/data").await).await;
+        assert_eq!(
+            keys(&before),
+            POLL_FIELDS.into_iter().sorted().collect_vec()
+        );
+        // an empty list, or another question, is no list
+        for path in ["/ids/data?airports=", "/ids/data?other=KASE"] {
+            assert_eq!(
+                response_json(request(&state, &session, path).await).await,
+                before,
+                "{path}"
+            );
+        }
+        for asked in [
+            vec!["KASE"],
+            vec!["KASE", "KEGE"],
+            vec!["KDEN", "KASE", "KEGE", "KAPA"],
+        ] {
+            let path = format!("/ids/data?airports={}", asked.join(","));
+            let data = response_json(request(&state, &session, &path).await).await;
+            assert_eq!(
+                keys(&data),
+                POLL_FIELDS
+                    .into_iter()
+                    .chain(["airports"])
+                    .sorted()
+                    .collect_vec(),
+                "{path}"
+            );
+            for field in POLL_FIELDS {
+                assert_eq!(data[field], before[field], "{path}: {field}");
+            }
+            let airports = &data["airports"];
+            assert_eq!(keys(airports), asked.iter().copied().sorted().collect_vec());
+            for icao in &asked {
+                let mut own =
+                    response_json(request(&state, &session, &format!("/ids/{icao}/data")).await)
+                        .await["detail"]
+                        .clone();
+                own.as_object_mut().unwrap().remove("plans").unwrap();
+                assert_eq!(airports[icao], own, "{path}: {icao}");
+            }
+        }
+        // what a widget shows is there: KAPA's ATIS with its text, KDEN's gate tables
+        let data =
+            response_json(request(&state, &session, "/ids/data?airports=KAPA,KDEN").await).await;
+        assert_eq!(data["airports"]["KAPA"]["atis"][0]["preset"], "SOUTH VMC");
+        assert_eq!(data["airports"]["KAPA"]["atis"][0]["letter"], "B");
+        assert!(
+            !data["airports"]["KDEN"]["dep_rows"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(data["airports"]["KDEN"].get("plans").is_none());
+    }
+
+    /// vzdv-work#106 AC5: the poll asks only for airports a widget may show, the 15 with a
+    /// procedure, each once, at most four; else 400 and why, as JSON. The roster's check comes
+    /// first.
+    #[tokio::test]
+    async fn the_poll_refuses_an_airport_a_widget_may_not_show() {
+        let (state, signed_in) = widget_state().await;
+        assert!(state.config.airports.all.iter().any(|a| a.code == "RIL"));
+        for (what, list) in [
+            ("a fifth", "KDEN,KASE,KEGE,KAPA,KCOS"),
+            ("an airport without a procedure", "KRIL"),
+            ("an airport not in the IDS", "KXYZ"),
+            ("lower case", "kase"),
+            ("twice", "KASE,KASE"),
+            ("an empty name", "KASE,"),
+            ("markup", "%3Cb%3EKASE"),
+        ] {
+            let path = format!("/ids/data?airports={list}");
+            let response = request(&state, &signed_in, &path).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{what}");
+            let data = response_json(response).await;
+            let error = data["error"].as_str().unwrap();
+            assert!(!error.contains('<'), "{what}: {error}");
+            assert_eq!(keys(&data), ["error"], "{what}");
+        }
+        // two lists: not a question the page asks
+        let response = request(&state, &signed_in, "/ids/data?airports=KASE&airports=KEGE").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // without a session the answer is the roster's, whatever the list
+        let response = request(&state, &session(), "/ids/data?airports=KXYZ").await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The decision record's open point for vzdv-work#106 (Decision 4, "Not verified"): the
+    /// overview's `plans` hold every flight plan an airport's own list holds, the same plan on
+    /// the same side, so a widget takes an airport's plans from there and option A sends none
+    /// of its own.
+    #[tokio::test]
+    async fn the_overviews_plans_hold_each_airports_own() {
+        let (state, _) = widget_state().await;
+        let snapshot = get_snapshot(&state).await.unwrap();
+        let listed = snapshot.plans.as_ref().unwrap();
+        let mut compared = 0;
+        assert_eq!(snapshot.airports.len(), PROCEDURE_AIRPORTS.len());
+        for (icao, detail) in &snapshot.airports {
+            let own: Vec<serde_json::Value> = detail
+                .plans
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|plan| serde_json::to_value(plan).unwrap())
+                .collect();
+            let from_list: Vec<serde_json::Value> = listed
+                .iter()
+                .filter_map(|plan| {
+                    let departs = plan.dep_airport.as_deref() == Some(icao.as_str());
+                    let arrives = plan.arr_airport.as_deref() == Some(icao.as_str());
+                    (departs || arrives).then(|| {
+                        let mut value = serde_json::to_value(plan).unwrap();
+                        let fields = value.as_object_mut().unwrap();
+                        fields.remove("dep_airport");
+                        fields.remove("arr_airport");
+                        fields.insert("departs".into(), json!(departs));
+                        fields.insert("arrives".into(), json!(arrives));
+                        value
+                    })
+                })
+                .collect();
+            assert_eq!(from_list, own, "{icao}");
+            compared += own.len();
+        }
+        assert!(compared >= 2, "the sample feed touches KCOS and KCFO");
+    }
+
+    /// vzdv-work#106: the Layout menu offers the 15 airports with a procedure, in order, and says
+    /// the limit; the page has the widget's template once, and no widget until the script adds one.
+    #[tokio::test]
+    async fn the_overview_offers_the_airports_a_widget_may_show() {
+        let (state, session) = widget_state().await;
+        let html = body_text(request(&state, &session, "/ids").await).await;
+        let start = html.find("id=\"ids-layout-widget-select\"").unwrap();
+        let end = start + html[start..].find("</select>").unwrap();
+        let offered: Vec<&str> = html[start..end]
+            .split("<option value=\"")
+            .skip(1)
+            .map(|option| &option[..option.find('"').unwrap()])
+            .collect();
+        assert_eq!(offered, PROCEDURE_AIRPORTS);
+        assert!(html.contains("0 of 4 airports"));
+        assert_eq!(html.matches("id=\"ids-widget-template\"").count(), 1);
+        assert!(!html.contains("data-panel=\"airport:"));
+        // the template holds no id (two widgets would repeat it: the script gives the heading
+        // one that carries the airport) and no panel name; KDEN's tables, since KDEN is listed
+        let start = html.find("<template id=\"ids-widget-template\">").unwrap();
+        let template = &html[start..];
+        let template = &template[..template.find("</section>\n</template>").unwrap()];
+        let inner = &template[template.find('>').unwrap()..];
+        assert!(!inner.contains(" id="), "{inner}");
+        assert!(!inner.contains("data-panel"));
+        // every part static/ids_page.js and static/ids_layout.js write (js-tests' WIDGET_FIELDS)
+        for name in [
+            "link",
+            "plain",
+            "conditions",
+            "wind",
+            "altimeter",
+            "departures",
+            "arrivals",
+            "charts",
+            "state",
+            "body",
+            "dep_rwys",
+            "dep_source",
+            "dep_name",
+            "arr_rwys",
+            "arr_source",
+            "arr_name",
+            "issue",
+            "suggestion",
+            "suggested_flow",
+            "metar",
+            "gates",
+            "dep_table",
+            "arr_part",
+            "arr_variant",
+            "arr_table",
+            "atis_empty",
+            "plans_empty",
+        ] {
+            assert!(inner.contains(&format!("data-field=\"{name}\"")), "{name}");
+        }
+        for rows in ["dep", "arr", "atis", "plans"] {
+            assert_eq!(
+                inner.matches(&format!("data-rows=\"{rows}\"")).count(),
+                1,
+                "{rows}"
+            );
+            assert_eq!(
+                inner.matches(&format!("data-row=\"{rows}\"")).count(),
+                1,
+                "{rows}"
+            );
+        }
     }
 }

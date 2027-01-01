@@ -555,6 +555,15 @@ CREATE TABLE ntml_message (
     deleted_at TEXT
 ) STRICT;
 CREATE INDEX ntml_message_posted_at ON ntml_message (posted_at);
+
+CREATE TABLE ids_layout (
+    id INTEGER PRIMARY KEY NOT NULL,
+    cid INTEGER NOT NULL UNIQUE,
+    layout TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+
+    FOREIGN KEY (cid) REFERENCES controller(cid)
+) STRICT;
 "#;
 
 pub const UPSERT_USER_LOGIN: &str = "
@@ -606,7 +615,9 @@ pub const GET_ALL_CONTROLLERS_OFF_ROSTER: &str =
 pub const GET_ALL_CONTROLLER_CIDS: &str = "SELECT cid FROM controller";
 pub const GET_ALL_ROSTER_CONTROLLER_CIDS: &str =
     "SELECT cid FROM controller WHERE is_on_roster=TRUE";
-pub const UPDATE_REMOVED_FROM_ROSTER: &str = "UPDATE controller SET is_on_roster=0, home_facility='', join_date=NULL, operating_initials=NULL WHERE cid=$1";
+/// Take a controller off the roster: also clears their home facility, join date,
+/// operating initials and staff roles.
+pub const UPDATE_REMOVED_FROM_ROSTER: &str = "UPDATE controller SET is_on_roster=0, home_facility='', join_date=NULL, operating_initials=NULL, roles='' WHERE cid=$1";
 pub const UPDATE_CONTROLLER_OIS: &str = "UPDATE controller SET operating_initials=$2 WHERE cid=$1";
 pub const GET_ALL_OIS: &str = "SELECT operating_initials FROM controller";
 pub const GET_CONTROLLER_BY_CID: &str = "SELECT * FROM controller WHERE cid=$1";
@@ -874,3 +885,16 @@ pub const GET_NTML_MESSAGES_SINCE: &str =
     "SELECT * FROM ntml_message WHERE posted_at >= $1 ORDER BY posted_at, message_id";
 /// The newest message posted at or before a moment, deleted or not.
 pub const GET_LATEST_NTML_MESSAGE: &str = "SELECT * FROM ntml_message WHERE posted_at <= $1 ORDER BY posted_at DESC, message_id DESC LIMIT 1";
+
+/// A controller's IDS panel layout (vzdv-work#79): the site's own JSON of it, and when it was saved.
+pub const GET_IDS_LAYOUT: &str = "SELECT layout, updated_at FROM ids_layout WHERE cid = $1";
+/// One row per controller: a save replaces the one before (the last save wins).
+pub const UPSERT_IDS_LAYOUT: &str = "
+INSERT INTO ids_layout
+    (cid, layout, updated_at)
+VALUES
+    ($1, $2, $3)
+ON CONFLICT(cid) DO UPDATE SET
+    layout=excluded.layout,
+    updated_at=excluded.updated_at";
+pub const DELETE_IDS_LAYOUT: &str = "DELETE FROM ids_layout WHERE cid = $1";

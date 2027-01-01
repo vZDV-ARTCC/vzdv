@@ -42,8 +42,8 @@ const ZDV_COORDINATES: [(f64, f64); 33] = [
     (-103.166667, 44.958333),
 ];
 
-/// Polygon of ZDV airspace boundaries.
-static ZDV_POLYGON: LazyLock<Polygon> =
+/// Polygon of ZDV airspace boundaries, clockwise (inside is on the right).
+pub(crate) static ZDV_POLYGON: LazyLock<Polygon> =
     LazyLock::new(|| Polygon::new(LineString::from(ZDV_COORDINATES.to_vec()), Vec::new()));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Hash, PartialEq, Eq)]

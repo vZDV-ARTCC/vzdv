@@ -47,7 +47,7 @@
       <div data-key="{{ detail.icao }}">
         <button type="button" class="btn btn-primary" data-action="charts"><i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Load Charts</button>
       </div>
-      {{ plans_list.section(detail) }}
+      {{ plans_list.section(detail, checks) }}
     </div>
     <div class="col-12 col-xl-4 col-xxl-3">
       {%- if documents is defined %}

@@ -1,0 +1,35 @@
+{
+  "document": "Satellite-D01 (test fixture)",
+  "kind": "LOA",
+  "effective": "2026-01-01",
+  "read_on": "2026-12-21",
+  "rules": [
+    {
+      "id": "satellite-d01/8-f-2/props",
+      "applies": {
+        "departure": [
+          "KFNL"
+        ],
+        "engine": [
+          "turboprop",
+          "piston"
+        ]
+      },
+      "allows": {
+        "route": {
+          "at": "start"
+        }
+      },
+      "level": "info",
+      "reason": "A departure from Northern Colorado that files no departure procedure is cleared as filed.",
+      "section": "8.f.(2)",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {
+        "by": "test",
+        "on": "2026-12-21",
+        "story": "test fixture"
+      }
+    }
+  ]
+}

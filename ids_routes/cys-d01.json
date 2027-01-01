@@ -1,0 +1,75 @@
+{
+  "document": "CYS-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2024-10-01",
+  "read_on": "2026-12-28",
+  "rules": [
+    {
+      "id": "cys-d01/5-a-1",
+      "applies": {"departure": [{"preset": "D01"}], "arrival": ["KCYS"]},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "The Denver TRACON clears a flight to Cheyenne direct CYS, so its route needs no SID.",
+      "section": "5.a.(1)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "cys-d01/5-b-2",
+      "applies": {"departure": ["KCYS"], "arrival": ["KDEN"]},
+      "requires": {"route": {"at": "whole", "one_of": [["DEN"], ["DCT"]]}},
+      "level": "required",
+      "short": "Direct DEN required",
+      "suggest": ["DEN"],
+      "reason": "Cheyenne clears a flight to Denver direct DEN.",
+      "section": "5.b.(2)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "cys-d01/5-b-3",
+      "applies": {
+        "departure": ["KCYS"],
+        "arrival": [{"preset": "D01"}],
+        "arrival_not": ["KDEN", "KAPA", "KBKF"],
+        "rnav": true
+      },
+      "requires": {"route": {"at": "whole", "one_of": [["DCT"]]}},
+      "level": "required",
+      "short": "Direct flight required",
+      "suggest": ["DCT"],
+      "reason": "Cheyenne clears a flight to an airport of the Denver TRACON other than KDEN, KAPA and KBKF direct to it.",
+      "section": "5.b.(3)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "cys-d01/5-b-3-a",
+      "applies": {"departure": ["KCYS"], "arrival": ["KAPA", "KBKF"]},
+      "requires": {"route": {"at": "end", "one_of": [["V81", "BJC"]]}},
+      "level": "required",
+      "short": "CYS V81 BJC required",
+      "suggest": ["CYS", "V81", "BJC"],
+      "reason": "A flight from Cheyenne to Centennial or Buckley goes over CYS V81 BJC.",
+      "section": "5.b.(3)(a)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    },
+    {
+      "id": "cys-d01/5-b-1",
+      "applies": {"departure": ["KCYS"], "arrival": ["KDEN"]},
+      "cruise": {"max_ft": 12000},
+      "level": "required",
+      "reason": "A flight from Cheyenne to Denver enters the Denver TRACON at 12,000 ft, or lower if it filed that.",
+      "section": "5.b.(1)",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    }
+  ]
+}

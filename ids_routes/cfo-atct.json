@@ -1,0 +1,89 @@
+{
+  "document": "CFO ATCT",
+  "kind": "SOP",
+  "revision": "7110.10B",
+  "effective": "2021-08-26",
+  "read_on": "2026-12-28",
+  "rules": [
+    {
+      "id": "cfo-atct/4-2-a-i/with-rnav",
+      "applies": {
+        "departure": ["KCFO"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "start",
+          "one_of": [["ECHOO#"], ["MRSHH#"], ["SKYEE#"], ["WNGSS#"], {"procedures_of": "d01-zdv"}, ["DEN#"]]
+        }
+      },
+      "level": "required",
+      "short": "SID of this airport required",
+      "reason": "A flight from Space Port that files a SID files one that is published for the airport.",
+      "section": "4-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "cfo-atct/4-2-a-i/without-rnav",
+      "applies": {
+        "departure": ["KCFO"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "engine": ["jet"],
+        "rnav": false
+      },
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["DEN#"]]}},
+      "level": "required",
+      "short": "Non-RNAV SID required",
+      "reason": "An aircraft without RNAV that files a SID from Space Port files PIKES, PLAINS, ROCKIES, YELLOWSTONE or DENVER.",
+      "section": "4-2.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "cfo-atct/4-2-a-i-1",
+      "applies": {
+        "departure": ["KCFO"],
+        "arrival_not": [{"preset": "D01"}, {"preset": "COS"}, "KPUB", "KFMM", "KCYS"],
+        "sid": true,
+        "engine": ["turboprop", "piston"]
+      },
+      "requires": {"route": {"at": "start", "one_of": [{"procedures_of": "d01-zdv"}, ["DEN#"]]}},
+      "level": "required",
+      "short": "Non-RNAV SID required",
+      "reason": "Space Port gives its RNAV SIDs to jets only.",
+      "section": "4-2.a.i.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "cfo-atct/4-2-a-ii",
+      "applies": {"departure": ["KCFO"], "arrival": [{"preset": "D01"}], "sid": true},
+      "allows": {"route": {"at": "start"}},
+      "level": "info",
+      "reason": "A flight that stays inside the Denver TRACON needs none of the SIDs that lead out of it.",
+      "section": "4-2.a.ii",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    },
+    {
+      "id": "cfo-atct/4-2-a-ii/den",
+      "applies": {"departure": ["KCFO"], "arrival": [{"preset": "D01"}], "sid": true},
+      "expect": {"sid": "DEN#"},
+      "level": "info",
+      "reason": "Expect DEN#: the tower gives it to a flight that stays inside the Denver TRACON.",
+      "section": "4-2.a.ii",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#144"}
+    }
+  ]
+}

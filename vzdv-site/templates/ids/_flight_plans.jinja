@@ -1,10 +1,15 @@
 {# The flight plans behind the IDS's counts: a table at the bottom of an airport's page, and a list
    under the overview's table. Public VATSIM flight-plan data only, never the pilot's name or CID: callsign,
-   departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
-   static/ids_page.js renders the same rows and keeps them current. #}
+   aircraft type and equipment suffix, departure, arrival, filed altitude, route, and the rest of the plan in the card a callsign opens.
+   static/ids_page.js renders the same rows and keeps them current. `checks` is what the route check says of the plans,
+   by their key (vzdv-work#100): the lists mark a route that is Invalid or not the preferred one, and an altitude that is
+   Invalid (vzdv-work#119); the card has the rest. #}
+{% import "ids/_macros.jinja" as ids %}
+{% import "ids/_routes.jinja" as rv %}
 
 {# Page styles; goes in the `extra_head` block after ids.styles(). #}
 {% macro styles() %}
+{{ rv.mark_styles() }}
 <style>
   .ids-plans-table [data-field="route"] { overflow-wrap: anywhere; }
   /* the callsign takes the colour of the plan's side, on an airport's page there and on the overview at the airports
@@ -34,11 +39,21 @@
   .ids-plans-resize:hover, .ids-plans-resize:focus-visible { color: var(--bs-body-color); background-color: var(--bs-tertiary-bg); }
   .ids-plans-scroll:has(> .ids-plans-table[hidden]) + .ids-plans-resize { display: none; }
   @media (pointer: coarse) { .ids-plans-resize { height: 1.5rem; } }
-  /* on a phone, each flight plan is a block: callsign, departure, arrival and altitude, then the route */
-  @media (max-width: 575.98px) {
+  /* The list's fit rules follow the width of its box, not the screen's (vzdv-work#76): the container `ids-plans`,
+     the overview's panel `plans` (ids.styles()) and the section on an airport's page */
+  section#ids-plans { container: ids-plans / inline-size; }
+  [data-panel="plans"] { container-name: ids-plans; }
+  /* with room for the switches, the link and the legend in one line, the legend follows the link at its right end */
+  @container ids-plans (min-width: 900px) {
+    .ids-plans-routes + .ids-plans-legend { margin-left: 0 !important; }
+  }
+  /* where it is narrow (below 552px: a 576px phone's screen less the page's padding), each flight plan is a block:
+     callsign, aircraft, departure, arrival and altitude, then the route. The gap leaves the hide button its place at
+     the end of the first line at 390px (vzdv-work#122) */
+  @container ids-plans (max-width: 551.98px) {
     .ids-plans-table thead { display: none; }
     .ids-plans-table, .ids-plans-table > tbody { display: block; }
-    .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .5rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    .ids-plans-table > tbody > tr { display: flex; flex-wrap: wrap; column-gap: .375rem; padding: .25rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
     .ids-plans-table > tbody > tr > td { border-bottom-width: 0; padding: 0; box-shadow: none; background-color: transparent; }
     .ids-plans-table td[data-field="arrival"]::before { content: "→ "; color: var(--bs-secondary-color); }
     .ids-plans-table td[data-field="route"] { order: 1; flex-basis: 100%; }
@@ -63,8 +78,14 @@
   .ids-fpe-fields .ids-fpe-equipment_suffix dd { min-width: calc(2ch + .5rem); }
   .ids-fpe-lines > div { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: .5rem; margin-bottom: .5rem; }
   .ids-fpe-lines dd { min-height: 3.5em; }
+  .ids-plan-check p { margin-bottom: .25rem; overflow-wrap: anywhere; }
+  /* a marked route's tooltip (vzdv-work#140): over the page, so no list or panel cuts it and no row moves; the script
+     puts it under its mark. Nothing in it is cut, so "Copied" can stand over its edge */
+  .ids-plan-tip { inset: auto; margin: 0; width: max-content; max-width: min(34rem, 100vw - 1rem); padding: .375rem .625rem; overflow: visible; color: var(--bs-body-color); background-color: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-secondary-color); border-radius: var(--bs-border-radius); box-shadow: var(--bs-box-shadow); }
+  .ids-plan-tip p { margin: 0; overflow-wrap: anywhere; }
   .ids-plan-card-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
   .ids-plan-card-more dt { color: var(--bs-secondary-color); }
+  /* the card is the screen's, not the list's: a window query */
   @media (max-width: 575.98px) {
     .ids-fpe-fields { display: grid; grid-template-columns: minmax(max-content, 1fr) repeat(3, minmax(0, 1fr)); }
   }
@@ -77,8 +98,9 @@
    back is coloured as departing. A local flight (`plan.local`: both ends among the ZDV airports) is purple instead,
    "Local: departing" (vzdv-work#85). Here only with `sides`: on the overview the side depends on the airports the
    table shows, so it starts uncoloured, `data-local` says whether it is local, and static/ids_page.js colours it
-   (vzdv-work#85), in markPlanSide for both. #}
-{% macro row(plan, sides=false, icao="") %}
+   (vzdv-work#85), in markPlanSide for both. `check` is the route check's word on it, if any. #}
+{% macro row(plan, sides=false, icao="", check=none) %}
+{%- set flagged = check and check.level in ["invalid", "preferred_route"] %}
 {%- set side = ("Departing and arriving (there and back)" if plan.arrives else "Departing") if plan.departs else ("Arriving" if plan.arrives else "") %}
 {%- set side = "Local: " ~ side|lower if side and plan.local else side %}
 <tr data-key="{{ plan.key or '' }}"
@@ -86,19 +108,21 @@
   {%- elif sides %} data-dep="{{ 'true' if plan.departs else '' }}" data-arr="{{ 'true' if plan.arrives else '' }}"{% endif %}>
   <td data-field="callsign_cell" class="fw-semibold text-nowrap{{ (" ids-fp-local" if plan.local else " ids-fp-dep" if plan.departs else " ids-fp-arr") if side }}"{% if side %} title="{{ side }}"{% endif %}><button type="button" data-field="callsign" class="ids-plans-callsign btn btn-link p-0 border-0 fw-semibold text-decoration-none" title="Show flight plan" aria-haspopup="dialog">{{ plan.callsign or "—" if plan.key else "" }}</button>
   {#- on both pages; empty while the plan has no side #}<span data-field="side_text" class="visually-hidden">{{ " " ~ side|lower if side }}</span></td>
+  <td data-field="aircraft" class="text-nowrap">{% if plan.key %}{{ ids.aircraft(plan.details.aircraft_type, plan.details.equipment_suffix) }}{% endif %}</td>
   <td class="text-nowrap"><span data-field="departure">{{ plan.departure or "—" if plan.key else "" }}</span> <small data-field="eobt" class="text-body-secondary">{{ plan.eobt or "—" if plan.key else "" }}</small></td>
   <td data-field="arrival" class="text-nowrap">{{ plan.arrival or "—" if plan.key else "" }}</td>
-  <td data-field="altitude" class="text-nowrap">{{ plan.altitude or "—" if plan.key else "" }}</td>
-  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{{ plan.route or "—" if plan.key else "" }}</td>
+  <td data-field="altitude" class="text-nowrap">{% if plan.key %}{{ rv.altitude(plan.altitude, check.wrong_altitude if flagged and check.wrong_altitude and check.wrong_altitude.level == "invalid") }}{% endif %}</td>
+  <td data-field="route" class="font-monospace{% if plan.key and not plan.route %} text-muted{% endif %}">{% if flagged %}{{ rv.listed_route(check, plan.route) }}{% else %}{{ plan.route or "—" if plan.key else "" }}{% endif %}</td>
   <td class="ids-plans-hide text-end text-nowrap"><button type="button" data-field="hide" class="btn btn-link btn-sm link-secondary p-0 lh-1" title="Hide flight plan" aria-label="Hide flight plan"><i data-field="hide_icon" class="bi bi-eye-slash" aria-hidden="true"></i> <span data-field="hide_text" hidden>Unhide</span></button></td>
 </tr>
 {% endmacro %}
 
-{% macro table(plans, sides=false, icao="") %}
+{% macro table(plans, sides=false, icao="", checks=none) %}
 <table id="ids-plans-table" class="table table-sm small mb-0 ids-plans-table"{% if not plans %} hidden{% endif %}>
   <thead>
     <tr>
       <th scope="col">Callsign</th>
+      {{ ids.aircraft_heading() }}
       <th scope="col">Departure</th>
       <th scope="col">Arrival</th>
       <th scope="col">Altitude</th>
@@ -107,7 +131,7 @@
     </tr>
   </thead>
   <tbody id="ids-plans-rows">
-    {% for plan in plans or [] %}{{ row(plan, sides, icao) }}{% endfor %}
+    {% for plan in plans or [] %}{{ row(plan, sides, icao, checks[plan.key] if checks else none) }}{% endfor %}
   </tbody>
 </table>
 {% endmacro %}
@@ -123,8 +147,11 @@
 {# The Departure and Arrival switches: which sides of the airport(s) shown to list. These are the
    defaults; static/ids_page.js restores this browser's choice, for both lists. With them, the switch
    that lists the plans hidden with a row's button (vzdv-work#56): off on each load, and disabled
-   while none is hidden; the script sets its count. Both lists show them with the legend beside them. #}
-{% macro sides() %}
+   while none is hidden; the script sets its count. Both lists show them with the legend beside them. An
+   airport's has the link to the route validation page with that airport's flights (vzdv-work#97); the overview's is
+   in its filter bar. Both carry the number of Invalid routes among the plans listed, which the script sets
+   (vzdv-work#100). #}
+{% macro sides(airport="") %}
 <div class="d-flex flex-wrap align-items-baseline column-gap-3">
 <div class="d-flex flex-wrap column-gap-3 small mb-1" role="group" aria-label="Flight plans to list">
   <div class="form-check form-switch mb-0">
@@ -140,13 +167,21 @@
     <label class="form-check-label" for="ids-plans-hidden">Show hidden flight plans (<span id="ids-plans-hidden-count">0</span>)</label>
   </div>
 </div>
+{%- if airport %}
+<a class="ids-plans-routes small ms-auto mb-1" href="/ids/routes?airport={{ airport }}">Route validation {{ invalid_count() }}</a>
+{%- endif %}
 {{ legend() }}
 </div>
 {% endmacro %}
 
-{# The handle under the box (vzdv-work#72): dragging it, the arrow keys, Home and End change the list's
-   height, up to the whole list; a double click goes back to the default. static/ids_page.js keeps the
-   height in this browser, for each controller, apart for the overview and an airport's page. #}
+{# How many of the plans listed have an Invalid route, in the link to the route validation page; not there at none. #}
+{% macro invalid_count() -%}
+<span id="ids-routes-invalid" class="badge text-bg-danger" hidden></span>
+{%- endmacro %}
+
+{# The handle under the box (vzdv-work#72), on an airport's page: dragging it, the arrow keys, Home and End
+   change the list's height, up to the whole list; a double click goes back to the default. static/ids_page.js
+   keeps the height in this browser, for each controller, apart for the overview and an airport's page. #}
 {% macro resize_handle(box) %}
 <div id="ids-plans-resize" class="ids-plans-resize" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Height of the flight plans list" aria-controls="ids-plans-scroll" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Drag to resize. Double-click for the default height." data-plans-box="{{ box }}" data-user="{{ user_info.cid if user_info else '' }}"><i class="bi bi-grip-horizontal" aria-hidden="true"></i></div>
 {% endmacro %}
@@ -159,10 +194,13 @@
 {# The card a callsign opens (vzdv-work#71): that flight plan as filed, read-only, laid out as CRC's
    Flight Plan Editor (docs.virtualnas.net/crc/overview/#flight-plan-editor): AID, BCN, TYP, EQ, DEP,
    DEST, SPD, ALT, then RTE and RMK. CRC's computer ID (CID) is not in the feed and not shown. The
-   rest of the plan follows. static/ids_page.js fills it from the page's latest data: `plans` here
-   until the first refresh. #}
-{% macro card(plans) %}
+   rest of the plan follows. static/ids_page.js fills it from the page's latest data: `plans` and `checks` here
+   until the first refresh. Between them, what the route check says (vzdv-work#100): what is wrong, the route to file
+   instead and the document, in the words of the route validation page, and a link to the flight there, on an
+   airport's page (`icao`) among that airport's. #}
+{% macro card(plans, checks, icao="") %}
 <script type="application/json" id="ids-plans-data">{{ plans|tojson }}</script>
+<script type="application/json" id="ids-checks-data">{{ (checks or {})|tojson }}</script>
 <dialog id="ids-plan-card" class="ids-plan-card p-0" aria-labelledby="ids-plan-card-title">
   <div class="ids-plan-card-body">
     <div class="ids-plan-card-head d-flex align-items-center gap-2 px-3 py-2">
@@ -181,6 +219,14 @@
         <div><dt><abbr title="Route">RTE</abbr></dt><dd data-field="route" class="font-monospace">—</dd></div>
         <div><dt><abbr title="Remarks">RMK</abbr></dt><dd data-field="remarks">—</dd></div>
       </dl>
+      <section data-field="check" class="ids-plan-check mb-3" aria-labelledby="ids-plan-check-title" hidden>
+        <div class="d-flex flex-wrap align-items-baseline justify-content-between column-gap-3 mb-1">
+          <h3 id="ids-plan-check-title" class="h6 small text-body-secondary mb-0">Route check</h3>
+          <a data-field="check_link" data-airport="{{ icao }}" class="small">Open on the route validation page</a>
+        </div>
+        <div data-field="check_result" class="small"></div>
+        <p data-field="check_said" class="visually-hidden" role="status"></p>
+      </section>
       <h3 class="h6 small text-body-secondary mb-1">More from the filed plan</h3>
       <dl class="ids-plan-card-more small mb-0">
         {%- for key, label in [("flight_rules", "Flight rules"), ("equipment_codes", "ICAO equipment"), ("alternate", "Alternate"), ("departure_time", "Planned departure (Z)"), ("enroute_time", "Enroute time"), ("fuel_time", "Fuel endurance")] %}
@@ -191,6 +237,17 @@
     </div>
   </div>
 </dialog>
+{{ tip() }}
+{% endmacro %}
+
+{# The tooltip of a marked route in a list (vzdv-work#140), one for the page: the suggested route with a button that
+   copies it, and the document; without a suggested route what is wrong, and the document. static/ids_page.js fills it
+   with the card's own lines, and opens it at a mark that is hovered, focused or tapped. #}
+{% macro tip() %}
+<div id="ids-plan-tip" class="ids-plan-tip small" popover="manual" role="group" aria-label="Route check">
+  <div id="ids-plan-tip-lines"></div>
+  <p id="ids-plan-tip-said" class="visually-hidden" role="status"></p>
+</div>
 {% endmacro %}
 
 {% macro unknown(known) %}
@@ -198,36 +255,37 @@
 {% endmacro %}
 
 {# An airport's page: every flight plan its counts count, by EOBT, earliest first. #}
-{% macro section(detail) %}
+{% macro section(detail, checks) %}
 {%- set known = detail.plans is defined and detail.plans is not none %}
 <section id="ids-plans" class="mt-2 mb-3" aria-labelledby="ids-plans-title" data-known="{{ 'true' if known else 'false' }}">
   <h4 id="ids-plans-title">Flight plans</h4>
-  {{ sides() }}
-  <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao) }}</div>
+  {{ sides(detail.icao) }}
+  <div id="ids-plans-scroll" class="ids-plans-scroll">{{ table(detail.plans if known else [], sides=true, icao=detail.icao, checks=checks) }}</div>
   {{ resize_handle("airport") }}
   <p id="ids-plans-empty" class="text-muted mb-0"{% if not known or detail.plans %} hidden{% endif %}>No flight plans or prefiles to or from {{ detail.icao }}.</p>
   {{ sides_none("text-muted mb-0") }}
   {{ unknown(known) }}
   <template id="ids-plans-template">{{ row({}, sides=true, icao=detail.icao) }}</template>
-  {{ card(detail.plans if known else []) }}
+  {{ card(detail.plans if known else [], checks, icao=detail.icao) }}
 </section>
 {% endmacro %}
 
 {# The overview: the flight plans of the airports the table lists after its filters, each once,
-   closed until opened. static/ids_page.js applies the filters, the switches and the count. #}
-{% macro accordion(plans) %}
+   closed until opened. static/ids_page.js applies the filters, the switches and the count. No handle
+   under the list here: the panel's height replaces it (vzdv-work#78), and static/ids_layout.js gives the
+   list the height #72's handle left. #}
+{% macro accordion(plans, checks) %}
 {%- set known = plans is defined and plans is not none %}
 <details id="ids-plans" class="border rounded mb-2" data-known="{{ 'true' if known else 'false' }}">
   <summary class="px-2 py-1">Show all flight plans <span id="ids-plans-count" class="badge rounded-pill text-bg-secondary">{{ plans|length if known else "?" }}</span></summary>
   <div class="px-2">{{ sides() }}</div>
   <div id="ids-plans-scroll" class="ids-plans-scroll px-2 pb-2">
-    {{ table(plans if known else []) }}
+    {{ table(plans if known else [], checks=checks) }}
     <p id="ids-plans-empty" class="text-muted small mb-0"{% if not known or plans %} hidden{% endif %}>No flight plans for the airports listed.</p>
     {{ sides_none("text-muted small mb-0") }}
     {{ unknown(known) }}
   </div>
-  {{ resize_handle("overview") }}
 </details>
 <template id="ids-plans-template">{{ row({}) }}</template>
-{{ card(plans if known else []) }}
+{{ card(plans if known else [], checks) }}
 {% endmacro %}

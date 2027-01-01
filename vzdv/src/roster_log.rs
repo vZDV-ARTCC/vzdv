@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn a_removal_says_what_they_had_and_what_was_cleared_and_kept() {
         let before = home_controller();
-        // what production's removal leaves today: the roles and certifications
+        // a removal that leaves the roles and certifications
         let mut after = RosterFacts {
             on_roster: false,
             home_facility: String::new(),

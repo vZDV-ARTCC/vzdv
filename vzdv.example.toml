@@ -436,3 +436,7 @@ vatis_jwt = "enforce"
 # last flight plan or prefile to or from it leaves the VATSIM data feed.
 # Optional; 30 when left out.
 traffic_linger_minutes = 30
+# How far outside ZDV, in nautical miles, a SIGMET's, convective SIGMET's or
+# CWA's area may lie and still be listed in the IDS weather warnings.
+# Optional; 20 when left out.
+weather_warnings_within_nm = 20

@@ -179,6 +179,7 @@
     {% endif %}
     <div class="{% block container_class %}container{% endblock %}" style="min-height: 85vh">{% block body %}{% endblock %}</div>
 
+    {% block footer %}
     <div class="mt-5">
       <div class="container">
         <p class="text-body-tertiary" style="font-size: 80%">
@@ -193,6 +194,7 @@
         </p>
       </div>
     </div>
+    {% endblock %}
 
     <script
       src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"

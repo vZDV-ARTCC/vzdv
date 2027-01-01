@@ -45,6 +45,7 @@ mod flashed_messages;
 mod flights;
 mod middleware;
 mod oauth_state;
+mod route_checker;
 mod shared;
 mod static_files;
 mod vatis_jwt;
@@ -86,6 +87,12 @@ struct Cli {
     /// Port to run on
     #[arg(long, default_value_t = 3000)]
     port: u16,
+
+    /// Read the IDS weather warnings (SIGMETs, CWAs) from the `airsigmet` and
+    /// `cwa` endpoints under this URL instead of the Aviation Weather
+    /// Center's: for tests and demos only
+    #[arg(long, default_value = endpoints::ids_warnings::DEFAULT_SOURCE)]
+    weather_warnings_source: String,
 }
 
 /// The seasonal theme to show on a date, if any. Each theme is a
@@ -373,6 +380,12 @@ async fn main() {
             return;
         }
     };
+    debug!("Loading IDS route rules");
+    let navdata = route_checker::load_navdata(&ids_config_path, Utc::now().date_naive());
+    let navdata = navdata.map(Arc::new);
+    let route_checker = route_checker::load(&ids_config_path, &ids_config, &ids_documents)
+        .with_navdata(navdata.clone())
+        .with_airports(route_checker::load_airports(&ids_config_path));
     // without it the site still runs; the IDS says it has no runway data
     debug!("Loading runway data");
     let runways_path = cli
@@ -387,6 +400,12 @@ async fn main() {
     };
 
     debug!("Setting up app");
+    // read before `config` moves into the state
+    let weather_warnings = endpoints::ids_warnings::WeatherWarnings::new(
+        cli.weather_warnings_source,
+        endpoints::ids_warnings::WarningLimits::default(),
+        config.ids.weather_warnings_within_nm,
+    );
     let app_state = Arc::new(AppState {
         config,
         sectors_config,
@@ -396,6 +415,9 @@ async fn main() {
         ids_cache: endpoints::ids::IdsCache::default(),
         ids_lookups: endpoints::ids_lookup::LookupCache::default(),
         vatis_keys: vatis_jwt::VatisKeys::default(),
+        weather_warnings,
+        route_checker,
+        navdata,
         db: db.clone(),
         templates,
         cache: Cache::new(30),
@@ -404,6 +426,9 @@ async fn main() {
     let router = load_router(session_layer, &app_state);
     let ids_updates = tokio::spawn(endpoints::ids::refresh_snapshots(app_state.clone()));
     let vatis_key_updates = tokio::spawn(vatis_jwt::refresh_keys(app_state.clone()));
+    let weather_warning_updates = tokio::spawn(endpoints::ids_warnings::refresh_weather_warnings(
+        app_state.clone(),
+    ));
     let app = router.with_state(app_state);
     let assets_dir = Path::new("./assets");
     if !assets_dir.exists() {
@@ -426,8 +451,10 @@ async fn main() {
         .expect("Could not serve the app");
     ids_updates.abort();
     vatis_key_updates.abort();
+    weather_warning_updates.abort();
     let _ = ids_updates.await;
     let _ = vatis_key_updates.await;
+    let _ = weather_warning_updates.await;
     db.close().await;
 }
 

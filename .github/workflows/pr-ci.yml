@@ -18,6 +18,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # the third-party files kept in the repo are the ones static/vendor/README.md names
+      - name: Vendored Files
+        working-directory: static/vendor
+        run: sha256sum -c --strict SHA256SUMS
+
       # Caching for faster builds
       - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@v2
@@ -38,4 +43,4 @@ jobs:
           node-version: 22
 
       - name: JS Tests
-        run: node --test vzdv-site/js-tests/ids_page.test.js vzdv-site/js-tests/ids_tools.test.js vzdv-site/js-tests/splits.test.js
+        run: node --test vzdv-site/js-tests/ids_page.test.js vzdv-site/js-tests/ids_tools.test.js vzdv-site/js-tests/ids_layout.test.js vzdv-site/js-tests/ids_routes.test.js vzdv-site/js-tests/splits.test.js

@@ -1,0 +1,283 @@
+{
+  "document": "ZLA-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2026-02-01",
+  "read_on": "2026-12-28",
+  "procedures": ["CHOWW", "RKSTR", "BLAID", "ISHEE", "BOEGY", "WYLND"],
+  "rules": [
+    {
+      "id": "zla-zdv/att-1/klas-jets",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KLAS"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["TYEGR", "CHOWW#"], ["SQIRE", "RKSTR#"]]
+        }
+      },
+      "level": "required",
+      "short": "TYEGR CHOWW or SQIRE RKSTR",
+      "fallback": [["TYEGR", "CHOWW#"], ["SQIRE", "RKSTR#"]],
+      "reason": "An RNAV jet to Las Vegas files the CHOWW arrival over TYEGR (the LOA writes TYGER) or, through ZLA's southern sectors, the RKSTR arrival over SQIRE.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/klas-jets-without-rnav",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KLAS"],
+        "engine": ["jet"],
+        "rnav": false
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["PGA", "BLAID#"], ["PGS", "ISHEE#"]]
+        }
+      },
+      "level": "required",
+      "short": "PGA BLAID or PGS ISHEE",
+      "fallback": [["PGA", "BLAID#"], ["PGS", "ISHEE#"]],
+      "reason": "A jet without RNAV to Las Vegas files the BLAID arrival over PGA or, through ZLA's southern sectors, the ISHEE arrival over PGS.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/klas-props",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KLAS"],
+        "engine": ["turboprop", "piston"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["MEADS"], ["MMM"], ["SQIRE", "RKSTR#"]]
+        }
+      },
+      "level": "required",
+      "short": "MEADS, MMM or SQIRE RKSTR",
+      "fallback": [["MEADS"], ["MMM"]],
+      "reason": "An RNAV propeller aircraft to Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the RKSTR arrival over SQIRE.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/klas-props-without-rnav",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KLAS"],
+        "engine": ["turboprop", "piston"],
+        "rnav": false
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["MEADS"], ["MMM"], ["PGS", "ISHEE#"]]
+        }
+      },
+      "level": "required",
+      "short": "MEADS, MMM or PGS ISHEE",
+      "fallback": [["MEADS"], ["MMM"]],
+      "reason": "A propeller aircraft without RNAV to Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the ISHEE arrival over PGS.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/khnd-jets",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KHND"],
+        "engine": ["jet"],
+        "rnav": true
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["EEEZY", "BOEGY#"], ["TOADD", "BOEGY#"]]
+        }
+      },
+      "level": "required",
+      "short": "BOEGY over EEEZY or TOADD",
+      "fallback": [["EEEZY", "BOEGY#"], ["TOADD", "BOEGY#"]],
+      "reason": "An RNAV jet to Henderson files the BOEGY arrival over EEEZY or, through ZLA's southern sectors, over TOADD.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/khnd-jets-without-rnav",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KHND"],
+        "engine": ["jet"],
+        "rnav": false
+      },
+      "requires": {"route": {"at": "anywhere", "one_of": [["MMM"], ["V21", "BLD"]]}},
+      "level": "required",
+      "short": "MMM or V21 BLD",
+      "fallback": [["MMM"]],
+      "reason": "A jet without RNAV to Henderson goes over MMM or on V21 to BLD.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/khnd-props",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KHND"],
+        "engine": ["turboprop", "piston"]
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["MEADS"], ["MMM"], ["TOADD", "BOEGY#"]]
+        }
+      },
+      "level": "required",
+      "short": "MEADS, MMM or TOADD BOEGY",
+      "fallback": [["MEADS"], ["MMM"]],
+      "reason": "A propeller aircraft to Henderson goes over MEADS or MMM or, through ZLA's southern sectors, files the BOEGY arrival over TOADD.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/kvgt-jets",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KVGT"],
+        "engine": ["jet"]
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["MMM"], ["TOADD", "WYLND#"]]
+        }
+      },
+      "level": "required",
+      "short": "MMM or TOADD WYLND",
+      "fallback": [["MMM"]],
+      "reason": "A jet to North Las Vegas goes over MMM or, through ZLA's southern sectors, files the WYLND arrival over TOADD.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/kvgt-props",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KVGT"],
+        "engine": ["turboprop", "piston"]
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["MEADS"], ["MMM"], ["TOADD", "WYLND#"]]
+        }
+      },
+      "level": "required",
+      "short": "MEADS, MMM or TOADD WYLND",
+      "fallback": [["MEADS"], ["MMM"]],
+      "reason": "A propeller aircraft to North Las Vegas goes over MEADS or MMM or, through ZLA's southern sectors, files the WYLND arrival over TOADD.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/klax",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KLAX"]
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [
+            ["Q98", "HAKMN"],
+            ["EEEZY"],
+            ["JASSE", "Q90", "DNERO"]
+          ]
+        }
+      },
+      "level": "required",
+      "short": "Q98, EEEZY or JASSE Q90",
+      "fallback": [["EEEZY", "Q98", "HAKMN"], ["JASSE", "Q90", "DNERO"]],
+      "reason": "A flight to Los Angeles joins Q98 to HAKMN, by way of EEEZY if it comes from north of Q98, or, through ZLA's southern sectors, Q90 from JASSE to DNERO.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/ksan",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KSAN"]
+      },
+      "requires": {"route": {"at": "anywhere", "one_of": [["EEEZY"], ["PLNDL"]]}},
+      "level": "required",
+      "short": "EEEZY or PLNDL",
+      "fallback": [["EEEZY"], ["PLNDL"]],
+      "reason": "A flight to San Diego goes over EEEZY or, through ZLA's southern sectors, over PLNDL.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zla-zdv/att-1/kbur-kvny-ksmo",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "departure_not": ["KCPR", "KGUR", "KRAP", "KRCA"],
+        "arrival": ["KBUR", "KVNY", "KSMO"]
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["BFUNE"], ["ROOLL"], ["MNGGO"]]
+        }
+      },
+      "level": "required",
+      "short": "BFUNE, ROOLL or MNGGO",
+      "fallback": [["BFUNE"], ["ROOLL"], ["MNGGO"]],
+      "reason": "A flight to Burbank, Van Nuys or Santa Monica goes over BFUNE or, through ZLA's southern sectors, over ROOLL or MNGGO.",
+      "section": "Attachment 1, ZDV to ZLA 54/55 and 35/36",
+      "page": 2,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    }
+  ]
+}

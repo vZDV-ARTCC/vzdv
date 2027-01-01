@@ -1,0 +1,266 @@
+{
+  "document": "COS-D01",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2020-12-04",
+  "read_on": "2026-12-28",
+  "groups": {
+    "A": {"any": [{"engine": ["jet"]}, {"type": ["DH8D"]}]},
+    "B": {"engine": ["turboprop", "piston"], "type_not": ["DH8D"], "tas_over": 210},
+    "A or B": {
+      "any": [
+        {"engine": ["jet"]},
+        {"type": ["DH8D"]},
+        {"engine": ["turboprop", "piston"], "tas_over": 210}
+      ]
+    },
+    "C": {"engine": ["turboprop", "piston"], "type_not": ["DH8D"], "tas_max": 210}
+  },
+  "procedures": ["CANYN", "COS", "DUNNN"],
+  "rules": [
+    {
+      "id": "cos-d01/2-a-a-1",
+      "applies": {
+        "departure": ["KDEN"],
+        "arrival": [{"preset": "COS"}],
+        "group": "A or B"
+      },
+      "requires": {
+        "route": {
+          "at": "end",
+          "one_of": [["V389", "ADANE", "BRK"], ["ADANE"]]
+        }
+      },
+      "suggest": ["LUFSE", "V389", "ADANE", "BRK"],
+      "level": "required",
+      "short": "V389 ADANE BRK required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, goes to Colorado Springs on V389 to ADANE and then BRK, or east of ELLZA direct ADANE and from there direct.",
+      "section": "2.A.a.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "cos-d01/2-a-a-2",
+      "applies": {"departure": ["KDEN"], "arrival": [{"preset": "COS"}], "group": "C"},
+      "requires": {"route": {"at": "end", "one_of": [["ADANE"]]}},
+      "suggest": ["ADANE"],
+      "level": "required",
+      "short": "ADANE required",
+      "reason": "A propeller aircraft filed at 210 knots or less goes to Colorado Springs east of ELLZA direct ADANE and from there direct.",
+      "section": "2.A.a.2",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-22", "story": "vzdv-work#95"}
+    },
+    {
+      "id": "cos-d01/2-a-c-1/kpub",
+      "applies": {"departure": ["KPUB"], "arrival": [{"preset": "COS"}]},
+      "requires": {"route": {"at": "anywhere", "one_of": [["V389"]]}},
+      "suggest": ["CANYN#", "V389", "DRAKE"],
+      "level": "required",
+      "short": "V389 required",
+      "reason": "A flight from Pueblo to Colorado Springs goes on V389.",
+      "section": "2.A.c.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-a-c-1/1v6",
+      "applies": {"departure": ["1V6"], "arrival": [{"preset": "COS"}]},
+      "requires": {"route": {"at": "anywhere", "one_of": [["V389"]]}},
+      "suggest": ["V389", "DRAKE"],
+      "level": "required",
+      "short": "V389 required",
+      "reason": "A flight from Fremont County, in the Pueblo area, to Colorado Springs goes on V389.",
+      "section": "2.A.c.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-a-1",
+      "applies": {"departure": [{"preset": "COS"}], "arrival": ["KDEN"], "group": "A or B"},
+      "requires": {"route": {"at": "end", "one_of": [["ADANE", "V389", "LUFSE", "JEFEL", "FQF"]]}},
+      "suggest": ["ADANE", "V389", "LUFSE", "JEFEL", "FQF"],
+      "level": "required",
+      "short": "ADANE V389 LUFSE JEFEL FQF",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, goes from Colorado Springs to Denver over ADANE on V389 to LUFSE, then JEFEL and FQF.",
+      "section": "2.B.a.1",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-a-2",
+      "applies": {"departure": [{"preset": "COS"}], "arrival": ["KDEN"], "group": "C"},
+      "requires": {"route": {"at": "whole", "one_of": [["DCT"], ["COS#"], ["COS#", "BRK"]]}},
+      "suggest": ["DCT"],
+      "level": "required",
+      "short": "Direct KDEN required",
+      "reason": "A propeller aircraft filed at 210 knots or less goes from Colorado Springs direct to Denver.",
+      "section": "2.B.a.2",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-b-1",
+      "applies": {
+        "departure": [{"preset": "COS"}],
+        "arrival": [{"preset": "D01"}],
+        "arrival_not": ["KDEN"],
+        "group": "A"
+      },
+      "requires": {"route": {
+        "at": "end",
+        "one_of": [
+          ["DUNNN#"], ["ELLZA"], ["BRK"], ["HOHUM"], ["SIGNE"], ["V81", "BJC"], ["COS#"],
+          ["DCT"]
+        ]
+      }},
+      "suggest": ["ELLZA"],
+      "level": "required",
+      "short": "DUNNN# or west of ELLZA",
+      "reason": "A jet from Colorado Springs to one of the smaller Denver airports files the DUNNN arrival, or passes over or west of ELLZA and then goes direct.",
+      "section": "2.B.b.1",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-b-2",
+      "applies": {
+        "departure": [{"preset": "COS"}],
+        "arrival": [{"preset": "D01"}],
+        "arrival_not": ["KDEN"],
+        "group": "B"
+      },
+      "requires": {"route": {
+        "at": "end",
+        "one_of": [
+          ["ELLZA"], ["BRK"], ["HOHUM"], ["SIGNE"], ["V81", "BJC"], ["COS#"], ["DCT"]
+        ]
+      }},
+      "suggest": ["ELLZA"],
+      "level": "required",
+      "short": "Over or west of ELLZA",
+      "reason": "A propeller aircraft filed faster than 210 knots, from Colorado Springs to one of the smaller Denver airports, passes over or west of ELLZA and then goes direct.",
+      "section": "2.B.b.2",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-b-3",
+      "applies": {
+        "departure": [{"preset": "COS"}],
+        "arrival": [{"preset": "D01"}],
+        "arrival_not": ["KDEN"],
+        "group": "C"
+      },
+      "requires": {"route": {"at": "whole", "one_of": [["DCT"], ["COS#"], ["COS#", "BRK"]]}},
+      "suggest": ["DCT"],
+      "level": "required",
+      "short": "Direct required",
+      "reason": "A propeller aircraft filed at 210 knots or less goes from Colorado Springs direct to one of the smaller Denver airports.",
+      "section": "2.B.b.3",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/kpub",
+      "applies": {"departure": [{"preset": "COS"}], "arrival": ["KPUB"]},
+      "requires": {"route": {"at": "whole", "one_of": [["PUB"], ["COS#", "PUB"], ["COS#"], ["DCT"]]}},
+      "suggest": ["PUB"],
+      "level": "required",
+      "short": "Direct PUB required",
+      "reason": "A flight from Colorado Springs to Pueblo goes direct PUB.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/1v6",
+      "applies": {"departure": [{"preset": "COS"}], "arrival": ["1V6"]},
+      "requires": {"route": {"at": "whole", "one_of": [["PUB"], ["COS#", "PUB"]]}},
+      "suggest": ["PUB"],
+      "level": "required",
+      "short": "Direct PUB required",
+      "reason": "A flight from Colorado Springs to Fremont County, in the Pueblo area, goes direct PUB and from there direct.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#145"}
+    },
+    {
+      "id": "cos-d01/2-a-a-1/altitude",
+      "applies": {"departure": ["KDEN"], "arrival": ["KCOS"], "group": "A or B"},
+      "cruise": {"one_of_ft": [11000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Denver to Colorado Springs at 11,000 ft.",
+      "section": "2.A.a.1",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-a-a-2/altitude",
+      "applies": {"departure": ["KDEN"], "arrival": ["KCOS"], "group": "C"},
+      "cruise": {"one_of_ft": [9000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Denver to Colorado Springs at 9,000 ft.",
+      "section": "2.A.a.2",
+      "page": 4,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-a-1/altitude",
+      "applies": {"departure": ["KCOS"], "arrival": ["KDEN"], "group": "A or B"},
+      "cruise": {"one_of_ft": [13000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Colorado Springs to Denver at 13,000 ft.",
+      "section": "2.B.a.1",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-a-2/altitude",
+      "applies": {"departure": ["KCOS"], "arrival": ["KDEN"], "group": "C"},
+      "cruise": {"one_of_ft": [10000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Colorado Springs to Denver at 10,000 ft.",
+      "section": "2.B.a.2",
+      "page": 5,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/altitude-fast",
+      "applies": {"departure": ["KCOS"], "arrival": ["KPUB"], "group": "A or B"},
+      "cruise": {"one_of_ft": [10000]},
+      "level": "required",
+      "reason": "A jet, or a propeller aircraft filed faster than 210 knots, flies from Colorado Springs to Pueblo at 10,000 ft.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    },
+    {
+      "id": "cos-d01/2-b-d-1/altitude-slow",
+      "applies": {"departure": ["KCOS"], "arrival": ["KPUB"], "group": "C"},
+      "cruise": {"one_of_ft": [8000, 10000]},
+      "level": "required",
+      "reason": "A propeller aircraft filed at 210 knots or less flies from Colorado Springs to Pueblo at 8,000 or 10,000 ft.",
+      "section": "2.B.d.1",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#119"}
+    }
+  ]
+}

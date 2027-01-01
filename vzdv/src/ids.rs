@@ -14,6 +14,17 @@ const NO_SKY: &str = "METAR has no sky condition or cloud height";
 /// overview's row leaves this one out; its dash says it already.
 pub const NO_RULE: &str = "No flow matches the current weather";
 
+/// The identifier the IDS shows, links and looks up an airport by: "K" and
+/// the config code for a three-letter code, like "KGXY"; otherwise the code,
+/// like "1V6". For airports with a procedure, it's their `ids.json` key.
+pub fn ids_ident(code: &str) -> String {
+    if code.len() == 3 && code.chars().all(|c| c.is_ascii_alphabetic()) {
+        format!("K{code}")
+    } else {
+        code.to_string()
+    }
+}
+
 /// What a weather-based flow is chosen from.
 #[derive(Debug, Clone, Copy)]
 struct FlowWeather {

@@ -1,0 +1,22 @@
+{
+  "document": "GJT FCT",
+  "kind": "SOP",
+  "revision": "7110.5A",
+  "effective": "2023-03-23",
+  "read_on": "2026-12-28",
+  "procedures": ["GRAND"],
+  "rules": [
+    {
+      "id": "gjt-fct/3-3-a-i",
+      "applies": {"departure": ["KGJT"]},
+      "requires": {"route": {"at": "start", "one_of": [["GRAND#"]]}},
+      "level": "required",
+      "short": "GRAND# required",
+      "reason": "Clearance Delivery puts every IFR departure from Grand Junction on the GRAND departure.",
+      "section": "3-3.a.i",
+      "page": 6,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#146"}
+    }
+  ]
+}

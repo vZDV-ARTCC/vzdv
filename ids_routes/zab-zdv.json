@@ -1,0 +1,144 @@
+{
+  "document": "ZAB-ZDV",
+  "kind": "LOA",
+  "revision": "",
+  "effective": "2022-11-20",
+  "read_on": "2026-12-28",
+  "groups": {
+    "RNAV jets": {"engine": ["jet"], "rnav": true},
+    "All others": {
+      "any": [
+        {"engine": ["jet"], "rnav": false},
+        {"engine": ["turboprop", "piston"]}
+      ]
+    }
+  },
+  "procedures": ["EAGUL", "VKTRY", "JOVEM", "UKW"],
+  "rules": [
+    {
+      "id": "zab-zdv/7/kphx",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "arrival": ["KPHX"],
+        "filed_at_or_above_ft": 27000
+      },
+      "requires": {"route": {"at": "end", "one_of": [["GUP", "EAGUL#"]]}},
+      "level": "required",
+      "short": "GUP EAGUL required",
+      "fallback": [["GUP", "EAGUL#"]],
+      "reason": "A flight to Phoenix at FL270 or above files the EAGUL arrival over GUP.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/phx-satellites",
+      "applies": {
+        "departure": [{"center": "ZDV"}],
+        "arrival": ["KSDL", "KCHD", "KFFZ", "KGEU", "KGYR", "KDVT", "KIWA", "KCGZ"],
+        "engine": ["jet"]
+      },
+      "requires": {"route": {"at": "anywhere", "one_of": [["FLG"]]}},
+      "level": "required",
+      "short": "FLG required",
+      "fallback": [["FLG"]],
+      "reason": "A jet to one of the smaller Phoenix airports passes over or west of RSK and then goes direct FLG.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kdfw-rnav-jets",
+      "applies": {
+        "departure": ["KCOS", "KAFF", "KFCS", "KFLY", "KPUB", "KASE", "KEGE", "KGJT", "KFMN"],
+        "arrival": ["KDFW"],
+        "group": "RNAV jets"
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [
+            ["PNH"],
+            ["BGD"],
+            ["TXO"],
+            ["GCK", "MMB", "MDANO", "VKTRY#"],
+            ["GCK", "MMB", "MDANO", "JOVEM#"],
+            ["IBAKE", "VKTRY#"],
+            ["HOFFF", "JOVEM#"]
+          ]
+        }
+      },
+      "level": "required",
+      "short": "LOA route to DFW required",
+      "fallback": [["PNH", "MDANO", "VKTRY#"]],
+      "reason": "An RNAV jet to Dallas/Fort Worth goes over PNH, BGD or TXO or, through Kansas City Center (ZKC-ZDV, attachment B), files the VKTRY or JOVEM arrival by one of the ways given there.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kdfw-others",
+      "applies": {
+        "departure": ["KCOS", "KAFF", "KFCS", "KFLY", "KPUB", "KASE", "KEGE", "KGJT", "KFMN"],
+        "arrival": ["KDFW"],
+        "group": "All others"
+      },
+      "requires": {
+        "route": {
+          "at": "anywhere",
+          "one_of": [["PNH"], ["BGD"], ["TXO"], ["GCK", "SPS", "UKW#"]]
+        }
+      },
+      "level": "required",
+      "short": "LOA route to DFW required",
+      "fallback": [["PNH", "UKW#"]],
+      "reason": "A propeller aircraft or a jet without RNAV to Dallas/Fort Worth goes over PNH, BGD or TXO or, through Kansas City Center (ZKC-ZDV, attachment B), over GCK and SPS to the BOWIE (UKW) arrival.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kskx-rnav",
+      "applies": {"departure": [{"center": "ZDV"}], "arrival": ["KSKX"], "rnav": true},
+      "requires": {"route": {"at": "anywhere", "one_of": [["ZOTOS"], ["TAS", "TELOY"]]}},
+      "level": "required",
+      "short": "ZOTOS or TAS TELOY",
+      "fallback": [["ZOTOS"], ["TAS", "TELOY"]],
+      "reason": "An RNAV flight to Taos goes over ZOTOS when it lands on runway 13 and over TAS and TELOY when it lands on runway 4.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kskx-without-rnav",
+      "applies": {"departure": [{"center": "ZDV"}], "arrival": ["KSKX"], "rnav": false},
+      "requires": {"route": {"at": "anywhere", "one_of": [["TAS", "TELOY"]]}},
+      "level": "required",
+      "short": "TAS TELOY required",
+      "fallback": [["TAS", "TELOY"]],
+      "reason": "A flight without RNAV to Taos goes over TAS and TELOY.",
+      "section": "Section 7",
+      "page": 14,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    },
+    {
+      "id": "zab-zdv/7/kaxx-without-rnav",
+      "applies": {"departure": [{"center": "ZDV"}], "arrival": ["KAXX"], "rnav": false},
+      "requires": {"route": {"at": "anywhere", "one_of": [["TAS"], ["FENON"]]}},
+      "level": "required",
+      "short": "TAS or FENON required",
+      "fallback": [["TAS"], ["FENON"]],
+      "reason": "A flight without RNAV to Angel Fire goes over TAS, or over FENON if it comes from the east.",
+      "section": "Section 7",
+      "page": 15,
+      "status": "confirmed",
+      "confirmed": {"by": "quellen-sol", "on": "2026-12-28", "story": "vzdv-work#147"}
+    }
+  ]
+}

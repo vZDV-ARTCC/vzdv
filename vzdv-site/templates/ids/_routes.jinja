@@ -1,0 +1,279 @@
+{# The parts of the route validation page (/ids/routes) and what its refresh returns. Each flight is one line: the
+   route as filed, the worst that the rules in `ids_routes/` say about it, one route to file instead, and where the
+   rules are. A flight without a finding broke none of them, which is all the page claims, so it never calls a route
+   good. A flight is a `CheckedFlight` in endpoints/ids_routes.rs; static/ids_routes.js shows the flights of the chosen
+   tab and airports, counts them, and copies a suggested route. The flight-plan lists of the other pages and the card
+   a callsign opens there take their marks from here (ids/_flight_plans.jinja). #}
+{% import "ids/_macros.jinja" as ids %}
+
+{# The styles of a marked route, a result, a suggested route and its copy button, for this page and for the
+   flight-plan lists and their card (ids/_flight_plans.jinja, vzdv-work#100). #}
+{% macro mark_styles() %}
+<style>
+  /* a marked part of a filed route: a box and an underline, so it reads without colour */
+  .ids-rv-mark { padding: 0 .2em; border-radius: var(--bs-border-radius-sm); color: var(--bs-emphasis-color); background-color: var(--bs-danger-border-subtle); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--bs-danger); }
+  .ids-rv-mark[data-level="warning"] { background-color: var(--bs-warning-bg-subtle); text-decoration-color: var(--bs-warning); }
+  .ids-rv-mark[data-level="preferred_route"] { background-color: var(--bs-info-border-subtle); text-decoration-color: var(--bs-info); }
+  /* two rules disagree about it: no level's colour */
+  .ids-rv-mark[data-level="conflict"] { background-color: var(--bs-secondary-bg); text-decoration-color: var(--bs-body-color); }
+  .ids-rv-level { white-space: nowrap; }
+  .ids-rv-level.ids-rv-outline { color: var(--bs-body-color); border: var(--bs-border-width) solid var(--bs-border-color); background: none; }
+  /* a VFR flight plan is listed and not checked: an outline without a border's extra height */
+  .ids-rv-vfr { color: var(--bs-body-color); background: none; box-shadow: inset 0 0 0 1px var(--bs-secondary-color); }
+  .ids-rv-checked { color: var(--bs-secondary-color); white-space: nowrap; }
+  /* the changed part of a suggested route: the form of the mark on what is wrong, in the other colour */
+  .ids-rv-fix { padding: 0 .2em; border-radius: var(--bs-border-radius-sm); font-weight: 700; color: var(--bs-emphasis-color); background-color: var(--bs-success-border-subtle); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--bs-success); }
+  .ids-rv-copy { position: relative; }
+  /* a finger's room around the icon */
+  .ids-rv-copy::before { content: ""; position: absolute; inset: -.35rem -.5rem; }
+  /* "Copied", over the start of the route it is about, so that nothing moves */
+  .ids-rv-copy[data-said]::after { content: attr(data-said); position: absolute; z-index: 2; top: 50%; left: calc(100% + .25rem); transform: translateY(-50%); padding: .1rem .4rem; border-radius: var(--bs-border-radius-sm); font: 600 .8125rem/1.3 var(--bs-font-sans-serif); white-space: nowrap; color: var(--bs-body-bg); background-color: var(--bs-emphasis-color); }
+  /* the word at the start of a list's route: no taller than the line it is in, so the row keeps its height */
+  .ids-rv-flag { font-family: var(--bs-font-sans-serif); font-size: .75em; line-height: 1; padding: .2em .45em; vertical-align: .1em; border: 0; }
+</style>
+{% endmacro %}
+
+{# Page styles; goes in the `extra_head` block after ids.styles(). #}
+{% macro styles() %}
+{{ mark_styles() }}
+<style>
+  #ids-rv-page [hidden] { display: none !important; }
+  /* one tbody and one row per flight */
+  .ids-rv-table { --bs-table-bg: transparent; }
+  .ids-rv-table > tbody { border-top: var(--bs-border-width) solid var(--bs-border-color); }
+  .ids-rv-table > tbody:empty { border-top: 0; }
+  .ids-rv-table > tbody > tr > td { border-bottom-width: 0; }
+  .ids-rv-table thead th { position: sticky; top: 0; z-index: 3; width: 1%; background-color: var(--bs-body-bg); box-shadow: inset 0 -1px var(--bs-border-color); }
+  .ids-rv-table th.ids-rv-route { width: 25%; }
+  .ids-rv-table th.ids-rv-what { width: 27%; }
+  .ids-rv-table th.ids-rv-doc { width: auto; }
+  .ids-rv-table :is([data-field="route"], .ids-rv-suggested) { font-family: var(--bs-font-monospace); overflow-wrap: anywhere; }
+  /* the flight whose card the page was opened from */
+  .ids-rv-table > tbody[aria-current="true"] { background-color: var(--bs-tertiary-bg); }
+  .ids-rv-table > tbody[aria-current="true"] > tr > td:first-child { box-shadow: inset 3px 0 var(--bs-primary); }
+  .ids-rv-table .ids-rv-info { color: var(--bs-secondary-color); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+  /* narrow: each flight is a block */
+  @media (max-width: 991.98px) {
+    .ids-rv-table thead { display: none; }
+    .ids-rv-table, .ids-rv-table > tbody, .ids-rv-table > tbody > tr { display: block; }
+    .ids-rv-table > tbody { border-top: 0; }
+    .ids-rv-table > tbody:not(:empty) { padding: .5rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+    .ids-rv-table > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+    .ids-rv-table > tbody > tr > td { display: block; padding: .125rem .25rem; box-shadow: none; }
+    .ids-rv-table > tbody > tr > td[data-field="arrival"]::before { content: "\2192\00a0"; color: var(--bs-secondary-color); }
+    .ids-rv-table > tbody > tr > :is([data-field="route"], .ids-rv-what, .ids-rv-doc) { flex-basis: 100%; }
+    .ids-rv-table > tbody > tr > td:empty { display: none; }
+    .ids-rv-table .ids-rv-doc > .text-nowrap { white-space: normal !important; }
+  }
+
+  /* the form: the plan's boxes in one line, then the route with its buttons, from 700px of its own width */
+  .ids-rv-check { container: ids-rv-check / inline-size; }
+  .ids-rv-check > summary { cursor: pointer; }
+  .ids-rv-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: start; }
+  .ids-rv-form .form-control { font-family: var(--bs-font-monospace); text-transform: uppercase; }
+  .ids-rv-form .form-control::placeholder { color: var(--bs-tertiary-color); }
+  .ids-rv-form > :is(.ids-rv-route, .ids-rv-buttons) { grid-column: 1 / -1; }
+  @container ids-rv-check (min-width: 700px) {
+    .ids-rv-form { grid-template-columns: 5.25rem 5.25rem 6rem 5.5rem 5.25rem minmax(0, 1fr) auto; }
+    .ids-rv-form > .ids-rv-route { grid-column: 1 / span 6; }
+    /* beside the route's box: under a line as high as its label, wherever a message under the box ends */
+    .ids-rv-form > .ids-rv-buttons { grid-column: 7; padding-top: 1lh; }
+  }
+</style>
+{% endmacro %}
+
+{% macro level(level, checked=0) -%}
+{%- if level == "invalid" %}<span class="badge text-bg-danger ids-rv-level"><i class="bi bi-x-octagon-fill" aria-hidden="true"></i> Invalid</span>
+{%- elif level == "warning" %}<span class="badge text-bg-warning ids-rv-level"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Warning</span>
+{%- elif level == "preferred_route" %}<span class="badge text-bg-info ids-rv-level"><i class="bi bi-signpost-2-fill" aria-hidden="true"></i> Preferred route</span>
+{%- elif level == "vfr" %}<span class="badge ids-rv-level ids-rv-vfr">VFR</span>
+{%- elif level == "checked" %}<span class="ids-rv-checked"><i class="bi bi-check2" aria-hidden="true"></i> Checked against {{ checked }} rule{{ "s" if checked != 1 }}</span>
+{%- else %}<span class="badge ids-rv-level ids-rv-outline"><i class="bi bi-question-circle" aria-hidden="true"></i> Could not validate</span>
+{%- endif %}
+{%- endmacro %}
+
+{# The route as filed, the names the findings are about marked. A long one is shown as those and the names around them,
+   and its cell has all of it as its title. #}
+{% macro route(parts) -%}
+{%- for part in parts -%}
+{%- if part.mark -%}<mark class="ids-rv-mark" data-level="{{ 'conflict' if part.conflict else part.mark }}">{{ part.text }}</mark>{%- else -%}{{ part.text }}{%- endif -%}
+{%- else -%}—{%- endfor -%}
+{%- endmacro %}
+
+{# The filed cruise altitude, marked where a finding is about it (vzdv-work#119). #}
+{% macro altitude(altitude, wrong=none) -%}
+{%- if wrong %}<mark class="ids-rv-mark" data-level="{{ wrong.level }}">{{ altitude }}</mark>{% else %}{{ altitude or "—" }}{% endif -%}
+{%- endmacro %}
+
+{# A flight's route in a flight-plan list, for one that is Invalid or not the preferred one (vzdv-work#100): that
+   word first, a button that opens the flight's card, then the route with the names it is about marked. The word and
+   the marked names open the tooltip (`tip` in ids/_flight_plans.jinja). A list marks nothing else: not a Warning, and
+   not two rules that disagree. static/ids_page.js writes the same. #}
+{% macro listed_route(check, route) -%}
+{%- set invalid = check.level == "invalid" -%}
+<button type="button" data-field="flag" data-level="{{ check.level }}" class="ids-rv-flag badge {{ 'text-bg-danger' if invalid else 'text-bg-info' }}" aria-haspopup="dialog"><i class="bi {{ 'bi-x-octagon-fill' if invalid else 'bi-signpost-2-fill' }}" aria-hidden="true"></i> {{ "Invalid" if invalid else "Preferred route" }}</button>{{ " " }}
+{%- for part in check.route or [{"text": route or "—"}] -%}
+{%- if part.mark in ["invalid", "preferred_route"] and not part.conflict -%}<mark class="ids-rv-mark" data-level="{{ part.mark }}">{{ part.text }}</mark>{%- else -%}{{ part.text }}{%- endif -%}
+{%- endfor -%}
+{%- endmacro %}
+
+{# One route to file, its new parts marked, with a button that copies all of it, also where a long one is shown in part;
+   a SID or STAR without its number can't be filed, so it has none. Or what fits where the rules leave no single
+   route. #}
+{% macro suggested(flight) -%}
+{%- if flight.suggestion %}
+{%- if flight.suggestion.revision_known %}<button type="button" class="ids-rv-copy btn btn-link btn-sm link-secondary p-0 me-1 align-baseline"{% if flight.key %} id="ids-rv-copy-{{ flight.key }}"{% endif %} data-copy="{{ flight.suggestion.route }}" title="Copy the suggested route" aria-label="Copy the suggested route"><i class="bi bi-copy" aria-hidden="true"></i></button>{% endif -%}
+<span class="ids-rv-suggested">
+{%- for part in flight.suggestion.parts %}
+{%- set opens = part.changed and not (loop.previtem and loop.previtem.changed) %}
+{%- set closes = part.changed and not (loop.nextitem and loop.nextitem.changed) -%}
+{{ " " if not loop.first }}{% if opens %}<ins class="ids-rv-fix">{% endif %}{{ part.text }}{% if closes %}</ins>{% endif %}
+{%- endfor -%}
+</span>
+{%- if not flight.suggestion.revision_known %} <span class="text-body-secondary">revision not known</span>{% endif %}
+{%- elif flight.no_suggestion %}<span class="text-body-secondary">No single route:</span> {{ flight.no_suggestion }}
+{%- endif %}
+{%- endmacro %}
+
+{# The altitudes to file instead of a wrong one (vzdv-work#119), and in grey that nothing is known of the route. #}
+{% macro suggested_altitude(flight) -%}
+{%- if flight.wrong_altitude -%}
+<div><span class="text-body-secondary">Altitude:</span> <ins class="ids-rv-fix">{{ flight.wrong_altitude.instead | join(" or ") }}</ins>
+{%- if flight.route_reason %} <span class="text-body-secondary text-nowrap" title="{{ flight.route_reason }}">Route: could not validate</span>{% endif %}</div>
+{%- endif -%}
+{%- endmacro %}
+
+{# Where the rules are, each in one piece, as a link to the page of the document. #}
+{% macro sources(flight) -%}
+{%- for source in flight.sources %}{{ " " if not loop.first }}<span class="text-nowrap">{% if source.link %}<a href="{{ source.link }}" title="{{ source.name }}" target="_blank" rel="noopener">{{ source.cite }}</a>{% else %}<span title="{{ source.name }}">{{ source.cite }}</span>{% endif %}{% if not loop.last %} <span class="text-body-secondary">&middot;</span>{% endif %}</span>{% endfor %}
+{%- endmacro %}
+
+{# The line of a flight or of the typed route. A note is why it could not be validated, or in one grey line what the
+   flight will get, with its source. #}
+{% macro row(flight) %}
+<tr>
+  <td data-field="callsign" class="fw-semibold text-nowrap">{% if flight.typed %}<span class="badge ids-rv-outline ids-rv-level">Typed route</span>{% else %}{{ flight.callsign }}{% endif %}</td>
+  <td data-field="aircraft" class="text-nowrap">{{ ids.aircraft(flight.aircraft_type, flight.equipment_suffix) }}</td>
+  <td data-field="departure" class="text-nowrap">{{ flight.departure or "—" }}</td>
+  <td data-field="arrival" class="text-nowrap">{{ flight.arrival or "—" }}</td>
+  <td data-field="altitude" class="text-nowrap">{{ altitude(flight.altitude, flight.wrong_altitude) }}</td>
+  <td data-field="route"{% if not flight.route %} class="text-muted"{% elif flight.shown_route != flight.route %} title="{{ flight.route | map(attribute='text') | join }}"{% endif %}>{{ route(flight.shown_route) }}</td>
+  <td class="ids-rv-result"{% if flight.wants %} title="{{ flight.wants }}"{% endif %}>{{ level(flight.level, flight.checked) }}</td>
+  {%- if flight.note and not flight.sources %}
+  <td class="ids-rv-what text-body-secondary" colspan="2">{{ flight.note }}</td>
+  {%- else %}
+  <td class="ids-rv-what">{% if flight.note %}<span class="ids-rv-info" title="{{ flight.note }}">{{ flight.note }}</span>{% else %}{{ suggested(flight) }}{% endif %}{{ suggested_altitude(flight) }}</td>
+  <td class="ids-rv-doc">{{ sources(flight) }}</td>
+  {%- endif %}
+</tr>
+{% endmacro %}
+
+{# How many flight plans are listed, by level; "?" while the feed can't be read. A Warning and a VFR plan are only
+   named when there is one. The script counts those of the chosen airports, and names them. #}
+{% macro number(counts, key) -%}
+<span data-count="{{ key }}">{{ counts[key] if counts else "?" }}</span>
+{%- endmacro %}
+
+{% macro counts(list, oob=false) -%}
+<span id="ids-rv-counts"{% if oob %} hx-swap-oob="true"{% endif %}>
+{{- number(list.counts, "all") }} <span data-count-noun>flight plan{{ "s" if not list.counts or list.counts.all != 1 }}</span> <span data-count-where>on the IDS lists</span>:
+{%- for key, name in [("invalid", "Invalid"), ("warning", "Warning"), ("preferred_route", "Preferred route"), ("checked", "Checked"), ("could_not_validate", "Could not validate"), ("vfr", "VFR (not checked)")] -%}
+<span{% if key in ["warning", "vfr"] %} data-count-part="{{ key }}"{% if not list.counts or not list.counts[key] %} hidden{% endif %}{% endif %}>{{ "," if not loop.first }} <strong>{{ number(list.counts, key) }}</strong> {{ name }}</span>
+{%- endfor -%}
+.</span>
+{%- endmacro %}
+
+{# Said once the days of the navigation data are over. #}
+{% macro cycle(list, oob=false) -%}
+<p id="ids-rv-cycle" class="small text-warning mb-1"{% if oob %} hx-swap-oob="true"{% endif %}{% if not list.ended_cycle %} hidden{% endif %}>
+{%- if list.ended_cycle %}Navigation data is from the cycle that ended {{ list.ended_cycle }}. Revision numbers in suggestions may be old.{% endif -%}
+</p>
+{%- endmacro %}
+
+{# Which flights to list. The page opens at all of them, with and without the script. #}
+{% macro tabs(list) %}
+<ul class="nav nav-tabs mb-2" role="tablist" aria-label="Which flight plans to list">
+  {%- for key in ["findings", "could_not_validate", "all"] %}
+  <li class="nav-item" role="presentation"><button type="button" role="tab" id="ids-rv-tab-{{ key }}" data-tab="{{ key }}" aria-controls="ids-rv-list" class="nav-link py-1 px-2 px-sm-3{{ ' active' if key == 'all' }}" aria-selected="{{ 'true' if key == 'all' else 'false' }}">
+    {%- if key == "findings" %}With a finding{% elif key == "all" %}All<span class="d-none d-sm-inline"> flight plans</span>{% else %}Could not validate{% endif %} {{ tab_number(list, key) -}}
+  </button></li>
+  {%- endfor %}
+</ul>
+{% endmacro %}
+
+{% macro tab_number(list, key, oob=false) -%}
+<span id="ids-rv-count-{{ key }}" class="badge rounded-pill text-bg-secondary"{% if oob %} hx-swap-oob="true"{% endif %}>{{ number(list.counts, key) }}</span>
+{%- endmacro %}
+
+{# The table: the typed route first, which a refresh keeps as it is (hx-preserve), then the flights. `data-dep` and
+   `data-arr` are the IDS airports at its ends. #}
+{% macro table(list, typed=none) %}
+<table class="table table-sm small mb-0 ids-rv-table" data-known="{{ 'true' if list.flights is not none else 'false' }}"{% if not list.flights and not typed %} hidden{% endif %}>
+  <thead>
+    <tr>
+      <th scope="col">Callsign</th>
+      {{ ids.aircraft_heading() }}
+      <th scope="col">Dep</th>
+      <th scope="col">Arr</th>
+      <th scope="col">Alt</th>
+      <th scope="col" class="ids-rv-route">Filed route</th>
+      <th scope="col">Result</th>
+      <th scope="col" class="ids-rv-what">Suggested</th>
+      <th scope="col" class="ids-rv-doc">Source</th>
+    </tr>
+  </thead>
+  <tbody id="ids-rv-typed" hx-preserve>{% if typed %}{{ row(typed) }}{% endif %}</tbody>
+  {%- for flight in list.flights or [] %}
+  <tbody data-key="{{ flight.key }}" data-dep="{{ flight.dep_airport or '' }}" data-arr="{{ flight.arr_airport or '' }}" data-level="{{ flight.level }}">{{ row(flight) }}</tbody>
+  {%- endfor %}
+</table>
+<div class="border rounded p-3 mt-2 small" data-empty{% if list.flights %} hidden{% endif %}>
+  <p class="mb-0 fw-semibold" data-empty-title>{% if list.flights is none %}Unknown: the VATSIM data feed can't be read right now.{% elif not list.flights %}No flight plans on the IDS lists.{% endif %}</p>
+  <p class="mb-0 mt-1 text-body-secondary" data-empty-text hidden></p>
+</div>
+{% endmacro %}
+
+{# What the page asks for every minute: the table, and by their ids the counts and the snapshot's time and warning. #}
+{% macro refresh(list) %}
+{{ table(list) }}
+{{ ids.status(list.updated_at, list.updated_z, list.warning, oob=true) }}
+{{ ids.warning_alert(list.warning, oob=true) }}
+{{ counts(list, oob=true) }}
+{{ cycle(list, oob=true) }}
+{% for key in ["findings", "could_not_validate", "all"] %}{{ tab_number(list, key, oob=true) }}{% endfor %}
+{% endmacro %}
+
+{# The form. What was typed comes back as typed, each message at its field. #}
+{% macro form(typed, problems, airport) %}
+{%- set typed = typed or {} %}
+<form id="ids-rv-form" class="ids-rv-form small" method="get" action="/ids/routes" aria-label="Check a route">
+  {%- for name, label, example, about in [
+    ("departure", "Departure", "KDEN", ""),
+    ("arrival", "Arrival", "KLAS", ""),
+    ("type", "Aircraft type", "B738", ""),
+    ("equipment", "Equipment", "L", "The FAA suffix (L), or item 10a of the ICAO flight plan (SDE2FGRWXY)"),
+    ("altitude", "Altitude", "FL340", ""),
+    ("route", "Route", "CONNR8 WERNR ZAKRY CHESZ TYEGR CHOWW4", ""),
+  ] %}
+  {%- set problem = problems[name] if name in problems else "" %}
+  <div class="ids-rv-{{ name }}">
+    <label class="form-label mb-0 text-body-secondary" for="ids-rv-form-{{ name }}">{{ label }}</label>
+    <input type="text" id="ids-rv-form-{{ name }}" name="{{ name }}" value="{{ typed[name] or '' }}" class="form-control form-control-sm{{ ' is-invalid' if problem }}" placeholder="{{ example }}"{% if about %} title="{{ about }}"{% endif %} autocomplete="off" spellcheck="false"{% if problem %} aria-invalid="true" aria-describedby="ids-rv-problem-{{ name }}"{% endif %}>
+    {%- if problem %}
+    <div id="ids-rv-problem-{{ name }}" class="invalid-feedback">{{ problem }}</div>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  <div class="ids-rv-buttons">
+    <div class="d-flex gap-2">
+      <button type="submit" id="ids-rv-submit" class="btn btn-sm btn-primary text-nowrap">Check route</button>
+      {%- if typed %}
+      <a id="ids-rv-clear" class="btn btn-sm btn-outline-secondary text-nowrap" href="/ids/routes{% if airport %}?airport={{ airport }}{% endif %}">Clear</a>
+      {%- endif %}
+    </div>
+  </div>
+  {%- if airport %}
+  <input type="hidden" id="ids-rv-form-airport" name="airport" value="{{ airport }}">
+  {%- endif %}
+</form>
+{% endmacro %}
