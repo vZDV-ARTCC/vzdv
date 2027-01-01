@@ -31,6 +31,7 @@ use tower_sessions::Session;
 use uuid::Uuid;
 use vzdv::{
     ControllerRating, PermissionsGroup,
+    db::begin_write,
     sql::{
         self, Certification, Controller, Event, EventCicPosition, EventPosition, EventRegistration,
     },
@@ -398,7 +399,7 @@ async fn post_new_event_form(
     let start = js_timestamp_to_utc(&event.start, "UTC")?;
     let end = js_timestamp_to_utc(&event.end, "UTC")?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = begin_write(&state.db).await?;
     let result = sqlx::query(sql::CREATE_EVENT)
         .bind(cid)
         .bind(&event.name)
@@ -1131,7 +1132,7 @@ async fn api_delete_event(
         .fetch_optional(&state.db)
         .await?;
     if event.is_some() {
-        let mut tx = state.db.begin().await?;
+        let mut tx = begin_write(&state.db).await?;
         sqlx::query(sql::DELETE_EVENT_REGISTRATIONS_FOR)
             .bind(id)
             .execute(&mut *tx)
@@ -1437,7 +1438,7 @@ async fn post_delete_position(
         .await?;
     if event.is_some() {
         // need to clear out any existing registrations that are using that position
-        let mut tx = state.db.begin().await?;
+        let mut tx = begin_write(&state.db).await?;
         sqlx::query(sql::CLEAR_REGISTRATIONS_FOR_POSITION_1)
             .bind(pos_id)
             .execute(&mut *tx)

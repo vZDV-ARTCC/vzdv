@@ -6,11 +6,11 @@ use clap::Parser;
 use log::{debug, error, info, warn};
 use sqlx::{Pool, Sqlite};
 use std::{path::PathBuf, sync::Arc};
-use twilight_gateway::{Event, Shard, ShardId, error::ReceiveMessageErrorType};
+use twilight_gateway::{CloseFrame, Event, Shard, ShardId, error::ReceiveMessageErrorType};
 use twilight_http::Client as HttpClient;
 use twilight_interactions::command::CreateCommand;
 use twilight_model::id::Id;
-use vzdv::{config::Config, general_setup};
+use vzdv::{config::Config, general_setup, shutdown_signal};
 
 mod commands;
 mod events;
@@ -129,8 +129,18 @@ async fn main() {
     };
 
     info!("Connected to Gateway");
+    let mut shutdown = std::pin::pin!(shutdown_signal());
     loop {
-        let event = match shard.next_event().await {
+        let event = tokio::select! {
+            event = shard.next_event() => event,
+            () = &mut shutdown => {
+                if let Err(e) = shard.close(CloseFrame::NORMAL).await {
+                    warn!("Error closing the Gateway connection: {e}");
+                }
+                break;
+            }
+        };
+        let event = match event {
             Ok(event) => event,
             Err(source) => {
                 warn!("Error receiving event: {source:?}");
@@ -155,6 +165,7 @@ async fn main() {
             }
         });
     }
+    vzdv::db::close(&db).await;
 }
 
 /// Handle all events send through the Gateway connection.

@@ -11,8 +11,18 @@ test-js:
 build-release:
   cargo b --release --features vzdv-site/bundled
 
-deploy-static:
-  rsync -avz ./static zdv-droplet-1:/home/zdv/vzdv/
+# Build the Docker images, on this machine
+images:
+  docker/deploy.sh images
 
-deploy bin: build-release
-  scp target/release/vzdv-{{bin}} zdv-droplet-1:/home/zdv/vzdv/vzdv-{{bin}}.new
+# Build the images, send them to the droplet and start them; goes back if they don't start
+deploy:
+  docker/deploy.sh deploy
+
+# Go back to the images from before the last deploy
+rollback:
+  docker/deploy.sh rollback
+
+# Any docker compose command on the droplet: just compose ps, just compose logs -f site
+compose *args:
+  docker --host "${VZDV_HOST:-ssh://zdv-droplet-1}" compose {{args}}

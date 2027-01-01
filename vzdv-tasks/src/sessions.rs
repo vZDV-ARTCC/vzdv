@@ -15,8 +15,8 @@ use sqlx::SqlitePool;
 /// compares as a time. A live session is not touched.
 ///
 /// It is one short statement. The database is in WAL mode, so the site and the bot
-/// keep reading while it runs, and a write from them waits for it (up to the pool's
-/// 5-second busy timeout) instead of failing.
+/// keep reading while it runs, and a write from them waits for it (up to
+/// `vzdv::db::BUSY_TIMEOUT`) instead of failing.
 pub async fn delete_expired(db: &SqlitePool) -> Result<u64, sqlx::Error> {
     let result =
         sqlx::query("DELETE FROM tower_sessions WHERE datetime(expiry_date) < datetime('now')")

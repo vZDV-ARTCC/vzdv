@@ -476,7 +476,7 @@ async fn page_logs(
         },
         None => 100,
     };
-    let rendered = render_logs_page(&state, &user_info, FilePath::new("."), line_count)?;
+    let rendered = render_logs_page(&state, &user_info, &vzdv::log_dir(), line_count)?;
     Ok(Html(rendered).into_response())
 }
 
